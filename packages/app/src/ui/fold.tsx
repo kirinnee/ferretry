@@ -218,6 +218,7 @@ export function FoldControls({ className }: { readonly className?: string }) {
   const page = useFoldPage();
   const [menu, setMenu] = useState(false);
   const menuId = useId();
+  const showButton = useRef<HTMLButtonElement>(null);
   if (page === undefined || page.sections.length === 0) return null;
   const ids = page.sections.map(section => section.id);
   const hidden = hiddenFoldCount(page.memory, ids);
@@ -239,6 +240,7 @@ export function FoldControls({ className }: { readonly className?: string }) {
           aria-expanded={menu}
           className={controlClass}
           data-fold-show=""
+          ref={showButton}
           onClick={() => setMenu(!menu)}
           type="button"
         >
@@ -266,7 +268,15 @@ export function FoldControls({ className }: { readonly className?: string }) {
       {everyFoldHidden(page.memory, ids) ? (
         <p className="m-0 text-ui text-muted" data-fold-all-hidden="" role="status">
           Everything on this page is hidden.{' '}
-          <button className="min-h-[44px] text-accent underline" onClick={page.showAll} type="button">
+          <button
+            className="min-h-[44px] text-accent underline"
+            onClick={() => {
+              page.showAll();
+              // The sentence and its button go away: the keyboard stays on the page's own controls, not on the document.
+              showButton.current?.focus();
+            }}
+            type="button"
+          >
             Show all
           </button>
         </p>

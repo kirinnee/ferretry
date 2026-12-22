@@ -141,6 +141,8 @@ describe('FoldControls', () => {
     expect(q('[data-fold="first"]')).not.toBeNull();
     expect(q('[data-fold="second"]')).not.toBeNull();
     expect(q('[data-fold-all-hidden]')).toBeNull();
+    // The sentence and its button went away: the keyboard is on the page's own Show or hide button, not lost on the document.
+    expect(document.activeElement).toBe(q('[data-fold-show]'));
   });
 
   it('draws nothing outside a page or on a page with no sections', async () => {
@@ -230,6 +232,20 @@ describe('the store', () => {
     stop();
     store.update(memory => ({ ...memory, open: new Set(['c']) }));
     expect(told).toBe(2);
+  });
+
+  it('hears another tab for as long as the store lives, even while no page is listening, and stops when it is forgotten', () => {
+    const disk = memoryStore();
+    const store = createFoldStore('away', () => disk);
+    expect(store.read().open.size).toBe(0);
+    // Nobody is subscribed: a tab that left the page and came back must not read what it remembered.
+    disk.setItem(store.key, JSON.stringify({ format: 1, value: { open: ['b'] } }));
+    window.dispatchEvent(new StorageEvent('storage', { key: store.key }));
+    expect(store.read().open.has('b')).toBe(true);
+    store.dispose();
+    disk.setItem(store.key, JSON.stringify({ format: 1, value: { open: ['c'] } }));
+    window.dispatchEvent(new StorageEvent('storage', { key: store.key }));
+    expect(store.read().open.has('c')).toBe(false);
   });
 
   it('refuses a storage that throws without losing the change', () => {

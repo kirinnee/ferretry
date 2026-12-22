@@ -105,6 +105,7 @@ export function TimePanel({
   // The window a person set stays put while a live ferret is read again; `null` is "all of it", which follows a growing ferret.
   const [windows, setWindows] = useState<Readonly<Record<TimeUnit, TimelineWindow | null>>>({ time: null, cost: null });
   const [chosen, setChosen] = useState<string | null>(null);
+  const say = useRef<HTMLParagraphElement>(null);
   const [reveal, setReveal] = useState<{ key: string; n: number } | undefined>(undefined);
   const chart = useRef<HTMLDivElement | null>(null);
   // The kinds of time not counted in the shares and the sentence; idle and "nothing recorded" at the start.
@@ -310,7 +311,7 @@ export function TimePanel({
               {analysis.note === undefined ? null : <span className="tm-block">{analysis.note}</span>}
             </p>
           ) : null}
-          <p className="tm-say" data-time-say="">
+          <p className="tm-say" data-time-say="" ref={say} tabIndex={-1}>
             {headline.say}
           </p>
           {headline.sub === '' ? null : <p className="tm-sub">{headline.sub}</p>}
@@ -322,7 +323,15 @@ export function TimePanel({
           {notCounted === undefined ? null : (
             <p className="tm-cap" data-time-not-counted="">
               {notCounted}{' '}
-              <button className="tm-link" onClick={() => setLeftOut(NOTHING_LEFT_OUT)} type="button">
+              <button
+                className="tm-link"
+                onClick={() => {
+                  setLeftOut(NOTHING_LEFT_OUT);
+                  // The line and its button go away: the keyboard stays on the sentence over the page, not on the document.
+                  say.current?.focus();
+                }}
+                type="button"
+              >
                 Count them
               </button>
             </p>

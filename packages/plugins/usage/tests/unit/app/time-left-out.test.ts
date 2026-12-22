@@ -102,6 +102,35 @@ describe('what is left out of the time', () => {
     expect(durationHeadline({ ...analysis, wallMs: 0 }, START_LEFT_OUT).say).toBe('No time has been recorded yet.');
   });
 
+  it('never tells a kind that is left out as 0, and names only the build kinds that are counted', () => {
+    const base = timeAnalysis();
+    // Model left out: the model's own sentence is not said at all (not "worked for 0 s").
+    const noModel = durationHeadline(base, new Set(['model']));
+    expect(noModel.sub).not.toContain('The model itself');
+    expect(noModel.sub).toBe('Each minute is counted once.');
+    expect(durationHeadline(base).sub).toContain('The model itself worked for');
+    // CI left out: the sentence names builds and tests only; build left out: waiting for CI only; both counted: all three.
+    expect(durationHeadline(base, new Set(['ci', 'model', 'you'])).say).toBe(
+      '6.5 min of 9 min went on builds and tests.',
+    );
+    expect(durationHeadline(base, new Set(['build', 'you'])).say).toMatch(/was spent waiting for CI\.$/u);
+    expect(durationHeadline(base).say).toContain('went on builds, tests and CI.');
+    // When another kind is the largest, the group is named by what is counted of it.
+    expect(durationHeadline(base, new Set(['ci', 'you'])).sub).toMatch(/^Builds and tests took 6\.5 min\./u);
+  });
+
+  it('says a cost that is not known as not known, and counts the stretches the daemon folded', () => {
+    const analysis = timeAnalysis();
+    expect(timelineSummary({ ...analysis, cost: { ...analysis.cost, usdMicros: 0, unpricedCalls: 3 } }, 'cost')).toBe(
+      'Cost not known, 4 turns',
+    );
+    expect(timelineSummary({ ...analysis, cost: { ...analysis.cost, usdMicros: 0, why: 'no prices' } }, 'cost')).toBe(
+      'Cost not known, 4 turns',
+    );
+    const folded = { ...analysis, main: [{ ...analysis.main[0]!, folded: 6 }, ...analysis.main.slice(1)] };
+    expect(timelineSummary(folded, 'time')).toBe('2 h 5 min in all, 19 stretches');
+  });
+
   it('dims the bars of a left-out kind and no other', () => {
     const analysis = idleOvernight();
     const lanes = timeLanes(analysis, offset => String(offset), START_LEFT_OUT);

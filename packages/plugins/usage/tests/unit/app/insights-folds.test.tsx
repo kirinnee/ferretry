@@ -20,7 +20,15 @@ interface Page {
   readonly reads: () => number;
   readonly costReads: () => number;
   readonly wait: (ms: number) => Promise<void>;
-  readonly answer: (next: { dollars?: number; fail?: boolean; cost?: LiveCost | 'fail' }) => void;
+  readonly answer: (next: {
+    dollars?: number;
+    fail?: boolean;
+    cost?: LiveCost | 'fail';
+    hold?: boolean;
+    truncate?: boolean;
+  }) => void;
+  /** Lets the held reads answer. */
+  readonly release: () => void;
 }
 
 const sessionsCost = (running: number, usdMicros: number): LiveCost =>
@@ -38,8 +46,11 @@ const sessionsCost = (running: number, usdMicros: number): LiveCost =>
     coverage: { omitted: 0 },
   }) as never;
 
-const open = async (): Promise<Page> => {
+const open = async (startAt = START): Promise<Page> => {
   let elapsed = 0;
+  let hold: Promise<void> | null = null;
+  let release: () => void = () => undefined;
+  let truncate = false;
   let dollars = 12;
   let fail = false;
   let cost: LiveCost | 'fail' = sessionsCost(5, 12_400_000);
@@ -48,13 +59,16 @@ const open = async (): Promise<Page> => {
   const view = await mount(
     <AnalyticsOverviewPage
       machines={[MACHINE]}
-      now={() => new Date(START + elapsed)}
+      now={() => new Date(startAt + elapsed)}
       requestAnalytics={async (_daemon, query) => {
         reads += 1;
+        if (hold !== null) await hold;
         if (fail) throw new Error('the machine did not answer');
+        // A truncated month is read again one day at a time, as a busy machine's is.
         return rawResponse(
           [rawRow({ id: 'a', day: '2026-12-21', equivalentApiCostUsdMicros: dollars * 1_000_000 })],
           query,
+          truncate && (query ?? '').includes('*'),
         );
       }}
       requestCost={async () => {
@@ -78,6 +92,15 @@ const open = async (): Promise<Page> => {
       if (next.dollars !== undefined) dollars = next.dollars;
       if (next.fail !== undefined) fail = next.fail;
       if (next.cost !== undefined) cost = next.cost;
+      if (next.truncate !== undefined) truncate = next.truncate;
+      if (next.hold === true && hold === null)
+        hold = new Promise<void>(resolve => {
+          release = resolve;
+        });
+    },
+    release: () => {
+      release();
+      hold = null;
     },
   };
 };
@@ -205,6 +228,79 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     await page.wait(OVERVIEW_REFRESH_MS + 500);
     expect(q(page, '[data-fold="split-model"]')).toBeNull();
     expect(q(page, '[data-fold-show]')?.textContent).toBe('Show or hide, 1 hidden');
+    await page.view.unmount();
+  });
+
+  it('keeps the old numbers on screen while a new read is out: nothing is cleared to make room', async () => {
+    const page = await open();
+    await openAllSections(page.view.container);
+    expect(q(page, '[data-analytics-overview]')?.textContent).toContain('$12.00');
+    page.answer({ hold: true, dollars: 30 });
+    await page.wait(OVERVIEW_REFRESH_MS + 500);
+    // The read is out and has not come back: the page still shows the old figure, the old line and every open section.
+    expect(page.reads()).toBeGreaterThan(1);
+    expect(q(page, '[data-analytics-overview]')?.textContent).toContain('$12.00');
+    expect(q(page, '[data-analytics-overview]')?.textContent).not.toContain('Reading this period');
+    expect(q(page, '[data-analytics-updated]')?.textContent).toMatch(/Updated/u);
+    expect(isOpen(page, 'over-time')).toBe(true);
+    page.release();
+    await page.wait(100);
+    expect(q(page, '[data-analytics-overview]')?.textContent).toContain('$30.00');
+    await page.view.unmount();
+  });
+
+  it('hiding the page mid-read starts no further request, and coming back waits for that read instead of starting a second', async () => {
+    const page = await open();
+    page.answer({ hold: true, truncate: true });
+    await page.wait(OVERVIEW_REFRESH_MS + 500);
+    const inFlight = page.reads();
+    // The first request of the read is out. The page is hidden, then looked at again, while it is still out.
+    await asVisible('hidden');
+    await asVisible('visible');
+    await page.wait(OVERVIEW_REFRESH_MS * 2);
+    expect(page.reads()).toBe(inFlight);
+    // Hidden again, the held request answers: it was a truncated month, but the days that follow are never asked for.
+    await asVisible('hidden');
+    page.release();
+    await page.wait(500);
+    expect(page.reads()).toBe(inFlight);
+    // Looked at again: what was dropped is read once more, from the start.
+    await asVisible('visible');
+    await page.wait(500);
+    expect(page.reads()).toBeGreaterThan(inFlight);
+    await page.view.unmount();
+  });
+
+  it('reads on through midnight with the page open, and never opens or closes a section', async () => {
+    // Half a minute before midnight (UTC): the next read is for a period that ends on another day.
+    const page = await open(Date.parse('2026-12-22T23:59:30Z'));
+    await openSection(page.view.container, 'top-sessions');
+    const before = page.reads();
+    page.answer({ dollars: 44 });
+    await page.wait(OVERVIEW_REFRESH_MS + 500);
+    expect(page.reads()).toBeGreaterThan(before);
+    expect(q(page, '[data-analytics-overview]')?.textContent).toContain('$44.00');
+    expect(isOpen(page, 'top-sessions')).toBe(true);
+    expect(isOpen(page, 'over-time')).toBe(false);
+    await page.view.unmount();
+  });
+
+  it('keeps the Measure switch above the sections: it is there closed, and with Over time hidden', async () => {
+    const page = await open();
+    expect(q(page, '[data-analytics-measure] [data-segment="cost"]')).not.toBeNull();
+    await interact(() => (q(page, '[data-fold-show]') as HTMLElement).click());
+    await interact(() => (q(page, '[data-fold-tick="over-time"]') as HTMLElement).click());
+    expect(q(page, '[data-fold="over-time"]')).toBeNull();
+    await interact(() => (q(page, '[data-analytics-measure] [data-segment="tokens"]') as HTMLElement).click());
+    await openSection(page.view.container, 'split-model');
+    expect(q(page, '[data-fold="split-model"]')?.textContent).toContain('Tokens');
+    await page.view.unmount();
+  });
+
+  it('is not a live region: only the state sentences speak, not every changed number', async () => {
+    const page = await open();
+    await openAllSections(page.view.container);
+    expect(page.view.container.querySelector('[aria-live]')).toBeNull();
     await page.view.unmount();
   });
 });

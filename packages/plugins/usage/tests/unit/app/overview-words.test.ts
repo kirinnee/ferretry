@@ -28,6 +28,28 @@ describe('the closed line of an Insights section', () => {
     expect(overTimeSummary(overview.totals, 'turns', 14)).toContain('Turns');
   });
 
+  it('never tells a figure no session carried as $0.00, or the period as empty when it has sessions', () => {
+    const unpriced = analyticsOverview(
+      ['2026-12-21'],
+      [
+        overviewRow(rawRow({ id: 'x', equivalentApiCostUsdMicros: null, day: '2026-12-21' }), MACHINE),
+        overviewRow(rawRow({ id: 'y', equivalentApiCostUsdMicros: null, day: '2026-12-21' }), MACHINE),
+      ],
+      [],
+    );
+    expect(overTimeSummary(unpriced.totals, 'cost', 14)).toBe(
+      'Equivalent API cost not known: all 2 sessions are unpriced',
+    );
+    expect(splitSummary(unpriced.rows, 'model', 'cost')).toBe('2 sessions, all unpriced');
+    expect(splitSummary([], 'model', 'cost')).toBe('Nothing in this period.');
+    const one = analyticsOverview(
+      ['2026-12-21'],
+      [overviewRow(rawRow({ id: 'z', equivalentApiCostUsdMicros: null, day: '2026-12-21' }), MACHINE)],
+      [],
+    );
+    expect(overTimeSummary(one.totals, 'cost', 14)).toBe('Equivalent API cost not known: all 1 session is unpriced');
+  });
+
   it('says the largest part of a split, its share of the measure and how many parts there are', () => {
     expect(splitSummary(overview.rows, 'model', 'cost')).toBe('claude-opus 80% of cost · 2 models');
     expect(splitSummary([], 'model', 'cost')).toBe('Nothing in this period.');
@@ -36,7 +58,9 @@ describe('the closed line of an Insights section', () => {
 
   it('counts the sessions and names the one with the most tokens', () => {
     expect(topSessionsSummary([])).toBe('No sessions in this period.');
-    expect(topSessionsSummary(overview.topSessions)).toContain('4 sessions, the most tokens: ');
-    expect(topSessionsSummary(overview.topSessions.slice(0, 1))).toContain('1 session, the most tokens');
+    expect(topSessionsSummary(overview.topSessions)).toContain('4 sessions with their sub-ferrets, the most tokens: ');
+    expect(topSessionsSummary(overview.topSessions.slice(0, 1))).toContain(
+      '1 session with their sub-ferrets, the most tokens',
+    );
   });
 });

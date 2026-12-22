@@ -16,6 +16,14 @@ rhythm, what the page does with an answer, and the measurement that chose the rh
 - **A failed read keeps the old numbers** and the page says since when they are old ("Not updated since 11:42 AM: the last read
   failed, so these are the numbers from then."). A later good read clears the words. Otherwise the page says "Updated 11:42 AM".
 - **A refresh never opens or closes a section**, and never un-hides one: the folding memory is a separate thing, kept per device.
+- **One read at a time.** A read still out when the page is hidden is kept; hiding clears only the timer. While hidden it starts no
+  further request (a month is read day by day) and what it brings is dropped; coming back waits for that read, then reads again
+  from the start. Two reads never run beside each other.
+- **Commands** (the section "What each kind of command cost") reads again with the page, quietly: its rows stay while the new read
+  is out, one that fails keeps its rows and says "Not updated since…", and the midnight move of the days is the same refresh, not a
+  new period (a period the reader chooses clears to "Reading").
+- **The Measure switch** (Cost, Tokens, Turns, Active time) sits above the sections, never inside "Over time": it decides what
+  every split shows too.
 - **Query page.** "Keep it fresh" is a switch, off at the start. On, the answer on screen is asked again on the same rhythm,
   quietly, never over a run the reader started; a failed read keeps the answer and says since when.
 
@@ -48,3 +56,11 @@ a relay the 32 requests will take longer, which is a second reason for the longe
 
 What is a guess: the sessions are invented (every row carries a 60-character label and path, which is about what a real row
 holds); a real machine's rows may be larger or smaller. The 300 KB and 300 ms lines are the brief's, not measured from users.
+
+## Known limits
+
+- With several machines, one that is down fails every refresh: the page keeps the old numbers of all of them and says since when,
+  and does not replace the machines that did answer until all have. Today the Insights screen passes one machine only, so nobody
+  meets this; replacing per machine is the fix when it does.
+- "Sessions" over a section of Top sessions counts session trees (a lead with its sub-ferrets), not the sessions of the figure
+  strip: the line says "with their sub-ferrets".

@@ -39,7 +39,7 @@ export const KIND_TONE: Readonly<Record<TimeKind, string>> = {
   ferret: 'var(--viz-5)',
   you: 'var(--viz-6)',
   sleep: 'var(--viz-7)',
-  idle: 'var(--faint)',
+  idle: 'var(--fg-soft)',
   none: 'var(--border-strong)',
 };
 

@@ -116,6 +116,67 @@ describe('usage#0 Time: sections that fold', () => {
   });
 });
 
+describe('usage#0 Time: a chosen row, ticks and focus', () => {
+  const dimmed = (view: { container: HTMLElement }) =>
+    [...view.container.querySelectorAll('[data-tl-bar]')].filter(bar => bar.hasAttribute('data-dim')).length;
+
+  it('never leaves the timeline dimmed with no row to undo it: leaving the chosen kind out, or hiding the list, clears it', async () => {
+    const { view } = await open(sleepy);
+    await openAllSections(view.container);
+    expect(dimmed(view)).toBeGreaterThan(0); // the left-out idle and none bars
+    const before = dimmed(view);
+    await click(view, '[data-time-row="model"]');
+    expect(dimmed(view)).toBeGreaterThan(before);
+    // Leaving the chosen kind out: its row is gone, so the choice is gone too. Only the left-out kinds' own bars are dim.
+    await click(view, '[data-time-kind="model"]');
+    const modelBars = view.container.querySelectorAll('[data-tl-bar]');
+    expect([...modelBars].filter(bar => !bar.hasAttribute('data-dim')).length).toBeGreaterThan(0);
+    await click(view, '[data-time-kind="model"]');
+    expect(dimmed(view)).toBe(before);
+    // Choose again, then close the section that holds the row: nothing is left dimmed by a row nobody can see.
+    await click(view, '[data-time-row="model"]');
+    expect(dimmed(view)).toBeGreaterThan(before);
+    await click(view, '[data-fold="where"] [data-fold-toggle]');
+    expect(q(view, '[data-time-row]')).toBeNull();
+    expect(dimmed(view)).toBe(before);
+    await view.unmount();
+  });
+
+  it('keeps the keyboard on the tick that was pressed, though its row moves to the end of the list', async () => {
+    const { view } = await open(sleepy);
+    await openAllSections(view.container);
+    await click(view, '[data-time-kind="idle"]');
+    expect(document.activeElement?.getAttribute('data-time-kind')).toBe('idle');
+    await click(view, '[data-time-kind="model"]');
+    expect(document.activeElement?.getAttribute('data-time-kind')).toBe('model');
+    expect(q(view, '[data-left-out="model"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('puts the keyboard on the sentence over the page when "Count them" takes its own line away', async () => {
+    const { view } = await open(sleepy);
+    await click(view, '[data-time-not-counted] button');
+    expect(q(view, '[data-time-not-counted]')).toBeNull();
+    expect(document.activeElement).toBe(q(view, '[data-time-say]'));
+    await view.unmount();
+  });
+
+  it('has a tick for every kind in Cool too, so a kind can be left out there as well as put back', async () => {
+    const { view } = await open(sleepy);
+    await openAllSections(view.container);
+    await click(view, '[data-segment="cool"]');
+    const ticks = [...view.container.querySelectorAll('[data-time-ticks] [data-time-kind]')] as HTMLInputElement[];
+    expect(ticks.map(each => each.checked)).toEqual([true, true, true, true, true, false, false]);
+    await click(view, '[data-time-ticks] [data-time-kind="model"]');
+    expect(q(view, '[data-left-out="model"]')).not.toBeNull();
+    expect(q(view, '[data-time-not-counted]')?.textContent).toContain('model thinking');
+    await click(view, '[data-time-ticks] [data-time-kind="idle"]');
+    expect(q(view, '[data-time-not-counted]')?.textContent).not.toContain('idle');
+    await click(view, '[data-segment="practical"]');
+    await view.unmount();
+  });
+});
+
 describe('usage#0 Time: kinds of time left out', () => {
   it('leaves idle and nothing recorded out at the start, says so in one line, and shares what is counted', async () => {
     const { view } = await open(sleepy);

@@ -59,6 +59,24 @@ describe('Running now', () => {
     ).toContain('at least ~$1.00');
   });
 
+  it('counts a cost as known only from a priced call: no calls yet, a read that stopped before one, or no price is no figure', () => {
+    // "at least ~$0.00 so far" is what the contract forbids: these are not known, so the line says so.
+    const none = spent(0);
+    const noCalls = { usdMicros: 0, calls: 0, unpricedCalls: 0 };
+    const noPrice = { usdMicros: 0, calls: 4, unpricedCalls: 4 };
+    for (const total of [none, noCalls, noPrice])
+      expect(runningNowLine(runningNow([read('studio', [session('working', total)])]), 1)).toContain(
+        '1 ferret, cost not known yet.',
+      );
+    expect(runningNowLine(runningNow([read('studio', [session('working', noCalls, 'partial')])]), 1)).toContain(
+      'cost not known yet',
+    );
+    // A priced one beside them gives the floor of what is known.
+    expect(
+      runningNowLine(runningNow([read('studio', [session('working', spent(1_000_000)), session('idle', noPrice)])]), 1),
+    ).toContain('2 ferrets, at least ~$1.00 so far');
+  });
+
   it('says "at least" for the count when the list was cut, and "none listed" when nothing running is in a cut list', () => {
     expect(runningNowLine(runningNow([read('studio', [session('working', spent(1_000_000))], 40)]), 1)).toContain(
       'at least 1 ferret,',

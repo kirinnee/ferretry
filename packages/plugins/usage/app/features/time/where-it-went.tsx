@@ -1,4 +1,5 @@
 import { DonutChart, useDataView } from '@ferretry/app/ui';
+import { useEffect, useRef } from 'react';
 import type { BreakdownRow } from './time-model.ts';
 
 /** The ticks of a list of kinds: a kind is counted, or left out of the shares and the sentence over the page. */
@@ -42,8 +43,8 @@ const Tick = ({
 /**
  * WHERE IT WENT: ONE list, one row per part with its swatch, name, bar, amount and share (the shares add up to 100), largest first.
  * With ticks, the tick is in the row: a ticked row is counted; a kind left out sits at the end, dimmed, with its time and no share.
- * Cool adds the ring beside the same figures. Tapping a row dims every other bar of the timeline (tap it again to stop);
- * the ring's own list is read the same way, so both looks do the same thing.
+ * Cool adds the ring beside the same figures, and the same ticks under it. Tapping a row dims every other bar of the timeline (tap
+ * it again to stop); the ring's own list is read the same way, so both looks do the same thing.
  */
 export function WhereItWent({
   elsewhere = [],
@@ -66,6 +67,19 @@ export function WhereItWent({
 }) {
   const cool = useDataView() === 'cool';
   const left = ticks?.left ?? [];
+  // A ticked row moves between the counted rows and the end of the list, which re-makes its box: the tick that was pressed gets the
+  // keyboard focus back, so a person ticking down the list does not start again from the top.
+  const root = useRef<HTMLDivElement>(null);
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    const key = refocus.current;
+    refocus.current = null;
+    if (key !== null) root.current?.querySelector<HTMLInputElement>(`[data-time-kind="${key}"]`)?.focus();
+  });
+  const onKind: KindTicks['onKind'] = (key, counted) => {
+    refocus.current = key;
+    ticks?.onKind(key, counted);
+  };
   const background =
     elsewhere.length === 0 ? null : (
       <p className="tm-failed" data-time-background-failed="">
@@ -76,10 +90,11 @@ export function WhereItWent({
   if (rows.length === 0 && left.length === 0)
     return <>{background ?? <p className="tm-cap">Nothing to split yet.</p>}</>;
   const toggle = (key: string): void => onChoose(chosen === key ? null : key);
+  const tickClass = ticks === undefined ? undefined : 'tm-withtick';
   // A kind left out is a row too, at the end, so a tick can put it back.
-  const leftRows = left.map(row => (
-    <li className={ticks === undefined ? undefined : 'tm-withtick'} data-left-out={row.key} key={row.key}>
-      {ticks === undefined ? null : <Tick counted={false} onKind={ticks.onKind} row={row} />}
+  const leftItem = (row: BreakdownRow) => (
+    <li className={tickClass} data-left-out={row.key} key={row.key}>
+      {ticks === undefined ? null : <Tick counted={false} onKind={onKind} row={row} />}
       <div className="tm-row tm-row-out">
         <Swatch row={row} />
         <span className="tm-row-name">{row.word}</span>
@@ -87,7 +102,7 @@ export function WhereItWent({
         <span aria-hidden="true" className="tm-p" />
       </div>
     </li>
-  ));
+  );
   if (cool && rows.length > 0)
     return (
       <div
@@ -97,6 +112,7 @@ export function WhereItWent({
           const key = (event.target as Element).closest('[data-donut-row]')?.getAttribute('data-donut-row');
           if (key !== null && key !== undefined) toggle(key);
         }}
+        ref={root}
       >
         <DonutChart
           centre={{ value: total, label: 'in all' }}
@@ -111,9 +127,21 @@ export function WhereItWent({
           }))}
           title="Share of the total"
         />
-        {leftRows.length === 0 ? null : (
-          <ul className="tm-rows" data-time-left-out="">
-            {leftRows}
+        {ticks === undefined ? null : (
+          // The ring cannot tick a kind, so under it the same kinds are listed with their ticks: counted, then left out.
+          <ul className="tm-rows" data-time-ticks="">
+            {rows.map(row => (
+              <li className={tickClass} key={row.key}>
+                <Tick counted onKind={onKind} row={row} />
+                <div className="tm-row">
+                  <Swatch row={row} />
+                  <span className="tm-row-name">{row.word}</span>
+                  <span className="tm-n">{spell(row.value)}</span>
+                  <span className="tm-p">{String(row.share)}%</span>
+                </div>
+              </li>
+            ))}
+            {left.map(leftItem)}
           </ul>
         )}
         {background}
@@ -121,40 +149,42 @@ export function WhereItWent({
     );
   const top = rows[0]?.value ?? 1;
   return (
-    <>
+    <div ref={root}>
       <ul className="tm-rows" data-time-where="">
-        {rows.map(row => (
-          <li className={ticks === undefined ? undefined : 'tm-withtick'} key={row.key}>
-            {ticks === undefined ? null : <Tick counted onKind={ticks.onKind} row={row} />}
-            <button
-              aria-pressed={chosen === row.key}
-              className="tm-row"
-              data-on={chosen === row.key ? '' : undefined}
-              data-time-row={row.key}
-              onClick={() => toggle(row.key)}
-              type="button"
-            >
-              <Swatch row={row} />
-              <span className="tm-row-name">
-                {row.word}
-                {row.failed > 0 ? <small className="tm-failed">✕ {row.failed} failed</small> : null}
-              </span>
-              <span aria-hidden="true" className="tm-track">
-                <span
-                  className="tm-fill"
-                  data-hollow={row.hollow === true ? '' : undefined}
-                  data-striped={row.striped ? '' : undefined}
-                  style={{ width: `${String((row.value / top) * 100)}%`, ['--c' as string]: row.tone }}
-                />
-              </span>
-              <span className="tm-n">{spell(row.value)}</span>
-              <span className="tm-p">{String(row.share)}%</span>
-            </button>
-          </li>
-        ))}
-        {leftRows}
+        {[
+          ...rows.map(row => (
+            <li className={tickClass} key={row.key}>
+              {ticks === undefined ? null : <Tick counted onKind={onKind} row={row} />}
+              <button
+                aria-pressed={chosen === row.key}
+                className="tm-row"
+                data-on={chosen === row.key ? '' : undefined}
+                data-time-row={row.key}
+                onClick={() => toggle(row.key)}
+                type="button"
+              >
+                <Swatch row={row} />
+                <span className="tm-row-name">
+                  {row.word}
+                  {row.failed > 0 ? <small className="tm-failed">✕ {row.failed} failed</small> : null}
+                </span>
+                <span aria-hidden="true" className="tm-track">
+                  <span
+                    className="tm-fill"
+                    data-hollow={row.hollow === true ? '' : undefined}
+                    data-striped={row.striped ? '' : undefined}
+                    style={{ width: `${String((row.value / top) * 100)}%`, ['--c' as string]: row.tone }}
+                  />
+                </span>
+                <span className="tm-n">{spell(row.value)}</span>
+                <span className="tm-p">{String(row.share)}%</span>
+              </button>
+            </li>
+          )),
+          ...left.map(leftItem),
+        ]}
       </ul>
       {background}
-    </>
+    </div>
   );
 }

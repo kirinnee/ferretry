@@ -80,4 +80,24 @@ describe('usage#0 Insights query: Keep it fresh', () => {
     expect(page.calls.length).toBe(before);
     await page.view.unmount();
   });
+
+  it('clears an old error when a quiet read works: a good answer never sits under "The query failed"', async () => {
+    const page = await open();
+    page.failNext(true);
+    await page.run();
+    expect(page.q('[role="alert"]')).not.toBeNull();
+    page.failNext(false);
+    await interact(() => (page.q('[data-analytics-fresh]') as HTMLElement).click());
+    await clock.wait(OVERVIEW_REFRESH_MS + 500);
+    expect(page.q('[role="alert"]')).toBeNull();
+    expect(page.view.container.textContent).toContain('claude-opus-5-5');
+    await page.view.unmount();
+  });
+
+  it('is not a live region: the result changes on every quiet read and only the state sentences speak', async () => {
+    const page = await open();
+    await page.run();
+    expect(page.q('[data-analytics-query-result]')?.hasAttribute('aria-live')).toBe(false);
+    await page.view.unmount();
+  });
 });

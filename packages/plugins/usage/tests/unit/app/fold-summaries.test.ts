@@ -14,6 +14,8 @@ import {
 import { heaviestSummary, slowestSummary, toolsSummary } from '../../../app/features/time/calls-model.ts';
 import { handoffSummary, packTableSummary, packTimelineSummary } from '../../../app/features/time/pack-model.ts';
 import { fetchRunningCost } from '../../../app/features/analytics/running-now-api.ts';
+import { GROUP_LABELS } from '../../../app/features/commands/commands-model.ts';
+import { tokensText, usdText } from '../../../app/features/context/format.ts';
 import { contextAnalysis } from './support/context-analysis.ts';
 import { fakeClient } from './support/client.ts';
 import { timeCalls } from './support/time-calls.ts';
@@ -24,16 +26,33 @@ const nbsp = (text: string): string => text.replaceAll('\u00a0', ' ');
 describe('usage#0 the closed line of a Context section', () => {
   it('answers each section in a few words from what the page already holds', () => {
     const analysis = contextAnalysis();
-    expect(growthSummary(analysis)).toMatch(/^Peak /u);
-    expect(inputSummary(analysis)).toMatch(/^Mostly /u);
-    expect(turnsSummary(analysis)).toMatch(/turns?/u);
-    expect(commandsSummary(analysis).length).toBeGreaterThan(3);
-    expect(contextToolsSummary(analysis)).toMatch(/tool/u);
-    expect(repeatsSummary(analysis).length).toBeGreaterThan(3);
-    expect(subFerretsSummary(analysis).length).toBeGreaterThan(3);
-    expect(insightsSummary(analysis).length).toBeGreaterThan(3);
-    expect(fixedSummary(analysis).length).toBeGreaterThan(3);
-    expect(compareSummary(analysis).length).toBeGreaterThan(3);
+    // The words are the page's own figures: a wrong word or a wrong number fails here, not only a missing one.
+    expect(growthSummary(analysis)).toBe(
+      `Peak ${tokensText(analysis.kpis.peak?.tokens ?? 0)}${
+        analysis.kpis.peak?.window == null ? '' : ` of a ${tokensText(analysis.kpis.peak.window)} window`
+      }, ${analysis.compactionsTotal === 0 ? 'never compacted' : `${String(analysis.compactionsTotal)} compaction${analysis.compactionsTotal === 1 ? '' : 's'}`}`,
+    );
+    const top = [...analysis.inputSources].sort((x, y) => y.sharePercent - x.sharePercent)[0];
+    expect(inputSummary(analysis)).toContain(`${String(Math.round(top?.sharePercent ?? 0))}`);
+    expect(turnsSummary(analysis)).toBe(
+      `${String(analysis.turnsTotal)} turns, the dearest ${usdText(analysis.costliest[0]?.costUsdMicros ?? 0)}`,
+    );
+    expect(commandsSummary(analysis)).toBe(
+      `${String(analysis.commands.rows.length)} kinds of command, the dearest: ${GROUP_LABELS[analysis.commands.rows[0]!.group]}`,
+    );
+    const heaviest = [...analysis.tools].sort((x, y) => y.returned.tokens - x.returned.tokens)[0];
+    expect(contextToolsSummary(analysis)).toBe(
+      `${String(analysis.tools.length)} tools, most results from ${heaviest?.tool ?? ''}`,
+    );
+    expect(insightsSummary(analysis)).toBe(
+      `${String(analysis.insights.length)} suggestions, the first: ${analysis.insights[0]?.title ?? ''}`,
+    );
+    expect(repeatsSummary({ ...analysis, repeatsTotal: 3 })).toBe('3 files read more than once');
+    expect(subFerretsSummary({ ...analysis, subFerretsTotal: 2 })).toBe('2 sub-ferrets');
+    expect(fixedSummary(analysis)).toMatch(/before any work, \d+ items?$/u);
+    expect(compareSummary({ ...analysis, compare: { status: 'ok', packs: 4, needed: 3 } as never })).toBe(
+      'Compared with 4 packs of yours',
+    );
   });
 
   it('says what is missing in words, never 0', () => {

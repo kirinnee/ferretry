@@ -28,6 +28,8 @@ export interface FoldStore {
   /** Replaces the memory with what `change` makes of it, and stores it. Nothing is stored when nothing changed. */
   readonly update: (change: (memory: FoldMemory) => FoldMemory) => void;
   readonly subscribe: (listener: () => void) => () => void;
+  /** Stops hearing other tabs: for a store that is forgotten. */
+  readonly dispose: () => void;
 }
 
 /** A page name is kebab-case words, like any storage name (`usage-time`). */
@@ -49,19 +51,22 @@ export function createFoldStore(page: string, storage: () => KeyValueStore | nul
   };
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener);
-    // Another tab of this device folded something: read storage again.
-    const onStorage = (event: StorageEvent): void => {
-      if (event.key !== null && event.key !== key) return;
-      loaded = undefined;
-      listener();
-    };
-    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
     return () => {
       listeners.delete(listener);
-      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
     };
   };
-  return { key, read, update, subscribe };
+  // Another tab of this device folded something: read storage again. The ear is the STORE'S, for as long as it lives, not a page's:
+  // a tab that left the page and came back would otherwise show what it remembered, and its next tap would write over the other tab's.
+  const onStorage = (event: StorageEvent): void => {
+    if (event.key !== null && event.key !== key) return;
+    loaded = undefined;
+    for (const listener of listeners) listener();
+  };
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+  const dispose = (): void => {
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+  };
+  return { key, read, update, subscribe, dispose };
 }
 
 const stores = new Map<string, FoldStore>();
@@ -77,4 +82,7 @@ export function foldStore(page: string): FoldStore {
 }
 
 /** Forgets every store held in memory, so the next read goes to storage (a new visit, in a test). */
-export const forgetFoldStores = (): void => stores.clear();
+export const forgetFoldStores = (): void => {
+  for (const store of stores.values()) store.dispose();
+  stores.clear();
+};
