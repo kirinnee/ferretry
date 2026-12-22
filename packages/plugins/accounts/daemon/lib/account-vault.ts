@@ -54,7 +54,7 @@ const historyMaskId = (sealedName: string): string =>
  */
 export function maskRoleOf(
   account: Pick<AccountRecord, 'seals' | 'factors'> &
-    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'pendingPassword'>>,
+    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'pendingPassword' | 'ssh'>>,
   name: string,
 ): string {
   if (name === account.seals.password) return 'password';
@@ -65,6 +65,7 @@ export function maskRoleOf(
   const code = account.recoveryCodes?.findIndex(each => each.seal === name) ?? -1;
   if (code !== -1) return `code:${String(code)}`;
   if (name === account.note?.seal) return 'note';
+  if (name === account.ssh?.seal) return 'ssh';
   const seeded = (account.factors ?? []).filter(key => key.kind === 'totp' && key.seal !== undefined);
   const position = seeded.findIndex(key => key.kind === 'totp' && key.seal === name);
   return position === 0 ? 'totp' : `totp:${seeded[position]?.id ?? name}`;
@@ -227,6 +228,18 @@ export class AccountVault implements AccountSealPort {
     if (account === undefined) return undefined;
     refuseArchived(account);
     return account.username;
+  }
+
+  /**
+   * The private key an SSH key account holds, opened INSIDE the use boundary: its one caller hands it to `ssh-add -` on
+   * stdin (`SshAgentSupervisor.socketFor`), and it is never returned from a route, written or logged.
+   */
+  async sshPrivateKey(id: AccountId): Promise<string | undefined> {
+    const { document } = await this.documents.read();
+    const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
+    if (account?.ssh === undefined) return undefined;
+    refuseArchived(account);
+    return await this.open(account.ssh.seal);
   }
 
   private async open(name: string): Promise<string | undefined> {

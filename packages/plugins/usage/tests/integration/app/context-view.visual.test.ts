@@ -1,4 +1,4 @@
-/** The context view of a pack on a phone: it opens, and a citation opens the evidence it carries in place, with nothing outside the panel. */
+/** The context view of a pack on a phone, in Practical and in Cool: it opens, and a citation opens the evidence it carries in place, with nothing outside the panel. */
 import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 
@@ -29,6 +29,11 @@ describe('Context view (phone)', () => {
       await page.locator('[data-context-citation]').first().click();
       await page.waitForSelector('[data-context-evidence]');
       expect(await page.locator('[data-context-evidence]').textContent()).toContain('read again');
+      expect(await outside()).toEqual({ sideways: 0, outside: [] });
+      // Cool draws more on the same page, and it must fit the phone just as well.
+      await page.locator('[data-segment="cool"]').click();
+      await page.waitForSelector('[data-donut]');
+      await settled(page);
       expect(await outside()).toEqual({ sideways: 0, outside: [] });
       expect(run.errors).toEqual([]);
     }));

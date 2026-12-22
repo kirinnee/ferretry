@@ -29,6 +29,7 @@ import {
   AccountIndexDocumentSchema,
   accountIndexProblems,
   type AccountRecord,
+  type SshKeyRecord,
   type AddTwoFactorKeyRequest,
   type AccountSummary,
   type LoginMethod,
@@ -451,6 +452,15 @@ function withRecipe(signIn: SignInRecord, recipe: string | null | undefined, at:
   return recipe === null
     ? { ...rest, recipeVersion: next, updatedAt: at }
     : { ...rest, recipe, recipeVersion: next, updatedAt: at };
+}
+
+/** One SSH key account as the plan reads it: its handle and key, whether it is archived, and the record (public facts and the seal's name). */
+export interface SshAccountView {
+  readonly id: AccountId;
+  readonly key: string;
+  readonly label: string;
+  readonly archived: boolean;
+  readonly ssh: SshKeyRecord;
 }
 
 /**
@@ -1095,6 +1105,11 @@ export class AccountDirectory {
   ): Promise<SignInSummary> {
     return await this.transact(draft => {
       const account = this.accountIn(draft, accountId);
+      if (account.kind === 'ssh-key')
+        throw new LoginEntryError(
+          'invalid_change',
+          'An SSH key account has servers, not website sign-ins or automatic sign-in rules.',
+        );
       if (Object.keys(draft.signIns).length >= MAX_SIGN_INS)
         throw new SecretStoreError('full', `this daemon already keeps ${String(MAX_SIGN_INS)} sign-ins`);
       if (signInsOf(draft.signIns, account.key).length >= MAX_SIGN_INS_PER_ACCOUNT)
@@ -1131,6 +1146,11 @@ export class AccountDirectory {
       const current = this.signInIn(draft, id);
       const handle = handlesByKey(draft.accounts).get(current.account) as AccountId;
       const account = draft.accounts[handle] as AccountRecord;
+      if (account.kind === 'ssh-key')
+        throw new LoginEntryError(
+          'invalid_change',
+          'An SSH key account has servers, not website sign-ins or automatic sign-in rules.',
+        );
       const place = change.place ?? current.place;
       if (change.place !== undefined) assertPlaceFree(draft, account, place, id, handle);
       let next: SignInRecord = withRecipe(current, change.recipe, draft.at);
@@ -1288,7 +1308,7 @@ export class AccountDirectory {
       if (holdsKindParts(from))
         throw new LoginEntryError(
           'merge_refused',
-          `${from.label} keeps extra fields, recovery codes or a note; move them to ${keep.label} first`,
+          `${from.label} keeps extra fields, recovery codes, a note or an SSH key; move them to ${keep.label} first`,
         );
       const seals = await this.mergedSeals(draft, keep, from);
       const history = await this.keptHistory(draft, keep, from);
@@ -1438,6 +1458,56 @@ export class AccountDirectory {
     return await this.transact(draft => {
       const { archivedAt: _archived, ...rest } = this.accountIn(draft, id);
       draft.accounts[id] = { ...rest, updatedAt: draft.at };
+      return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
+    });
+  }
+
+  /**
+   * THE SSH KEY ACCOUNTS (W3-3b): every account that holds a key, with its key and its record of servers. Archived ones are
+   * marked so a ferret's plan can refuse them in words. Names and public facts only: the seal's NAME is here, never the value.
+   */
+  async sshAccounts(): Promise<readonly SshAccountView[]> {
+    const { document } = await this.documents.read();
+    return Object.entries(document.accounts).flatMap(([id, account]) =>
+      account.ssh === undefined
+        ? []
+        : [
+            {
+              id,
+              key: account.key,
+              label: account.label,
+              archived: account.archivedAt !== undefined,
+              ssh: account.ssh,
+            },
+          ],
+    );
+  }
+
+  /**
+   * The SSH key part of one account, changed in ONE write. `work` gets what the account holds now and a sealer (a private key
+   * is sealed under a fresh name; the old seal is swept), and answers what it holds after (`undefined`: no key). The account
+   * must be of kind `ssh-key`: another kind refuses, so a login can never quietly hold a key.
+   */
+  async changeSsh(
+    id: AccountId,
+    work: (
+      held: SshKeyRecord | undefined,
+      seal: (privateKey: string) => Promise<string>,
+      accountKey: string,
+    ) => Promise<SshKeyRecord | undefined> | SshKeyRecord | undefined,
+  ): Promise<AccountSummary> {
+    return await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      refuseArchived(account);
+      if (account.kind !== 'ssh-key')
+        throw new LoginEntryError('invalid_change', `${account.label} is not an SSH key account`);
+      const next = await work(
+        account.ssh,
+        async value => await this.seal(draft, account.key, 'ssh', value, account.ssh?.seal),
+        account.key,
+      );
+      const { ssh: _was, ...rest } = account;
+      draft.accounts[id] = { ...rest, ...(next === undefined ? {} : { ssh: next }), updatedAt: draft.at };
       return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
     });
   }

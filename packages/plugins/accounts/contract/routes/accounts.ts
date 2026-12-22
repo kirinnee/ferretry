@@ -73,6 +73,7 @@ import {
   RecoveryCodesSummarySchema,
   RecoveryCodeValueSchema,
 } from './account-kinds.ts';
+import { SshKeyRecordSchema, SshKeySummarySchema } from './ssh-keys.ts';
 import { AccountOrganisingSchema, TagSchema, TagsInputSchema, MAX_TAGS } from './account-organise.ts';
 
 /**
@@ -385,6 +386,8 @@ const AccountRecordSchema = z.strictObject({
   /** A recovery-code list: one seal each, crossed off (`usedAt`) when typed and never typed again. */
   recoveryCodes: z.array(RecoveryCodeRecordSchema).max(MAX_RECOVERY_CODES).optional(),
   note: NoteRecordSchema.optional(),
+  /** An SSH key account's key and servers (W3-3b); the private half is sealed, named by `ssh.seal`. */
+  ssh: SshKeyRecordSchema.optional(),
   /** Old passwords, oldest first, at most {@link MAX_PASSWORD_HISTORY}: sealed, and named here so a sweep keeps them. Absent: none. */
   history: z.array(PasswordHistoryRecordSchema).max(MAX_PASSWORD_HISTORY).optional(),
   /** The last {@link MAX_USES} times the password was typed: names and times only. Absent: none. */
@@ -412,7 +415,7 @@ export type AccountRecord = z.infer<typeof AccountRecordSchema>;
  */
 export function sealedNamesOf(
   account: Pick<AccountRecord, 'seals' | 'factors'> &
-    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'pendingPassword'>>,
+    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'pendingPassword' | 'ssh'>>,
 ): readonly string[] {
   return [
     ...(account.seals.password === undefined ? [] : [account.seals.password]),
@@ -421,6 +424,7 @@ export function sealedNamesOf(
     ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),
     ...(account.recoveryCodes ?? []).map(code => code.seal),
     ...(account.note?.seal === undefined ? [] : [account.note.seal]),
+    ...(account.ssh === undefined ? [] : [account.ssh.seal]),
     ...(account.factors ?? []).flatMap(key => (key.kind === 'totp' && key.seal !== undefined ? [key.seal] : [])),
   ];
 }
@@ -477,6 +481,7 @@ const CLAIMED_WORDS = {
   EXTRA: 'extra field',
   CODE: 'recovery code',
   NOTE: 'note',
+  SSH: 'SSH key',
 } as const;
 
 /**
@@ -509,7 +514,7 @@ export function accountIndexProblems(document: {
     seal: string,
     handle: string,
     key: string,
-    field: 'PASSWORD' | 'TOTP' | 'EXTRA' | 'CODE' | 'NOTE',
+    field: 'PASSWORD' | 'TOTP' | 'EXTRA' | 'CODE' | 'NOTE' | 'SSH',
     path: AccountIndexPath,
   ) => {
     if (!seal.startsWith(`${key}_${field}_`))
@@ -541,6 +546,7 @@ export function accountIndexProblems(document: {
       claim(code.seal, handle, account.key, 'CODE', ['accounts', handle, 'recoveryCodes', index]);
     if (account.note?.seal !== undefined)
       claim(account.note.seal, handle, account.key, 'NOTE', ['accounts', handle, 'note']);
+    if (account.ssh !== undefined) claim(account.ssh.seal, handle, account.key, 'SSH', ['accounts', handle, 'ssh']);
     const labels = new Set<string>();
     let seeds = 0;
     (account.factors ?? []).forEach((factor, index) => {
@@ -682,6 +688,8 @@ export const AccountSummarySchema = z.strictObject({
   extras: z.array(ExtraFieldSummarySchema).max(MAX_EXTRA_FIELDS).readonly().optional(),
   recoveryCodes: RecoveryCodesSummarySchema.optional(),
   note: NoteSummarySchema.optional(),
+  /** An SSH key account's public key and servers; the private key is only ever said to exist. */
+  ssh: SshKeySummarySchema.optional(),
   /** How many old passwords are kept and when the password last changed. OWNER VIEW ONLY. */
   history: PasswordHistorySummarySchema.optional(),
   /** A change that started and has not been proven (W4-1b): when and where. OWNER VIEW ONLY. */

@@ -3,7 +3,9 @@
  * a clean case that stays quiet). Fixture workspaces live under `scripts/gen/tests/.tmp/`.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
@@ -17,7 +19,13 @@ import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
-import { fieldsOfFormat, looseningFindings, routeSecurityFindings } from '../../validate/route-security.ts';
+import {
+  anchorOf,
+  fieldsOfFormat,
+  looseningFindings,
+  readBaseSnapshot,
+  routeSecurityFindings,
+} from '../../validate/route-security.ts';
 import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
 import {
   check as guarantees,
@@ -1260,7 +1268,62 @@ describe('route-security', () => {
     expect(messages(looseningFindings(was, now, 'origin/base', []))).toContain(
       'route GET /v1/x/:itemId: loosened against origin/base: minimum operator → authenticated',
     );
-    expect(routeSecurityFindings(was, [{ ...now[0]!, minimum: 'operator' }], [])).toEqual([]);
+    expect(messages(routeSecurityFindings(was, [{ ...now[0]!, minimum: 'operator' }], []))).toContain(
+      'snapshot is out of date (key GET /v1/x/:id → GET /v1/x/:itemId)',
+    );
+  });
+  test('a renamed catch-all is the same endpoint too, and a colon inside a literal segment is not a parameter', () => {
+    const was = [{ table: 'route' as const, key: 'GET /v1/:pluginId/*rest', minimum: 'operator' }];
+    const now = [{ table: 'route' as const, key: 'GET /v1/:plugin/*path', minimum: 'authenticated' }];
+    expect(messages(looseningFindings(was, now, 'origin/base', []))).toContain(
+      'route GET /v1/:plugin/*path: loosened against origin/base: minimum operator → authenticated',
+    );
+    const literal = [{ table: 'route' as const, key: 'GET /v1/a:b', minimum: 'operator' }];
+    expect(messages(routeSecurityFindings(literal, [{ ...literal[0]!, key: 'GET /v1/a:c' }], []))).toContain(
+      `route GET /v1/a:c: not in ${'scripts/validate/route-security.json'}`,
+    );
+  });
+  test('tightened then loosened back cannot pass silently: the tightening alone already asks for a rewrite', () => {
+    const was = [{ table: 'route' as const, key: 'GET /v1/t', minimum: 'authenticated' }];
+    const tight = [{ ...was[0]!, minimum: 'operator' }];
+    expect(messages(routeSecurityFindings(was, tight, []))).toContain('route GET /v1/t: snapshot is out of date');
+    expect(routeSecurityFindings(tight, tight, [])).toEqual([]);
+    expect(messages(routeSecurityFindings(tight, was, []))).toContain('loosened against');
+  });
+  test('a trailing slash names the same endpoint', () => {
+    const was = [{ table: 'route' as const, key: 'GET /v1/s/:id/', minimum: 'operator' }];
+    const now = [{ table: 'route' as const, key: 'GET /v1/s/:id', minimum: 'authenticated' }];
+    expect(messages(looseningFindings(was, now, 'origin/base', []))).toContain('loosened against origin/base');
+  });
+  test('the anchor is read from check-base.sh, its one owner, and is a full commit id', () => {
+    expect(anchorOf(join(import.meta.dir, '../../..'))).toMatch(/^[0-9a-f]{40}$/u);
+  });
+  test('a base commit that has no snapshot is a finding, not a silent pass, except the anchor that predates it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'route-security-base-'));
+    try {
+      const git = (...args: string[]) =>
+        spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+          cwd: root,
+        });
+      git('init', '-q');
+      writeFileSync(join(root, 'README'), 'no snapshot here\n');
+      git('add', 'README');
+      git('commit', '-q', '-m', 'base');
+      expect(() => readBaseSnapshot(root, 'HEAD', false)).toThrow(
+        'the base HEAD has no scripts/validate/route-security.json, so nothing proves no route loosened against it',
+      );
+      // The approved baseline check-base.sh names as ANCHOR (the base of a pull request into main) predates the snapshot.
+      const head = String(git('rev-parse', 'HEAD').stdout).trim();
+      mkdirSync(join(root, 'scripts/ci'), { recursive: true });
+      writeFileSync(join(root, 'scripts/ci/check-base.sh'), `ANCHOR="${head}"\n`);
+      expect(readBaseSnapshot(root, 'HEAD', true)).toBeUndefined();
+      writeFileSync(join(root, 'scripts/ci/check-base.sh'), `ANCHOR="${'0'.repeat(40)}"\n`);
+      expect(() => readBaseSnapshot(root, 'HEAD', true)).toThrow('has no scripts/validate/route-security.json');
+      expect(readBaseSnapshot(root, 'no-such-ref', false)).toBeUndefined();
+      expect(() => readBaseSnapshot(root, 'no-such-ref', true)).toThrow('is not in this clone');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   test('a format-1 base is compared on the fields it carries; an unknown format refuses', () => {
     const v1 = [{ table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', noStore: true }];
@@ -1273,20 +1336,26 @@ describe('route-security', () => {
     ).toContain('route GET /v1/a: loosened against origin/base: noStore true → ∅');
     expect(() => fieldsOfFormat(3)).toThrow('format 3');
   });
-  test('a tightening passes, consultsGrants added does not, and a LOOSENINGS line excuses exactly its field', () => {
+  test('a tightening is not a loosening but leaves the snapshot out of date; consultsGrants added loosens; a LOOSENINGS line excuses exactly its field', () => {
     const tighter = [
       { ...snapshot[0]!, minimum: 'admin-token', privilegedOnly: true },
       { ...snapshot[1]!, caller: 'person', guard: 'secrets', capability: { capability: 'fleet', axis: 'use' } },
       snapshot[2]!,
       snapshot[3]!,
     ];
-    expect(routeSecurityFindings(snapshot, tighter, [])).toEqual([]);
+    const tightened = messages(routeSecurityFindings(snapshot, tighter, []));
+    expect(tightened).not.toContain('loosened');
+    expect(tightened).toContain(
+      'route GET /v1/a: snapshot is out of date (minimum operator → admin-token; privilegedOnly ∅ → true); run bun',
+    );
     const granted = [...tighter.slice(0, 3), { ...tighter[3]!, consultsGrants: true }];
     expect(messages(routeSecurityFindings(snapshot, granted, []))).toContain(
       `tool x_read: loosened against ${S}: consultsGrants`,
     );
     const accepted = [{ table: 'tool', key: 'x_read', field: 'consultsGrants', reason: 'owner ok' }];
-    expect(routeSecurityFindings(snapshot, granted, accepted)).toEqual([]);
+    const excused = messages(routeSecurityFindings(snapshot, granted, accepted));
+    expect(excused).not.toContain('loosened');
+    expect(excused).toContain('tool x_read: snapshot is out of date (consultsGrants ∅ → true)');
     const other = [{ table: 'tool', key: 'x_read', field: 'noStore', reason: 'a different field' }];
     expect(routeSecurityFindings(snapshot, granted, other)).not.toEqual([]);
   });

@@ -53,6 +53,7 @@ import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
 import { passwordChangeKind } from './password-change-kind.tsx';
 import { signInStopKind } from './sign-in-stop-kind.tsx';
+import { sshGrantKind } from './ssh-grant-kind.tsx';
 import { RecipeProposalHost } from './recipe-proposal-host.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -199,5 +200,9 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
   );
   const changes = useMemo(() => passwordChangeKind(client, askChange), [client, askChange]);
   useRegisterRequestKind(daemon, 'accounts.password-change', changes);
+
+  // A ferret's request to use an SSH key (W3-3b, Ask first): one yes for one server.
+  const sshGrants = useMemo(() => sshGrantKind(client), [client]);
+  useRegisterRequestKind(daemon, 'accounts.ssh-grant', sshGrants);
   return null;
 }

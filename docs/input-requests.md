@@ -2126,7 +2126,7 @@ trusted.
 
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; part 2:
 [tags, favourites, archive and search](#tags-favourites-archive-and-search) and the screens). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
-its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
+its own), `recovery-codes`, `secure-note` or `ssh-key` (an SSH key for any server, W3-3b: [docs/secrets.md](secrets.md#an-ssh-key-for-any-server-w3-3b-accounts)). A passkey note comes later; payment, identity and bank items are not planned. An API key
 can live ON a login account as a sealed extra field.
 
 - **The record.** Every account stores its `kind`. `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`

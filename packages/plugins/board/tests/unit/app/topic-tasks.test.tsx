@@ -101,6 +101,15 @@ describe('the topic tree in the nine lanes', () => {
 });
 
 describe('the health line', () => {
+  it('treats approval-only waits as ordinary progress, retaining risk from any other wait', () => {
+    expect(topicHealth([task('F1', 'spec', { waits: [{ kind: 'approval' }] })])?.id).toBe('on-track');
+    expect(topicHealth([task('F1', 'spec', { waits: [{ kind: 'approval' }, { kind: 'access' }] })])?.id).toBe(
+      'at-risk',
+    );
+    expect(topicHealth([task('F1', 'spec', { stage: 'stalled', waits: [{ kind: 'approval' }] })])?.why).toBe(
+      '1 stalled',
+    );
+  });
   it('has none for a topic with no task', () => {
     expect(topicHealth([])).toBeNull();
   });
