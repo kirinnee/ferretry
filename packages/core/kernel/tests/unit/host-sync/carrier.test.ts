@@ -142,7 +142,7 @@ test('the most objects a socket may follow all get their reset page on a fast li
   const rig = await connect(() => [source]);
   const ids = Array.from({ length: SYNC_MAX_OBJECTS }, (_, n) => `thing:${n}`);
   await rig.say(subscribe(...ids));
-  for (let round = 0; round < 40 && rig.frames('sync-reset').length < ids.length; round += 1) await rig.client.pump();
+  await rig.client.pumpUntil(() => rig.frames('sync-reset').length >= ids.length);
   expect(rig.client.last('stream-close')).toBeUndefined();
   expect(rig.client.end).toBeUndefined();
   expect(rig.frames('sync-reset').map(frame => frame.object)).toEqual(ids);
@@ -159,7 +159,7 @@ test('a slow reader keeps the host memory-bounded and still gets everything once
   expect(source.snapshots).toBeLessThan(ids.length);
   rig.client.returnsCredit = true;
   rig.client.credit(32);
-  for (let round = 0; round < 60 && rig.frames('sync-reset').length < ids.length; round += 1) await rig.client.pump();
+  await rig.client.pumpUntil(() => rig.frames('sync-reset').length >= ids.length);
   expect(rig.frames('sync-reset')).toHaveLength(ids.length);
   expect(rig.client.last('stream-close')).toBeUndefined();
 });
@@ -178,7 +178,7 @@ test('a slow reader that is also flooded with live changes is closed 1013, with 
   }
   rig.client.returnsCredit = true;
   rig.client.credit(32);
-  await rig.client.pump();
+  await rig.client.pumpUntil(() => rig.client.last('stream-close') !== undefined);
   expect(peak).toBeLessThanOrEqual(SYNC_MAX_BUFFER_BYTES + MAX_PLAINTEXT_BYTES);
   expect(rig.client.last('stream-close')?.code).toBe(1013);
 });
@@ -193,7 +193,7 @@ test('a frame denied after a grant change drops only its object: its gone is sen
   kept.push(append('before'));
   lost.push(append('secret'));
   lost.allowed = false;
-  await rig.client.pump();
+  await rig.client.pumpUntil(() => rig.frames().some(frame => frame.t === 'sync-gone'));
   expect(rig.client.end).toBeUndefined();
   expect(rig.client.last('stream-close')).toBeUndefined();
   const after = rig.frames().slice(2);

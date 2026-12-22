@@ -362,6 +362,20 @@ export class TestClient {
     await this.pump();
   }
 
+  /**
+   * `pump` again and again until `done` holds, for as long as the daemon is still answering (up to `limitMs`). A pump ends
+   * after a short quiet spell, and the daemon's own work (sealing a record is a worker-thread call) can be slower than that
+   * spell on a loaded machine: a test that waits for a RESULT waits on the result, not on a count of quiet rounds. When the
+   * limit passes it returns and the test's own assertion says what was missing.
+   */
+  async pumpUntil(done: () => boolean, limitMs = 15_000): Promise<void> {
+    const until = Date.now() + limitMs;
+    for (;;) {
+      await this.pump();
+      if (done() || this.carrierEnd !== undefined || Date.now() >= until) return;
+    }
+  }
+
   /** Pull everything the daemon has, opening records, until it has nothing more. */
   async pump(): Promise<void> {
     let idle = 0;
@@ -386,17 +400,6 @@ export class TestClient {
         idle += 1;
         await new Promise(resolve => setTimeout(resolve, 3));
       }
-    }
-  }
-
-  /**
-   * Pumps until a record of `kind` has come (or the session ended). {@link pump} stops after a short silence, and on a busy box
-   * the crypto behind an answer can take longer than that silence: a test that needs an answer waits for the answer.
-   */
-  async pumpFor(kind: string): Promise<void> {
-    for (let round = 0; round < 100 && this.end === undefined; round += 1) {
-      if (this.records.some(record => record['t'] === kind)) return;
-      await this.pump();
     }
   }
 

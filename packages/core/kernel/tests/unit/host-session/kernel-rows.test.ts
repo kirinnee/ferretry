@@ -646,9 +646,9 @@ describe('streams', () => {
     const fx = await fixture();
     const { handler } = streamFixture(fx);
     const client = await streaming(fx);
-    await client.pumpFor('stream-opened');
+    await client.pumpUntil(() => client.last('stream-opened') !== undefined);
     handler.downstream?.close(1011, 'the terminal crashed');
-    await client.pumpFor('stream-close');
+    await client.pumpUntil(() => client.last('stream-close') !== undefined);
     await client.pump();
     expect(client.last('stream-close')).toMatchObject({ code: 1011, reason: 'the terminal crashed' });
     expect(client.end).toEqual({
@@ -662,7 +662,7 @@ describe('streams', () => {
     const refusing = await fixture();
     streamFixture(refusing, jsonResponse({ error: 'no' }, 403));
     const refused = await streaming(refusing);
-    await refused.pumpFor('stream-refused');
+    await refused.pumpUntil(() => refused.last('stream-refused') !== undefined);
     await refused.pump();
     expect(refused.records.at(-1)?.['t']).toBe('stream-refused');
     expect(refused.end?.code).toBe(4440);
@@ -676,7 +676,7 @@ describe('streams', () => {
       deviceKey: 'k',
       proof: 'p',
     });
-    await pairing.pumpFor('pair-refused');
+    await pairing.pumpUntil(() => pairing.last('pair-refused') !== undefined);
     await pairing.pump();
     expect(pairing.records.at(-1)?.['t']).toBe('pair-refused');
     expect(pairing.end).toEqual({ code: 4440, reason: 'the session concluded' });
