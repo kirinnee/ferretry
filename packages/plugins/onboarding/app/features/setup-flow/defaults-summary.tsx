@@ -105,19 +105,23 @@ function Row({ daemon, step }: { readonly daemon: string; readonly step: Summary
   const Mark = set ? Check : Minus;
   return (
     <li className="fy-end__row" data-defaults-row={key} data-defaults-state={set ? 'set' : 'later'}>
-      <span className="fy-end__mark" data-mark={set ? 'done' : 'none'} aria-hidden="true">
-        <Mark size={14} strokeWidth={3} />
-      </span>
-      <span className="fy-end__name">
-        {words.name}
-        <span className="fy-end__note">{set ? words.words : 'Left for later'}</span>
-      </span>
+      {/* The WHOLE row is the one link (a 44px+ target, one per row), named "Change Permissions"; the words at its end only say so. */}
       <RouterLink
         href={words.href(daemon)}
+        className="fy-end__rowlink"
         aria-label={`${set ? 'Change' : 'Set up'} ${words.name}`}
         data-defaults-change={key}
       >
-        {set ? 'Change ›' : 'Set up ›'}
+        <span className="fy-end__mark" data-mark={set ? 'done' : 'none'} aria-hidden="true">
+          <Mark size={14} strokeWidth={3} />
+        </span>
+        <span className="fy-end__name">
+          {words.name}
+          <span className="fy-end__note">{set ? words.words : 'Left for later'}</span>
+        </span>
+        <span className="fy-end__go" aria-hidden="true">
+          {set ? 'Change ›' : 'Set up ›'}
+        </span>
       </RouterLink>
     </li>
   );

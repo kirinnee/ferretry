@@ -2280,6 +2280,30 @@ describe('steps the setup never asks (asked: false)', () => {
     expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
   });
 
+  it('makes the WHOLE row the one tap target of its Change link, named after the row', async () => {
+    reset();
+    const base = machine();
+    const look = unasked('onboarding', 'appearance', 'Appearance', 7, 'client');
+    const run = setup({ machines: [{ ...base, steps: [...base.steps, look] }] });
+    await reachEnd(run);
+    const rows = [...(view?.container.querySelectorAll('[data-defaults-row]') ?? [])];
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) {
+      const key = String(row.getAttribute('data-defaults-row'));
+      // One link per row, and it holds the row's own words: the tap target is the row, not the two words at its end.
+      const links = row.querySelectorAll('a');
+      expect(links, key + ': one link per row').toHaveLength(1);
+      const link = must(links[0], key + ' link');
+      expect(link.getAttribute('data-defaults-change'), key).toBe(key);
+      expect(link.contains(row.querySelector('.fy-end__name')), key + ': the name is inside the link').toBe(true);
+      expect(link.contains(row.querySelector('.fy-end__mark')), key + ': the mark is inside the link').toBe(true);
+    }
+    const label = (key: string) =>
+      view?.container.querySelector('[data-defaults-change="' + key + '"]')?.getAttribute('aria-label');
+    expect(label('onboarding.permissions')).toBe('Change Permissions');
+    expect(label('onboarding.appearance')).toBe('Change Look');
+  });
+
   it('sends the Look row to the Look and feel page, which holds the look now, not to This device', async () => {
     reset();
     const base = machine();
