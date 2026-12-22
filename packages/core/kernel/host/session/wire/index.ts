@@ -10,6 +10,7 @@ export * from './frames.ts';
 export * from './handshake.ts';
 export * from './identity.ts';
 export * from './member.ts';
+export * from './guest.ts';
 export * from './proofs.ts';
 export * from './records.ts';
 export * from './vocabulary.ts';

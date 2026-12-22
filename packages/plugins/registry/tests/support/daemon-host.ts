@@ -193,7 +193,7 @@ class RegistryAdmission implements Admission {
 
   admitMember(input: AdmissionInput & { readonly table: 'member' }): AdmissionDecision<MemberStanding> {
     const principal = input.request.principal;
-    if (principal?.kind !== 'member')
+    if (principal?.kind !== 'member' && principal?.kind !== 'guest')
       return { outcome: 'refused', response: errorResponse(403, 'Member routes are for members.', 'forbidden') };
     this.callers.memberAdmissions.push({ path: input.request.path, session: principal.session });
     const member = this.provider()?.standing(principal.holder, this.now());
@@ -211,6 +211,7 @@ interface RegistryHalf {
   readonly hooks: {
     readonly 'credentials:member': CredentialProvider;
     readonly 'session.modes:member': SessionMode;
+    readonly 'session.modes:guest': SessionMode;
   };
 }
 
@@ -445,8 +446,8 @@ export async function registriesFixture(options: RegistryFixtureOptions = {}): P
     crypto: kernelCrypto,
     identity: { ...kernelIdentity, sign: session.signingKey(kernelCrypto, kernelIdentity).sign },
     modes: key => {
-      if (key !== 'member' || options.noMemberMode === true) return undefined;
-      const mode = built.hooks['session.modes:member'];
+      if ((key !== 'member' && key !== 'guest') || options.noMemberMode === true) return undefined;
+      const mode = built.hooks[key === 'guest' ? 'session.modes:guest' : 'session.modes:member'];
       return {
         ...mode,
         watch: (holder, watch) =>

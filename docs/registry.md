@@ -752,8 +752,10 @@ the daemon decides.
   `POST /items`, so its audience starts at its **current** version (`sinceVersion`); older versions are not served.
 - **Undo** (`POST …/quick-add/undo` with `{token}`) is bound to the credential that tapped (a paired device, or the host),
   good once, for 60 seconds. A token is used up only when its write has landed, so a failed write leaves it good. It **retracts** (the entry is removed with no withdrawal record, and the item with it when this
-  tap made it and no registry lists it) only while the registry is still on the revision the add made **and** no signed
-  manifest of that revision was ever produced (a member reading it, or an export). Otherwise it **withdraws**, the ordinary
+  tap made it and no registry lists it) only while the registry is still on the revision the add made, no signed
+  manifest of that revision was ever produced (a member reading it, or an export), **and the registry is not public**: a
+  public registry's Undo always records a withdrawal, because a stranger's read of it is not seen by that record and a
+  trace-free Undo could erase a listing a guest was already sent. Otherwise it **withdraws**, the ordinary
   withdrawal that members see. An item relisted over an earlier withdrawal is always withdrawn again. The default registry
   the tap made stays. An unknown, lapsed, used or other caller's token is 410 `undo_expired` with nothing changed; withdraw the item the ordinary way.
 - Every write, and every manifest or export that signs, runs in the one write queue, so a manifest read and an Undo cannot
@@ -1186,6 +1188,131 @@ code plugin from anyone, never guesses) apart from `installs.json`.
 - **Matching a withdrawal to a copy** uses publisher, **registry** and item id, so Remove never targets a live copy from another
   registry that lists the same item id.
 
+## Public registries
+
+Public means anyone can read and install the registry. No code or sign-in is needed.
+Code plugins are never offered through public sharing. Making a registry public does not publish it in a marketplace.
+
+The owner makes a registry first, then turns on public sharing. `PUT /v1/registries/:id/visibility`
+accepts `{ visibility: 'public' | 'members' }`. **Making a registry public ALWAYS takes a fresh passkey for
+`publish-registry`, claimed once, whoever arrives** (owner rule: an act that outlasts one login always needs a fresh
+passkey, as Secrets' reveal does). There is no bypass: the host's admin token holds no device and so can never hold the
+proof, and a ferret's credential is refused outright — both are answered `403`, and only a governed device that holds
+`sharing.configure` and just proved `publish-registry` can publish, once (the proof is spent by the claim and does not
+buy a second publication). Turning public sharing off narrows access, so the proof is not asked for it — from the
+host's admin token or a device — though Gate's ordinary unlock and `sharing.configure` checks still apply before the
+handler runs.
+Creating or patching a registry with `visibility: 'public'` is refused: use the visibility action.
+The visibility route needs `sharing.configure` (a device with only `sharing.use` is refused, public or private);
+copying the link needs `sharing.use`. A ferret cannot change public access or copy its link. The security log
+records each change as `registry.public.changed` naming the device (or the host) that made it.
+
+`GET /v1/registries/:id/public-link` returns `{ link, notice }` while public. The link is
+`https://<app>/registry#v1;url=…;fp=…;registry=<id>`. It uses the same reachable address and
+app origin as a share link. A machine with no reachable carrier refuses to make one.
+If the relay carries the session, it sees the machine's fingerprint, the person's IP address,
+when they connect and how much is sent. It can tell someone opened the link. It cannot read the
+registry or items; sizes and timing can suggest their number and changes.
+
+A guest session belongs to one registry and reads only these three routes:
+
+- `GET /v1/shared/public/:registryId/manifest`
+- `GET /v1/shared/public/:registryId/items/:itemId/versions`
+- `GET /v1/shared/public/:registryId/items/:itemId/:version`
+
+A private registry and an unknown one give the same refusal. Guests cannot read a second registry,
+use member passkeys or reach the main API. Members cannot use guest routes.
+
+**What a guest can and cannot take on this machine's own carriers.** Guests have a pool of their own on each
+carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
+is never reported as proved, so its socket stays evictable. **A guest budget never refuses an upgrade.** A socket's mode
+is only known from its first sealed record, so the direct and tunnel carriers admit every upgrade by the checks they
+always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are, and the
+carrier's total) and know nothing about guests there. Only when the first record says "guest" does the carrier apply
+guest bounds, and only to that guest: one **network** (see below) is admitted at most 10 guests a minute and
+holds at most 2 at once. A guest past the 10-a-minute limit has its own socket closed at that moment, which hands its slot
+back; a guest that arrives while the network already holds 2 is admitted and the **oldest** guest from that network is closed.
+Past that, the guest is refused before the kernel does any admission work or seats it, so a refused guest displaces no
+seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, but it **still counts in the
+carrier's total of 16 sockets that have not identified themselves**, so guests and unidentified sockets together never pass
+16, and a newcomer that finds the carrier full ends the oldest of them (guest or not) before it is refused.
+
+**Which address each limit reads, per carrier.** The two address-keyed families read different things, and the table says
+exactly what is built:
+
+| Carrier | Where the address comes from                                           | Upgrade allowance (30 a minute) and the 2 unidentified sockets per address                   | Guest window (10 a minute) and guests held (2)      | Guest request budget (30 a minute)    |
+| ------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------- |
+| Direct  | the socket's own peer address, as the operating system reports it      | the **whole address**, so an IPv6 subscriber's /64 holds as many of each as it has addresses | the address's **network**: IPv4 whole, IPv6 its /64 | the same network                      |
+| Tunnel  | `CF-Connecting-IP` from the Cloudflare edge, read once at the listener | the **network**: IPv4 whole, IPv6 its /64 (the listener keys it before the carrier sees it)  | the same network                                    | the same network                      |
+| Relay   | none: the relay hides the peer                                         | not this daemon's (the relay's own allowance, see the declared gap below)                    | not applicable: guests have a pool of 2 sessions    | one shared source for the whole relay |
+
+An IPv4-mapped IPv6 address is read as the IPv4 address it carries wherever a network is taken. On the tunnel, a missing or
+garbled `CF-Connecting-IP` falls into one shared bucket, so those callers share every limit above. The network is taken by one
+function, `ipNetwork` in `@ferretry/std`, that the tunnel listener, the direct carrier's guest bounds and the guest budget all
+call. **What this does not do:** a guest's upgrade is charged to its address's
+30-a-minute allowance exactly as any other arrival's is, admitted or refused. Someone holding the link who makes 30
+connections in a minute from one address can therefore use up that address's allowance, and a paired device or a member
+behind the same NAT or proxy is then refused at the upgrade until the minute ends. That was already true of any caller
+at that address before guests existed, and this change leaves it as it was (on the direct carrier the allowance is keyed by
+the whole address, on the tunnel by its network, as the table says). What it does guarantee: guests alone never exceed 10 admitted a minute and 2 held, so a few
+guests, or a full guest window, leave the rest of that allowance to the others. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
+the app opens a new one when it needs one.
+
+**Declared gap, pre-existing: guest traffic can fill an address's ordinary upgrade allowance.** The 30-a-minute upgrade
+allowance of one address (one network on the tunnel) existed before guests, and any unauthenticated client could already
+fill it with garbage upgrades, so guests add no new lockout. **Who it affects:** only devices and members behind the
+flooding address (the same NAT, proxy or network); nobody on another address is touched. **What to do:** pair or connect
+over another network, or use the relay, which has its own allowance. This change does not narrow it: the guest bounds above
+limit only ADMITTED guest sessions, and refused guest upgrades can still use the ordinary 30-a-minute allowance in full.
+
+**Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its
+arrival window before the daemon can see what kind of session it is, and it counts every byte against one daily
+allowance per daemon. This daemon caps its guests at 2 relay sessions, but that cap is applied after the relay has
+already accepted them. In plain words: **someone holding a public link can use up the relay's 30 client arrivals a
+minute and its daily byte allowance for this machine, and then the owner's own devices cannot connect over the hosted
+relay until the minute or the day ends.** Nothing is read or changed by this, and direct and tunnel connections are not
+affected. It was already true for anyone who had seen a pairing QR or a member link; a public link only makes the
+audience larger. What is guaranteed: no more than 2 relay sessions at a time are guests, and a guest cannot get past
+its own request and byte budgets. What is not: the other relay slots are free of guests, but not of strangers who
+connect and never send a credential. Closing it needs a guest allowance, an arrival budget of its own and a guest byte
+budget at the relay (`packages/plugins/connections/worker`), which this change does not touch.
+
+**The request budget follows the source, not the session.** Each source (a peer address on the direct and tunnel
+carriers, an IPv6 address as its /64; every relay session together, because the relay hides the peer) gets 30 requests
+a minute and 16 MiB a minute, and one registry gets 120 requests and 64 MiB a minute across all sources, then
+`429 guest_rate_limited`. Bytes are counted as encoded (UTF-8) bytes of what is sent, never UTF-16 units. The budget
+is checked before the registry file is read, so an over-budget request costs a counter. The byte allowance is a cap, not a tally: once an
+answer's encoded size is known, both windows (the source's and the registry's) are checked and debited in one step
+before the payload is returned, and an answer that would take either past its allowance is refused with the same
+`429 guest_rate_limited`, so reads that started together cannot all cross it. The signed public manifest and
+version lists are made once and kept until the registry changes (or a minute passes), an unchanged manifest answers
+`304` from the revision without signing, and an answer over 4 MiB is refused `413 guest_response_too_large`.
+
+**A guest never waits in the owner's write queue.** A guest's cache miss (a cold manifest, a version list, an item) is
+computed from the committed snapshot of the registries file, not through the owner's serial queue: at most 2 at a
+time with 16 waiting, then `503 guest_busy`; concurrent misses for the same answer share one computation; and an
+answer that a write superseded while it was being made is discarded and made again from the new document. A guest
+handshake never reads or validates the registries file: it is answered from which registries are public, which the
+daemon learns once at start (before it accepts a guest) and every owner write updates directly. If that has gone a
+minute without being confirmed, one shared refresh runs in the background (the handshake gets the known answer, it does
+not wait), and after a failed refresh nothing counts as public and no new try is made for a minute, so a flood of
+strangers costs at most one read of the file per minute, and none inside the handshake. Turning a registry private or
+deleting it still takes effect at once; a file that cannot be read stops counting as public from the first failed refresh.
+
+The link carries the machine's fingerprint, so everyone who holds it holds the fingerprint too. That is the same
+exposure as a pairing link and gives no way in without a registry made public.
+The manifest is signed again with code plugins removed, at the honest registry revision, and says `visibility: public`;
+a member's copy of the same registry says `members` and keeps its plugins. Plugin,
+withdrawn and retired item reads answer `404 item_unknown`.
+
+Turning public sharing off or deleting the registry ends its live guest sessions and stops new reads.
+Copies already taken stay. Installing still uses the installer's ordinary review, safety signals and
+public wait; public access gives no permission to install on another machine.
+
+At the terminal: `fy registry public <registry> off` and `fy registry link <registry>`. `fy registry public <registry> on`
+sends nothing: a terminal cannot give the fresh passkey that publishing always needs, so it says to make the registry
+public from the app (Registries › the registry › Public). Off asks nothing. `fy registry ls` shows visibility.
+
 ## Members (phase 2)
 
 **Status: the contract (2a) is written; 2b-1 and 2b-2 serve the publisher's half of it.** The relay's `join`
@@ -1204,10 +1331,10 @@ so a person can tell their passkeys apart. That name is the publisher's own text
 passkey is filed under its browser's key id, so a synced password manager never replaces one browser's
 passkey with another's.
 
-**Sharing.** The owner mints a **share**: the registries it grants, who it is for (a new person, or a
-member who already exists), how long the code works (15 minutes, 1, 3 or 8 hours, or 1 day), and single
-use (the code burns when used) or many (one member named by the share, until it expires or reaches its
-cap, at most 200). Minting needs the `sharing` capability and, from a device, a passkey proved for this
+**Sharing.** The owner mints a **share**: the registries it grants and either one person (a new person, or a
+member who already exists) with a **single-use** code that burns when used, or a **sharing code** (below) that any
+browser exchanges for an identity of its own. A code works for 15 minutes, 1, 3 or 8 hours, 1, 7 or 30 days, or, when
+it has a cap on exchanges, with no time limit. Minting needs the `sharing` capability and, from a device, a passkey proved for this
 act alone (`share-registry`), as minting a pairing code does.
 
 - **The code is shown once.** `fy_share_` and 16 random bytes (128 bits). The answer to the mint is the
@@ -1257,8 +1384,9 @@ step, the code is found, room is checked (a refusal for room leaves the code liv
 
 **Already a member?** The browser signs in first, then spends the new code inside its session. A
 single-use code is burned whatever happens next; one made for a different member, or for a new member, is
-refused and the owner is told (owner decision Q5). A multi-use code counts a use only when it adds a
-registry, so reopening a workshop link costs nothing. Q5 is enforced for a browser that signs in first; a
+refused and the owner is told (owner decision Q5). A multi-use (sharing) code spends nothing on a redeem, so
+reopening a workshop link costs nothing, and a member it was not made for is refused without telling the owner
+(below). Q5 is enforced for a browser that signs in first; a
 browser that joins instead becomes whichever member the code names, once it has proved one of that person's passkeys (or the owner marked the invite for a new passkey), which is what the code and the person allowed.
 
 **What a member can reach** is a **separate route table**, `/v1/shared/*`: their own summary, the signed
@@ -1266,11 +1394,80 @@ manifests and items of the registries they hold now, redeeming a code, registeri
 and leaving. Every request re-checks their grants, so a revoke works on the very next request. Members
 never see each other (Q14) and never share onward (Q16).
 
-**Bounds.** 128 members and 512 member keys per publisher, 200 keys per member (so one leaked multi-use
-code fills its own member, never the publisher), 64 live shares, 64 registries per share, 60 successful joins
+**Bounds.** 128 members and 512 member keys per publisher, 200 keys per member (a sharing code makes a member per exchange, so a leaked one is bounded by its cap, its
+time limit and the 60 an hour, and fills members only until the owner ends it), 64 live shares, 64 registries per share, 60 successful joins
 and redeems an hour per share, 10 failed joins a minute per peer on the direct carrier. A full publisher refuses a
 join and leaves the code live. A member key unused for 90 days is removed; the member stays. Until the sweep reaches it, such a key is already
 refused (`4403`) and opening a session never refreshes it: one predicate decides both.
+
+### Sharing mode (owner decision 2026-12-21)
+
+The owner's words: _"private we can allow sharing mode, where a one time code will allow any client to exchange for an perma
+identity with it, much like v4's design. the code can be controlled to allow X number of exchanges or time limited or
+both, and ppl who are all registered won't count against the limit."_ A **sharing code** is a share with
+`uses: { "kind": "multi", "cap"?: n }` and no person named.
+
+- **Each exchange is its own identity.** A browser that opens the link joins as a NEW member, named after the code and
+  numbered ("workshop 1", "workshop 2", the next free number if the owner already holds that name; `exchangeName`),
+  with its own browsers and passkeys, listed under the code that made it (`viaShareId` on the member). No proof is
+  asked, because nobody is being claimed. The owner can rename or remove each one alone, like any person.
+- **The limits.** A number of exchanges (`cap`, 2 to 200) and/or a time limit (15 minutes to 30 days). The mint refuses a
+  code with neither, and "no time limit" exists only on a sharing code that has a cap: the API refuses a single-use invite
+  with no time limit too, because that would be a forever invite for one named person (the app never makes one). The CLI's
+  `--multi` takes a cap of 50 when none is given, and needs `--expires` or `--cap`; it is never silently unlimited.
+- **An exchange counts when its join COMMITS.** A join that is refused or fails (a browser key already registered here, a
+  registry taken away meanwhile, a failed write of the member) spends nothing. Admission only checks that the cap has a
+  place left, counting the joins already in flight, so the cap is never passed; a place is held for up to 30 seconds or
+  until its join commits or fails, and a code whose last places are all held answers like a spent one while it stays live.
+  So a cap of 30 means at most 30 identities, and a stranger who cannot finish a join cannot use the cap up. The one thing
+  admission does count is the hourly limit (60 an hour per code), which is what limits a stranger. A join whose
+  identity could not be written after the use was saved stays counted (burn first), as a single-use code does.
+- **The counters are bounded.** A code's count stops at 1,000,000 and its history keeps the latest 50 exchanges (the whole
+  count is `used` on the share's view), so a busy code with a time limit and no cap can never write a share file the
+  schema refuses, and the lists the owner reads (the app's Members screen, `fy registry shares`) load however many people
+  exchanged it. The history is trimmed to the latest 50 on every write, and a share file holding up to 1,000 is still read
+  (and trimmed as it loads), so a share this build wrote always loads and never takes the owner's controls down. The app
+  and the CLI say how many earlier uses are not listed. A time-only code has no cap: its limits are
+  the 60 an hour, the 128 members and 512 browsers of the publisher, and its time limit or End code.
+- **A name another invitation holds is never taken.** An identity's name is the code's name and the next free number; a
+  user ID a live named invitation holds for someone who has not joined, or a join in flight holds, counts as taken. A
+  lookup of a user ID (`GET /v1/registry-members?name=`) answers the person an invitation reserved it for before a member
+  that happens to hold it.
+- **When a code stops.** A code that is spent or ended records when (`endedAt`), and the sweep forgets it 30 days after
+  THAT (or after its expiry), never from its last use: a code with no time limit can sit idle for months and still take its
+  last exchange, and ending an old code keeps it listed as ended until the normal sweep. While any code is live the agent
+  browser refuses to act on the app's pages (Never show it to an agent, docs/pairing.md), so a 30 day code or a capped code
+  with no time limit keeps agents off the app until it is spent, ended or over; spending or ending it closes that
+  interval at once, whichever act did. A new code's interval opens only once its write has succeeded, before the link is
+  returned, so a mint that fails leaves none; a failed End keeps the protection for links already issued, and a join that
+  fails writes through the same queue as a mint, so it can never switch off the guard for the code made meanwhile.
+- **Registered people do not count.** A browser that already belongs here and opens the code inside its own session
+  (`POST /v1/shared/redeem`) is recognised and spends nothing when its member either was made by this very code or
+  already holds every registry it gives. It is given nothing (a registry the owner took from it stays taken). Any
+  other member is refused (`share_other_member`), the code stays live, nothing is counted and the owner is not told:
+  a code for strangers never widens an existing person. A browser whose storage was cleared has no key to prove, so
+  it exchanges again as a new identity and counts once more.
+- **End code** (`DELETE /v1/registry-shares/:shareId`) stops new exchanges and leaves every identity it made. The owner
+  removes one identity (`DELETE /v1/registry-members/:memberId`, it does not end the code) or all of one code's
+  (`DELETE /v1/registry-shares/:shareId/members`, after one confirmation). **Remove all runs on the daemon**, in the
+  queue the joins run in: it removes every identity the code made at that moment, including one made after the list the
+  app loaded, and refuses any join of that code that was admitted but has not committed. It reports how many went and
+  each person who could not be removed, keeps going past a failure, and asking again finishes the ones that failed. A
+  person whose removal could not be saved stays listed (memory matches the disk), and the app keeps a "Try removing N
+  again" on the code from the reported failures, whatever the lists then show. It never says everything was removed
+  when something was not.
+- **An identity left with no browser** because its passkey window closed without one is removed by the sweep and frees
+  its place and its name; a person the owner invited by name stays, as before.
+- **Removed people lose access, not their copies.** When a removed person's browser is refused, its installed copies on a
+  paired machine show "The publisher ended your access. No more updates." with **Remove** (the ordinary uninstall),
+  under the Access refused panel; they keep working until removed.
+- **Kept:** the code shown once, only its SHA-256 stored, the hourly limit of 60 exchanges per code, and the passkey step-up
+  for minting.
+- **What existed before this change:** the hash-only code, expiries up to a day, single use or many, the hourly limit, the
+  passkey step-up, End code, removing one person, the Access refused panel (kept, never forgotten) and the install records
+  that stay installed. What changed: many-use no longer means one shared member, expiries 7 and 30 days and "no time
+  limit" were added, redeem by a recognised identity is free, the sweep drops empty sharing identities, and the ended-access
+  sentence with **Remove** was built. Not changed: the join wire, `join-options` and the passkey window.
 
 ### A member's name is their user ID
 
@@ -1294,12 +1491,9 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
   (`existing`), and an ID nobody holds makes a new person. The older arms stay accepted. `{ "kind": "new",
 "label" }` for an ID that is taken is refused `409 member_exists` with the `memberId` that holds it ("Someone
   here already has the user ID ‹id›. Pick another."), so a mint never makes a second person of the same ID. A
-  code for many people (a **group link**) takes only a name **nobody holds or reserves**: every browser then joins
-  that one new person. For a name that is **reserved** (an invite for it is waiting, nobody has joined) it is refused
-  `409 member_exists` with the `memberId` that holds it, because a reserved name IS the person: the second code
-  would let every stranger who held it join as them, with no passkey to prove, once the first browser had one. Use a
-  single-use code for them, or a name nobody holds. For someone **already in**, a code for many people is allowed and
-  each browser proves a passkey of the person to join (join by proof, below).
+  **sharing code** takes a name too, but it is the CODE's name, not a person's: nobody holds or reserves it, a member
+  may have the same name, and every exchange makes a new person named after it ("workshop 1", "workshop 2"; see
+  [Sharing mode](#sharing-mode-owner-decision-2026-12-21)). A sharing code can never name an existing member.
 - **A new ID is reserved.** An invite for an ID nobody holds yet holds it, as the shares themselves do (nothing
   is stored apart): the ID is held while any live share that names the person has not been used, and while a join
   with it is in flight, and lets go by itself when every invite naming them is used up, ended or expired and they
@@ -1402,12 +1596,8 @@ even though the person exists; the browser then registers its own passkey as usu
 
 #### The decisions behind it
 
-- **A group link is exempt.** A multi-use code made for a name nobody held or reserved (a workshop) has nobody to
-  prove, so every browser joins that new person as before. The mint decides this, not the join: a code for many
-  people is refused for a reserved name (above), so a multi-use code that names a new person can only be a group link.
-  It stays open even when everyone has removed that person's browsers or skipped the passkey prompt: no passkey and no
-  open window never blocks a group link. (Codes minted before this rule keep their old meaning for their lifetime, at
-  most a day.)
+- **A sharing code needs no proof.** Every exchange makes a person of its own, so there is nobody to prove, and
+  nothing a person can skip (their passkey, or an open window) closes it. It never takes the D8 mark.
 - **An existing person with no passkey and no D8 mark is blocked.** The join is refused (the code stays live) rather
   than opened by default. The owner marks the invite, or mints one that does. A second invite for a person who
   has not joined (`memberKind: 'new'`) joins freely **only while a browser of theirs is inside its passkey window**
@@ -1448,11 +1638,13 @@ SHA-256 of a code is stored.
   sweep, the stored list holds at most 500, and a mint past that is refused with a sentence.
 - **Redeem rules (owner decision Q5).** A single-use code burns before it is compared with the redeeming
   browser's member; another member, or a code made for a new member, is refused and the owner is told
-  (`registry.share.cross-member`). A multi-use code counts a use only when the redeem adds a registry, and a
-  different member's browser is refused without counting.
+  (`registry.share.cross-member`). A sharing code spends nothing on a redeem
+  (below): an identity that holds what it gives is recognised, and any other member is refused without counting or
+  telling the owner.
 - **Sweep.** Passkey-less keys are removed when their 600 s window closes and idle keys after 90 days; a timer
   adapter calls the pure sweep every minute.
 - **Owner routes**, all `sharing.use`: `POST/GET /v1/registry-shares`, `DELETE /v1/registry-shares/:shareId`,
+  `DELETE /v1/registry-shares/:shareId/members` (remove every identity a sharing code made, run on the daemon),
   `PUT|DELETE /v1/registry-shares/:shareId/new-passkey` (the D8 mark, above),
   `GET /v1/registry-members`, `PATCH|DELETE /v1/registry-members/:memberId`, and `DELETE` of one browser or one
   registry of a member. A ferret may list and nothing else. Minting needs a fresh `share-registry` passkey from a
@@ -1525,11 +1717,11 @@ means: for someone already here "**alice** already has access here (2 browsers �
 the same person: they sign in with their alice passkey."; for an ID nobody holds "New user ID. The person who opens
 this invite creates a passkey for **alice**."; for an ID with a hidden character the daemon's refusal ("A user ID
 can't contain hidden or invisible characters. Type it again.") and no invite. The app sends the typed ID as the
-member name and the daemon decides whether it is a new, an existing or a reserved person. A multi-use invite for an ID
-somebody holds or has reserved shows the daemon's 409 `member_exists` sentence ("Someone here already has the user
+member name and the daemon decides whether it is a new, an existing or a reserved person. A single-use invite for an ID
+somebody has reserved shows the daemon's 409 `member_exists` sentence ("Someone here already has the user
 ID **sam**.") plainly. **GAP:** an ID reserved by an invite nobody has used is not in the people list, so the
-sheet calls it "New user ID" and the daemon's 409 is the only thing that stops a multi-use invite for it.
-The warning "whoever opens this can read everything they can read" is shown before anything is made, for 15 minutes, 1 hour, 3 hours, 8 hours or 1 day, for one person or many (at most 200). It asks for a passkey
+sheet calls it "New user ID" and the daemon's 409 is what stops a second invite for it.
+The warning "whoever opens this can read everything they can read" is shown before anything is made, for 15 minutes, 1, 3 or 8 hours, 1, 7 or 30 days, for one person or a sharing code (the sheet's second choice, see Sharing mode). It asks for a passkey
 (act `share-registry`) and shows the link **once**: a QR drawn in the page, Copy link, a countdown and **End this code
 now**. The app keeps and logs nothing about the code. **People and codes** lists each person, titled by their
 **user ID** (the row's title is the ID itself, with no repeated "User ID" label), with their registries and browsers (remove one browser, take away a registry,
@@ -1613,6 +1805,27 @@ working but gets no updates; it can't be installed again." The count then says "
 only the count shows. A name the publisher chose is shown with hidden and format characters marked. An item opens in the phase 1c review, and
 **Install on a machine** hands the signed manifest and item to the member's **own** daemon's install preview, which
 verifies them again. The offline library is built: [Offline copies in Find](#find).
+
+### The app: public registries
+
+Sharing › My registries offers **Make public…** on each registry. The sheet explains that anyone
+can read and install it without a code or sign-in. Making it public asks for the owner's fresh
+`publish-registry` passkey through the ordinary carrier. The returned link and locally drawn QR
+stay in the sheet until it closes. The relay notice explains what the relay sees. Public registries
+have a **Public** chip and **Stop sharing publicly**; stopping asks for no further confirmation.
+Copies already taken stay.
+
+The `/registry` page takes its code-free link fragment from the shell, which removes it from the
+address and history before rendering. It opens a guest session pinned to that publisher and registry,
+verifies the manifest and each opened item, and uses the subscription store row and existing signed
+file review. **Install** asks for the person's own paired machine. That machine verifies the bytes
+again and applies the normal safety signals, public wait and passkey rules. Code plugins are refused.
+
+**Follow** saves a guest subscription beside member subscriptions in the same browser database,
+under a distinct publisher-and-registry key. It saves no member key or other credential and installs
+nothing. Sharing › Subscriptions and Find read followed public registries live. Public copies are
+online only. An unavailable, private or unknown registry says **“This registry is not available.”**
+**Stop following** removes only that public subscription, leaving memberships and other follows intact.
 
 ### The skill and MCP rows (registries 3b, reworked by &B131 A1)
 
@@ -2142,16 +2355,19 @@ What this does **not** protect against, said plainly (more in design §4.8):
 - **Retiring hides a version, it does not recall one.** A retired version stays in the store and in anything already
   installed from it, and a member who already holds its bytes keeps them. It stops being offered by the list and
   the item route. The owner's app shows retired versions (3d-4); nothing installs from the version list yet (3d-3).
-- `public` and members are not available; a file is the only way a registry leaves.
+- Public registries and member sharing are built. Public guests read one registry online; code plugins stay members only.
 
 ## What is built
+
+Public registry owner controls, guest sessions, filtered signed reads, public links and CLI verbs are built. See [Public registries](#public-registries).
 
 | Phase                                                                                                        | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **0. The contract**: items, manifests, files, canonical JSON, signing and checking, the review, the warnings | **Built.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                                |
 | **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/registries-members.e2e.test.ts`). |
-| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **4. Public registries**: guest sessions, owner controls, signed reads, public links and CLI                 | **Built.** Anyone can read and install one public registry. Code plugins stay members only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 3, 5–7. The offline library, revoke clean-up, hosted artifacts, passkey-locked ones                          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ### Find pagination while lists change
 

@@ -13,7 +13,7 @@ function workflow(file: string): any {
   return JSON.parse(parsed.stdout.toString());
 }
 
-function gate(change: (workflow: any) => void) {
+async function gate(change: (workflow: any) => void) {
   const folder = mkdtempSync(join(scratch, 'tree-'));
   mkdirSync(join(folder, '.github'));
   cpSync(join(root, '.github/workflows'), join(folder, '.github/workflows'), { recursive: true });
@@ -22,10 +22,15 @@ function gate(change: (workflow: any) => void) {
   const data = workflow(file);
   change(data);
   writeFileSync(join(folder, file), JSON.stringify(data));
-  return Bun.spawnSync(['bash', join(root, 'scripts/validate/release-guards.sh'), '--root', folder]);
+  const child = Bun.spawn(['bash', join(root, 'scripts/validate/release-guards.sh'), '--root', folder], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [err, status] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  return { status, err };
 }
 
-describe('E-209 token jobs require review of every execution surface', () => {
+describe.concurrent('E-209 token jobs require review of every execution surface', () => {
   const mutations: Record<string, (job: any, data: any) => void> = {
     'step shell': job => {
       job.steps[0].shell = 'npx -y attacker {0}';
@@ -65,10 +70,27 @@ describe('E-209 token jobs require review of every execution surface', () => {
       job.if = "github.ref == 'refs/heads/main' || github.event_name == 'pull_request'";
     },
   };
+  // The finding each mutation must draw out of the gate: its OWN sentence, not just a failing status.
+  const surface = 'token job deploy has an unreviewed execution surface';
+  const bashOnly = 'token job deploy must use bash only and no container or services';
+  const holder = 'token job unreviewed has an unreviewed execution surface';
+  const expected: Record<string, string> = {
+    'step shell': bashOnly,
+    'job shell': bashOnly,
+    'workflow shell': bashOnly,
+    container: bashOnly,
+    services: bashOnly,
+    'prefixed execution': surface,
+    'alternate package runner': surface,
+    'renamed spaced secret': holder,
+    'a deployment secret with the GITHUB_TOKEN prefix': holder,
+    'a branch condition that escapes the main guard': 'token job deploy must require',
+  };
   for (const [name, mutate] of Object.entries(mutations)) {
-    test(name, () => {
-      const result = gate(data => mutate(data.jobs.deploy, data));
-      expect(result.exitCode, result.stderr.toString()).toBe(1);
+    test(name, async () => {
+      const result = await gate(data => mutate(data.jobs.deploy, data));
+      expect(result.status, result.err).toBe(1);
+      expect(result.err).toContain(expected[name] ?? '');
     }, 120_000);
   }
 });

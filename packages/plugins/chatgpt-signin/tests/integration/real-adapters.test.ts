@@ -148,7 +148,7 @@ describe('FetchHttp over real loopback sockets', () => {
     });
   });
 
-  test('a server that never sends headers is stopped by the real request deadline', async () => {
+  test('a server that never sends headers is stopped by the request deadline (injected short, real socket and real abort)', async () => {
     const pending = Promise.withResolvers<Response>();
     let received = false;
     const origin = serve(() => {
@@ -156,7 +156,7 @@ describe('FetchHttp over real loopback sockets', () => {
       return pending.promise;
     });
     try {
-      await expect(new FetchHttp(globalFetch()).request({ method: 'GET', url: origin })).rejects.toMatchObject({
+      await expect(new FetchHttp(globalFetch(), 300).request({ method: 'GET', url: origin })).rejects.toMatchObject({
         name: 'Unreachable',
         reason: 'TIMEOUT',
         message: 'network error: TIMEOUT',

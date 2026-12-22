@@ -30,6 +30,10 @@ import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, c
 const FRAME_MAGIC = Uint8Array.of(0x46, 0x59, 0x42, 0x46);
 const FRAME_VERSION = 1;
 const FRAME_HEADER_BYTES = 7;
+/** Version 2 adds one byte after the page-id length: the scale the pixels were drawn at, in quarters (the daemon's `envelope.ts`). */
+const SCALED_FRAME_VERSION = 2;
+const SCALED_FRAME_HEADER_BYTES = 8;
+const SCALE_QUARTERS_MAX = 12;
 const MAX_JPEG_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -40,6 +44,8 @@ export interface RemoteBrowserFrame {
   readonly kind: 'tagged';
   readonly pageId: string;
   readonly jpegBytes: ArrayBuffer;
+  /** How many device pixels each CSS pixel of the picture is (1 unless the daemon drew it sharper): the picture is shown at its own size divided by this. */
+  readonly scale: number;
 }
 
 export type RemoteViewportMode = 'responsive' | 'desktop';
@@ -107,6 +113,18 @@ export const fetchRemoteBrowserStatus = async (
   );
 };
 
+/**
+ * The connections whose daemon refused a resize because of its `scale` (a daemon older than this app, whose action schema is strict),
+ * so they are not asked again: until the connection is made afresh, which is a new client.
+ */
+const scaleRefused = new WeakSet<object>();
+
+/** A daemon's `400 invalid_request`: the resize named a width and a height it has always taken, so what it did not take is the `scale`. */
+const refusedScale = (caught: unknown): boolean => {
+  const refused = caught as { readonly status?: unknown; readonly code?: unknown } | null;
+  return refused?.status === 400 && refused.code === 'invalid_request';
+};
+
 /** Executes one validated browser action through the daemon. */
 export const runRemoteBrowserAction = async (
   daemon: BrowserDaemon,
@@ -114,15 +132,27 @@ export const runRemoteBrowserAction = async (
   action: BrowserAction,
 ): Promise<BrowserActionResult> => {
   assertScopeDaemon(daemon, scope);
-  return parseBrowserActionResult(
-    scope,
-    await daemon.client.call(SESSION_BROWSER_ROUTES.act, {
-      params: sessionParams(scope),
-      ...viewerQuery(scope),
-      body: action,
-      headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() },
-    }),
-  );
+  const act = async (body: BrowserAction): Promise<BrowserActionResult> =>
+    parseBrowserActionResult(
+      scope,
+      await daemon.client.call(SESSION_BROWSER_ROUTES.act, {
+        params: sessionParams(scope),
+        ...viewerQuery(scope),
+        body,
+        headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() },
+      }),
+    );
+  if (action.action !== 'resize' || action.scale === undefined) return await act(action);
+  // A sharper picture is a nicety: a daemon that does not know it must still resize the page, so the phone is not left at the wrong size.
+  const { scale: _scale, ...plain } = action;
+  if (scaleRefused.has(daemon.client)) return await act(plain);
+  try {
+    return await act(action);
+  } catch (caught) {
+    if (!refusedScale(caught)) throw caught;
+    scaleRefused.add(daemon.client);
+    return await act(plain);
+  }
 };
 
 /**
@@ -360,21 +390,26 @@ export const decodeRemoteBrowserFrame = (message: ArrayBuffer): RemoteBrowserFra
   const bytes = new Uint8Array(message);
   if (bytes.byteLength < FRAME_HEADER_BYTES) return null;
   if (!FRAME_MAGIC.every((value, index) => bytes[index] === value)) return null;
-  if (bytes[4] !== FRAME_VERSION) return null;
+  const scaled = bytes[4] === SCALED_FRAME_VERSION;
+  if (bytes[4] !== FRAME_VERSION && !scaled) return null;
+  const headerBytes = scaled ? SCALED_FRAME_HEADER_BYTES : FRAME_HEADER_BYTES;
+  if (bytes.byteLength < headerBytes) return null;
+  const quarters = scaled ? (bytes[7] ?? 0) : 4;
+  if (quarters < 4 || quarters > SCALE_QUARTERS_MAX) return null;
   const pageIdBytes = new DataView(message).getUint16(5, false);
   if (pageIdBytes === 0 || pageIdBytes > BROWSER_MAX_PAGE_ID_LENGTH * 4) return null;
-  const jpegOffset = FRAME_HEADER_BYTES + pageIdBytes;
+  const jpegOffset = headerBytes + pageIdBytes;
   const jpegLength = bytes.byteLength - jpegOffset;
   if (jpegLength <= 0 || jpegLength > MAX_JPEG_BYTES) return null;
   try {
-    const id = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(FRAME_HEADER_BYTES, jpegOffset));
+    const id = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(headerBytes, jpegOffset));
     if (
       id.length === 0 ||
       id.length > BROWSER_MAX_PAGE_ID_LENGTH ||
       new TextEncoder().encode(id).byteLength !== pageIdBytes
     )
       return null;
-    return { kind: 'tagged', pageId: id, jpegBytes: message.slice(jpegOffset) };
+    return { kind: 'tagged', pageId: id, jpegBytes: message.slice(jpegOffset), scale: quarters / 4 };
   } catch {
     return null;
   }
@@ -392,6 +427,20 @@ export const remoteViewportForContainer = (
     height: Math.max(240, Math.min(1200, Math.round(height))),
   };
 };
+
+/**
+ * The sharpest a screen asks for. The contract allows 3, but measured on a server at 390x700 (the pull request has the table)
+ * a 3x frame of a text page is 261 KB against 148 KB at 2x, arrives at about 12 frames a second against 15, and takes more of
+ * the CPU, for a picture only 1.5 times finer than 2x: a 3x phone shows a 2x frame a little soft and the page stays quick.
+ */
+const REMOTE_MAX_DEVICE_SCALE = 2;
+
+/**
+ * The scale a watching screen asks the browser to draw at: its own device pixel ratio, in quarters, from 1 to
+ * {@link REMOTE_MAX_DEVICE_SCALE}; the daemon lowers it further to the contract's pixel cap. A ratio that is not a number asks for 1.
+ */
+export const remoteScaleForDevice = (ratio: number): number =>
+  Number.isFinite(ratio) ? Math.min(REMOTE_MAX_DEVICE_SCALE, Math.max(1, Math.round(ratio * 4) / 4)) : 1;
 
 export const remoteCanvasPoint = (
   rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },

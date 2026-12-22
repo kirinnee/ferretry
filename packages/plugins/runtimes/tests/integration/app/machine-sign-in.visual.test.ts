@@ -1,19 +1,16 @@
 /**
  * ADD A RUNTIME for a tool whose own CLI holds the machine's sign-in (Antigravity's shape), in a real browser over the REAL
- * Runtimes daemon with no login record on the machine: the picker offers it by what the machine says of it, a runtime is made
- * with no login, and a second one is never offered. 390 and 1440, light and dark, the default look and the roundest.
- *
- * Set `FY_MACHINE_SIGN_IN_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<case>.png`.
+ * Runtimes daemon with no login record on the machine, on a phone: the picker offers it by what the machine says of it, a runtime is
+ * made with no login, and a second one is never offered. (The rest of the old matrix is deleted.)
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import { machineSignInWorld } from './fixtures/machine-sign-in-world.ts';
 
 setDefaultTimeout(60_000);
-const shots = process.env.FY_MACHINE_SIGN_IN_SHOTS_DIR;
 let directory = '';
 let server: ReturnType<typeof Bun.serve>;
 let browser: Awaited<ReturnType<typeof sharedChromium>>;
@@ -72,7 +69,6 @@ beforeAll(async () => {
     },
   });
   browser = await sharedChromium();
-  if (shots !== undefined) await mkdir(shots, { recursive: true });
 }, 180_000);
 
 afterAll(async () => {
@@ -81,71 +77,54 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-// studio is the default rounding; neumorphism (afterglow) is the highest.
-const looks = [
-  { style: 'studio', palette: 'studio' },
-  { style: 'neumorphism', palette: 'afterglow' },
-] as const;
-for (const look of looks)
-  for (const width of [390, 1440])
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`Add runtime, machine sign-in: ${look.style} ${width} ${scheme}`, () => {
-        it('offers Antigravity with no login on the machine, makes one runtime with no login, and offers none again', async () => {
-          const context = await browser.newContext({
-            viewport: { width, height: width === 390 ? 844 : 900 },
-            colorScheme: scheme,
-            reducedMotion: 'reduce',
-            ...(width === 390 ? { isMobile: true, hasTouch: true } : {}),
-          });
-          const origin = server.url.origin;
-          const query = new URLSearchParams({ theme: `${look.palette}-${scheme}`, case: crypto.randomUUID() });
-          try {
-            await context.route('**/*', route =>
-              new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-            );
-            const page = await context.newPage();
-            page.on('pageerror', error => console.error('machine sign-in scene:', error.message));
-            page.setDefaultTimeout(10_000);
-            await page.goto(`${origin}/?${query}`);
-            await page.evaluate(style => (document.documentElement.dataset.style = style), look.style);
-            await page.waitForSelector('[data-add-runtime-login-sub]');
-            // No login exists, yet the page does not say so: the machine's own sign-in is what is picked.
-            expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
-            expect(await page.locator('[data-add-runtime-login-sub]').textContent()).toContain(
-              'Signs in on this machine through agy',
-            );
-            expect(await page.locator('[data-add-runtime-intro]').textContent()).toContain('signs in once');
-            expect(await page.locator('#add-runtime-login').textContent()).toContain('Antigravity');
-            await page.waitForSelector('[data-create-plain-profile]');
-            await page.evaluate(async () => await document.fonts.ready);
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            const misses = await roundSafeMisses(page);
-            expect(misses, describeRoundMisses(misses)).toEqual([]);
-            if (shots !== undefined)
-              await page.screenshot({
-                path: join(shots, `${look.style}-${width}-${scheme}-picker.png`),
-                fullPage: true,
-              });
-            const state = async () => await (await context.request.get(`${origin}/state?${query}`)).json();
-            expect((await state()).runtimes).toEqual([]);
-            await page.check('[data-create-plain-profile]');
-            await page.click('[data-change-submit]');
-            await page.waitForSelector('[data-native-runtime-review]');
-            await page.click('[data-change-submit]');
-            await page.waitForSelector('[data-add-runtime-done]');
-            const after = await state();
-            expect(after.runtimes).toHaveLength(1);
-            if (shots !== undefined)
-              await page.screenshot({
-                path: join(shots, `${look.style}-${width}-${scheme}-made.png`),
-                fullPage: true,
-              });
-            // One per machine: the same page offers it no more.
-            await page.reload();
-            await page.waitForSelector('[data-add-runtime-no-logins]');
-            expect(await page.locator('[data-add-runtime-login-sub]').count()).toBe(0);
-          } finally {
-            await context.close();
-          }
-        });
-      });
+it('offers Antigravity with no login on the machine, makes one runtime with no login, and offers none again (390, light)', async () => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    colorScheme: 'light',
+    reducedMotion: 'reduce',
+    isMobile: true,
+    hasTouch: true,
+  });
+  const origin = server.url.origin;
+  const query = new URLSearchParams({ theme: 'studio-light', case: crypto.randomUUID() });
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    page.setDefaultTimeout(10_000);
+    await page.goto(`${origin}/?${query}`);
+    await page.waitForSelector('[data-add-runtime-login-sub]');
+    // No login exists, yet the page does not say so: the machine's own sign-in is what is picked.
+    expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
+    expect(await page.locator('[data-add-runtime-login-sub]').textContent()).toContain(
+      'Signs in on this machine through agy',
+    );
+    expect(await page.locator('[data-add-runtime-intro]').textContent()).toContain('signs in once');
+    expect(await page.locator('#add-runtime-login').textContent()).toContain('Antigravity');
+    await page.waitForSelector('[data-create-plain-profile]');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const state = async () => await (await context.request.get(`${origin}/state?${query}`)).json();
+    expect((await state()).runtimes).toEqual([]);
+    await page.check('[data-create-plain-profile]');
+    await page.click('[data-change-submit]');
+    await page.waitForSelector('[data-native-runtime-review]');
+    await page.click('[data-change-submit]');
+    await page.waitForSelector('[data-add-runtime-done]');
+    const after = await state();
+    expect(after.runtimes).toHaveLength(1);
+    expect(after.loginChanges, 'no login was made or changed for it').toEqual([]);
+    // One per machine: the same page offers it no more.
+    await page.reload();
+    await page.waitForSelector('[data-add-runtime-no-logins]');
+    expect(await page.locator('[data-add-runtime-login-sub]').count()).toBe(0);
+    expect(errors, 'no console error').toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

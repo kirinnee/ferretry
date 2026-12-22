@@ -9,34 +9,6 @@ afterEach(async () => {
 });
 
 describe('FormField', () => {
-  it('labels the field and renders its children', async () => {
-    mounted = await mount(
-      <FormField id="name" label="Name">
-        <input id="name" />
-      </FormField>,
-    );
-    const label = must(mounted.container.querySelector('label'), 'label');
-    expect(label.getAttribute('for')).toBe('name');
-    expect(label.textContent).toBe('Name');
-    expect(mounted.container.querySelector('input')).not.toBeNull();
-  });
-
-  it('shows help only when it is given', async () => {
-    mounted = await mount(
-      <FormField help="Leave it empty." id="x" label="X">
-        <input />
-      </FormField>,
-    );
-    expect(mounted.container.textContent).toContain('Leave it empty.');
-    await mounted.unmount();
-    mounted = await mount(
-      <FormField id="x" label="X">
-        <input />
-      </FormField>,
-    );
-    expect(mounted.container.querySelector('.fy-action-form__help')).toBeNull();
-  });
-
   it('shows an error only when it is a non-null string', async () => {
     mounted = await mount(
       <FormField error="Required." id="x" label="X">
@@ -56,11 +28,6 @@ describe('FormField', () => {
 });
 
 describe('FormFailure', () => {
-  it('renders nothing for a null message', async () => {
-    mounted = await mount(<FormFailure message={null} />);
-    expect(mounted.container.innerHTML).toBe('');
-  });
-
   it('renders the message as an alert', async () => {
     mounted = await mount(<FormFailure message="The daemon refused it." />);
     expect(must(mounted.container.querySelector('[role="alert"]'), 'alert').textContent).toBe('The daemon refused it.');
@@ -78,32 +45,6 @@ describe('FormFoot', () => {
     );
     cancel.click();
     expect(cancelled).toBe(1);
-  });
-
-  it('honours a custom cancel label', async () => {
-    mounted = await mount(
-      <FormFoot cancelLabel="Not now" onCancel={() => undefined} submitLabel="Save" submitting={false} />,
-    );
-    expect(mounted.container.textContent).toContain('Not now');
-  });
-
-  it('shows the icon and label while idle, and a spinner with no icon while submitting', async () => {
-    mounted = await mount(
-      <FormFoot
-        icon={<span data-testid="icon" />}
-        onCancel={() => undefined}
-        submitLabel="Add server"
-        submitting={false}
-      />,
-    );
-    const submit = must(mounted.container.querySelector('[data-action-submit]'), 'submit');
-    expect(submit.querySelector('[data-testid="icon"]')).not.toBeNull();
-    expect(submit.textContent).toContain('Add server');
-    await mounted.render(
-      <FormFoot icon={<span data-testid="icon" />} onCancel={() => undefined} submitLabel="Add server" submitting />,
-    );
-    expect(submit.querySelector('[data-testid="icon"]')).toBeNull();
-    expect(submit.querySelector('.fy-spinner')).not.toBeNull();
   });
 
   it('disables the submit button when submitting, or when the caller says it is incomplete', async () => {

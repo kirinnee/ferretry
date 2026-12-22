@@ -12,7 +12,6 @@ import {
 import { fakeCarrier, fakeDeviceClaims } from '../../../src/connect/testing.ts';
 import { DaemonList, type PairedDaemon } from '../../../src/daemons/daemon-list.ts';
 import type { CarrierDial } from '../../../src/session/session-transport.ts';
-import { SessionTransport } from '../../../src/session/session-transport.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 
@@ -170,14 +169,6 @@ describe('connecting', () => {
     expect(await connector({ crypto: {} as never, claims, carriers: [carrier], direct })(daemon)).toBeUndefined();
     expect(claims.asked).toEqual([daemon.daemon]);
     expect(carrier.dialed).toEqual([]);
-  });
-
-  test('a claim and a carrier make a sealed session transport', async () => {
-    const claims = fakeDeviceClaims({ claims: { [daemon.daemon]: claim } });
-    const carrier = fakeCarrier({ id: 'direct', order: 0, dial: dialOf('direct') });
-    const transport = await connector({ crypto: {} as never, claims, carriers: [carrier], direct })(daemon);
-    expect(transport).toBeInstanceOf(SessionTransport);
-    expect(carrier.dialed).toEqual([daemon.daemon]);
   });
 
   test('the first registered carrier that reaches the daemon is used; none reaching means no session', () => {

@@ -3,9 +3,13 @@
  * sentences under it.
  */
 import { describe, expect, it } from 'bun:test';
-import type { ReplyVoiceView } from '../../../../../contract/index.ts';
+import { ELEVENLABS_PATH, type ReplyVoiceView } from '../../../../../contract/index.ts';
 import { ReplyVoiceRow, type ReplyVoiceState } from '../../../../../app/features/settings/reply-voice.tsx';
-import { mount } from '../../../../support/app/dom.ts';
+import { VoiceModeSettings } from '../../../../../app/features/settings/voice-mode-settings.tsx';
+import { LiveVoiceSettingsProvider } from '../../../../../app/hooks/use-live-voice-settings.ts';
+import { LiveVoiceSettingsStore } from '../../../../../app/lib/voice-chat/live-settings.ts';
+import { daemonConnection } from '../../../../../app/shell-voice.ts';
+import { interact, mount, must } from '../../../../support/app/dom.ts';
 
 const view = (overrides: Partial<ReplyVoiceView> = {}): ReplyVoiceView => ({
   state: 'not_installed',
@@ -48,5 +52,58 @@ describe('<ReplyVoiceRow>', () => {
     const mounted = await mount(<ReplyVoiceRow state={stateOf(null)} speechReady={false} />);
     expect(mounted.container.textContent).toBe('');
     await mounted.unmount();
+  });
+});
+
+describe('Voice mode settings with a stored ElevenLabs key', () => {
+  it('uses the key for the voice list only when the person presses Load my voices: none before, one after', async () => {
+    const asked: string[] = [];
+    const answers: Record<string, unknown> = {
+      '/v1/voice/engine': {
+        state: 'ready',
+        machine: 'desk',
+        label: 'Parakeet',
+        sizeBytes: 1,
+        doneBytes: 1,
+        loaded: false,
+      },
+      '/v1/voice/reply-voice': view(),
+      [ELEVENLABS_PATH]: {
+        usage: { day: '2026-12-21', usedChars: 0, dailyChars: 20_000 },
+        keySet: true,
+        model: 'eleven_flash_v2_5',
+      },
+      [`${ELEVENLABS_PATH}/voices`]: { voices: [{ id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah' }] },
+    };
+    const client = {
+      request: async (path: string, schema: { parse: (value: unknown) => unknown }) => {
+        asked.push(path);
+        if (path.startsWith('/v1/config/file?'))
+          return schema.parse({ text: 'replyVoice:\n  provider: elevenlabs\n', etag: 'one' });
+        if (path in answers) return schema.parse(answers[path]);
+        throw new Error('not in this fake');
+      },
+    };
+    const lists = () => asked.filter(path => path === `${ELEVENLABS_PATH}/voices`).length;
+    const settle = () => interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+    const mounted = await mount(
+      <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore(null)}>
+        <VoiceModeSettings
+          connection={daemonConnection({ daemonId: 'a', baseUrl: 'https://a.example.test', deviceId: 'token-a' })}
+          createClient={async () => client as never}
+        />
+      </LiveVoiceSettingsProvider>,
+    );
+    try {
+      await settle();
+      expect(asked, 'the page read what ElevenLabs says of the key').toContain(ELEVENLABS_PATH);
+      const load = must(mounted.container.querySelector<HTMLButtonElement>('[data-voice-eleven-load]'), 'the button');
+      expect(lists(), 'opening the page uses the key for nothing').toBe(0);
+      await interact(() => load.click());
+      await settle();
+      expect(lists(), 'one press is one use').toBe(1);
+    } finally {
+      await mounted.unmount();
+    }
   });
 });

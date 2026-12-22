@@ -48,6 +48,9 @@ function documentsPort(docs: Map<string, Doc>): StatePort {
     append: async () => {
       throw new Error('the fixture holds no journal');
     },
+    makeDurable: async () => {
+      throw new Error('the fixture performs no filesystem durability calls');
+    },
     lines: () => (async function* () {})(),
     range: async () => undefined,
     list: async file =>

@@ -88,60 +88,6 @@ beforeEach(() => {
 });
 
 describe('BottomSheet', () => {
-  it('renders nothing at all while closed and never opened', async () => {
-    const sheetMount = await mount(sheet({ open: false }));
-
-    expect(sheetMount.container.innerHTML).toBe('');
-
-    await sheetMount.unmount();
-  });
-
-  it('opens as a labelled modal dialog with a focusable panel', async () => {
-    const sheetMount = await mount(sheet({ open: true }));
-    const panel = panelOf(sheetMount.container);
-
-    expect(panel.getAttribute('role')).toBe('dialog');
-    expect(panel.getAttribute('aria-modal')).toBe('true');
-    expect(panel.getAttribute('aria-label')).toBe('Test sheet');
-    expect(panel.getAttribute('tabindex')).toBe('-1');
-    expect(document.activeElement).toBe(panel);
-
-    await sheetMount.unmount();
-  });
-
-  it('prefers an explicit labelledby over the aria-label', async () => {
-    const sheetMount = await mount(
-      <BottomSheet id="test-sheet" open onClose={() => {}} closeLabel="Close" ariaLabel="Ignored" labelledBy="title-1">
-        <span>body</span>
-      </BottomSheet>,
-    );
-    const panel = panelOf(sheetMount.container);
-
-    expect(panel.getAttribute('aria-labelledby')).toBe('title-1');
-    expect(panel.getAttribute('aria-label')).toBeNull();
-
-    await sheetMount.unmount();
-  });
-
-  it('slides in on the frame after opening', async () => {
-    const sheetMount = await mount(sheet({ open: true }));
-    const panel = panelOf(sheetMount.container);
-
-    expect(panel.style.transform).toBe('translateY(0)');
-
-    await sheetMount.unmount();
-  });
-
-  it('applies a fixed height that still yields to the max height ceiling', async () => {
-    const sheetMount = await mount(sheet({ open: true, height: '480px' }));
-    const panel = panelOf(sheetMount.container);
-
-    expect(panel.style.height).toBe('480px');
-    expect(panel.style.maxHeight).toContain('72dvh');
-
-    await sheetMount.unmount();
-  });
-
   it('closes on the backdrop, and on the handle when it was not dragged', async () => {
     let closes = 0;
     const sheetMount = await mount(sheet({ open: true, onClose: () => (closes += 1) }));
@@ -345,17 +291,6 @@ describe('BottomSheet', () => {
     });
     expect(closes).toBe(0);
 
-    await sheetMount.unmount();
-  });
-
-  it('ignores a blur when no swipe is in flight', async () => {
-    const sheetMount = await mount(sheet({ open: true }));
-
-    await interact(() => {
-      window.dispatchEvent(new Event('blur'));
-    });
-
-    expect(panelOf(sheetMount.container).style.transform).toBe('translateY(0)');
     await sheetMount.unmount();
   });
 

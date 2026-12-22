@@ -5,8 +5,9 @@ import type { Clock } from '../../../contract/ports/clock.ts';
 import type { OwnerDeclaration } from './grants.ts';
 import { type HostedKind, hostedKindForWord } from './kinds.ts';
 import { MASK_METHOD, maskHandler } from './mask-handler.ts';
+import { PARKED_RETRY_MS } from './budget.ts';
 import type { HostedRegistry } from './registry.ts';
-import { HostedSupervisor, type HostedSpawn, type SupervisorOptions } from './supervisor.ts';
+import { HostedSupervisor, type HostedSpawn, type HostedStatus, type SupervisorOptions } from './supervisor.ts';
 
 /** The environment name the Tail host's state folder travels in (`FYD_HOSTED_` + `STATE`: the program reads `STATE`). */
 export const TAILS_STATE_ENVIRONMENT = 'FYD_HOSTED_STATE';
@@ -34,7 +35,12 @@ export interface MountedTails {
   start(): Promise<void>;
   /** Drains and ends it. */
   stop(): Promise<void>;
+  /** Where the process stands now: what the doctor shows. */
+  status(): Pick<HostedStatus, 'state' | 'lastExit'>;
 }
+
+/** What a person loses while the Tail host is down, in the log and in the doctor. */
+export const TAILS_DOWN = 'chats show no new replies and voice does not speak them';
 
 /**
  * Mounts the Tail host: the kernel starts `fyd tails` in its slice at boot and supervises it, and the plugin that
@@ -50,6 +56,8 @@ export function mountTails(options: {
   readonly stateFolder: string;
   /** What the process asks the daemon to mask for it (`redaction.mask`). */
   readonly redaction: Pick<Redaction, 'read'>;
+  /** Told each time the process is parked: a chat with no replies must have its reason in the daemon log. */
+  readonly warn: (sentence: string) => void;
 }): MountedTails | undefined {
   const kind = hostedKindForWord('tails');
   if (kind === undefined) return undefined;
@@ -73,11 +81,18 @@ export function mountTails(options: {
     declaration: options.declaration,
     methods: { 'redaction.mask': MASK_METHOD },
     handlers: { 'redaction.mask': maskHandler(options.redaction) },
-    onState: state => options.registry.notify(kind.kind, state),
+    onState: state => {
+      if (state === 'parked')
+        options.warn(
+          `the Tail host (fyd ${kind.word}) keeps ending, so ${TAILS_DOWN}; it is tried again in ${PARKED_RETRY_MS / 60_000} minutes. ${supervisor.status().lastExit?.sentence ?? ''}`.trim(),
+        );
+      options.registry.notify(kind.kind, state);
+    },
   });
   options.registry.register(kind.kind, options.owner, supervisor);
   return {
     start: () => supervisor.start(),
     stop: () => supervisor.stop(),
+    status: () => supervisor.status(),
   };
 }

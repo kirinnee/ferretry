@@ -184,7 +184,7 @@ its scope, and the declared gaps are [docs/fy-render.md](docs/fy-render.md). It 
 
 `packages/core/vault` owns a secret store whose contract is **use, never read**: an agent names a secret
 and Ferretry runs a command with the value in _that child's_ environment, so the agent never holds a
-credential. **No route, command or API returns a secret value** (two named route exceptions, a running ferret's own renewed MCP token or ChatGPT access token, and one owner-chosen port member, a secret marked "In every terminal" that only Terminals is handed; all in docs/secrets.md) — that is enforced by the types, and
+credential. **Ordinary routes, commands and APIs return no secret value** (the named exceptions: a running ferret’s own renewed MCP token or ChatGPT access token, one owner-chosen port member — a secret marked "In every terminal" that only Terminals is handed — and the owner’s per-act passkey reveal/export; all in docs/secrets.md) — that is enforced by the types, and
 adding a getter would delete the feature. The threat model, the `${secret:NAME}` grammar and the
 declared GAPs are [docs/secrets.md](docs/secrets.md); read it before describing what this protects
 against, because the useful property is narrower than people assume.

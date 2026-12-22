@@ -13,6 +13,7 @@ import { createTailRoster } from '../../tail/lib/roster.ts';
 import { createTailSupervisor } from '../../tail/lib/supervisor.ts';
 import { sweepWhileUp } from '../../tail/lib/sweep.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
+import { createTailSendBridge } from '../lib/tail-send-bridge.ts';
 
 /** How often the roster looks again while the host is up (ferrets with no file yet, ones a change touched, a slice of the rest). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
@@ -79,11 +80,15 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
     },
   });
   const stopRoster = roster.onChange(() => looks.keep(new Set(roster.list().map(item => item.ferretId))));
-  // Old rows are read from the host's log, which lives where the ferret does: a ferret placed on a linked machine has its log
-  // there, and the mirror says so in words rather than answering from this machine's log (which holds nothing of it).
+  const sends = createTailSendBridge({
+    newId,
+    stopped: ferret => registry.get(ferret as FerretId)?.state === 'stopped',
+  });
+  // Old rows stay on the host that owns the ferret's log, including a linked machine's log.
   const mirror = createTailMirror({
     newId,
     clock: kernel.clock,
+    onDrained: (ferret, file) => sends.drained(ferret, file),
     onThisMachine: ferret => registry.get(ferret as FerretId)?.machine === undefined,
   });
   // Which process wrote a row: brackets of the same process identity around two fences of the host. A ferret placed on a linked machine
@@ -103,10 +108,17 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
   });
   // The roster is looked at again every 5 s only while the host is up.
   const sweep = sweepWhileUp({ clock: kernel.clock, everyMs: TAIL_ROSTER_SWEEP_MS, job: () => void roster.tick() });
+  /** Parked, and not up again since: the slow retries in between pass through other states and change nothing for a reader. */
+  let down = false;
+  const downListeners = new Set<() => void>();
   const stopState = kernel.hosted.onState('tails', state => {
+    const was = down;
+    down = state === 'parked' || (down && state !== 'up');
+    if (down && !was) for (const listener of [...downListeners]) listener();
     supervisor.onState(state);
     sweep.onState(state);
     delivery.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
+    sends.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
     looks.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
   kernel.lifecycle.onStop(async () => {
@@ -115,6 +127,7 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
     stopRoster();
     supervisor.stop();
     delivery.stop();
+    sends.stop();
   });
   return {
     refresh: ferret => void roster.refreshFerret(ferret),
@@ -125,6 +138,7 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
     port: {
       tailFeed: mirror.feed,
       tailView: ferret => mirror.view(ferret),
+      tailSend: ferret => (mirror.view(ferret) === undefined ? undefined : sends.port(ferret)),
       tailPage: (ferret, before, max) => mirror.page(ferret, before, max),
       tailAfter: (ferret, after, max) => mirror.after(ferret, after, max),
       tailAround: (ferret, place, before, after) => mirror.around(ferret, place, before, after),
@@ -133,6 +147,13 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
       tailProcess: {
         observe: ferret => spans.observe(ferret),
         processOf: (ferret, record) => spans.processOf(ferret, record),
+      },
+      tailHost: {
+        down: () => down,
+        onDown: listener => {
+          downListeners.add(listener);
+          return () => void downListeners.delete(listener);
+        },
       },
     },
   };
