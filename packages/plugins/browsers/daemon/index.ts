@@ -78,6 +78,8 @@ import type { StartWorker } from './worker/client.ts';
 import { NodeSessionBrowserLauncher, signInRefusal, type MachineState } from './worker/launcher.ts';
 import { engineFor } from './worker/engine.ts';
 import { workerCommand } from './worker/program.ts';
+import { tiedSpawn } from './worker/tied-command.ts';
+import { EndedBrowsers } from './pages/ended.ts';
 
 /** Whether `browsers.yaml` holds this identity among its OWN entries: a name every object inherits (`constructor`, `toString`) is none. */
 function isConfiguredIdentity(config: BrowsersConfig | undefined, identity: string): boolean {
@@ -135,9 +137,11 @@ export function buildBrowsers(
   const config = (): BrowsersConfig | undefined =>
     kernel.config.file(manifest.data.config[0] as ConfigFileDef<BrowsersConfig>);
   const which = (name: string) => () => host.which(name);
+  // Every long-lived child (Chrome, the private display, the VNC, the worker) ends with this daemon, however it dies.
+  const spawn = tiedSpawn(kernel.spawn);
   // The sign-in window's and the private display's processes and time: kernel.spawn and the kernel clock.
   const processes = {
-    spawn: kernel.spawn,
+    spawn,
     clock: kernel.clock,
     platform: host.platform,
     environment: host.environment,
@@ -173,7 +177,7 @@ export function buildBrowsers(
   const command = workerCommand(host.workerProgram(), host.which('node'));
   const startWorker: StartWorker = (args, env) => {
     if ('refused' in command) throw new Error(command.refused);
-    return kernel.spawn.start(command.program, [...command.args, ...args], { env });
+    return spawn.start(command.program, [...command.args, ...args], { env });
   };
   // Who holds a loopback port, proved from the kernel's `/proc` reads (`kernel.hostFacts`).
   // Only closures over the five reads the prover makes, so the object it holds cannot be cast back to the whole port.
@@ -213,7 +217,7 @@ export function buildBrowsers(
     new NodeSessionBrowserLauncher(
       profile,
       startWorker,
-      { clock: kernel.clock, spawn: kernel.spawn, fetch: kernel.fetch, host },
+      { clock: kernel.clock, spawn, fetch: kernel.fetch, host },
       host.environment,
       undefined,
       {
@@ -665,7 +669,20 @@ export function buildBrowsers(
       }),
   });
 
+  // A ferret that ended keeps no browser running (`pages/ended.ts`): its pages close, except one a person holds or a screen watches.
+  const ended = new EndedBrowsers({
+    release: async ferret =>
+      await pages.releaseSession(
+        ferret,
+        undefined,
+        async pageId => (await control.takeoverOf(ferret, { surface: 'browser', id: pageId })) !== undefined,
+      ),
+    stateOf: async ferret => (await ctx.uses.ferrets.current()?.get(ferret as FerretId))?.state,
+    after: (delay, action) => kernel.clock.after(milliseconds(delay), action),
+  });
+
   kernel.lifecycle.onStop(async () => {
+    ended.stop();
     cancelStealthAudit();
     cancelLeavingRemotes();
     await pages.closeAll().catch(() => undefined);
@@ -755,6 +772,7 @@ export function buildBrowsers(
       'reference.catalog:%browser': new BrowsersReferenceMenu(pages, kernel.redaction),
       // What a launch says about stealth: FY_BROWSER_STEALTH is 1 only while the machine switch is on in effect.
       'launch.parts': () => [{ id: 'browsers', item: browserLaunchPart(config) }],
+      'ferret.changed': payload => ended.changed(payload),
     },
   };
 }

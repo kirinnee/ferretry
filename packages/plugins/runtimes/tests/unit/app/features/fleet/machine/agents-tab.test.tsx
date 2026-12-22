@@ -639,6 +639,28 @@ describe('the Agents tab', () => {
     });
   });
 
+  it('B2) a FAILED "Keep it off" is seen: its switch is off in the draft and in effect, and the line still stays until a save starts or that switch is flipped', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: 'pending',
+        }),
+        [SAVE]: new Error('This machine did not answer.'),
+      },
+    });
+    await click(view.container, '[data-agent-control-keep-off="ferretrySettings"]');
+    expect(must(view.container.querySelector('[data-agent-control-not-saved]'), 'not saved').textContent).toBe(
+      'Ferretry settings was not saved: This machine did not answer.',
+    );
+    // The waiting ON is still there, and the button to try again.
+    expect(view.container.querySelector('[data-agent-control-waiting-value]')).not.toBeNull();
+    expect(view.container.querySelector('[data-agent-control-keep-off="ferretrySettings"]')).not.toBeNull();
+    // Flipping that switch is the person's next word: the line goes.
+    await flip(view.container, 'Ferretry settings');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+  });
+
   it('"Keep it off" keeps the other switches the person flipped but has not saved yet', async () => {
     const view = await open({
       routes: {
@@ -683,6 +705,21 @@ describe('the Agents tab', () => {
     );
     // What is in effect now is Terminals off (from the first answer); Page scripts is still the person's unsaved word.
     expect(view.container.querySelector('[data-change-submit]')).not.toBeNull();
+  });
+
+  it('9) "X was not saved" goes on Undo, and once every switch it names is back to what is in effect', async () => {
+    const view = await open({ routes: { [SAVE]: new Error('This machine did not answer.') } });
+    await flip(view.container, 'Terminals');
+    await click(view.container, '[data-change-submit]');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).not.toBeNull();
+    await click(view.container, '[data-agent-control-undo]');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+    // The same, by flipping the one switch back: nothing of it is left to save.
+    await flip(view.container, 'Terminals');
+    await click(view.container, '[data-change-submit]');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).not.toBeNull();
+    await flip(view.container, 'Terminals');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
   });
 
   it('C) a network error on the only call: nothing was saved, the switch keeps the person’s word, and the page says so', async () => {
@@ -762,7 +799,7 @@ describe('the Agents tab', () => {
     await flip(named.container, 'Page scripts');
     await click(named.container, '[data-change-submit]');
     expect(must(named.container.querySelector('[data-agent-control-note]'), 'note').textContent).toContain(
-      'A change is waiting: agents may now control page scripts.',
+      'A change is waiting: “agents may now control page scripts”.',
     );
 
     const refused = await open({ routes: { [SAVE]: new Error('Not allowed.') } });

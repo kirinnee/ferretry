@@ -6,7 +6,7 @@
 import { describe, it } from 'bun:test';
 import type { AccessApi } from '@ferretry/plugin-access/contract';
 import type { GateApi } from '@ferretry/core-gate/contract';
-import type { Log } from '@ferretry/kernel/contract';
+import type { ConfigPort, Log } from '@ferretry/kernel/contract';
 import { config, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { UsesHandle } from '@ferretry/kernel/manifest';
@@ -276,6 +276,86 @@ describe('KernelAccountDefaultsWriter', () => {
     // Assert
     should(actual).be.instanceOf(AccountDefaultsNotWritten);
     should((actual as AccountDefaultsNotWritten).outcome).equal('conflict');
+  });
+});
+
+/**
+ * `port`, except that its FIRST write to `accounts.yaml` is parked until `release()`: the order of two saves is forced
+ * by the test (no clock, no many tries). `reached` settles once that write is waiting.
+ */
+function gatedFirstWrite(port: Pick<ConfigPort, 'file' | 'fileState' | 'writeAsOwner'>) {
+  const gate = Promise.withResolvers<undefined>();
+  const reached = Promise.withResolvers<undefined>();
+  let parked = false;
+  const gated: Pick<ConfigPort, 'file' | 'fileState' | 'writeAsOwner'> = {
+    file: def => port.file(def),
+    fileState: def => port.fileState(def),
+    writeAsOwner: async (def, name, edit, options) => {
+      if (!parked) {
+        parked = true;
+        reached.resolve(undefined);
+        await gate.promise;
+      }
+      return await port.writeAsOwner(def, name, edit, options);
+    },
+  };
+  return { gated, reached: reached.promise, release: () => gate.resolve(undefined) };
+}
+
+describe('a settings save sends only the keys that changed (accounts.yaml)', () => {
+  /** A file the owner has already confirmed (a file seen for the first time waits for the owner), so nothing is held. */
+  async function seeded(text: string) {
+    const world = await defaults({ judge: true, text });
+    for (const edit of world.files.writer().held()) await world.files.writer().confirm(edit.id);
+    return world;
+  }
+  const TWO = 'switches:\n  AA: ask-first\n  BB: ask-first\nsites:\n  github.com: AA\n  gitlab.com: BB\n';
+
+  it('should keep both switches when the switches of two accounts are saved in a forced order', async () => {
+    // Arrange — both saves read the file as it is now; the first one's write is parked behind the second's.
+    const { port, writer: second } = await seeded(TWO);
+    should(port.fileState(DEFINITION as never).state).equal('valid');
+    const { gated, reached, release } = gatedFirstWrite(port);
+    const first = new KernelAccountDefaultsWriter(gated, DEFINITION as never);
+
+    // Act — AA is set to Never (parked), BB is set to Never and lands, then the first write goes through.
+    const firstSave = first.amend(file => ({ ...file, switches: { ...file.switches, AA: 'never' } }), 'refuse');
+    await reached;
+    await second.amend(file => ({ ...file, switches: { ...file.switches, BB: 'never' } }), 'refuse');
+    release();
+    await firstSave;
+
+    // Assert — both switches are as their saves left them.
+    should((port.file(DEFINITION as never) as { switches?: unknown }).switches).deepEqual({
+      AA: 'never',
+      BB: 'never',
+    });
+  });
+
+  it('should keep both removed default lines removed when two lines are saved in a forced order', async () => {
+    const { port, writer: second } = await seeded(TWO);
+    const { gated, reached, release } = gatedFirstWrite(port);
+    const first = new KernelAccountDefaultsWriter(gated, DEFINITION as never);
+
+    const firstSave = first.amend(file => ({ ...file, sites: { 'gitlab.com': 'BB' } }), 'refuse');
+    await reached;
+    await second.amend(file => ({ ...file, sites: { 'github.com': 'AA' } }), 'refuse');
+    release();
+    await firstSave;
+
+    should((port.file(DEFINITION as never) as { sites?: unknown }).sites).deepEqual({});
+  });
+
+  it('should still write a section the file does not hold yet, and still remove a line', async () => {
+    const { port, writer } = await seeded(TWO);
+
+    await writer.amend(file => ({ ...file, folders: { '~/work': { x: 'AA' } } as never }), 'refuse');
+    await writer.amend(file => ({ ...file, sites: { 'github.com': 'AA' } }), 'refuse');
+
+    const file = port.file(DEFINITION as never) as { sites?: unknown; folders?: unknown; switches?: unknown };
+    should(file.sites).deepEqual({ 'github.com': 'AA' });
+    should(file.folders).deepEqual({ '~/work': { x: 'AA' } });
+    should(file.switches).deepEqual({ AA: 'ask-first', BB: 'ask-first' });
   });
 });
 

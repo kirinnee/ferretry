@@ -428,6 +428,84 @@ describe('WardenOverview', () => {
     }
   });
 
+  it('should never say there are no notifications while the Warden has an open notice, and list it', async () => {
+    // Arrange: a clean ferret feed, and a status that carries one open disk notice
+    const open = {
+      id: 'A9',
+      title: 'The disk is nearly full',
+      why: 'Disk: 97% full.',
+      howToResolve: 'Free disk space: delete old worktrees, caches and build output you do not need.',
+      since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+      needsOwner: true,
+    };
+    const view = await render({
+      status: ready(wardenStatus({ lastSweepAt: '2026-07-31T11:59:00.000Z', notices: [open] })),
+      attention: ready(wardenAgenda({ outcome: 'clean-sweep' })),
+    });
+    try {
+      // Act
+      const text = view.container.textContent ?? '';
+      const listed = [...view.container.querySelectorAll('[data-warden-notice]')].map(row => row.textContent);
+
+      // Assert
+      expect(text).not.toContain('No Warden notifications');
+      expect(view.container.querySelector('[data-warden-inbox="none"]')).toBeNull();
+      expect(view.container.querySelector('[data-warden-inbox="link"]')?.textContent).toContain(
+        '1 Warden notification in Inbox',
+      );
+      expect(listed).toEqual([`${open.title} — ${open.howToResolve}`]);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should count an open notice without naming an Inbox when no Agenda is installed', async () => {
+    const view = await mount(
+      <WardenOverview
+        {...props({
+          status: ready(
+            wardenStatus({
+              lastSweepAt: '2026-07-31T11:59:00.000Z',
+              notices: [
+                {
+                  id: 'A9',
+                  title: 'The disk is nearly full',
+                  why: 'w',
+                  howToResolve: '',
+                  since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+                  needsOwner: true,
+                },
+              ],
+            }),
+          ),
+          attention: ready(wardenAgenda({ outcome: 'clean-sweep' })),
+        }).props}
+      />,
+    );
+    try {
+      const line = view.container.querySelector('[data-warden-inbox="link"]');
+      expect(line?.textContent).toBe('1 Warden notification');
+      expect(line?.querySelector('a')).toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should list no notice, and say none, once the notice has closed', async () => {
+    // Arrange
+    const view = await render({
+      status: ready(wardenStatus({ lastSweepAt: '2026-07-31T11:59:00.000Z', notices: [] })),
+      attention: ready(wardenAgenda({ outcome: 'clean-sweep' })),
+    });
+    try {
+      // Assert
+      expect(view.container.querySelector('[data-warden-notice]')).toBeNull();
+      expect(view.container.textContent).toContain('No Warden notifications');
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('should say there are no notifications as plain text, not a link', async () => {
     // Arrange
     const view = await render({ attention: ready(wardenAgenda({ outcome: 'clean-sweep' })) });

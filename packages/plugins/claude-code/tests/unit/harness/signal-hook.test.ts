@@ -7,6 +7,7 @@ import {
   CLAUDE_IDLE_MATCHER,
   CLAUDE_PERMISSION_MATCHER,
   CLAUDE_SIGNAL_HOOKS,
+  claudeConversationCommand,
   claudeSignalCommand,
   withSignalHooks,
 } from '../../../daemon/lib/harness/signal-hook.ts';
@@ -19,14 +20,20 @@ import {
 const TOKEN = 'fys_test-token-not-a-real-credential';
 
 describe('the Claude report hooks in the fixed layer', () => {
-  it('puts a report hook on Stop, both Notification kinds, PreCompact and SessionStart:compact, beside the print hooks', () => {
+  it('puts a report hook on Stop, both Notification kinds, PreCompact, SessionStart and UserPromptSubmit, beside the print hooks', () => {
     for (const mode of ['auto', 'skip'] as const) {
       const { overlay } = fixedLayer(mode, '/work');
       const commands = (event: string): string[] =>
         (overlay.hooks[event] as ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>).flatMap(group =>
           group.hooks.map(entry => entry.command),
         );
-      should(Object.keys(overlay.hooks).toSorted()).eql(['Notification', 'PreCompact', 'SessionStart', 'Stop']);
+      should(Object.keys(overlay.hooks).toSorted()).eql([
+        'Notification',
+        'PreCompact',
+        'SessionStart',
+        'Stop',
+        'UserPromptSubmit',
+      ]);
       should(commands('Stop')).eql([claudeSignalCommand('turn-done')]);
       should(overlay.hooks.Notification).eql([
         {
@@ -38,8 +45,16 @@ describe('the Claude report hooks in the fixed layer', () => {
       // The print hook comes first, then the report: the text a ferret reads is unchanged.
       should(commands('PreCompact')).have.length(2);
       should(commands('PreCompact')[1]).equal(claudeSignalCommand('compaction-start'));
-      should(commands('SessionStart')).have.length(2);
+      // SessionStart: the print hook, the compact report, and the conversation report of EVERY source (no matcher).
+      should(commands('SessionStart')).have.length(3);
       should(commands('SessionStart')[1]).equal(claudeSignalCommand('compaction-done'));
+      should(commands('SessionStart')[2]).equal(claudeConversationCommand());
+      should((overlay.hooks.SessionStart as ReadonlyArray<{ matcher?: string }>).map(group => group.matcher)).eql([
+        'compact',
+        'compact',
+        undefined,
+      ]);
+      should(commands('UserPromptSubmit')).eql([claudeConversationCommand()]);
       // Never in the fingerprinted settings entry, which is what a ferret's own folder reads.
       should('hooks' in fixedLayer(mode, '/work').settings).equal(false);
     }
@@ -68,7 +83,8 @@ describe('the Claude report hooks in the fixed layer', () => {
   it('has a report for each kind the daemon takes, and no kind it does not', () => {
     const named = Object.values(CLAUDE_SIGNAL_HOOKS)
       .flat()
-      .flatMap(group => group.hooks.map(entry => /'([a-z-]+)' \| curl/u.exec(entry.command)?.[1]));
+      .flatMap(group => group.hooks.map(entry => /'([a-z-]+)' \| curl/u.exec(entry.command)?.[1]))
+      .filter(kind => kind !== undefined);
     should(named.toSorted()).eql([...FERRET_SIGNAL_KINDS].toSorted());
   });
 
@@ -78,6 +94,21 @@ describe('the Claude report hooks in the fixed layer', () => {
     should(merged.PreCompact).have.length(2);
     should(merged.Other).eql([{ other: true }]);
     should(merged.Stop).have.length(1);
+  });
+});
+
+describe('the conversation report command', () => {
+  it('sends only the id: the credential, the prompt and the transcript path never reach a command line', () => {
+    const command = claudeConversationCommand();
+    should(command).not.containEql(TOKEN);
+    should(command).not.match(/curl[^|]*Authorization/u);
+    should(command).containEql('curl -K -');
+    should(command).not.match(/\bjq\b|\bfy\b/u);
+    // Stdin is read for a bounded window and never from a terminal, so the hook never waits on it.
+    should(command).match(/dd bs=\d+ count=1/u);
+    should(command).containEql('[ ! -t 0 ]');
+    should(command).containEql('A-Za-z0-9-');
+    should(command).not.containEql('transcript_path');
   });
 });
 

@@ -341,6 +341,8 @@ export interface Permissions extends PublicDoorPermission {
   readonly hostFacts?: true;
   /** It reads THIS process's own `/proc/self/io` and `/proc/self/stat` through `kernel.selfCounters` (Usage's profile), and no other file or pid. */
   readonly selfCounters?: true;
+  /** It opens a peer-attested helper channel through `kernel.helperChannel` (Accounts' docker credential helper). Only Accounts may declare it; the boot refuses any other plugin. */
+  readonly helperChannel?: true;
   /** It lists the directories the host polls instead of watching through `kernel.fileEvents.polled()` (Usage's profile); it watches none. */
   readonly fileEvents?: true;
   /**
