@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -64,7 +64,7 @@ afterAll(async () => {
 
 const VARIANTS = ([390, 1440] as const).flatMap(width =>
   (['light', 'dark'] as const).flatMap(scheme =>
-    (['studio', 'neumorphism'] as const).map(style => ({
+    (['neumorphism', 'studio'] as const).map(style => ({
       name: `${width}-${scheme}-${style}`,
       width,
       phone: width === 390,
@@ -113,7 +113,8 @@ const press = async (tab: Page, name: string): Promise<void> => {
 };
 
 describe('the GitHub accounts screen', () => {
-  for (const variant of VARIANTS) {
+  // Every scene of the screen stays in a default run; only the width x scheme x look grid is sampled (neumorphism first: the riskier look).
+  for (const variant of cells(VARIANTS, { sample: ['style'] })) {
     it(`${variant.name}: empty, consent words, waiting code, connected accounts, expired code`, async () => {
       const empty = await open(variant, '');
       try {

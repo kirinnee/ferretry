@@ -12,9 +12,11 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import {
+  cells,
   describeRoundMisses,
   roundSafeMisses,
   sceneServerCommand,
+  settled,
   sharedChromium,
 } from '@ferretry/app/testing/browser';
 
@@ -44,16 +46,17 @@ afterAll(() => {
   server?.kill();
 });
 
-const SETTLE_EVERY_MS = 250;
+const SETTLE_EVERY_MS = 50;
 const SETTLE_UP_TO_MS = 10_000;
 
 /**
  * The round-safe misses once the measure is STABLE. On a cold server the stats grid ("Cost Tokens Turns Active…") is still
  * filling in when the panel text first appears, and a read taken then lists boxes that are about to move (9 misses on the first
- * run on a fresh server, none on the next). So the page is re-read every 250 ms until two reads agree, for up to 10 s; a real
+ * run on a fresh server, none on the next). So the page is settled first, then re-read every 50 ms until two reads agree, for up to 10 s; a real
  * miss is the same on every read, so it still fails, with the last read.
  */
 const settledRoundMisses = async (page: Page): Promise<Awaited<ReturnType<typeof roundSafeMisses>>> => {
+  await settled(page);
   const deadline = Date.now() + SETTLE_UP_TO_MS;
   let previous = await roundSafeMisses(page);
   while (Date.now() < deadline) {
@@ -75,9 +78,16 @@ const WIDTHS = [
   { width: 1440, height: 1000, phone: false },
 ] as const;
 
-for (const look of LOOKS) {
-  for (const size of WIDTHS) {
-    for (const scheme of ['light', 'dark'] as const) {
+// Riskiest look first (the sample takes the first match): a default run is phone-light and desktop-dark in Neumorphism; FY_VISUAL_GRID=full runs all twelve.
+const GRID = [...LOOKS]
+  .reverse()
+  .flatMap(look =>
+    WIDTHS.flatMap(size => (['light', 'dark'] as const).map(scheme => ({ look, size, width: size.width, scheme }))),
+  );
+
+{
+  for (const { look, size, scheme } of cells(GRID, { sample: ['look'] })) {
+    {
       describe(`insights by purpose: ${look.style} ${size.width} ${scheme}`, () => {
         it('lists every purpose and Unlabelled, inside the page and round-safe', async () => {
           const context = await browser.newContext({

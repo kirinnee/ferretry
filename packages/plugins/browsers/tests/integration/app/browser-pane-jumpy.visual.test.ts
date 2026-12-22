@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 import {
   type ServedScene,
@@ -38,6 +38,7 @@ afterAll(async () => {
   await served?.stop();
 });
 
+const LOOKS = ['neumorphism', 'genz', 'studio'] as const;
 const ACTIVITY = '[data-browser-activity]';
 const PROGRESS = '[data-browser-progress]';
 
@@ -73,7 +74,7 @@ const check = async (viewport: Viewport): Promise<void> => {
     await tab.evaluate(() => {
       window.__tops = { page: [], controls: [] };
     });
-    await pause(100);
+    await settled(tab, { loading: true });
     await shoot(tab, 'idle', viewport.name);
 
     // A blip shorter than the show delay is never announced.
@@ -132,8 +133,16 @@ const check = async (viewport: Viewport): Promise<void> => {
   }
 };
 
+/** Width x scheme x look rows: a default run takes the first phone-light and the first desktop-dark row, FY_VISUAL_GRID=full every one. */
+const GRID = VIEWPORTS.flatMap(viewport =>
+  THEMES.flatMap(theme => LOOKS.map(look => ({ viewport, width: viewport.width, scheme: theme, look }))),
+);
+
 describe('the browser pane holds still while the browser works', () => {
-  for (const viewport of VIEWPORTS)
+  // The look does not change this test (it loads the studio look), so the look is the one thing the sample may drop.
+  for (const viewport of cells(
+    VIEWPORTS.flatMap(each => THEMES.map(theme => ({ viewport: each, width: each.width, scheme: theme }))),
+  ).map(row => row.viewport))
     it(`never moves the page view or the toolbar as busy and loading flip (${viewport.name})`, async () => {
       await check(viewport);
     });
@@ -143,45 +152,44 @@ describe('the browser pane holds still while the browser works', () => {
 const WORST = 'actor=none&connection=disconnected';
 
 describe('the status row stays readable at its longest', () => {
-  for (const viewport of VIEWPORTS)
-    for (const family of ['studio', 'genz', 'neumorphism'] as const)
-      for (const theme of THEMES)
-        it(`shows every word of the row whole, nothing clipped or collapsed (${viewport.name}, ${family}, ${theme})`, async () => {
-          const context = await sceneContext(browser, served.origin, viewport, theme);
-          try {
-            const tab = await context.newPage();
-            await tab.goto(`${served.origin}/?theme=${family}-${theme}&${WORST}`);
-            await tab.waitForSelector('[data-browser-status-row]');
-            const cut = await tab.evaluate(() => {
-              const row = document.querySelector<HTMLElement>('[data-browser-status-row]') as HTMLElement;
-              const edge = row.getBoundingClientRect().right;
-              return (
-                [...row.children]
-                  .map(each => each as HTMLElement)
-                  // A word is cut when its text is wider than its box (truncated), or when its box is pushed past the row.
-                  .filter(
-                    each =>
-                      each.textContent !== '' &&
-                      (each.scrollWidth > each.clientWidth + 1 || each.getBoundingClientRect().right > edge + 0.5),
-                  )
-                  .map(each => each.textContent)
-              );
-            });
-            expect(cut).toEqual([]);
-            const chip = await tab.evaluate(() => {
-              const node = [...document.querySelectorAll<HTMLElement>('[data-browser-status-row] > *')].find(
-                each => each.textContent === 'No input yet',
-              );
-              return node === undefined ? 0 : node.getBoundingClientRect().width;
-            });
-            // The chip keeps room for its words (it used to collapse to an empty circle).
-            expect(chip).toBeGreaterThan(60);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `browser-worst-${family}-${viewport.name}-${theme}.png`) });
-          } finally {
-            await context.close();
-          }
+  // Riskiest look first: the sample takes the first match (neumorphism's face is the widest, genz the heaviest).
+  for (const { viewport, scheme: theme, look: family } of cells(GRID, { sample: ['look'] }))
+    it(`shows every word of the row whole, nothing clipped or collapsed (${viewport.name}, ${family}, ${theme})`, async () => {
+      const context = await sceneContext(browser, served.origin, viewport, theme);
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${served.origin}/?theme=${family}-${theme}&${WORST}`);
+        await tab.waitForSelector('[data-browser-status-row]');
+        const cut = await tab.evaluate(() => {
+          const row = document.querySelector<HTMLElement>('[data-browser-status-row]') as HTMLElement;
+          const edge = row.getBoundingClientRect().right;
+          return (
+            [...row.children]
+              .map(each => each as HTMLElement)
+              // A word is cut when its text is wider than its box (truncated), or when its box is pushed past the row.
+              .filter(
+                each =>
+                  each.textContent !== '' &&
+                  (each.scrollWidth > each.clientWidth + 1 || each.getBoundingClientRect().right > edge + 0.5),
+              )
+              .map(each => each.textContent)
+          );
         });
+        expect(cut).toEqual([]);
+        const chip = await tab.evaluate(() => {
+          const node = [...document.querySelectorAll<HTMLElement>('[data-browser-status-row] > *')].find(
+            each => each.textContent === 'No input yet',
+          );
+          return node === undefined ? 0 : node.getBoundingClientRect().width;
+        });
+        // The chip keeps room for its words (it used to collapse to an empty circle).
+        expect(chip).toBeGreaterThan(60);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `browser-worst-${family}-${viewport.name}-${theme}.png`) });
+      } finally {
+        await context.close();
+      }
+    });
 });
 
 /** Every word the row speaks, at the phone widths people really hold (320 is the narrowest), at the Larger text size. */
@@ -258,8 +266,7 @@ const openMeasured = async (
     if (state === 'loading') await labelIs(tab, 'Loading page…', 3_000);
     // The label slot is sized in `ch`, so its words are measured against the face that will draw them: wait for the theme's
     // fonts the way the other pane scenes do, not for a fixed pause that a loaded runner outruns.
-    await tab.evaluate(async () => await document.fonts.ready);
-    await pause(200);
+    await settled(tab, { loading: true });
     return { context, tab, cut: await cutWords(tab) };
   } catch (error) {
     await context.close();
@@ -268,9 +275,13 @@ const openMeasured = async (
 };
 
 describe('the pane header stays whole at the Larger text size on a phone', () => {
+  // Every phone width stays (320 is the narrowest, the riskiest); only the look is sampled, one look per width and state.
   for (const width of NARROW)
-    for (const family of ['studio', 'genz', 'neumorphism'] as const)
-      for (const [state, query] of Object.entries(LONGEST))
+    for (const [state, query] of Object.entries(LONGEST))
+      for (const { look: family } of cells(
+        LOOKS.map(look => ({ width, scheme: 'light', look })),
+        { sample: ['look'] },
+      ))
         it(`cuts no word of a nested label (${width}px, ${family}, ${state})`, async () => {
           const { context, tab, cut } = await openMeasured(width, family, state, query);
           try {
@@ -291,7 +302,7 @@ describe('the pane header stays whole at the Larger text size on a phone', () =>
             const before = await shape();
             await tab.evaluate(on => window.__setLoading(on), state !== 'loading');
             await labelIs(tab, state === 'loading' ? '' : 'Loading page…', 3_000);
-            await pause(200);
+            await settled(tab, { loading: true });
             expect(await shape()).toEqual(before);
             const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
             expect(overflow).toBeLessThanOrEqual(0);

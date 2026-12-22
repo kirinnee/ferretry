@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 /** Conversation's package folder: Durian's stylesheet and the app's theme for it (a scene is not built by Vite, which makes them in the app). */
@@ -64,6 +64,29 @@ const VIEWPORTS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 },
   { name: 'laptop', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1 },
 ] as const;
+
+/** The width x scheme grid of the two Work-text scenes: one phone-light and one laptop-dark cell by default, all four under FY_VISUAL_GRID=full. */
+const GRID = VIEWPORTS.flatMap(({ name, viewport }) =>
+  (['light', 'dark'] as const).map(scheme => ({ name, width: viewport.width, scheme })),
+);
+
+/** The height of the Work document at this width has been remembered on the device (it is written after the first draw). */
+const remembered = async (tab: Page, width: number): Promise<void> => {
+  await tab.waitForFunction(
+    wide =>
+      Object.keys(JSON.parse(window.localStorage.getItem('fy-work-height-v1') ?? '{}') as Record<string, number>).some(
+        key => key.startsWith('task:F3:brief') && key.endsWith(`\u0000${String(wide)}`),
+      ),
+    width,
+  );
+};
+
+/** The box that held the plain text has let go: the document is the page, at its own height. */
+const released = async (tab: Page): Promise<void> => {
+  await tab.waitForFunction(
+    () => document.querySelector('[data-section="brief"] [style*="overflow: hidden"]') === null,
+  );
+};
 
 /**
  * Holds the Durian worker's work until `window.releaseParse()`, so the stand-in is the page for as long as a test likes,
@@ -172,8 +195,8 @@ const fitsWidth = async (tab: Page): Promise<boolean> =>
   await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
 describe('Work text drawn by Durian hypermedia', () => {
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const) {
+  {
+    for (const { name, scheme } of cells(GRID)) {
       it(`draws a task spec with a table, a reference and a fence (${name}, ${scheme})`, async () => {
         const { tab, close } = await open(name, scheme, '&scene=task');
         try {
@@ -225,6 +248,7 @@ describe('Work text drawn by Durian hypermedia', () => {
         }
       }, 60_000);
     }
+  }
 
   /** A first view (the worker held, then let go), then a REVISIT in the same browsing context with the worker held again. */
   const revisitScenes = [
@@ -243,9 +267,9 @@ describe('Work text drawn by Durian hypermedia', () => {
           expect(await tab.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
           await tab.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
           await tab.waitForSelector('[data-section="brief"] .dh-doc table');
-          await tab.waitForTimeout(500);
-          const remembered = await tab.evaluate(() => window.localStorage.getItem('fy-work-height-v1'));
-          expect(remembered).toContain('task:F3:brief');
+          await remembered(tab, VIEWPORTS.find(entry => entry.name === name)?.viewport.width ?? 390);
+          const stored = await tab.evaluate(() => window.localStorage.getItem('fy-work-height-v1'));
+          expect(stored).toContain('task:F3:brief');
           await tab.close();
 
           // REVISIT: the box IS the height the document had (never a minimum), so a plain text of any height is clipped to it.
@@ -262,7 +286,9 @@ describe('Work text drawn by Durian hypermedia', () => {
           expect(Math.abs(held.drawn - Number.parseFloat(held.height))).toBeLessThanOrEqual(0.5);
           await again.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
           await again.waitForSelector('[data-section="brief"] .dh-doc table');
-          await again.waitForTimeout(1_500);
+          // To long after the document replaced the stand-in: the box lets go, the page goes quiet, then two frames.
+          await released(again);
+          await settled(again);
           const seen = await again.evaluate(() => ({
             tops: (window as unknown as { seenTops: number[] }).seenTops,
             shifts: (window as unknown as { shifts: number[] }).shifts,
@@ -352,7 +378,7 @@ describe('Work text drawn by Durian hypermedia', () => {
         await page.waitForSelector('[data-section="depends"]');
         await page.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
         await page.waitForSelector('[data-section="brief"] .dh-doc');
-        await page.waitForTimeout(500);
+        await remembered(page, page.viewportSize()?.width ?? 0);
         await page.close();
       };
       // The device is on its side first: that width is remembered.
@@ -371,7 +397,8 @@ describe('Work text drawn by Durian hypermedia', () => {
         expect(await again.locator('[data-section="brief"] [style*="overflow: hidden"]').count()).toBe(1);
         await again.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
         await again.waitForSelector('[data-section="brief"] .dh-doc');
-        await again.waitForTimeout(1_000);
+        await released(again);
+        await settled(again);
         const tops = await again.evaluate(() => (window as unknown as { seenTops: number[] }).seenTops);
         expect(tops.length).toBeGreaterThan(5);
         expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);

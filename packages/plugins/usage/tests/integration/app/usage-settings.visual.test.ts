@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -169,7 +169,8 @@ const open = async (variant: Variant, query: string, ready: string) => {
 };
 
 describe('the Usage settings tabs', () => {
-  for (const variant of VARIANTS) {
+  // The sample: 390-light (phone) and the first desktop-dark row, 768, the narrow panel a standalone mount hid. FY_VISUAL_GRID=full runs all seven.
+  for (const variant of cells(VARIANTS)) {
     for (const scene of CASES) {
       it(`${variant.name} · ${scene.name}: grouped rows, no card in a group, no sideways scroll, tall buttons`, async () => {
         const { tab, problems, close } = await open(variant, scene.query, scene.ready);
