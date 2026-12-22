@@ -66,7 +66,7 @@ export const withCommand = (left: Filters, command: string, shown: boolean): Fil
   return { kinds: left.kinds, commands };
 };
 
-export type FrameRole = 'ferret' | 'turn' | 'kind' | 'what' | 'name' | 'other' | 'short';
+type FrameRole = 'ferret' | 'turn' | 'kind' | 'what' | 'name' | 'other' | 'short';
 
 export interface Frame {
   /** Stable while the ferret runs (it is made of what the frame is and where it starts), so a zoom and a focus survive a live read. */
@@ -544,7 +544,7 @@ export const CUT_PX = 4;
 const CUT_MIN_SHARE = 1 / 100;
 export const MAX_MARKS = 12;
 
-export interface Mark {
+interface Mark {
   /** Where it starts on the axis, in pixels, and what it left out. */
   readonly at: number;
   readonly cut: Cut;
@@ -989,7 +989,7 @@ export interface Crumb {
   readonly target: ZoomTarget;
 }
 
-export const targetOfFrame = (frame: Frame): ZoomTarget => ({ ids: [frame.id], view: viewOf(frame) });
+const targetOfFrame = (frame: Frame): ZoomTarget => ({ ids: [frame.id], view: viewOf(frame) });
 
 /** What a tap on a drawn bar zooms to: the bar's frame, or the group of frames a folded bar stands for. */
 export function targetOfRect(tree: FlameTree, rect: Rect): ZoomTarget | undefined {
@@ -1006,7 +1006,7 @@ export function targetOfRect(tree: FlameTree, rect: Rect): ZoomTarget | undefine
 }
 
 /** The frames the zoom is still made of in `tree` (a frame that went away, as a name poured into "other" or a kind ticked off, has none). */
-export function zoomFrames(tree: FlameTree, target: ZoomTarget | undefined): readonly Frame[] | undefined {
+function zoomFrames(tree: FlameTree, target: ZoomTarget | undefined): readonly Frame[] | undefined {
   if (target === undefined) return undefined;
   const frames = target.ids.map(id => tree.byId.get(id));
   return frames.every((frame): frame is Frame => frame !== undefined) ? frames : undefined;

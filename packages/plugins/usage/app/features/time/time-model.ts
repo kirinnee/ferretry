@@ -5,7 +5,7 @@
  * It never invents a number the daemon did not send: a total the records do not explain is "Nothing recorded", a cost that
  * could not be priced is said so.
  */
-import type { OverviewBar, TimelineBar, TimelineLane } from '@ferretry/app/ui';
+import type { TimelineBar, TimelineLane } from '@ferretry/app/ui';
 import type { TimeAnalysis, TimeBeside, TimeCostParts, TimeKind, TimeSpan, TimeTurn } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { formatDuration } from './format.ts';
@@ -367,10 +367,6 @@ function spanBar(
     ...(leftOut.has(span.kind) ? { dim: true } : {}),
   };
 }
-
-/** The strip over the whole length: only where each span is and how it looks, built from the whole read so it stays full while a finer one is drawn. */
-export const overviewOf = (analysis: TimeAnalysis): readonly OverviewBar[] =>
-  analysis.main.map(span => ({ from: span.from, to: span.to, tone: KIND_TONE[span.kind], striped: span.waiting }));
 
 /** The lanes of the duration timeline: what the ferret was doing, and (only when there are any) what ran beside it. */
 export function timeLanes(

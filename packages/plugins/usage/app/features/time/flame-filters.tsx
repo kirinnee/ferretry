@@ -6,7 +6,7 @@
 import { useId, useState } from 'react';
 import { formatDuration } from './format.ts';
 import { commandWord, KIND_TONE, KIND_WORD } from './time-model.ts';
-import { FILTER_KINDS, isLeftOut, type Filters, withCommand, withKind } from './flame-model.ts';
+import { FILTER_KINDS, type Filters, withCommand, withKind } from './flame-model.ts';
 import type { TimeKind } from '../../../contract/index.ts';
 
 export function FlameFilters({
@@ -152,8 +152,3 @@ function Ticks({
     </fieldset>
   );
 }
-
-/** Whether anything is left out right now (the filter's own summary line). */
-export const anyLeftOut = (left: Filters): boolean => left.kinds.size > 0 || left.commands.size > 0;
-
-export { isLeftOut };

@@ -32,6 +32,7 @@ import {
 } from '../../../app/features/time/flame-model.ts';
 import type { TimeSpan } from '../../../contract/index.ts';
 import { timePack } from './support/time-pack.ts';
+import { breakdownOfSpans, richSpans } from './support/time-rich.ts';
 import { timeAnalysis } from './support/time-analysis.ts';
 
 const min = (minutes: number): number => Math.round(minutes * 60_000);
@@ -203,6 +204,16 @@ describe('in order, a call named as its kind says what it ran', () => {
       whole(60_000),
     );
     expect(tree.frames.map(frame => frame.name)).toEqual(['Turn 1', 'Waiting for CI', 'gh']);
+  });
+});
+
+describe('the two trees hold the same time', () => {
+  it('in order and added up, from the same spans, add up to the same whole', () => {
+    const { main, wall } = richSpans();
+    const order = buildInOrder(main, none, whole(wall));
+    const added = buildAddedUp(breakdownOfSpans(main), none);
+    expect(order.total).toBe(wall);
+    expect(added.total).toBe(wall);
   });
 });
 

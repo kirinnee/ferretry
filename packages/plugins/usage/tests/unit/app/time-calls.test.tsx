@@ -122,13 +122,14 @@ describe('usage#0 Time: the calls', () => {
     await view.unmount();
   });
 
-  it('a call tapped in Calls lands on its bar when the device shows Added up: the page switches to In order and lights it', async () => {
+  it('a call tapped in Calls goes to its bar when the device shows Added up: the page switches to In order and zooms to it', async () => {
     timeHow.write('added');
     const { view } = await opened(timeCalls());
     await interact(() => (view.container.querySelector('[data-calls-list="slowest"] button') as HTMLElement).click());
     await pause(1_000);
     expect(view.container.querySelector('[data-segment="order"]')?.getAttribute('aria-checked')).toBe('true');
-    expect(view.container.querySelectorAll('[data-revealed]').length).toBe(1);
+    // the zoom followed the tap: the way back is there and the range says so
+    expect(view.container.querySelector('[data-flame-axis]')?.textContent).toMatch(/^Zoomed in/);
     await view.unmount();
   });
 

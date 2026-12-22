@@ -83,12 +83,26 @@ already sends reach the screen: no command line, no path, no message text.
   a light outline with its number ("28", never half a word); a folded piece takes the colour of its longest kind and a dashed edge. A name is
   drawn once: no file name as a program under Edit or Read (the bar stops at the tool), and nothing is repeated under a parent that says it
   already (`sleep` under Sleep, "Waiting for CI" under Waiting for CI).
-- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline, the flame chart read it. They sit behind one button ("Filter, 2 left out"), closed at first. Idle and "nothing recorded" start left out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
-  whole width; a cut wide enough to matter (at least 1% of the time kept, the largest twelve) leaves a thin mark, and one line under the chart
-  says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart, the other 300 too short to mark)").
-- **Thin neighbours** (under 3 px) are folded into one frame with a count, never dropped. A tap or Enter zooms (the zoom is the Time window, so the
-  finer read and the jump from Calls and Longest waits keep working), the crumbs and Escape go back, search lights the matches and says their share.
+- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline and the flame chart read it.
+  They sit behind one button ("Filter, 2 left out"), closed at first, with one tap to "Show everything". Idle and "nothing recorded" start left
+  out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the
+  axis, so the time kept gets the whole width; a cut wide enough to matter (at least 1% of the time kept, the largest twelve) leaves a thin mark, the
+  marks are listed in words under the chart, and one line says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart,
+  the other 300 too short to mark)").
+- **At least.** A name is exact only when its kind has no `other` cell. Where it has one (`atLeast` on the frame), its bar, its table row and its filter
+  figure say "at least", and a command left out says "Short or unnamed stretches may still hold some of it." A kind frame is a sum of everything in it and
+  is never "at least".
+- **Thin neighbours** (under 3 px, 12 px on a phone) are folded into one frame with a count, never dropped; a search that matches inside one lights
+  it. A tap or Enter zooms; **the zoom is held as what was tapped** (a frame's id, or the first and last id of a group, "N short bars"), with its way
+  back made of the frames above it, so a child as wide as its parent is no step back and Escape goes to the nearest step that shows more. In order the
+  zoom is also the Time window (the finer read keeps working); its ids are made of a span's true start and its way back from the whole read, so a
+  bar tapped in the whole picture is the same bar in the finer one, and a frame the window cut is told "in view", not "total". A zoom whose frame
+  has gone (its kind ticked off, its name poured into `other`) is no zoom: all of it is shown and said. The arrow keys walk the bars that are drawn
+  (a group is one stop). A jump from Calls or Longest waits switches to In order, lights the bar and takes the focus once.
+- **Colours and words.** Neighbours along a level alternate shade; a small key names the colours present; a kind of work that does not fit its bar
+  says its short word ("CI", "Sleep", "You"); something under half a second is "under 1 s", never "0 s". Failures are counted in In order only.
 - **Asking.** `breakdown` is requested only while Added up is chosen and its section is open (`useFoldDrawn`), never while the page is hidden.
+  The chart keeps its measured box even when it is empty, so a chart drawn later fills it.
 
 ## Gaps, said out loud
 
