@@ -20,6 +20,8 @@ export function linkRig(
   options: { placement?: TailPlacement; allow?: () => boolean; state?: ProcessState; noPeer?: boolean } = {},
 ) {
   const calls: Call[] = [];
+  /** The one-time `mcp.wrapper.reset` a daemon sends before its first start: kept apart so a start's own calls read as they did. */
+  const resets: Call[] = [];
   const said: string[] = [];
   const answers: Array<(call: Call) => Promise<BusResult<null>> | BusResult<null>> = [];
   /** What a method answers when no scripted answer is waiting. */
@@ -30,6 +32,11 @@ export function linkRig(
   const peer = {
     call: async (id: string, method: string, body: unknown) => {
       const call = { id, method, body };
+      // The reset answers by its own method (default: yes) and never takes a scripted answer meant for a start or a send.
+      if (method === 'mcp.wrapper.reset') {
+        resets.push(call);
+        return (byMethod.get(method) ?? (() => answered))(call);
+      }
       calls.push(call);
       return (answers.shift() ?? byMethod.get(method) ?? (() => answered))(call);
     },
@@ -61,9 +68,11 @@ export function linkRig(
   const events: McpWrapperEvent[] = [];
   const start = () => launcher.start(event => events.push(event));
   return {
+    link,
     launcher,
     start,
     calls,
+    resets,
     said,
     answers,
     byMethod,

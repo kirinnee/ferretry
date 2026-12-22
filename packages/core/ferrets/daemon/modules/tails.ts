@@ -142,6 +142,7 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
       tailPage: (ferret, before, max) => mirror.page(ferret, before, max),
       tailAfter: (ferret, after, max) => mirror.after(ferret, after, max),
       tailAround: (ferret, place, before, after) => mirror.around(ferret, place, before, after),
+      tailSearch: (ferret, query) => mirror.search(ferret, query),
       tailRecord: (ferret, recordId) => mirror.record(ferret, recordId),
       registerTailDelivery: handler => delivery.register(handler),
       tailProcess: {

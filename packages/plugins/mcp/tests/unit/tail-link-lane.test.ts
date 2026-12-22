@@ -14,7 +14,7 @@ const starts = (t: Rig) => t.calls.filter(call => call.method === 'mcp.wrapper.s
 const grants = (t: Rig, wrapper: string) =>
   t.calls
     .filter(call => call.method === 'mcp.wrapper.send' && wrapperOf(call) === wrapper)
-    .map(call => (call.body as { command: { type: string; credential?: string } }).command)
+    .map(call => (call.body as { command: { type: string; digest?: string } }).command)
     .filter(command => command.type === 'grant');
 
 /** The REAL lane over the host link: one grant per ferret in a loop at every (re)start, as the daemon does. */
@@ -43,7 +43,7 @@ describe('a server used by many ferrets, through the host', () => {
     t.emit('mcp.wrapper.event', { wrapper: first, event: { type: 'ready', port: 4321 } });
     expect((await Promise.all(urls)).every(url => url !== undefined)).toBe(true);
     await t.settle();
-    expect(new Set(grants(t, first).map(command => command.credential)).size).toBe(FERRETS);
+    expect(new Set(grants(t, first).map(command => command.digest)).size).toBe(FERRETS);
     expect(lane.status()).toEqual({ state: 'running' });
     expect(methods(t)).not.toContain('mcp.wrapper.kill');
 
@@ -56,7 +56,7 @@ describe('a server used by many ferrets, through the host', () => {
     expect(second).not.toBe(first);
     t.emit('mcp.wrapper.event', { wrapper: second, event: { type: 'ready', port: 4321 } });
     await t.settle();
-    expect(new Set(grants(t, second).map(command => command.credential)).size).toBe(FERRETS);
+    expect(new Set(grants(t, second).map(command => command.digest)).size).toBe(FERRETS);
     expect(lane.status()).toEqual({ state: 'running' });
     expect(methods(t)).not.toContain('mcp.wrapper.kill');
     expect(t.said).toEqual([]);
@@ -66,9 +66,9 @@ describe('a server used by many ferrets, through the host', () => {
   test('the queue is bounded by count and by bytes, and a wrapper past either is stopped surely', async () => {
     const byCount = linkRig({ state: 'stopped' });
     const process = byCount.start();
-    for (let at = 0; at < MCP_TAIL_QUEUE_MAX; at += 1) process.send({ type: 'grant', credential: 'g'.repeat(43) });
+    for (let at = 0; at < MCP_TAIL_QUEUE_MAX; at += 1) process.send({ type: 'grant', digest: 'a'.repeat(64) });
     expect(await Promise.race([process.exited, Promise.resolve('pending')])).toBe('pending');
-    process.send({ type: 'grant', credential: 'g'.repeat(43) });
+    process.send({ type: 'grant', digest: 'a'.repeat(64) });
     expect(await process.exited).toBeNull();
 
     const byBytes = linkRig({ state: 'stopped' });
