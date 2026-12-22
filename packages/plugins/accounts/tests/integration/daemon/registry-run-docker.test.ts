@@ -9,7 +9,16 @@
  * `skipIf` names what is missing, so a machine without docker runs none of it and says so.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, copyFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { realHelperChannel, realScratch } from '@ferretry/kernel/testing';
@@ -142,7 +151,16 @@ function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
     docker: {
       engine: engineAddress,
       client: 'fy',
-      helper: async () => ({ program: fy, check: { argv: [], expected: '' }, verify: async () => true }),
+      // A bound program carries the device and inode it had when it was bound: the channel compares the peer with that.
+      helper: async () => {
+        const file = statSync(fy, { bigint: true });
+        return {
+          program: fy,
+          identity: { device: file.dev, inode: file.ino },
+          check: { argv: [], expected: '' },
+          verify: async () => true,
+        };
+      },
       username: async () => USER,
       enabled: () => 'on' as const,
       channel: async (folder, spec) => {
@@ -230,11 +248,14 @@ describe.skipIf(DOCKER === null)(
       expect(JSON.stringify([answer, f.audits])).not.toContain(TOKEN);
     }, 60_000);
 
-    test('a config rewritten by a same-user writer after the daemon wrote it gets docker nothing', async () => {
+    test('a config replaced by a same-user writer after the seal gets docker nothing', async () => {
       const f = fixture(registry, NO_ENGINE, {
         beforeSpawn: folder => {
           const text = JSON.stringify({ credHelpers: { [registry]: 'fy' }, credsStore: 'evil' });
-          writeFileSync(join(folder, 'docker-config/config.json'), text);
+          // The config is a link to a sealed in-memory file: writing through it is refused, so a writer replaces the link.
+          const config = join(folder, 'docker-config/config.json');
+          rmSync(config);
+          writeFileSync(config, text);
         },
       });
       const answer = await f.service.run('f1', pull(registry));

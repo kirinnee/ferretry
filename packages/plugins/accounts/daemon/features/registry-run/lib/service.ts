@@ -227,17 +227,7 @@ export class RegistryRunService {
     let channel: HelperChannel | undefined;
     try {
       for (const directory of ['home', 'bin', 'docker-config']) await folder.makeDirectory(directory, 0o700);
-      await folder.symlink(`bin/docker-credential-${docker.client}`, helper.program);
       const config = dockerConfigText(registry, docker.client);
-      await folder.writeFile('docker-config/config.json', config, 0o600);
-      // A same-user writer could turn on a second helper or a credential store in the config before docker reads it: the file is
-      // read back right before spawn and again before each delivery, and a different one is a refusal. (A write between that
-      // read and docker's own is the declared race.)
-      const configIntact = async (): Promise<boolean> =>
-        await folder.readFile('docker-config/config.json').then(
-          bytes => new TextDecoder().decode(bytes) === config,
-          () => false,
-        );
       if (lease.registry !== registry || !(await lease.check()))
         return refused('The registry approval changed or ended, so nothing ran.');
       const token = await this.deps.token(signIn.account).catch(() => undefined);
@@ -271,22 +261,21 @@ export class RegistryRunService {
         return refused('The helper channel is not where this run expects it, so nothing ran.');
       opened.serve(async () => {
         // The approval is read again right before each delivery; a revoke or a ferret stop is "not found" to docker.
-        if (
-          docker.enabled() !== 'on' ||
-          lease.registry !== registry ||
-          !(await lease.check()) ||
-          !lease.holds() ||
-          !(await configIntact())
-        )
+        if (docker.enabled() !== 'on' || lease.registry !== registry || !(await lease.check()) || !lease.holds())
           return undefined;
         deliveries += 1;
         return new TextEncoder().encode(dockerCredential(registry, username, token));
       });
-      // The last write is done: the kernel records the folder, checks what is there and waits out the clock tick. Docker starts only after.
+      // The helper entry is a link whose text is EXACTLY the channel's own read-only descriptor of the bound client (the seal refuses any other).
+      const entry = `bin/docker-credential-${docker.client}`;
+      await folder.symlink(entry, opened.program);
+      // The last write is done: the kernel makes the sealed in-memory config.json and its link itself, records the folder, checks
+      // what is there and waits out the clock tick. Docker starts only after; HOME is the one name that is not sealed.
       await opened.seal({
-        directories: ['home', 'bin', 'docker-config'],
-        helper: `bin/docker-credential-${docker.client}`,
+        directories: ['bin', 'docker-config'],
+        helper: entry,
         files: [{ rel: 'docker-config/config.json', bytes: new TextEncoder().encode(config) }],
+        unsealed: ['home'],
       });
       const boundary: SecretUseBoundary = {
         program: program.path,
@@ -299,7 +288,6 @@ export class RegistryRunService {
           lease.registry === registry &&
           (await program.verify()) &&
           (await helper.verify()) &&
-          (await configIntact()) &&
           (await lease.check()) &&
           lease.holds(),
         holds: () => lease.registry === registry && lease.claim(),

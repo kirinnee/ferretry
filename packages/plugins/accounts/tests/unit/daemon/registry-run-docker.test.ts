@@ -20,6 +20,7 @@ import {
 const TOKEN = 'DUMMY-DOCKER-TOKEN-77c1e0';
 const AT = '2026-12-22T09:00:00.000Z';
 const ANCHOR = '/proc/4242/fd/9';
+const PROGRAM = '/proc/4242/fd/11';
 const HUB = 'https://index.docker.io/v1/';
 const listing = (registry: string) =>
   AccountListSchema.parse({
@@ -84,6 +85,7 @@ function world(
       files[rel] = String(data);
     },
     symlink: async (rel, target) => {
+      events.push('link');
       links[rel] = target;
     },
     readFile: async rel => {
@@ -98,6 +100,7 @@ function world(
   };
   const channel: HelperChannel = {
     path: `${ANCHOR}/h.sock` as HelperChannel['path'],
+    program: PROGRAM as HelperChannel['program'],
     seal: async sealed => {
       events.push('seal');
       seals.push(sealed);
@@ -153,6 +156,7 @@ function world(
         return options.username ?? 'octocat';
       },
       channel: async (_folder, spec) => {
+        events.push('open');
         specs.push(spec);
         return channel;
       },
@@ -300,8 +304,10 @@ describe('a docker run', () => {
       'PATH',
     ]);
     expect(w.directories).toEqual(['home', 'bin', 'docker-config']);
-    expect(w.links).toEqual({ 'bin/docker-credential-fy': '/home/u/.local/bin/fy' });
-    expect(JSON.parse(w.files['docker-config/config.json'] ?? '')).toEqual({ credHelpers: { [HUB]: 'fy' } });
+    // The entry is a link to the channel's own descriptor of the bound client; the caller writes no config: the seal makes it.
+    expect(w.links).toEqual({ 'bin/docker-credential-fy': PROGRAM });
+    expect(w.files).toEqual({});
+    expect(JSON.parse(new TextDecoder().decode(w.seals[0]?.files[0]?.bytes))).toEqual({ credHelpers: { [HUB]: 'fy' } });
     expect(w.specs[0]).toMatchObject({ server: HUB, maxDeliveries: 4, deadlineMs: 125_000 });
     expect(w.specs[0]?.arguments).toEqual(['docker-credential-fy', 'get']);
     expect(w.specs[0]?.environment).toEqual([
@@ -315,19 +321,17 @@ describe('a docker run', () => {
     for (const each of w.specs[0]?.environment ?? []) expect(typeof each.value).toBe('string');
     // Docker is given the daemon's descriptor path for everything, never the folder's own name.
     expect(JSON.stringify([w.commands, w.specs[0]?.environment])).not.toContain('/scratch/run7');
-    expect(w.seals).toEqual([
-      {
-        directories: ['home', 'bin', 'docker-config'],
-        helper: 'bin/docker-credential-fy',
-        files: [
-          {
-            rel: 'docker-config/config.json',
-            bytes: new TextEncoder().encode(w.files['docker-config/config.json'] ?? ''),
-          },
-        ],
-      },
+    expect(w.seals).toMatchObject([
+      { directories: ['bin', 'docker-config'], helper: 'bin/docker-credential-fy', unsealed: ['home'] },
     ]);
-    expect(w.events.indexOf('seal')).toBeLessThan(w.events.indexOf('spawn'));
+    expect(w.seals[0]?.files.map(each => each.rel)).toEqual(['docker-config/config.json']);
+    // open, then the entry link, then the seal, then docker; the daemon's own descriptor is what the entry names.
+    expect(w.events.filter(each => ['open', 'link', 'seal', 'spawn'].includes(each))).toEqual([
+      'open',
+      'link',
+      'seal',
+      'spawn',
+    ]);
     expect(w.boundaries[0]).toMatchObject({ program: '/usr/bin/docker', secretVariables: [], masks: [TOKEN] });
     expect(w.parent()).toBe(4242);
     expect(w.closed()).toEqual({ channel: 1, folder: 1 });
@@ -419,45 +423,12 @@ describe('a docker run', () => {
     expect(w.audits[0]).toMatchObject({ outcome: 'failed' });
   });
 
-  test('a config that is not the one the daemon wrote is refused right before spawn, and again before each delivery', async () => {
-    const before: ReturnType<typeof world> = world({
-      overrides: {
-        use: async (_ferret, _command, boundary) => {
-          before.files['docker-config/config.json'] = JSON.stringify({ credsStore: 'evil' });
-          return (await boundary.verify())
-            ? { outcome: 'exited', stdout: '', stderr: '', truncated: false, used: [] }
-            : undefined;
-        },
-      },
-    });
-    expect(await before.service.run('f1', run(['push', 'alice/app']))).toMatchObject({ status: 'refused' });
-    let answered: Uint8Array | undefined = new Uint8Array(1);
-    const during: ReturnType<typeof world> = world({
-      overrides: {
-        use: async () => {
-          during.files['docker-config/config.json'] = JSON.stringify({
-            credHelpers: { [HUB]: 'fy' },
-            credsStore: 'evil',
-          });
-          answered = await during.ask();
-          return { outcome: 'exited', exitCode: 1, stdout: '', stderr: '', truncated: false, used: [] };
-        },
-      },
-    });
-    await during.service.run('f1', run(['push', 'alice/app']));
-    expect(answered).toBeUndefined();
-    expect(during.audits[0]).toMatchObject({ deliveries: 0 });
-    const gone: ReturnType<typeof world> = world({
-      overrides: {
-        use: async () => {
-          delete gone.files['docker-config/config.json'];
-          answered = await gone.ask();
-          return { outcome: 'exited', exitCode: 1, stdout: '', stderr: '', truncated: false, used: [] };
-        },
-      },
-    });
-    await gone.service.run('f1', run(['push', 'alice/app']));
-    expect(answered).toBeUndefined();
+  test('the caller writes no config.json: the kernel makes the sealed one, and the entry names exactly the channel descriptor of the client', async () => {
+    const w = world();
+    await w.service.run('f1', run(['pull', 'alpine']));
+    expect(Object.keys(w.files)).toEqual([]);
+    expect(w.links['bin/docker-credential-fy']).toBe(PROGRAM);
+    expect(w.links['bin/docker-credential-fy']).not.toContain('/home/u');
   });
 
   test('a lease that ended before the token was read refuses without opening it', async () => {
@@ -513,7 +484,9 @@ describe('a docker run', () => {
     const w = world({ registry: 'ghcr.io' });
     await w.service.run('f1', run(['push', 'ghcr.io/alice/app'], 'ghcr.io'));
     expect(w.specs[0]?.server).toBe('ghcr.io');
-    expect(JSON.parse(w.files['docker-config/config.json'] ?? '')).toEqual({ credHelpers: { 'ghcr.io': 'fy' } });
+    expect(JSON.parse(new TextDecoder().decode(w.seals[0]?.files[0]?.bytes))).toEqual({
+      credHelpers: { 'ghcr.io': 'fy' },
+    });
   });
 });
 
