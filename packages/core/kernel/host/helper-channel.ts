@@ -105,7 +105,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         counts.set(reason, count);
         if ((count & (count - 1)) !== 0) return;
         try {
-          spec.refused(reason, count);
+          void count; // MUTATION 13a: refused never called
         } catch {
           // The record is told and never decides anything; a throwing recorder changes no answer.
         }
