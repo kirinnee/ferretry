@@ -15,6 +15,8 @@ import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import type { LoginTimeline } from '../../../daemon/lib/context/fold-state.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
+import { foldSpans } from '../../../daemon/lib/time/spans.ts';
+import { foldSpans as oldFoldSpans } from '../../../old/daemon/lib/time/spans.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
 import { ContextAnalyzer as OldContext } from '../../../old/daemon/lib/context/analyzer.ts';
@@ -371,3 +373,31 @@ test('the old code and the new give the same answers over random stories, and a 
   for (let seed = 1; seed <= total; seed += 1) await story(seed, line => hash.update(line));
   console.log(`stories ${String(total)} digest ${hash.digest('hex').slice(0, 16)}`);
 }, 3_000_000);
+
+test('folding spans gives the same spans as before, over random timelines', () => {
+  const rand = random(7);
+  const kinds = ['model', 'command', 'build', 'idle', 'you', 'ci'] as const;
+  for (let round = 0; round < 400; round += 1) {
+    let at = 0;
+    const spans = Array.from({ length: Math.floor(rand() * 4_000) }, () => {
+      const kind = kinds[Math.floor(rand() * kinds.length)] as (typeof kinds)[number];
+      const width = rand() < 0.3 ? 1_000 : 1 + Math.floor(rand() * 5_000);
+      const span = {
+        kind,
+        waiting: kind === 'idle' || kind === 'you' || kind === 'ci',
+        from: at,
+        to: at + width,
+        ...(rand() < 0.05 ? { failed: true as const } : {}),
+      };
+      at += width;
+      return span;
+    });
+    const minWidth = rand() < 0.5 ? 0 : Math.floor(rand() * 3_000);
+    const cap = 1 + Math.floor(rand() * 400);
+    const keepLast = rand() < 0.5;
+    const strict = rand() < 0.5;
+    expect(JSON.stringify(foldSpans(spans, minWidth, cap, keepLast, strict))).toBe(
+      JSON.stringify(oldFoldSpans(spans, minWidth, cap, keepLast, strict)),
+    );
+  }
+});
