@@ -12,7 +12,7 @@ import { type FsFixture, fsClient, scopeOf } from './support/fs-client.ts';
 const V1 = 'a'.repeat(64);
 const V2 = 'b'.repeat(64);
 let fixture: FsFixture = {};
-let sent: { content: string; version: string }[] = [];
+let sent: { path: string; content: string; version: string }[] = [];
 const scopes: ReturnType<typeof scopeOf>[] = [];
 const scope = () => {
   const made = scopeOf(
