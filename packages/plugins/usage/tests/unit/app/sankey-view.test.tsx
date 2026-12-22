@@ -152,6 +152,12 @@ describe('the sankey view', () => {
     await view.unmount();
   });
 
+  it('says "Nothing recorded yet" when there is nothing at all, not that everything is left out', async () => {
+    const { view } = await render({ from: [{ ferret: undefined, name: 'This ferret', rows: [] }] });
+    expect(view.container.querySelector('[data-sankey-empty]')?.textContent).toBe('Nothing recorded yet.');
+    await view.unmount();
+  });
+
   it('says so when everything is left out', async () => {
     const none = { kinds: new Set(rows.map(row => row.kind)), commands: new Set<string>() };
     const { view } = await render({ left: none });

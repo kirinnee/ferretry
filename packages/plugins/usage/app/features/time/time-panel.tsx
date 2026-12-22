@@ -105,16 +105,16 @@ export function TimePanel({
   const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
   const whereDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'where');
   const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'sankey');
+  const [unit, setUnit] = useState<TimeUnit>('time');
   const { read, reload } = useTimeAnalysis(
     client,
     ferret,
     shown && scope === 'self',
     pollMs,
-    (mode === 'added' && timelineDrawn) || sankeyDrawn,
+    (mode === 'added' && timelineDrawn) || (unit === 'time' && sankeyDrawn),
   );
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const { zone } = useInsightsTimeZone();
-  const [unit, setUnit] = useState<TimeUnit>('time');
   // The window a person set stays put while a live ferret is read again; `null` is "all of it", which follows a growing ferret.
   const [windows, setWindows] = useState<Readonly<Record<TimeUnit, TimelineWindow | null>>>({ time: null, cost: null });
   const [chosen, setChosen] = useState<string | null>(null);

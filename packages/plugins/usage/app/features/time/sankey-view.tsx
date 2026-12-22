@@ -110,15 +110,22 @@ export function SankeyView({
   const phone = measured < PHONE_BELOW_PX;
   const [picked, setPicked] = useState<Picked | undefined>(undefined);
   const [point, setPoint] = useState<Picked | undefined>(undefined);
+  // "Show them in the list" opens the list; the focus goes to its first row once it is there
+  const [focusList, setFocusList] = useState(0);
+  useEffect(() => {
+    if (focusList === 0) return;
+    (host.current?.querySelector('[data-sankey-list] button') as HTMLElement | null)?.focus();
+  }, [focusList]);
   const down = phone;
   const flow = down ? FLOW_PHONE : measured;
+  const crowded = Math.max(0, ...graph.columns.map(column => column.length));
   const tail = down ? PHONE_TAIL : Math.min(150, Math.round(measured * 0.2));
   const across = down
     ? Math.max(120, measured)
     : wantedAcross(graph, { lo: ACROSS_MIN, hi: ACROSS_MAX, biggest: BIGGEST_PX, gap: DESKTOP_GAP_PX });
   const layout = useMemo(
-    () => layoutSankey(graph, flow, across, tail, down ? undefined : DESKTOP_GAP_PX),
-    [graph, flow, across, tail, down],
+    () => layoutSankey(graph, flow, across, tail, down ? (crowded > 6 ? 10 : undefined) : DESKTOP_GAP_PX),
+    [graph, flow, across, tail, down, crowded],
   );
   const kindsFirst = down && (graph.columns[0] ?? []).some(node => shortKindWord(node) !== undefined);
   const head = down ? (kindsFirst ? ABOVE_PX : 0) : HEAD_PX;
@@ -275,7 +282,9 @@ export function SankeyView({
       </div>
       {empty ? (
         <p className="tm-cap" data-sankey-empty="">
-          Nothing to draw: everything is left out. Use Filter to bring a kind back.
+          {graph.leftOut.length === 0
+            ? 'Nothing recorded yet.'
+            : 'Nothing to draw: everything is left out. Use Filter to bring a kind back.'}
         </p>
       ) : (
         <>
@@ -314,7 +323,7 @@ export function SankeyView({
                       const from = layout.byId.get(link.link.from)?.node;
                       const to = meant(link.link.to);
                       const key = flowKey(link.link);
-                      const shade = shades.get(link.link.to) ?? 72;
+                      const shade = shades.get(to?.id ?? link.link.to) ?? 72;
                       const d = ribbonPath(layout, link, down, { flow, across });
                       // only the picked share of a flow is lit: the rest of its band stays soft
                       const lit = trace?.links.get(key);
@@ -408,7 +417,10 @@ export function SankeyView({
                   <button
                     className="tm-link"
                     data-sankey-show-list=""
-                    onClick={() => onShowInList(pickedMore)}
+                    onClick={() => {
+                      onShowInList(pickedMore);
+                      setFocusList(count => count + 1);
+                    }}
                     type="button"
                   >
                     Show them in the list
@@ -580,7 +592,8 @@ function SankeyTree({
           >
             {row.more !== undefined ? (
               <button className="tm-link fy-sk-row" onClick={() => onToggleParent(row.parent)} type="button">
-                {row.name} · {duration(row.ms)} · open
+                {row.name} · {atLeast(row)}
+                {duration(row.ms)} · open
               </button>
             ) : row.fewer === true ? (
               <button className="tm-link fy-sk-row" onClick={() => onToggleParent(row.parent)} type="button">

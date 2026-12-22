@@ -71,6 +71,8 @@ export interface SankeyCell {
   readonly ms: number;
   /** The program (never a tool, never "Other names") the cell ended in, even when it is folded into a "N more" node. */
   readonly program?: string;
+  /** The cell is an "Other names" cell: names that were poured together, so it can hold a program bigger than any named one. */
+  readonly other?: true;
 }
 
 export interface SankeyGraph {
@@ -82,7 +84,9 @@ export interface SankeyGraph {
   readonly cells: readonly SankeyCell[];
   readonly total: number;
   /** What the filters left out, by name, largest first: only what has time, never a "0 s". */
-  readonly leftOut: readonly { readonly name: string; readonly ms: number }[];
+  readonly leftOut: readonly { readonly name: string; readonly ms: number; readonly floor?: true }[];
+  /** Whether idle or "nothing recorded" is counted (ticked back in): then the total is no longer only work and waiting. */
+  readonly idleCounted: boolean;
   /** The ferrets in the picture (their time adds up past the clock when there are several). */
   readonly ferrets: number;
 }
@@ -185,10 +189,10 @@ export const atLeast = (item: { readonly floor?: true | undefined }): string =>
   item.floor === true ? 'at least ' : '';
 
 /** What the filters left out, by name: a kind by its words, a command (of a kind that is shown) by its word. Only what has time. */
-function leftOutOf(rows: ReadonlyMap<string, number>): SankeyGraph['leftOut'] {
+function leftOutOf(rows: ReadonlyMap<string, number>, floors: ReadonlySet<string>): SankeyGraph['leftOut'] {
   return [...rows]
     .filter(([, ms]) => ms > 0)
-    .map(([name, ms]) => ({ name, ms }))
+    .map(([name, ms]) => ({ name, ms, ...(floors.has(name) ? { floor: true as const } : {}) }))
     .sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
 }
 
@@ -213,34 +217,42 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
   };
   const single = inputs.length === 1;
   const shift = single ? 1 : 0;
-  const floorKeys = floorKeysOf(inputs, left);
   const nodes = new Map<string, Draft>();
   const links = new Map<string, { from: string; to: string; ms: number }>();
-  const raw = new Map<string, { path: string[]; ms: number; program: string | undefined }>();
+  const raw = new Map<string, { path: string[]; ms: number; program: string | undefined; other: boolean }>();
   const names = new Map<string, string>();
   const out = new Map<string, number>();
   let total = 0;
+  const outFloors = new Set<string>();
+  let idleCounted = false;
+  const drawnFerrets = new Set<string>();
   for (const input of inputs) {
     const ferret = { id: `f:${input.ferret ?? 'self'}`, name: input.name };
     names.set(ferret.id, input.name);
+    // a floor belongs to the ferret that has the "Other names" cell: another ferret's exact names stay exact
+    const floorKeys = floorKeysOf([input], left);
     for (const row of input.rows) {
       if (isLeftOut(left, row)) {
         if (row.ms > 0) {
           const word = left.kinds.has(row.kind) ? KIND_IN_SENTENCE[row.kind] : commandWord(row.command as string);
           out.set(word, (out.get(word) ?? 0) + row.ms);
+          // a command left out of a kind that has an "Other names" cell may still be partly in it
+          if (!left.kinds.has(row.kind) && floorKeys.has(floorKey(row))) outFloors.add(word);
         }
         continue;
       }
       if (row.ms <= 0) continue;
       total += row.ms;
+      drawnFerrets.add(ferret.id);
+      if (row.kind === 'idle' || row.kind === 'none') idleCounted = true;
       const path = stepsOf(row, ferret, single, floorKeys);
       const finish = path.at(-1);
       const program =
         finish !== undefined && finish.id.startsWith('p:') && finish.tool !== true && finish.name !== 'Other names'
           ? finish.name
           : undefined;
-      const key = `${path.map(step => step.id).join('>')}|${program ?? ''}`;
-      const cell = raw.get(key) ?? { path: path.map(step => step.id), ms: 0, program };
+      const key = `${path.map(step => step.id).join('>')}|${program ?? ''}|${row.other === true ? 'o' : ''}`;
+      const cell = raw.get(key) ?? { path: path.map(step => step.id), ms: 0, program, other: row.other === true };
       cell.ms += row.ms;
       raw.set(key, cell);
       path.forEach((step, index) => {
@@ -379,11 +391,12 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
   const cells = new Map<string, SankeyCell>();
   for (const cell of raw.values()) {
     const path = cell.path.map(idOf).filter(id => !dropped.has(id));
-    const key = `${path.join('>')}|${cell.program ?? ''}`;
+    const key = `${path.join('>')}|${cell.program ?? ''}|${cell.other ? 'o' : ''}`;
     cells.set(key, {
       path,
       ms: (cells.get(key)?.ms ?? 0) + cell.ms,
       ...(cell.program === undefined ? {} : { program: cell.program }),
+      ...(cell.other ? { other: true as const } : {}),
     });
   }
   const drawnColumns = built.map((column, index) => ({ column, index })).filter(entry => entry.column.length > 0);
@@ -393,8 +406,9 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
     links: [...merged.values()].sort((a, b) => b.ms - a.ms || a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
     cells: [...cells.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, cell]) => cell),
     total,
-    leftOut: leftOutOf(out),
-    ferrets: inputs.length,
+    leftOut: leftOutOf(out, outFloors),
+    idleCounted,
+    ferrets: Math.max(drawnFerrets.size, 1),
   };
 }
 
@@ -446,8 +460,8 @@ export function buildSankeyTree(
   }
   const roots = new Map<string, Draft>();
   const single = inputs.length === 1;
-  const floorKeys = floorKeysOf(inputs, left);
   for (const input of inputs) {
+    const floorKeys = floorKeysOf([input], left);
     const ferret = { id: `f:${input.ferret ?? 'self'}`, name: input.name };
     for (const row of input.rows) {
       if (isLeftOut(left, row) || row.ms <= 0) continue;
@@ -519,6 +533,7 @@ export function buildSankeyTree(
         kind: undefined,
         ms: rest.reduce((sum, draft) => sum + draft.ms, 0),
         waiting: false,
+        ...(rest.some(draft => draft.floor) ? { floor: true as const } : {}),
         parent,
         more: rest.length,
         children: 0,
@@ -897,7 +912,13 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
       const to = nodes.get(through ? (onwardOf(graph, link.to)[0] as string) : link.to);
       return to === undefined
         ? []
-        : [{ name: to.name, ms: link.ms, ...(to.floor === true ? { floor: true as const } : {}) }];
+        : [
+            {
+              name: to.more === undefined ? to.name : `${String(to.more)} more ${COLUMN_NOUNS[to.column]}`,
+              ms: link.ms,
+              ...(to.floor === true ? { floor: true as const } : {}),
+            },
+          ];
     })
     .sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
   // a ferret and a kind say where their time went; a type and a program say the program that ran (below)
@@ -905,17 +926,24 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
   if (node.column < 3) {
     // the program that ran most under it, from the cells that pass through it, folded ones too; a tool (Edit, Read) and "Other names" are no program
     const programs = new Map<string, number>();
+    let others = 0;
     for (const cell of graph.cells) {
-      if (!cell.path.includes(node.id) || cell.program === undefined) continue;
+      if (!cell.path.includes(node.id)) continue;
+      if (cell.other === true) others += cell.ms;
+      if (cell.program === undefined) continue;
       programs.set(cell.program, (programs.get(cell.program) ?? 0) + cell.ms);
     }
-    const top = [...programs].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-    if (top !== undefined)
+    const ranked = [...programs].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const top = ranked[0];
+    // "Other names" pours many names together, and what is hidden there can belong to any program: the lead must be at least all of it
+    if (top !== undefined && top[1] - (ranked[1]?.[1] ?? 0) >= others)
       parts.push(
-        programs.size === 1 && top[1] >= node.ms ? `All of it ran ${top[0]}.` : `Most used program: ${top[0]}.`,
+        programs.size === 1 && top[1] >= node.ms && others === 0
+          ? `All of it ran ${top[0]}.`
+          : `Most used program: ${top[0]}.`,
       );
   }
-  if (node.out < node.ms) parts.push(`${duration(node.ms - node.out)} ends here.`);
+  if (node.column < 3 && node.out < node.ms) parts.push(`${duration(node.ms - node.out)} ends here.`);
   return parts.join(' ');
 }
 
@@ -968,14 +996,14 @@ export const scopeWords = (readSoFar: boolean, shown?: number, total?: number): 
 export const leftOutLine = (graph: Pick<SankeyGraph, 'leftOut'>): string | undefined =>
   graph.leftOut.length === 0
     ? undefined
-    : `Left out: ${graph.leftOut.map(each => `${each.name} ${duration(each.ms)}`).join(', ')}.`;
+    : `Left out: ${graph.leftOut.map(each => `${each.name} ${atLeast(each)}${duration(each.ms)}`).join(', ')}.`;
 
 /**
  * The one line over the picture: the total, how many ferrets side by side (over a pack: their time adds up past the clock), and what
  * was left out. "9 h 37 min of work and waiting, 6 ferrets side by side. Left out: idle 52 h 44 min."
  */
-export function introLine(graph: Pick<SankeyGraph, 'total' | 'ferrets' | 'leftOut'>): string {
+export function introLine(graph: Pick<SankeyGraph, 'total' | 'ferrets' | 'leftOut' | 'idleCounted'>): string {
   const side = graph.ferrets > 1 ? `, ${String(graph.ferrets)} ferrets side by side` : '';
   const left = leftOutLine(graph);
-  return `${duration(graph.total)} of work and waiting${side}.${left === undefined ? '' : ` ${left}`}`;
+  return `${duration(graph.total)} of ${graph.idleCounted ? 'time' : 'work and waiting'}${side}.${left === undefined ? '' : ` ${left}`}`;
 }

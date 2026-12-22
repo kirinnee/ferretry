@@ -273,14 +273,18 @@ describe('the sankey graph', () => {
         ms: n === 11 ? 40 * MIN : 10 * MIN,
       }),
     );
-    // prog11 is the biggest, but a tool and "Other names" are bigger than any program
+    // prog11 is the biggest (40 against 10), and a tool is bigger than any program: it is no program
     const graph = one([
       ...many,
       row({ kind: 'command', tool: 'Edit', ms: 200 * MIN }),
-      row({ kind: 'command', other: true, ms: 300 * MIN }),
+      row({ kind: 'command', other: true, ms: 5 * MIN }),
     ]);
     const kind = col(graph, 1).find(node => node.name === KIND_WORD.command) as SankeyNode;
     expect(nodeSentence(graph, kind)).toContain('Most used program: prog11.');
+    // the lead (30 min) is smaller than all that hides in "Other names" (300 min): no sentence
+    const hidden = one([...many, row({ kind: 'command', other: true, ms: 300 * MIN })]);
+    const hiddenKind = col(hidden, 1).find(node => node.name === KIND_WORD.command) as SankeyNode;
+    expect(nodeSentence(hidden, hiddenKind)).not.toContain('program');
     // only tools: no sentence at all
     const tools = one([
       row({ kind: 'command', tool: 'Edit', ms: MIN }),
@@ -288,6 +292,118 @@ describe('the sankey graph', () => {
     ]);
     const only = col(tools, 1)[0] as SankeyNode;
     expect(nodeSentence(tools, only)).not.toContain('program');
+  });
+
+  it('names the most used program only when its lead is at least all the "Other names" time, whatever the split', () => {
+    const say = (bun: number, tsc: number, other: number): string => {
+      const rows = [
+        row({ kind: 'build', command: 'test', target: 'bun', ms: bun * MIN }),
+        row({ kind: 'build', command: 'test', target: 'tsc', ms: tsc * MIN }),
+        ...(other > 0 ? [row({ kind: 'build', other: true, ms: other * MIN })] : []),
+      ];
+      const graph = one(rows);
+      return nodeSentence(graph, col(graph, 1).find(node => node.name === KIND_WORD.build) as SankeyNode);
+    };
+    expect(say(40, 35, 30)).not.toContain('program');
+    expect(say(70, 35, 30)).toContain('Most used program: bun.');
+    // "All of it ran bun" only when nothing hides in "Other names"
+    expect(say(40, 0, 0)).toContain('All of it ran bun.');
+    expect(say(40, 0, 3)).not.toContain('All of it');
+    expect(say(40, 0, 3)).toContain('Most used program: bun.');
+    // property: whatever the hidden time is made of, a named program is truly the largest (ties allowed)
+    let seed = 7;
+    const next = (): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    for (let round = 0; round < 200; round += 1) {
+      const sizes = [1 + Math.floor(next() * 60), 1 + Math.floor(next() * 60), 1 + Math.floor(next() * 60)];
+      const other = Math.floor(next() * 80);
+      const said = say(sizes[0] as number, sizes[1] as number, other);
+      const named = /Most used program: (\w+)\./.exec(said)?.[1] ?? /All of it ran (\w+)\./.exec(said)?.[1];
+      if (named === undefined) continue;
+      // the hidden time could all belong to the other program
+      const bun = (sizes[0] as number) + (named === 'bun' ? 0 : other);
+      const tsc = (sizes[1] as number) + (named === 'tsc' ? 0 : other);
+      expect(named === 'bun' ? bun >= (sizes[1] as number) + other : tsc >= (sizes[0] as number) + other).toBe(true);
+    }
+  });
+
+  it('counts a ferret as read only when something of it is drawn, says "time" when idle is counted, and "at least" for what is left out beside "Other names"', () => {
+    const pack = buildSankey(
+      [
+        { ferret: 'a', name: 'milo', rows: [row({ kind: 'build', command: 'test', target: 'bun', ms: MIN })] },
+        { ferret: 'b', name: 'tess', rows: [] },
+        { ferret: 'c', name: 'otto', rows: [row({ kind: 'idle', ms: MIN })] },
+      ],
+      all,
+    );
+    expect(pack.ferrets).toBe(2);
+    expect(introLine(pack)).toContain('of time, 2 ferrets side by side');
+    const plain = buildSankey(
+      [{ ferret: 'a', name: 'milo', rows: [row({ kind: 'build', command: 'test', target: 'bun', ms: MIN })] }],
+      all,
+    );
+    expect(introLine(plain)).toContain('of work and waiting');
+    // a command left out beside an "Other names" cell is a floor, said in the left-out words; per ferret
+    const left = withCommand(all, 'test', false);
+    const floor = buildSankey(
+      [
+        {
+          ferret: 'a',
+          name: 'milo',
+          rows: [
+            row({ kind: 'build', command: 'test', target: 'bun', ms: 40 * MIN }),
+            row({ kind: 'build', other: true, ms: MIN }),
+          ],
+        },
+        { ferret: 'b', name: 'tess', rows: [row({ kind: 'build', command: 'lint', target: 'x', ms: MIN })] },
+      ],
+      left,
+    );
+    expect(leftOutLine(floor)).toContain('Tests at least 40 min');
+    // another ferret's exact names stay exact: tess has no "Other names" cell
+    const tess = col(floor, 2).find(node => node.name === 'Lint');
+    expect(tess?.floor).toBeUndefined();
+  });
+
+  it('keeps every node inside the picture and every band with a width, for random closed graphs at 288, 358 and 1280', () => {
+    let seed = 11;
+    const next = (): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const kinds = ['model', 'build', 'ci', 'command', 'sleep'] as const;
+    for (let round = 0; round < 60; round += 1) {
+      const rows = Array.from({ length: 5 + Math.floor(next() * 60) }, (_, n) =>
+        row({
+          kind: kinds[Math.floor(next() * kinds.length)] as (typeof kinds)[number],
+          tool: `t${String(n % 45)}`,
+          ms: 1_000 + Math.floor(next() * next() * 3_000_000),
+        }),
+      );
+      const graph = one(rows);
+      const crowded = Math.max(...graph.columns.map(column => column.length));
+      for (const width of [288, 358, 1280]) {
+        const phone = width < 560;
+        const across = phone ? width : wantedAcross(graph, { lo: 320, hi: 640, biggest: 150, gap: 8 });
+        const layout = layoutSankey(
+          graph,
+          phone ? 600 : width,
+          across,
+          phone ? 36 : 100,
+          phone ? (crowded > 6 ? 10 : undefined) : 8,
+        );
+        for (const placed of layout.nodes) {
+          expect(placed.b).toBeGreaterThanOrEqual(-0.001);
+          expect(placed.b + placed.thickness).toBeLessThanOrEqual(across + 0.001);
+          expect(placed.thickness).toBeGreaterThanOrEqual(NODE_MIN_PX);
+        }
+        // every band has a width: the scale is never squeezed to nothing
+        expect(layout.scale).toBeGreaterThan(0);
+        for (const link of layout.links) expect(link.thickness).toBeGreaterThanOrEqual(1);
+      }
+    }
   });
 
   it('shows a "N more" node in the list: opens the parents that fold, and every row above them', () => {
