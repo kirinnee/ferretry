@@ -337,7 +337,7 @@ export const configDiscardVerb: ShellVerb = async ctx => {
     ctx.world.io.err(`${file ?? 'That file'} has no change waiting for you to discard\n`);
     return EXIT.failure;
   }
-  const shown = `${file} waits with: ${held.changes.join('; ')} (etag ${held.etag}). Discarding puts back the version in effect. ${DISCARD_ALSO_DROPS}`;
+  const shown = `${file} waits with: ${held.changes.join('; ')} (etag ${held.etag}). Discarding puts back the version in effect (or removes the file, if no version of it was in effect). ${DISCARD_ALSO_DROPS}`;
   const named = text(ctx, 'etag');
   if (named !== undefined && named !== held.etag) {
     ctx.world.io.err(
@@ -368,7 +368,7 @@ export const configDiscardVerb: ShellVerb = async ctx => {
     return EXIT.failure;
   }
   ctx.world.io.out(
-    `Discarded the change to ${file}: ${held.changes.join('; ')}. The earlier version stays in effect, and everything else saved in this file since then is gone too.\n`,
+    `Discarded the change to ${file}: ${held.changes.join('; ')}. The version in effect stays (a file that never was in effect is removed), and everything else saved in this file since then is gone too.\n`,
   );
   return EXIT.ok;
 };

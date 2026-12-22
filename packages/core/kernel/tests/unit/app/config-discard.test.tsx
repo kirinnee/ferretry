@@ -58,7 +58,7 @@ describe('Discard beside Confirm in Settings › Files', () => {
       must(view.container.querySelector<HTMLButtonElement>('[data-config-discard="warden.yaml"]'), 'discard').click(),
     );
     expect(view.container.querySelector('[data-config-discard-ask="warden.yaml"]')?.textContent).toBe(
-      'Discard puts back the version in effect. This also drops everything else saved in this file since then.',
+      'Discard puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.',
     );
     expect(calls.some(call => call.route === 'POST /v1/config/discard')).toBe(false);
     await interact(() =>

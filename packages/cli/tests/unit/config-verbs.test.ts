@@ -574,9 +574,9 @@ describe('fy config, when the thing it needs is missing', () => {
 describe('fy config discard', () => {
   const HELD = { pending: [{ path: 'warden.yaml', etag: 'e1', changes: ['the Warden may act alone'] }] };
   const SHOWN =
-    'warden.yaml waits with: the Warden may act alone (etag e1). Discarding puts back the version in effect. This also drops everything else saved in this file since then.';
+    'warden.yaml waits with: the Warden may act alone (etag e1). Discarding puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.';
   const DONE =
-    'Discarded the change to warden.yaml: the Warden may act alone. The earlier version stays in effect, and everything else saved in this file since then is gone too.\n';
+    'Discarded the change to warden.yaml: the Warden may act alone. The version in effect stays (a file that never was in effect is removed), and everything else saved in this file since then is gone too.\n';
   const DROPPED = { 'POST /v1/config/discard': { status: 200, body: { path: 'warden.yaml', discarded: true } } };
   /** A person at a terminal who answers `answer`; the questions asked are recorded. */
   const atTerminal = (made: ReturnType<typeof world>, answer: string) => {

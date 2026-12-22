@@ -67,7 +67,8 @@ export function DiscardButton({
     return (
       <>
         <span className="min-w-0 break-words text-cell leading-base text-fg" data-config-discard-ask={name}>
-          Discard puts back the version in effect. {DISCARD_ALSO_DROPS}
+          Discard puts back the version in effect (or removes the file, if no version of it was in effect).{' '}
+          {DISCARD_ALSO_DROPS}
         </span>
         <Button
           type="button"
