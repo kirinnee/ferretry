@@ -15,9 +15,9 @@
  *      with Next, and leaves Next ready to run it again;
  *   6. a step that does not declare `stepHost` is a LEGACY page (it never calls `ready()`): it is drawn with no cover, Next
  *      enabled and done recorded on Next, so a page not yet written against StepHost is never trapped behind a cover.
- * Back and Later are the shell's and live in the step bar (‹ Back at the start, one quiet *Finish later* at the end), never in the
- * footer; the footer holds ONE primary: Next, or - when the page registered its own act (`act`, contract rule 10) - that act in Next's
- * place, with the page's one quiet action beside it. So every page has the same bar and the same footer.
+ * Back is the shell's and lives in the step bar (‹ at the start), and *Skip for now* is the frame's, one quiet button under the primary; the
+ * footer holds ONE primary: Next, or - when the page registered its own act (`act`, contract rule 10) - that act in Next's place, with the
+ * page's one quiet action beside it (a page with a quiet action of its own draws no second skip). So every page has the same bar and the same footer.
  */
 import { PanelSlot, StepPageFrame, useSlotPanels } from '@ferretry/app';
 import { Badge, Button, Loading, useHeldLoading, useMotionAllowed } from '@ferretry/app/ui';

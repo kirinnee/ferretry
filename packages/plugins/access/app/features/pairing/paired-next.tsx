@@ -79,6 +79,7 @@ export function PairedNext({
   return (
     <StepPageFrame
       title={TITLES[phase]}
+      pose={phase === 'checking' ? 'think' : phase === 'added' ? 'cheer' : 'sit'}
       {...(phase === 'checking' ? { line: 'Checking whether this computer can keep a passkey for you…' } : {})}
       next={{ label: 'Continue', hidden: !added || unlockNext, onClick: move }}
       {...(added

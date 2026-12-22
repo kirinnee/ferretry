@@ -34,11 +34,8 @@ import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daem
 setDefaultTimeout(280_000);
 
 const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
-/** What the gap under the title is measured into: with the demo in the gutter (a frame of 1280px or more) the body; below that the demo too, which is drawn between the heading and the body. */
-const gapRoot = async (tab: Page): Promise<string> =>
-  (await tab.evaluate(() => (document.querySelector('.fy-spf') as HTMLElement).clientWidth)) >= 1_280
-    ? '.fy-spf__main'
-    : '.fy-spf__demo:not(:empty), .fy-spf__main';
+/** What the gap under the title is measured into: the first thing drawn under the heading in the one column: its line, else the demo, else the body. */
+const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
 const VARIANTS = (
@@ -279,7 +276,7 @@ const endPage = async (tab: Page, variant: Variant, key: string): Promise<void> 
     `${key}: nothing is under the footer at the end of the scroll`,
   ).toEqual([]);
   // Measured from the picture (the demo), which follows the heading: on a phone the picture (the ferret) is drawn ABOVE the body, like every demo.
-  const gap = await gapUnderTitle(tab, '.fy-spf__head', await gapRoot(tab));
+  const gap = await gapUnderTitle(tab, '.fy-spf__head', GAP_ROOT);
   expect(gap.gap, `${key}: no dead gap under the title`).toBeLessThanOrEqual(40);
 };
 
@@ -433,7 +430,7 @@ describe('the first run, end to end', () => {
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'Back, Finish later and Next stay enabled while a sign-in runs',
+          'Back, Skip for now and Next stay enabled while a sign-in runs',
         ).toEqual([false, false, false]);
         await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
         await tab.getByRole('button', { name: 'Finish sign-in' }).click();
@@ -697,7 +694,7 @@ describe('the first run, end to end', () => {
 // ─── the End page of a short Pair journey, with Access on and with Access switched off on the machine ───────────────────
 describe('the End page of a Pair journey', () => {
   for (const variant of VARIANTS.filter(candidate => candidate.width < 600))
-    it(`${variant.name}: Access paused: no picture column, the one primary still opens the machine`, async () => {
+    it(`${variant.name}: Access paused: the one primary still opens the machine`, async () => {
       const browser = await sharedChromium();
       const phone = variant.width < 600;
       const context = await browser.newContext({
@@ -752,8 +749,6 @@ describe('the End page of a Pair journey', () => {
         }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
         await reach(tab, 'end');
         expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
-        expect(await tab.locator('.fy-slot[data-slot="onboarding.end"]').count(), 'no picture slot is drawn').toBe(0);
-        expect(await tab.locator('[data-end-mascot]').count(), 'no empty picture column is left behind').toBe(0);
         expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
         expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe('Open this machine');
         await tab.locator('[data-step-next]').click();

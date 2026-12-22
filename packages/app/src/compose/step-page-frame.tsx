@@ -77,7 +77,10 @@ export interface StepPageFrameProps {
   readonly later?: StepPageLater;
   /** One short line in the footer, above the buttons, so it stays on screen with them (a failed save, say). The caller draws and colours it. */
   readonly note?: ReactNode;
-  /** The one quiet action beside the primary ("Not now"): a page's own, never Back or *Finish later*. */
+  /**
+   * The one quiet action beside the primary ("Not now"): a page's own, never Back or *Skip for now*. Only an answer that moves the person
+   * ON may be `quiet`, because while it is there the frame draws no *Skip for now* (a quiet "Start over" would take the way past away).
+   */
   readonly quiet?: { readonly label: string; readonly disabled?: boolean; readonly onClick?: () => void };
   readonly progress?: StepProgressProps;
   /**

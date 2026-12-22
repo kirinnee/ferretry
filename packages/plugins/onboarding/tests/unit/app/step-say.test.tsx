@@ -40,6 +40,7 @@ async function draw(page: (host: StepHost) => ReactNode, canBack = true) {
   const props: FlowPageProps = {
     step,
     daemon: 'fy_daemon_a',
+    progress: { segments: [{ id: 'fake.ask', label: 'Ask' }], current: 'fake.ask', step: 1, of: 1, pages: true },
     direction: 'forward',
     canBack,
     segment: () => ({}),
