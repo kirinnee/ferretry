@@ -268,7 +268,7 @@ describe('Usage’s steady reads laid over the logins (piece 13)', () => {
     ] as never);
   });
 
-  test('a Usage that cannot read, has no steady reads, or a busy list that fails, leaves the rows as Logins gave them', async () => {
+  test('a Usage that cannot read, or has no steady reads, leaves the rows as Logins gave them', async () => {
     const plain = (await facts({ logins })).credentials;
     for (const parts of [
       {
@@ -278,13 +278,146 @@ describe('Usage’s steady reads laid over the logins (piece 13)', () => {
       },
       { usage: usageWith(undefined) },
       { usage: undefined },
-      {
-        usage: usageWith(async () => []),
-        busyRuntimes: async () => {
-          throw new Error('ferrets is down');
-        },
-      },
     ])
       expect((await facts({ logins, ...parts })).credentials).toEqual(plain);
+  });
+
+  test('a provider row OLDER than the stamp Logins already carries never replaces it; an equal one neither', async () => {
+    const stamped = {
+      list: async () =>
+        ({
+          logins: [
+            { id: 'alpha-login', usage: { ...usageOf(10), at: '2026-11-14T09:59:55.000Z' } },
+            { id: 'shared', usage: { ...usageOf(20), provider: { at: '2026-11-14T09:59:55.000Z', windows: [] } } },
+          ],
+        }) as never,
+    };
+    const result = await facts({
+      logins: stamped,
+      usage: usageWith(async () => [
+        { login: 'alpha-login', source: 'provider', freshAt: '2026-11-14T09:59:40.000Z', reading: usageOf(95) },
+        { login: 'shared', source: 'provider', freshAt: '2026-11-14T09:59:55.000Z', reading: usageOf(95) },
+      ]),
+    });
+    expect(result.credentials.map(row => row.usage)).toEqual([
+      { ...usageOf(10), at: '2026-11-14T09:59:55.000Z' },
+      { ...usageOf(20), provider: { at: '2026-11-14T09:59:55.000Z', windows: [] } },
+    ] as never);
+  });
+
+  test('a NEWER provider row replaces a row whose own stamp is missing or not an instant', async () => {
+    const result = await facts({
+      logins: {
+        list: async () =>
+          ({
+            logins: [
+              { id: 'alpha-login', usage: { ...usageOf(10), at: 'long ago' } },
+              { id: 'shared', usage: usageOf(20) },
+            ],
+          }) as never,
+      },
+      usage: usageWith(async () => [
+        { login: 'alpha-login', source: 'provider', freshAt: FRESH, reading: usageOf(95) },
+        { login: 'shared', source: 'provider', freshAt: FRESH, reading: usageOf(96) },
+      ]),
+    });
+    expect(result.credentials.map(row => row.usage)).toEqual([
+      { ...usageOf(95), at: FRESH },
+      { ...usageOf(96), at: FRESH },
+    ] as never);
+  });
+
+  describe('a newer provider row that leaves a window out', () => {
+    const FUTURE = '2026-11-14T12:00:00.000Z';
+    const PAST = '2026-11-14T09:00:00.000Z';
+    const full = (resetsAt: string) => ({ usedPercent: 100, resetsAt });
+    const loginsWith = (fiveHour: unknown, weekly: unknown) => ({
+      list: async () =>
+        ({
+          logins: [{ id: 'alpha-login', usage: { fiveHour, weekly, at: '2026-11-14T09:59:55.000Z' } }],
+        }) as never,
+    });
+    const readFresh = async (existing: { fiveHour: unknown; weekly: unknown }, reading: unknown) =>
+      (
+        await facts({
+          logins: loginsWith(existing.fiveHour, existing.weekly),
+          usage: usageWith(async () => [
+            { login: 'alpha-login', source: 'provider', freshAt: '2026-11-14T09:59:59.000Z', reading },
+          ]),
+        })
+      ).credentials[0]?.usage;
+    const AT = '2026-11-14T09:59:59.000Z';
+
+    test('keeps the exhausted window whose reset is still ahead, and takes the rest from the newer row', async () => {
+      expect(
+        await readFresh(
+          { fiveHour: full(FUTURE), weekly: { usedPercent: 40 } },
+          { fiveHour: {}, weekly: { usedPercent: 41 } },
+        ),
+      ).toEqual({ fiveHour: full(FUTURE), weekly: { usedPercent: 41 }, at: AT } as never);
+      expect(
+        await readFresh(
+          { fiveHour: { usedPercent: 3 }, weekly: full(FUTURE) },
+          { fiveHour: { usedPercent: 4 }, weekly: { usedPercent: undefined } },
+        ),
+      ).toEqual({ fiveHour: { usedPercent: 4 }, weekly: full(FUTURE), at: AT } as never);
+    });
+
+    test('an exhausted window said by its left share is kept the same way', async () => {
+      const byLeft = { leftPercent: 0, resetsAt: FUTURE };
+      expect(
+        await readFresh({ fiveHour: byLeft, weekly: { usedPercent: 1 } }, { fiveHour: {}, weekly: { usedPercent: 2 } }),
+      ).toEqual({ fiveHour: byLeft, weekly: { usedPercent: 2 }, at: AT } as never);
+    });
+
+    test('drops nothing that is not an exhausted, still unreset window: a reset one, a roomy one and a newer measure', async () => {
+      const partial = { fiveHour: {}, weekly: { usedPercent: 2 } };
+      // The reset is behind us: the window has come back, the omission stands.
+      expect(await readFresh({ fiveHour: full(PAST), weekly: { usedPercent: 1 } }, partial)).toEqual({
+        ...partial,
+        at: AT,
+      } as never);
+      // Not full.
+      expect(await readFresh({ fiveHour: { usedPercent: 99, resetsAt: FUTURE }, weekly: {} }, partial)).toEqual({
+        ...partial,
+        at: AT,
+      } as never);
+      // Full but with no reset to wait for.
+      expect(await readFresh({ fiveHour: { usedPercent: 100 }, weekly: {} }, partial)).toEqual({
+        ...partial,
+        at: AT,
+      } as never);
+      // The newer row measured the window: its number stands even when lower.
+      expect(
+        await readFresh(
+          { fiveHour: full(FUTURE), weekly: {} },
+          { fiveHour: { usedPercent: 10 }, weekly: { usedPercent: 2 } },
+        ),
+      ).toEqual({ fiveHour: { usedPercent: 10 }, weekly: { usedPercent: 2 }, at: AT } as never);
+      // A window that only names its reset is still a window the row said something of.
+      expect(
+        await readFresh(
+          { fiveHour: full(FUTURE), weekly: {} },
+          { fiveHour: { resetsAt: PAST }, weekly: { usedPercent: 2 } },
+        ),
+      ).toEqual({ fiveHour: { resetsAt: PAST }, weekly: { usedPercent: 2 }, at: AT } as never);
+    });
+  });
+
+  test('a busy set that cannot be read is no empty one: the rows come back as Logins gave them and Usage is never asked', async () => {
+    let asked = 0;
+    const plain = (await facts({ logins })).credentials;
+    const result = await facts({
+      logins,
+      busyRuntimes: async () => {
+        throw new Error('ferrets is down');
+      },
+      usage: usageWith(async () => {
+        asked += 1;
+        return [{ login: 'alpha-login', source: 'provider', freshAt: FRESH, reading: usageOf(95) }];
+      }),
+    });
+    expect(asked).toBe(0);
+    expect(result.credentials).toEqual(plain);
   });
 });
