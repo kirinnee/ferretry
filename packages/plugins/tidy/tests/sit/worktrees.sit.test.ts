@@ -116,7 +116,7 @@ beforeAll(async () => {
     preload,
     `import { mock } from 'bun:test';
 mock.module(${JSON.stringify(branchModule)}, () => ({
-  branchesRoutes: () => ({ 'GET /v1/pulls/:project/:repo/branches': async () => ({ status: 503, headers: new Map(), body: '{}' }) }),
+  branchesHandler: () => async () => { throw new Error('this route is not part of the test'); },
   branchPullsPort: () => ({ branchPulls: async (_project, _repo, branches) => {
     const answers = JSON.parse(await Bun.file(${JSON.stringify(pullFile)}).text());
     return branches.flatMap(branch => answers[branch] ?? []);
