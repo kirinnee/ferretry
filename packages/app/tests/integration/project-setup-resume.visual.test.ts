@@ -6,11 +6,18 @@
  * the Projects plugin's. A RELAUNCH is a second page of the same browser opened at `/` (what the manifest's start_url opens): it
  * shares the device's storage (the paired list, the onboarding ledger, the later list) but not the first page's tab memory.
  *
- *   (b) leave mid-way, relaunch from /  -> back on "Your first ferret" (red on the old head: the relaunch opened the machine)
- *   (a) Skip for now, relaunch          -> not asked again: the machine's home
- *   a device that was never shown project setup is not taken to it; neither is a deep link
+ * ONE DEVICE, ONE JOURNEY, five page loads (each load of the real app is ~2.5 s, so the cases are walked in order on one device
+ * instead of three devices that each walk the same steps again). The three tests below depend on each other IN ORDER: a test that
+ * finds the device its predecessor should have left missing says so, instead of failing somewhere unrelated. The cases they carry:
+ *
+ *   (c) a device that was never shown project setup opens its machine             test 1, the first load
+ *   (d) the page "Your first ferret" is the real one, one primary, no own button  test 1, the walk
+ *   (b) leave mid-way, relaunch from /  -> back on "Your first ferret"            test 2 (red on the old head: the relaunch opened the machine)
+ *   (c) ... and a deep link is never taken over                                   test 2, a page beside the relaunch
+ *   (d) Start ferret: one project, one ferret, its conversation                   test 3
+ *   (d) answered, a relaunch is not asked again                                   test 3, the last load
  */
-import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { BrowserContext, Page } from 'playwright-core';
 import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
 
@@ -29,18 +36,17 @@ beforeAll(async () => {
   origin = sceneHost.origin();
 }, 120_000);
 
-/** The two looks the journey is walked in: a desktop in light, a phone in dark. */
-const LOOKS = [{ name: '390-dark', width: 390, height: 844, dark: true }] as const;
+/** The look the journey is walked in: a phone in dark. */
+const LOOK = { width: 390, height: 844, dark: true } as const;
 
-const newDevice = async (
-  look: { width: number; height: number; dark: boolean } = LOOKS[0],
-): Promise<BrowserContext> => {
+const newDevice = async (): Promise<BrowserContext> => {
   const browser = await sharedChromium();
-  const phone = look.width < 600;
   const context = await browser.newContext({
-    viewport: { width: look.width, height: look.height },
-    colorScheme: look.dark ? 'dark' : 'light',
-    ...(phone ? { deviceScaleFactor: 2, hasTouch: true, isMobile: true } : {}),
+    viewport: { width: LOOK.width, height: LOOK.height },
+    colorScheme: 'dark',
+    deviceScaleFactor: 2,
+    hasTouch: true,
+    isMobile: true,
   });
   // No network: only the scene's own origin answers.
   await context.route('**/*', async route =>
@@ -83,97 +89,130 @@ const intoProjectSetup = async (tab: Page): Promise<void> => {
   await reach(tab, 'projects.first-ferret');
 };
 
+/**
+ * A page the app has OPENED and finished deciding about: its route is a machine's (`/d/…`), its requests are answered and it has
+ * stopped changing. The relaunch rule is one effect that runs when the opened app's route first becomes a machine's home, so a
+ * takeover to the flow happens in that same commit; the settling (no request left, no change for 100 ms, two frames) comes after it.
+ * This replaces `networkidle`, which waited 0.9-1.2 s of silence on top for nothing the page does.
+ */
+const opened = async (tab: Page): Promise<void> => {
+  await tab.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
+  await settled(tab);
+};
+
 const pathOf = (tab: Page): string => new URL(tab.url()).pathname;
 
-describe('project setup, driven from the last machine step', () => {
-  it('(b) leaving mid-way: a relaunch from / is back on the step', async () => {
-    const context = await newDevice();
-    const tab = await context.newPage();
-    await intoProjectSetup(tab);
-    // The person leaves without an answer: the tab is closed; the device keeps its storage.
-    await tab.close();
+/** The device and the page the three tests hand on to one another. */
+interface Journey {
+  readonly context: BrowserContext;
+  /** The relaunched page that test 2 leaves open on "Your first ferret" for test 3. */
+  relaunched?: Page;
+}
+let journey: Journey | undefined;
+/** The one device, closed after the last test whatever happened (a test that failed never hands the journey on). */
+let device: BrowserContext | undefined;
 
+const handedOn = (): Journey => {
+  if (journey === undefined)
+    throw new Error('the earlier test of this journey failed: the device it should leave is missing');
+  return journey;
+};
+
+describe('project setup, one device walked from a fresh open to the first ferret', () => {
+  afterAll(async () => {
+    await device?.close();
+    device = undefined;
+    journey = undefined;
+  });
+
+  it('(c) a device that was never shown project setup opens its machine; (d) the page is the real one', async () => {
+    const context = await newDevice();
+    device = context;
+    const fresh = await context.newPage();
+    await fresh.goto(`${origin}/`);
+    await opened(fresh);
+    expect(pathOf(fresh), '(c) a device never shown project setup opens its machine').toBe(`/d/${MACHINE}`);
+    expect(await fresh.locator('[data-flow-page], [data-flow-end]').count(), '(c) and is not in the flow').toBe(0);
+
+    await intoProjectSetup(fresh);
+    expect(await fresh.locator('[data-first-ferret-prompt]').inputValue(), '(d) the first job is prefilled').toContain(
+      'five bullets',
+    );
+    expect(
+      await fresh.locator('[data-first-ferret-chip][aria-pressed="true"]').count(),
+      '(d) one chip is pressed',
+    ).toBe(1);
+    expect(await fresh.locator('[data-step-next]').count(), '(d) one primary: the footer').toBe(1);
+    expect((await fresh.locator('[data-step-next]').innerText()).trim(), '(d) its words').toBe('Start ferret');
+    expect(
+      await fresh.locator('[data-onboarding-step-body="first-ferret"] button.kt-btn').count(),
+      '(d) the page draws no button of its own',
+    ).toBe(0);
+    // The person leaves without an answer: the tab is closed; the device keeps its storage.
+    await fresh.close();
+    journey = { context };
+  });
+
+  it('(b) leaving mid-way: a relaunch from / is back on the step; (c) a deep link is never taken over', async () => {
+    const { context } = handedOn();
+    journey = undefined;
     const relaunch = await context.newPage();
     await relaunch.goto(`${origin}/`);
     await reach(relaunch, 'projects.first-ferret');
-    expect(pathOf(relaunch), "the relaunch is on the machine's setup flow").toBe(`/d/${MACHINE}/onboarding/setup`);
-    expect(await relaunch.locator('[data-onboarding-step-body="first-ferret"]').count()).toBe(1);
-    await context.close();
-  });
+    expect(pathOf(relaunch), "(b) the relaunch is on the machine's setup flow").toBe(`/d/${MACHINE}/onboarding/setup`);
+    expect(
+      await relaunch.locator('[data-onboarding-step-body="first-ferret"]').count(),
+      '(b) on "Your first ferret"',
+    ).toBe(1);
+    journey = { context, relaunched: relaunch };
 
-  it('a device that was never shown project setup opens its machine, and a deep link is never taken over', async () => {
-    const context = await newDevice();
-    const fresh = await context.newPage();
-    await fresh.goto(`${origin}/`);
-    await fresh.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-    await fresh.waitForLoadState('networkidle');
-    await settled(fresh);
-    expect(pathOf(fresh)).toBe(`/d/${MACHINE}`);
-    await fresh.close();
-
-    // Now it was shown project setup and left: a deep link to a machine page is still where the person asked to go.
-    const tab = await context.newPage();
-    await intoProjectSetup(tab);
-    await tab.close();
+    // The device was shown project setup and left it: a deep link to a machine page is still where the person asked to go.
     const deep = await context.newPage();
     await deep.goto(`${origin}/d/${MACHINE}/settings`);
-    await deep.waitForLoadState('networkidle');
+    await deep.waitForSelector('[data-settings-open]', { timeout: 30_000 });
     await settled(deep);
-    expect(pathOf(deep)).toBe(`/d/${MACHINE}/settings`);
-    await context.close();
+    expect(pathOf(deep), '(c) a deep link is never taken over').toBe(`/d/${MACHINE}/settings`);
+    await deep.close();
   });
-});
 
-/**
- * THE FIRST FERRET, TO ITS CONVERSATION (onboarding O7), over the real flow: Next on the last machine step lands on "Your first
- * ferret"; its one primary ("Start ferret") makes the project, starts ONE ferret in auto mode and opens that ferret's
- * conversation, with no end page between. A relaunch is then not asked again (the step is on the device's ledger).
- */
-describe('the first ferret, from the last machine step to its conversation', () => {
-  for (const look of LOOKS)
-    it(`${look.name}: Start ferret makes one project and one ferret and opens its conversation`, async () => {
-      const context = await newDevice(look);
-      const tab = await context.newPage();
-      await intoProjectSetup(tab);
-      expect(await tab.locator('[data-first-ferret-prompt]').inputValue(), 'the first job is prefilled').toContain(
-        'five bullets',
-      );
-      expect(await tab.locator('[data-first-ferret-chip][aria-pressed="true"]').count(), 'one chip is pressed').toBe(1);
-      expect(await tab.locator('[data-step-next]').count(), 'one primary: the footer').toBe(1);
-      expect((await tab.locator('[data-step-next]').innerText()).trim()).toBe('Start ferret');
-      expect(
-        await tab.locator('[data-onboarding-step-body="first-ferret"] button.kt-btn').count(),
-        'the page draws no button of its own',
-      ).toBe(0);
-      await pageSettled(tab);
-      await tab.locator('[data-step-next]').click();
-      await tab.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
-      expect(await tab.locator('[data-flow-end]').count(), 'no end page between the step and the conversation').toBe(0);
-      const fake = await tab.evaluate(() => {
-        const window_ = window as unknown as {
-          __fake: {
-            started: () => [string, string][];
-            registered: () => unknown[];
-            mutations: () => { route: string; body: unknown }[];
-          };
+  it('(d) Start ferret makes one project and one ferret and opens its conversation; a relaunch is not asked again', async () => {
+    const { context, relaunched } = handedOn();
+    if (relaunched === undefined)
+      throw new Error('the earlier test of this journey failed: its relaunched page is missing');
+    await pageSettled(relaunched);
+    await relaunched.locator('[data-step-next]').click();
+    await relaunched.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
+    expect(
+      await relaunched.locator('[data-flow-end]').count(),
+      '(d) no end page between the step and the conversation',
+    ).toBe(0);
+    const fake = await relaunched.evaluate(() => {
+      const window_ = window as unknown as {
+        __fake: {
+          started: () => [string, string][];
+          registered: () => unknown[];
+          mutations: () => { route: string; body: unknown }[];
         };
-        return {
-          started: window_.__fake.started(),
-          registered: window_.__fake.registered().length,
-          starts: window_.__fake.mutations().filter(mutation => mutation.route === 'POST /v1/ferrets'),
-        };
-      });
-      expect(fake.started, 'exactly one ferret was started').toHaveLength(1);
-      expect(fake.registered, 'exactly one project was made').toBe(1);
-      expect(fake.starts[0]?.body).toMatchObject({ mode: 'auto', folder: expect.stringContaining('/home/sam/') });
-      // The step is answered on this device: a relaunch is not asked again.
-      await tab.close();
-      const relaunch = await context.newPage();
-      await relaunch.goto(`${origin}/`);
-      await relaunch.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-      await relaunch.waitForLoadState('networkidle');
-      await settled(relaunch);
-      expect(await relaunch.locator('[data-flow-page], [data-flow-end]').count()).toBe(0);
-      await context.close();
+      };
+      return {
+        started: window_.__fake.started(),
+        registered: window_.__fake.registered().length,
+        starts: window_.__fake.mutations().filter(mutation => mutation.route === 'POST /v1/ferrets'),
+      };
     });
+    expect(fake.started, '(d) exactly one ferret was started').toHaveLength(1);
+    expect(fake.registered, '(d) exactly one project was made').toBe(1);
+    expect(fake.starts[0]?.body, "(d) in auto mode, in the person's folder").toMatchObject({
+      mode: 'auto',
+      folder: expect.stringContaining('/home/sam/'),
+    });
+    // The step is answered on this device: a relaunch is not asked again.
+    await relaunched.close();
+    const again = await context.newPage();
+    await again.goto(`${origin}/`);
+    await opened(again);
+    expect(await again.locator('[data-flow-page], [data-flow-end]').count(), '(d) a relaunch is not asked again').toBe(
+      0,
+    );
+  });
 });
