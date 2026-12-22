@@ -334,6 +334,14 @@ async function chooseStep(p: Phone, target: Daemon, tick: { secrets: string[]; a
   await p.page.locator('[data-copy-open]').click();
   await p.page.locator('[data-copy-step="machine"]').waitFor({ timeout: 30_000 });
   await sleep(1500);
+  for (const dd of [target]) {
+    const unl = p.page.getByRole('button', { name: new RegExp(`^Unlock ${dd.name}`) });
+    if (await unl.isVisible().catch(() => false)) {
+      log(`[${p.tag}] ${dd.name} is locked: pressing Unlock`);
+      await unl.click();
+      await sleep(4000);
+    }
+  }
   if (pics !== '') await shot(p, `${pics}-1-pick`);
   await p.page.locator(`[data-copy-machine="${target.daemonId}"] button`).first().click({ timeout: 60_000 });
   await p.page.locator('[data-copy-step="choose"]').waitFor({ timeout: 30_000 });
@@ -584,7 +592,7 @@ main()
       log(`[${ph.tag}] virtual authenticator holds ${creds.credentials.length} credentials: ${creds.credentials.map(c => `${c.rpId}#${c.signCount}`).join(' ')}`);
       for (const d of dumpDaemons) {
         const lf = join(d.home, 'logs', 'fyd.log');
-        if (existsSync(lf)) log(`daemon ${d.name} log tail: ${scrub(readFileSync(lf, 'utf8').split('\n').slice(-12).join(' | ')).slice(0, 1800)}`);
+        if (existsSync(lf)) log(`daemon ${d.name} refusals: ${scrub(readFileSync(lf, 'utf8').split('\n').filter(l => /refus|error|step.?up|unlock/iu.test(l)).slice(-8).map(l => (/"message":"([^"]*)"/u.exec(l)?.[1] ?? l).slice(0, 240)).join(' | ')).slice(0, 2400)}`);
       }
     }
     log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
