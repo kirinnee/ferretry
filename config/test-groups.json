@@ -102,191 +102,6 @@
     {
       "name": "shard-1",
       "job": "a",
-      "prefixes": ["packages/plugins/browsers/"]
-    },
-    {
-      "name": "shard-2",
-      "job": "a",
-      "prefixes": ["packages/core/ferrets/tests/integration/daemon/"]
-    },
-    {
-      "name": "shard-3",
-      "job": "a",
-      "prefixes": [
-        "packages/cli/tests/integration/two-release/",
-        "packages/core/gate/",
-        "packages/plugins/access/tests/integration/app/pair-passkey-unlock.visual.test.ts",
-        "packages/plugins/access/tests/integration/app/stepup-nopasskey.visual.test.ts",
-        "packages/plugins/board/tests/integration/app/work-prose.visual.test.ts",
-        "packages/plugins/devices/tests/integration/app/phone-tab.visual.test.ts",
-        "packages/plugins/mcp/",
-        "packages/plugins/mcp/tests/integration/app/mcp-screens.visual.test.ts",
-        "packages/plugins/onboarding/tests/integration/app/permissions-step.visual.test.ts",
-        "packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts",
-        "packages/plugins/onboarding/tests/integration/app/sign-in-step.visual.test.ts",
-        "packages/plugins/projects/tests/integration/app/create-project.visual.test.ts",
-        "packages/plugins/projects/tests/integration/app/go-to-file.visual.test.ts",
-        "packages/plugins/projects/tests/integration/app/project-page.visual.test.ts",
-        "packages/plugins/projects/tests/integration/app/project-switch.visual.test.ts",
-        "packages/plugins/pulls/",
-        "packages/plugins/runtimes/tests/integration/app/select-box.visual.test.ts",
-        "packages/plugins/skills/",
-        "packages/plugins/voice/tests/integration/app/voice-settings-shell.visual.test.ts"
-      ]
-    },
-    {
-      "name": "shard-4",
-      "job": "a",
-      "prefixes": [
-        "packages/cli/tests/integration/terminal/",
-        "packages/core/asks/",
-        "packages/plugins/conversation/",
-        "packages/plugins/devices/",
-        "packages/plugins/onboarding/",
-        "packages/plugins/packs/",
-        "packages/plugins/shells/",
-        "packages/plugins/voice/tests/integration/app/voice-mode-setup.visual.test.ts",
-        "packages/plugins/writing/"
-      ]
-    },
-    {
-      "name": "shard-5",
-      "job": "a",
-      "prefixes": ["packages/plugins/codex/"]
-    },
-    {
-      "name": "shard-6",
-      "job": "a",
-      "prefixes": [
-        "packages/app/tests/integration/real-registry/",
-        "packages/cli/tests/integration/update/",
-        "packages/core/vault/",
-        "packages/plugins/feed/",
-        "packages/plugins/loops/",
-        "packages/plugins/registry-mcp/"
-      ],
-      "folderDefault": true
-    },
-    {
-      "name": "shard-7",
-      "job": "b",
-      "prefixes": ["packages/core/kernel/"]
-    },
-    {
-      "name": "shard-8",
-      "job": "b",
-      "prefixes": [
-        "packages/plugins/access/",
-        "packages/plugins/connections/",
-        "packages/plugins/usage/",
-        "packages/plugins/voice/"
-      ]
-    },
-    {
-      "name": "shard-9",
-      "job": "b",
-      "prefixes": [
-        "packages/cli/tests/integration/daemon/",
-        "packages/plugins/chatgpt-signin/",
-        "packages/plugins/connector/",
-        "packages/plugins/lessons/",
-        "packages/plugins/opencode/",
-        "packages/plugins/registry/"
-      ]
-    },
-    {
-      "name": "shard-10",
-      "job": "b",
-      "prefixes": ["packages/plugins/runtimes/"]
-    },
-    {
-      "name": "shard-11",
-      "job": "b",
-      "prefixes": ["packages/plugins/accounts/"]
-    },
-    {
-      "name": "shard-12",
-      "job": "b",
-      "prefixes": [
-        "packages/cli/tests/integration/agent-tools/",
-        "packages/core/ferrets/",
-        "packages/plugins/ferretry-harness/",
-        "packages/plugins/kiro/",
-        "packages/plugins/remotes/",
-        "packages/plugins/streaming/",
-        "packages/plugins/updates/"
-      ],
-      "folderDefault": true
-    },
-    {
-      "name": "shard-13",
-      "job": "c",
-      "prefixes": ["packages/plugins/access/tests/integration/app/connect-confirm.visual.test.ts"]
-    },
-    {
-      "name": "shard-14",
-      "job": "c",
-      "prefixes": ["packages/plugins/board/"]
-    },
-    {
-      "name": "shard-15",
-      "job": "c",
-      "prefixes": [
-        "packages/plugins/conversation/tests/integration/app/chat-history.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts",
-        "packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts",
-        "packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts",
-        "packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts",
-        "packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts",
-        "packages/plugins/conversation/tests/integration/app/new-ferret-continue.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/question-drawer.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/send-handover.visual.test.ts"
-      ]
-    },
-    {
-      "name": "shard-16",
-      "job": "c",
-      "prefixes": [
-        "packages/plugins/dsh/",
-        "packages/plugins/logins/",
-        "packages/plugins/plugin-host/",
-        "packages/plugins/projects/"
-      ]
-    },
-    {
-      "name": "shard-17",
-      "job": "c",
-      "prefixes": [
-        "packages/core/kernel/tests/integration/app/plugins-settings.visual.test.ts",
-        "packages/plugins/antigravity/",
-        "packages/plugins/claude-code/",
-        "packages/plugins/copilot/",
-        "packages/plugins/git-accounts/",
-        "packages/plugins/proxies/",
-        "packages/plugins/relocate/"
-      ]
-    },
-    {
-      "name": "shard-18",
-      "job": "c",
-      "prefixes": [
-        "packages/app/tests/integration/real-registry/app-session-teardown.test.ts",
-        "packages/plugins/acp/",
-        "packages/plugins/browsers/tests/integration/app/browser-show-page.visual.test.ts"
-      ],
-      "folderDefault": true
-    },
-    {
-      "name": "shard-19",
-      "job": "d",
       "prefixes": [
         "packages/app/tests/integration/command-bar-parity.visual.test.ts",
         "packages/app/tests/integration/durian-worker-dev.test.ts",
@@ -310,16 +125,91 @@
         "packages/app/tests/integration/settings-narrow.visual.test.ts",
         "packages/app/tests/integration/unlock-over-sheet.visual.test.ts",
         "packages/app/tests/integration/zod-first-entry.visual.test.ts",
+        "packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts",
+        "packages/core/ferrets/tests/integration/app/start-here.visual.test.ts",
+        "packages/core/kernel/tests/integration/app/plugins-settings.visual.test.ts",
+        "packages/core/vault/tests/integration/app/paste-scope.visual.test.ts",
+        "packages/plugins/access/tests/integration/app/connect-confirm.visual.test.ts",
+        "packages/plugins/access/tests/integration/app/pair-passkey-unlock.visual.test.ts",
+        "packages/plugins/access/tests/integration/app/stepup-nopasskey.visual.test.ts",
+        "packages/plugins/accounts/tests/integration/app/account-password.visual.test.ts",
         "packages/plugins/agenda/",
+        "packages/plugins/agenda/tests/integration/app/places.visual.test.ts",
+        "packages/plugins/board/tests/integration/app/work-prose.visual.test.ts",
+        "packages/plugins/connections/tests/integration/app/link-drawer.visual.test.ts",
         "packages/plugins/connector/tests/integration/real-daemon-app.test.ts",
-        "packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts"
+        "packages/plugins/devices/tests/integration/app/phone-tab.visual.test.ts",
+        "packages/plugins/logins/tests/integration/app/logins-settings.visual.test.ts",
+        "packages/plugins/mcp/tests/integration/app/mcp-screens.visual.test.ts",
+        "packages/plugins/onboarding/tests/integration/app/permissions-step.visual.test.ts",
+        "packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts",
+        "packages/plugins/onboarding/tests/integration/app/sign-in-step.visual.test.ts",
+        "packages/plugins/projects/tests/integration/app/create-project.visual.test.ts",
+        "packages/plugins/projects/tests/integration/app/go-to-file.visual.test.ts",
+        "packages/plugins/projects/tests/integration/app/project-page.visual.test.ts",
+        "packages/plugins/projects/tests/integration/app/project-switch.visual.test.ts",
+        "packages/plugins/pulls/tests/integration/app/pr-page.visual.test.ts",
+        "packages/plugins/pulls/tests/integration/app/pulls-list.visual.test.ts",
+        "packages/plugins/registry/tests/integration/app/find.visual.test.ts",
+        "packages/plugins/registry/tests/integration/app/open-download-built-app.test.ts",
+        "packages/plugins/registry/tests/integration/app/public-install.visual.test.ts",
+        "packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts",
+        "packages/plugins/runtimes/tests/integration/app/machine-sign-in.visual.test.ts",
+        "packages/plugins/runtimes/tests/integration/app/runtime-picker.visual.test.ts",
+        "packages/plugins/runtimes/tests/integration/app/select-box.visual.test.ts",
+        "packages/plugins/runtimes/tests/integration/app/setup-steps.visual.test.ts",
+        "packages/plugins/terminals/tests/integration/app/terminal-instance-tabs.visual.test.ts",
+        "packages/plugins/usage/tests/integration/app/context-view.visual.test.ts",
+        "packages/plugins/voice/tests/integration/app/voice-mode-inline.visual.test.ts",
+        "packages/plugins/voice/tests/integration/app/voice-mode-setup.visual.test.ts",
+        "packages/plugins/voice/tests/integration/app/voice-settings-shell.visual.test.ts"
       ]
     },
     {
-      "name": "shard-20",
-      "job": "d",
+      "name": "shard-2",
+      "job": "a",
+      "prefixes": ["packages/core/ferrets/tests/integration/daemon/"]
+    },
+    {
+      "name": "shard-3",
+      "job": "a",
+      "prefixes": ["packages/plugins/codex/"]
+    },
+    {
+      "name": "shard-4",
+      "job": "a",
+      "prefixes": ["packages/core/mailbox/"]
+    },
+    {
+      "name": "shard-5",
+      "job": "a",
+      "prefixes": [
+        "packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx",
+        "packages/plugins/chatgpt-signin/",
+        "packages/plugins/claude-code/",
+        "packages/plugins/loops/",
+        "packages/plugins/opencode/",
+        "packages/plugins/skills/"
+      ]
+    },
+    {
+      "name": "shard-6",
+      "job": "a",
+      "prefixes": [
+        "packages/app/tests/integration/real-registry/device-refused-page.test.tsx",
+        "packages/cli/tests/integration/daemon/",
+        "packages/plugins/logins/",
+        "packages/plugins/projects/",
+        "packages/plugins/tools/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-7",
+      "job": "b",
       "prefixes": [
         "packages/plugins/browsers/tests/integration/app/browser-identity-switch.visual.test.ts",
+        "packages/plugins/browsers/tests/integration/app/browser-show-page.visual.test.ts",
         "packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/agent-browser-webrtc-proxy.test.ts",
         "packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts",
@@ -333,33 +223,157 @@
       ]
     },
     {
+      "name": "shard-8",
+      "job": "b",
+      "prefixes": ["packages/plugins/board/"]
+    },
+    {
+      "name": "shard-9",
+      "job": "b",
+      "prefixes": ["packages/cli/tests/integration/"]
+    },
+    {
+      "name": "shard-10",
+      "job": "b",
+      "prefixes": ["packages/plugins/acp/"]
+    },
+    {
+      "name": "shard-11",
+      "job": "b",
+      "prefixes": [
+        "packages/app/tests/integration/real-registry/",
+        "packages/cli/tests/integration/terminal/",
+        "packages/core/ferrets/",
+        "packages/core/gate/",
+        "packages/plugins/devices/",
+        "packages/plugins/git-accounts/",
+        "packages/plugins/onboarding/",
+        "packages/plugins/registry-mcp/",
+        "packages/plugins/relocate/",
+        "packages/plugins/shells/",
+        "packages/plugins/writing/"
+      ]
+    },
+    {
+      "name": "shard-12",
+      "job": "b",
+      "prefixes": [
+        "packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx",
+        "packages/core/asks/",
+        "packages/plugins/conversation/",
+        "packages/plugins/streaming/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-13",
+      "job": "c",
+      "prefixes": ["packages/core/kernel/"]
+    },
+    {
+      "name": "shard-14",
+      "job": "c",
+      "prefixes": ["packages/plugins/terminals/"]
+    },
+    {
+      "name": "shard-15",
+      "job": "c",
+      "prefixes": ["packages/plugins/accounts/"]
+    },
+    {
+      "name": "shard-16",
+      "job": "c",
+      "prefixes": ["packages/plugins/runtimes/"]
+    },
+    {
+      "name": "shard-17",
+      "job": "c",
+      "prefixes": [
+        "packages/app/tests/integration/two-release/",
+        "packages/cli/tests/integration/update/",
+        "packages/plugins/dsh/",
+        "packages/plugins/pulls/",
+        "packages/plugins/usage/"
+      ]
+    },
+    {
+      "name": "shard-18",
+      "job": "c",
+      "prefixes": [
+        "packages/app/tests/integration/",
+        "packages/cli/tests/integration/agent-tools/",
+        "packages/core/vault/",
+        "packages/plugins/access/",
+        "packages/plugins/feed/",
+        "packages/plugins/kiro/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-19",
+      "job": "d",
+      "prefixes": ["packages/plugins/browsers/"]
+    },
+    {
+      "name": "shard-20",
+      "job": "d",
+      "prefixes": [
+        "packages/plugins/conversation/tests/integration/app/chat-history.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts",
+        "packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts",
+        "packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts",
+        "packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts",
+        "packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts",
+        "packages/plugins/conversation/tests/integration/app/new-ferret-continue.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/question-drawer.visual.test.ts",
+        "packages/plugins/conversation/tests/integration/app/send-handover.visual.test.ts"
+      ]
+    },
+    {
       "name": "shard-21",
       "job": "d",
-      "prefixes": ["packages/plugins/terminals/"]
+      "prefixes": ["packages/plugins/warden/"]
     },
     {
       "name": "shard-22",
       "job": "d",
-      "prefixes": ["packages/plugins/warden/"]
+      "prefixes": [
+        "packages/app/tests/integration/real-registry/app-session-teardown.test.ts",
+        "packages/plugins/connector/",
+        "packages/plugins/copilot/",
+        "packages/plugins/ferretry-harness/",
+        "packages/plugins/lessons/",
+        "packages/plugins/plugin-host/"
+      ]
     },
     {
       "name": "shard-23",
       "job": "d",
       "prefixes": [
-        "packages/app/tests/integration/real-registry/device-refused-page.test.tsx",
-        "packages/cli/tests/integration/"
+        "packages/plugins/antigravity/",
+        "packages/plugins/connections/",
+        "packages/plugins/packs/",
+        "packages/plugins/remotes/",
+        "packages/plugins/voice/"
       ]
     },
     {
       "name": "shard-24",
       "job": "d",
       "prefixes": [
-        "packages/app/tests/integration/",
-        "packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx",
-        "packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx",
-        "packages/app/tests/integration/two-release/",
-        "packages/core/mailbox/",
-        "packages/plugins/tools/"
+        "packages/cli/tests/integration/two-release/",
+        "packages/plugins/mcp/",
+        "packages/plugins/proxies/",
+        "packages/plugins/registry/",
+        "packages/plugins/updates/"
       ],
       "folderDefault": true
     }

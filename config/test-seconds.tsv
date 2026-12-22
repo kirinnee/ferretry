@@ -6267,7 +6267,7 @@ int	0.8	packages/core/ferrets/tests/integration/app/offered-rows.visual.test.ts
 int	3.7	packages/core/ferrets/tests/integration/app/restart-buttons.visual.test.ts
 int	1.4	packages/core/ferrets/tests/integration/app/row-marks.visual.test.ts
 int	4.3	packages/core/ferrets/tests/integration/app/shell-gaps.visual.test.ts
-int	7.0	packages/core/ferrets/tests/integration/app/start-here.visual.test.ts
+int	0.7	packages/core/ferrets/tests/integration/app/start-here.visual.test.ts
 int	3.4	packages/core/ferrets/tests/integration/cli/events-stream-daemon.test.ts
 int	0.0	packages/core/ferrets/tests/integration/cli/history/history-claim-verb.test.ts
 int	0.2	packages/core/ferrets/tests/integration/cli/history/state-lease-disk.test.ts
@@ -6432,7 +6432,7 @@ int	0.0	packages/core/gate/tests/integration/daemon/state.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/worker-link-gate.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/worker-rotation-gate.test.ts
 int	11.8	packages/core/kernel/tests/integration/app/config-doctor.visual.test.ts
-int	10.3	packages/core/kernel/tests/integration/app/plugins-settings.visual.test.ts
+int	0.4	packages/core/kernel/tests/integration/app/plugins-settings.visual.test.ts
 int	0.0	packages/core/kernel/tests/integration/bus/adapters.test.ts
 int	0.0	packages/core/kernel/tests/integration/host-config/config-on-disk.test.ts
 int	0.1	packages/core/kernel/tests/integration/host-config/config-unreadable-write.test.ts
@@ -6609,7 +6609,7 @@ int	0.0	packages/core/mailbox/tests/integration/adapters/send-path-delivery.test
 int	0.0	packages/core/mailbox/tests/integration/daemon/stop-stays-stopped.test.ts
 int	1.1	packages/core/vault/tests/integration/app/input-card-code.visual.test.ts
 int	2.3	packages/core/vault/tests/integration/app/input-card-origin.visual.test.ts
-int	3.2	packages/core/vault/tests/integration/app/paste-scope.visual.test.ts
+int	0.5	packages/core/vault/tests/integration/app/paste-scope.visual.test.ts
 int	1.2	packages/core/vault/tests/integration/app/secret-limits.visual.test.ts
 int	1.2	packages/core/vault/tests/integration/app/secrets-scopes.visual.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/answer-feed.test.ts
@@ -6635,7 +6635,7 @@ int	0.0	packages/core/vault/tests/integration/daemon/secrets/sealed-documents.te
 int	0.1	packages/core/vault/tests/integration/daemon/secrets/secret-limits-composition.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/secrets/vault-at-rest.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/secrets/webcrypto-clone-crypto.test.ts
-int	424.8	packages/plugins/access/tests/integration/app/connect-confirm.visual.test.ts
+int	0.6	packages/plugins/access/tests/integration/app/connect-confirm.visual.test.ts
 int	0.7	packages/plugins/access/tests/integration/app/daemons-round-safe.visual.test.ts
 int	3.0	packages/plugins/access/tests/integration/app/device-unlock.visual.test.ts
 int	5.4	packages/plugins/access/tests/integration/app/grants-neo.visual.test.ts
@@ -6719,7 +6719,7 @@ int	0.0	packages/plugins/acp/tests/integration/vault-redaction.test.ts
 int	2.5	packages/plugins/agenda/tests/integration/app/agenda-settings.visual.test.ts
 int	0.7	packages/plugins/agenda/tests/integration/app/ask-answers.visual.test.ts
 int	2.4	packages/plugins/agenda/tests/integration/app/changes.visual.test.ts
-int	6.7	packages/plugins/agenda/tests/integration/app/places.visual.test.ts
+int	0.6	packages/plugins/agenda/tests/integration/app/places.visual.test.ts
 int	1.9	packages/plugins/agenda/tests/integration/app/topic-page.visual.test.ts
 int	0.5	packages/plugins/agenda/tests/integration/daemon/agenda.test.ts
 int	12.2	packages/plugins/agenda/tests/integration/daemon/forget.test.ts
@@ -6734,7 +6734,7 @@ int	3.0	packages/plugins/board/tests/integration/app/task-page-frame.visual.test
 int	0.8	packages/plugins/board/tests/integration/app/topic-tasks.visual.test.ts
 int	3.4	packages/plugins/board/tests/integration/app/work-detail.visual.test.ts
 int	2.8	packages/plugins/board/tests/integration/app/work-lanes.visual.test.ts
-int	77.6	packages/plugins/board/tests/integration/app/work-prose.visual.test.ts
+int	6.9	packages/plugins/board/tests/integration/app/work-prose.visual.test.ts
 int	0.1	packages/plugins/board/tests/integration/board/archive-keeps.test.ts
 int	0.2	packages/plugins/board/tests/integration/board/block-kinds-r1.test.ts
 int	1.8	packages/plugins/board/tests/integration/board/block-kinds-r2.test.ts
@@ -6817,7 +6817,7 @@ int	1.2	packages/plugins/browsers/tests/integration/app/browser-mode.visual.test
 int	36.9	packages/plugins/browsers/tests/integration/app/browser-pane-jumpy.visual.test.ts
 int	3.3	packages/plugins/browsers/tests/integration/app/browser-proxy-first-time.visual.test.ts
 int	1.3	packages/plugins/browsers/tests/integration/app/browser-proxy.visual.test.ts
-int	4.2	packages/plugins/browsers/tests/integration/app/browser-show-page.visual.test.ts
+int	1.1	packages/plugins/browsers/tests/integration/app/browser-show-page.visual.test.ts
 int	3.5	packages/plugins/browsers/tests/integration/app/browser-stealth.visual.test.ts
 int	8.0	packages/plugins/browsers/tests/integration/app/browser-stream-refused.visual.test.ts
 int	22.8	packages/plugins/browsers/tests/integration/app/browser-tab-bars.visual.test.ts
@@ -6928,7 +6928,7 @@ int	1.1	packages/plugins/connections/tests/integration/app/connection-outage.vis
 int	2.3	packages/plugins/connections/tests/integration/app/connection-settings.visual.test.ts
 int	4.5	packages/plugins/connections/tests/integration/app/connection-stats.visual.test.ts
 int	4.8	packages/plugins/connections/tests/integration/app/held-tunnel-and-escape.visual.test.ts
-int	12.6	packages/plugins/connections/tests/integration/app/link-drawer.visual.test.ts
+int	6.5	packages/plugins/connections/tests/integration/app/link-drawer.visual.test.ts
 int	4.3	packages/plugins/connections/tests/integration/app/link-mode.visual.test.ts
 int	7.7	packages/plugins/connections/tests/integration/app/pair-again-card.visual.test.ts
 int	0.6	packages/plugins/connections/tests/integration/app/tunnel-held.visual.test.ts
@@ -7107,7 +7107,7 @@ int	0.0	packages/plugins/lessons/tests/integration/small-adapters.test.ts
 int	0.0	packages/plugins/lessons/tests/integration/state-store.test.ts
 int	0.2	packages/plugins/logins/tests/integration/adapter-deadlines.test.ts
 int	3.1	packages/plugins/logins/tests/integration/app/codex-sign-in.visual.test.ts
-int	58.5	packages/plugins/logins/tests/integration/app/logins-settings.visual.test.ts
+int	0.8	packages/plugins/logins/tests/integration/app/logins-settings.visual.test.ts
 int	28.4	packages/plugins/logins/tests/integration/app/other-tools-agy.visual.test.ts
 int	4.4	packages/plugins/logins/tests/integration/app/quota-strip.visual.test.ts
 int	51.1	packages/plugins/logins/tests/integration/app/sign-in-balance.visual.test.ts
@@ -7272,8 +7272,8 @@ int	20.6	packages/plugins/pulls/tests/integration/app/compose.visual.test.ts
 int	6.3	packages/plugins/pulls/tests/integration/app/flame.visual.test.ts
 int	4.8	packages/plugins/pulls/tests/integration/app/issues.visual.test.ts
 int	8.2	packages/plugins/pulls/tests/integration/app/merge-order.visual.test.ts
-int	13.6	packages/plugins/pulls/tests/integration/app/pr-page.visual.test.ts
-int	12.5	packages/plugins/pulls/tests/integration/app/pulls-list.visual.test.ts
+int	0.5	packages/plugins/pulls/tests/integration/app/pr-page.visual.test.ts
+int	0.7	packages/plugins/pulls/tests/integration/app/pulls-list.visual.test.ts
 int	2.4	packages/plugins/pulls/tests/integration/app/releases.visual.test.ts
 int	5.3	packages/plugins/pulls/tests/integration/app/rerun.visual.test.ts
 int	1.1	packages/plugins/pulls/tests/integration/app/threads.visual.test.ts
@@ -7291,12 +7291,12 @@ int	7.0	packages/plugins/registry-mcp/tests/integration/app/mcp-registry-row.vis
 int	0.5	packages/plugins/registry-mcp/tests/integration/daemon/state-disk.test.ts
 int	17.3	packages/plugins/registry/tests/integration/app/add-skills-agent.visual.test.ts
 int	8.0	packages/plugins/registry/tests/integration/app/download-links.visual.test.ts
-int	48.1	packages/plugins/registry/tests/integration/app/find.visual.test.ts
+int	0.7	packages/plugins/registry/tests/integration/app/find.visual.test.ts
 int	18.5	packages/plugins/registry/tests/integration/app/market-sites.visual.test.ts
-int	2.8	packages/plugins/registry/tests/integration/app/open-download-built-app.test.ts
+int	1.5	packages/plugins/registry/tests/integration/app/open-download-built-app.test.ts
 int	20.3	packages/plugins/registry/tests/integration/app/open-download.visual.test.ts
 int	3.2	packages/plugins/registry/tests/integration/app/plugin-publish.visual.test.tsx
-int	45.4	packages/plugins/registry/tests/integration/app/public-install.visual.test.ts
+int	3.3	packages/plugins/registry/tests/integration/app/public-install.visual.test.ts
 int	3.0	packages/plugins/registry/tests/integration/app/registries-retry.visual.test.ts
 int	1.7	packages/plugins/registry/tests/integration/app/registry-review.visual.test.tsx
 int	10.9	packages/plugins/registry/tests/integration/app/saved-copies.visual.test.ts
@@ -7323,7 +7323,7 @@ int	0.0	packages/plugins/registry/tests/integration/share/guarded-browse.test.ts
 int	0.0	packages/plugins/registry/tests/integration/share/public-tags.test.ts
 int	0.0	packages/plugins/registry/tests/integration/worker/link-store-objects.test.ts
 int	0.4	packages/plugins/registry/tests/integration/worker/link-store-worker.test.ts
-int	213.3	packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts
+int	1.3	packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts
 int	0.2	packages/plugins/relocate/tests/integration/daemon/pinned-git-source.test.ts
 int	2.0	packages/plugins/relocate/tests/integration/relay/resume.test.ts
 int	6.2	packages/plugins/remotes/tests/integration/app/machines.visual.test.ts
@@ -7339,13 +7339,13 @@ int	0.1	packages/plugins/runtimes/tests/integration/adapters-host.test.ts
 int	4.0	packages/plugins/runtimes/tests/integration/app/agents-tab.visual.test.ts
 int	39.7	packages/plugins/runtimes/tests/integration/app/import-wizard.visual.test.ts
 int	4.2	packages/plugins/runtimes/tests/integration/app/live-model-list.visual.test.ts
-int	6.3	packages/plugins/runtimes/tests/integration/app/machine-sign-in.visual.test.ts
+int	0.8	packages/plugins/runtimes/tests/integration/app/machine-sign-in.visual.test.ts
 int	23.0	packages/plugins/runtimes/tests/integration/app/native-runtime.visual.test.ts
 int	9.2	packages/plugins/runtimes/tests/integration/app/owner-named-runtime.visual.test.ts
 int	11.5	packages/plugins/runtimes/tests/integration/app/replies.visual.test.ts
-int	37.1	packages/plugins/runtimes/tests/integration/app/runtime-picker.visual.test.ts
+int	0.7	packages/plugins/runtimes/tests/integration/app/runtime-picker.visual.test.ts
 int	0.5	packages/plugins/runtimes/tests/integration/app/select-box.visual.test.ts
-int	13.2	packages/plugins/runtimes/tests/integration/app/setup-steps.visual.test.ts
+int	2.5	packages/plugins/runtimes/tests/integration/app/setup-steps.visual.test.ts
 int	23.6	packages/plugins/runtimes/tests/integration/app/simple-runtimes.visual.test.ts
 int	561.9	packages/plugins/runtimes/tests/integration/app/your-setup.visual.test.ts
 int	0.3	packages/plugins/runtimes/tests/integration/asset-skills.test.ts
@@ -7418,7 +7418,7 @@ int	5.4	packages/plugins/terminals/tests/integration/app/console-pane.visual.tes
 int	2.6	packages/plugins/terminals/tests/integration/app/console-placeholder.visual.test.ts
 int	1.3	packages/plugins/terminals/tests/integration/app/jobs-stop.visual.test.ts
 int	8.6	packages/plugins/terminals/tests/integration/app/terminal-font-late.visual.test.ts
-int	4.3	packages/plugins/terminals/tests/integration/app/terminal-instance-tabs.visual.test.ts
+int	0.7	packages/plugins/terminals/tests/integration/app/terminal-instance-tabs.visual.test.ts
 int	26.1	packages/plugins/terminals/tests/integration/app/terminal-panels.visual.test.ts
 int	2.8	packages/plugins/terminals/tests/integration/app/terminal-scrollbar.visual.test.ts
 int	0.0	packages/plugins/terminals/tests/integration/cli/attach/tmux-attacher.test.ts
@@ -7578,8 +7578,8 @@ int	5.1	packages/plugins/voice/tests/integration/app/speaker-lock.visual.test.ts
 int	59.5	packages/plugins/voice/tests/integration/app/voice-e2e.visual.test.ts
 int	0.5	packages/plugins/voice/tests/integration/app/voice-footer-hit.visual.test.ts
 int	1.5	packages/plugins/voice/tests/integration/app/voice-markers.visual.test.ts
-int	82.3	packages/plugins/voice/tests/integration/app/voice-mode-inline.visual.test.ts
-int	69.0	packages/plugins/voice/tests/integration/app/voice-mode-setup.visual.test.ts
+int	2.1	packages/plugins/voice/tests/integration/app/voice-mode-inline.visual.test.ts
+int	6.9	packages/plugins/voice/tests/integration/app/voice-mode-setup.visual.test.ts
 int	85.4	packages/plugins/voice/tests/integration/app/voice-mode.visual.test.ts
 int	0.9	packages/plugins/voice/tests/integration/app/voice-pause-row.visual.test.ts
 int	0.6	packages/plugins/voice/tests/integration/app/voice-settings-shell.visual.test.ts
@@ -7757,3 +7757,6 @@ int	11.0	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.te
 int	149.5	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
 int	4.0	packages/plugins/browsers/tests/integration/worker/secure-copy-origin-chrome.test.ts
 int	1.1	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
+int	0.6	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
+int	0.6	packages/plugins/accounts/tests/integration/app/account-password.visual.test.ts
+int	0.6	packages/plugins/usage/tests/integration/app/context-view.visual.test.ts

@@ -8,9 +8,7 @@
 54	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts
 62	packages/core/kernel/tests/integration/host/secure-copy-pipeline.test.ts
 54	packages/core/kernel/tests/unit/host/private-files-pinned.test.ts
-425	packages/plugins/access/tests/integration/app/connect-confirm.visual.test.ts
 33	packages/plugins/accounts/tests/integration/daemon/identity-recovery-chrome.test.ts
-78	packages/plugins/board/tests/integration/app/work-prose.visual.test.ts
 93	packages/plugins/board/tests/integration/board/clash-invariant.property.test.ts
 76	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
 338	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
@@ -18,14 +16,7 @@
 45	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
 58	packages/plugins/codex/tests/integration/fork-rollouts.test.ts
 96	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
-59	packages/plugins/logins/tests/integration/app/logins-settings.visual.test.ts
-49	packages/plugins/registry/tests/integration/app/find.visual.test.ts
-46	packages/plugins/registry/tests/integration/app/public-install.visual.test.ts
-214	packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts
-38	packages/plugins/runtimes/tests/integration/app/runtime-picker.visual.test.ts
 33	packages/plugins/terminals/tests/integration/daemon/jobs/job-hardening.test.ts
-83	packages/plugins/voice/tests/integration/app/voice-mode-inline.visual.test.ts
-69	packages/plugins/voice/tests/integration/app/voice-mode-setup.visual.test.ts
 58	packages/plugins/voice/tests/unit/app/use-auto-read.test.tsx
 36	packages/plugins/voice/tests/unit/daemon/stream-reply.test.ts
 125	packages/plugins/voice/tests/unit/daemon/stream-session.test.ts
