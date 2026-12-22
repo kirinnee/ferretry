@@ -16,7 +16,8 @@ import type {
   LessonsScanProgress,
   ProposalView,
 } from '../../../contract/index.ts';
-import type { LessonsConnection } from '../../../app/src/api.ts';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type LessonsConnection, lessonsConnection } from '../../../app/src/api.ts';
 
 export const AT = '2026-10-16T09:40:00.000Z';
 
@@ -54,7 +55,7 @@ export const lesson = (overrides: Partial<ProposalView> = {}): ProposalView => (
   ...overrides,
 });
 
-export const config = (overrides: Partial<LessonsConfig> = {}): LessonsConfig => ({
+const config = (overrides: Partial<LessonsConfig> = {}): LessonsConfig => ({
   enabled: true,
   agent: 'claude-default',
   intervalMinutes: 60,
@@ -120,6 +121,7 @@ type Answer =
 
 export interface FakeLessonsDaemon {
   readonly connection: LessonsConnection;
+  readonly client: Pick<PluginClient, 'call'>;
   readonly calls: LessonsCall[];
   /** Answers the next call to `route` once, ahead of the default. */
   readonly once: (route: string, answer: Answer | (() => Promise<Answer>)) => void;
@@ -215,7 +217,7 @@ export const fakeLessonsDaemon = (lessons: readonly ProposalView[] = [lesson()])
     state.lessons = state.lessons.map(candidate => (candidate.id === next.id ? next : candidate));
     return { body: next };
   };
-  const client: LessonsConnection['client'] = {
+  const client: FakeLessonsDaemon['client'] = {
     call: async <Value>(
       route: string,
       init: {
@@ -238,7 +240,8 @@ export const fakeLessonsDaemon = (lessons: readonly ProposalView[] = [lesson()])
     },
   };
   return {
-    connection: { key: `daemon/${machines}`, client },
+    connection: lessonsConnection(`daemon/${machines}`, client),
+    client,
     calls,
     state,
     once: (route, answer) => queued.set(route, [...(queued.get(route) ?? []), answer]),

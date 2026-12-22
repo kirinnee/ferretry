@@ -424,7 +424,7 @@ describe('fy start', () => {
       prompt: 'go',
       title: 'Fix login',
       label: 'mine',
-      card: '&f21',
+      task: '&f21',
       model: 'opus',
       effort: 'high',
       fast: false,
@@ -470,7 +470,7 @@ describe('fy start', () => {
     expect(() => buildStartRequest({ mode: 'interactive', nudgeAfter: Number('soon') }, { cwd: '/w' })).toThrow(
       '--nudge-after must be an integer of at least 0',
     );
-    expect(() => buildStartRequest({ mode: 'interactive', card: 'F0' }, { cwd: '/w' })).toThrow('&F21');
+    expect(() => buildStartRequest({ mode: 'interactive', task: 'F0' }, { cwd: '/w' })).toThrow('&F21');
   });
 
   test('W-09 --purpose is sent as typed (any case) when it is on the fixed list, and refused by name otherwise', () => {

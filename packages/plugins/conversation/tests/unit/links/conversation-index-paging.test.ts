@@ -45,7 +45,7 @@ const serviceOver = (index: ConversationIndex) =>
     now: () => '2026-02-02T00:00:00.000Z' as Instant,
   });
 
-describe('a listing and a history page', () => {
+describe('a conversation listing', () => {
   test('a listing without a limit is one page of 50, and says there is more', async () => {
     const { sources } = store(120);
     const { index } = indexOver(sources);
@@ -54,9 +54,6 @@ describe('a listing and a history page', () => {
     expect(listing.conversations).toHaveLength(50);
     expect(listing.matched).toBe(120);
     expect(listing.next).toBeDefined();
-    const history = await serviceOver(index).history({});
-    expect(history.entries).toHaveLength(50);
-    expect(history.next).toBeDefined();
   });
 
   test('the cursor walks every row exactly once, newest first, and only the first page counts', async () => {
@@ -112,7 +109,6 @@ describe('a listing and a history page', () => {
     expect((await service.list({ q: 'k0007x ta' })).conversations.map(row => row.id)).toEqual([idOf(7)]);
     expect((await service.list({ q: 'k0007x qq' })).conversations).toEqual([]);
     expect((await service.list({ q: 'zzzz' })).conversations).toEqual([]);
-    expect((await service.history({ q: 'k0019x' })).entries.map(entry => entry.id)).toEqual([idOf(19)]);
     // A deleted file leaves the table with its row.
     sources[0] && (sources[0].files as MemoryHistory).files.delete(pathOf(7));
     await index.refresh();
@@ -150,7 +146,7 @@ describe('a listing and a history page', () => {
     },
   });
 
-  test('where the trigram table cannot be made, list, history and search still answer, and the failure is said once', async () => {
+  test('where the trigram table cannot be made, list and search still answer, and the failure is said once', async () => {
     const { sources } = store(30);
     const warnings: string[] = [];
     const sqlite = failingOn("tokenize='trigram'");
@@ -165,9 +161,7 @@ describe('a listing and a history page', () => {
     await index.refresh();
     const service = serviceOver(index);
     expect((await service.list({})).matched).toBe(30);
-    expect((await service.history({})).entries).toHaveLength(30);
     expect((await service.list({ q: 'k0007x' })).conversations.map(row => row.id)).toEqual([idOf(7)]);
-    expect((await service.history({ q: 'k0019x' })).entries.map(entry => entry.id)).toEqual([idOf(19)]);
     expect(
       sqlite.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'conv_search_%'")[0]?.n,
     ).toBe(0);
@@ -549,7 +543,7 @@ describe('the list routes', () => {
     const { index } = indexOver(sources);
     await index.refresh();
     const routes = linkRoutes(serviceOver(index));
-    for (const route of ['GET /v1/links/conversations', 'GET /v1/links/history'] as const) {
+    for (const route of ['GET /v1/links/conversations'] as const) {
       const first = await routes[route](call({}));
       const tag = first.headers.get('etag');
       expect(first.status).toBe(200);
@@ -563,7 +557,7 @@ describe('the list routes', () => {
     expect((await routes['GET /v1/links/conversations'](call({}, { 'if-none-match': tag }))).status).toBe(200);
   });
 
-  test('a limit over 200, a stranger’s cursor and a history query it does not know are 400', async () => {
+  test('a limit over 200, a stranger’s cursor and a zero limit are 400', async () => {
     const { sources } = store(5);
     const { index } = indexOver(sources);
     await index.refresh();
@@ -576,8 +570,7 @@ describe('the list routes', () => {
       status: 400,
       code: 'invalid_cursor',
     });
-    expect(await failure(routes['GET /v1/links/history'](call({ cursor: 'AAAA' })))).toMatchObject({ status: 400 });
-    expect(await failure(routes['GET /v1/links/history'](call({ limit: '0' })))).toMatchObject({
+    expect(await failure(routes['GET /v1/links/conversations'](call({ limit: '0' })))).toMatchObject({
       status: 400,
       code: 'invalid_query',
     });

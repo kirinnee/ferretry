@@ -106,6 +106,7 @@ describe('fy loop show', () => {
       'GET /v1/loops/:loopId': loop,
       'GET /v1/loops/:loopId/runs': {
         rows: [run({ outcome: 'changed', state: 'done' }), run({ runId: 'L1:r2' as never, round: 2 })],
+        nextCursor: null,
       },
     });
     expect(await r.call('loop show', [])).toBe(2);

@@ -1,10 +1,9 @@
-import { ApiError, jsonResponse, type CallContext, type RouteHandler } from '@ferretry/kernel/contract';
-import { implementDaemon, type ToolHandler, type ToolResult } from '@ferretry/kernel/manifest';
+import { ApiError } from '@ferretry/kernel/contract';
+import { implementDaemon, serveEndpoints, type ToolHandler, type ToolResult } from '@ferretry/kernel/manifest';
 import {
   SEARCH_DEFAULT_RESULTS,
   SEARCH_PROVIDERS,
-  SearchSetupRequestSchema,
-  SearchTestRequestSchema,
+  SearchEndpoints,
   type SearchHit,
   type SearchProviderId,
   WebSearchInputSchema,
@@ -48,15 +47,6 @@ function resultText(
   ].join('\n');
 }
 
-/** The request body as JSON, or `undefined` when it is missing or is not JSON (the route then answers 400). */
-async function readJson(call: CallContext): Promise<unknown> {
-  try {
-    return JSON.parse(await call.request.text());
-  } catch {
-    return undefined;
-  }
-}
-
 export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
@@ -93,30 +83,20 @@ export default implementDaemon(manifest, {
       }
     };
 
-    const refused = (error: unknown): never => {
-      if (error instanceof SearchSetupRefused) throw new ApiError(error.status, error.message, 'search_setup_refused');
-      throw error;
-    };
-
-    const routes = {
-      'GET /v1/web-search': async () => jsonResponse(await service.view()),
-      'PUT /v1/web-search/setup': async (call: CallContext) => {
-        const body = SearchSetupRequestSchema.safeParse(await readJson(call));
-        if (!body.success) throw new ApiError(400, 'setup takes a list of providers and/or a dailyCap', 'bad_request');
-        try {
-          return jsonResponse(await service.setup(body.data));
-        } catch (error) {
-          return refused(error);
-        }
+    const routes = serveEndpoints(
+      SearchEndpoints,
+      {
+        view: async () => await service.view(),
+        setup: async ({ body }) => await service.setup(body),
+        test: async ({ body }) => {
+          const result = await service.test(body.provider);
+          if (result === undefined) throw new ApiError(409, SEARCH_MESSAGES.not_set, 'not_set');
+          return result;
+        },
       },
-      'POST /v1/web-search/test': async (call: CallContext) => {
-        const body = SearchTestRequestSchema.safeParse(await readJson(call));
-        if (!body.success) throw new ApiError(400, 'test takes the provider to try', 'bad_request');
-        const result = await service.test(body.data.provider);
-        if (result === undefined) throw new ApiError(409, SEARCH_MESSAGES.not_set, 'not_set');
-        return jsonResponse(result);
-      },
-    } satisfies Record<string, RouteHandler>;
+      error =>
+        error instanceof SearchSetupRefused ? new ApiError(error.status, error.message, 'search_setup_refused') : error,
+    );
 
     return { routes, tools: { web_search: webSearch } };
   },

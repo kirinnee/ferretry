@@ -7,8 +7,7 @@ import { type SshKeyRecord, type SshKeySummary, sshKeySummaryOf } from './ssh-ke
  * KINDS OF ACCOUNT AND THE FIELDS THAT COME WITH THEM (W3-1; https://ferretry-secrets.pages.dev/accounts/ "Kinds of
  * account" and "Every field of an account"). Pure schemas and projections: nothing here reads a store.
  *
- * - Five kinds first. An account that was written before kinds existed has NO `kind` on disk and reads as a login; the
- *   one-time upgrade ({@link upgradedKind}) writes it down. an SSH key (W3-3b: `ssh-keys.ts`) is the sixth; the passkey note comes later; cards, identities and
+ * - Five kinds first. An SSH key (W3-3b: `ssh-keys.ts`) is the sixth; the passkey note comes later; cards, identities and
  *   banks are not planned.
  * - A value that is sealed rests in the Vault under a sealed name and NEVER crosses the owner's list: the summaries
  *   below say that a sealed value exists, never what it is. A PLAIN extra field's value is the owner's own text, shown
@@ -18,9 +17,6 @@ import { type SshKeyRecord, type SshKeySummary, sshKeySummaryOf } from './ssh-ke
 const ACCOUNT_KINDS = ['login', 'api-key', 'authenticator', 'recovery-codes', 'secure-note', 'ssh-key'] as const;
 export const AccountKindSchema = z.enum(ACCOUNT_KINDS);
 export type AccountKind = z.infer<typeof AccountKindSchema>;
-
-/** What an account with no `kind` on disk is. */
-export const DEFAULT_ACCOUNT_KIND: AccountKind = 'login';
 
 export const MAX_EXTRA_FIELDS = 16;
 export const MAX_RECOVERY_CODES = 24;
@@ -96,7 +92,7 @@ export const OWNER_ONLY_SUMMARY_KEYS: readonly string[] = [
 
 /** The owner's view of the kind-specific parts of an account. The one projection: nothing else can leak in. */
 export function kindPartsOf(account: {
-  readonly kind?: AccountKind | undefined;
+  readonly kind: AccountKind;
   readonly extras?: readonly ExtraFieldRecord[] | undefined;
   readonly recoveryCodes?: readonly RecoveryCodeRecord[] | undefined;
   readonly note?: NoteRecord | undefined;
@@ -110,7 +106,7 @@ export function kindPartsOf(account: {
 } {
   const codes = account.recoveryCodes ?? [];
   return {
-    kind: account.kind ?? DEFAULT_ACCOUNT_KIND,
+    kind: account.kind,
     ...(account.extras === undefined || account.extras.length === 0
       ? {}
       : {
@@ -159,23 +155,3 @@ export const NoteInputSchema = z.strictObject({
   text: z.string().trim().min(1).max(NOTE_MAX_LENGTH),
   private: z.boolean(),
 });
-
-/**
- * The kind an account that has none written down becomes at the one-time upgrade: an API key when it holds a secret and
- * nothing else (no username, no 2FA key, no sign-in), otherwise a login. Nothing is dropped either way.
- */
-export function upgradedKind(account: {
-  readonly kind?: AccountKind | undefined;
-  readonly username?: string | undefined;
-  readonly seals: { readonly password?: string | undefined };
-  readonly factors?: readonly unknown[] | undefined;
-  readonly hasSignIns: boolean;
-}): AccountKind {
-  if (account.kind !== undefined) return account.kind;
-  const holdsOnlyAToken =
-    account.seals.password !== undefined &&
-    account.username === undefined &&
-    (account.factors ?? []).length === 0 &&
-    !account.hasSignIns;
-  return holdsOnlyAToken ? 'api-key' : 'login';
-}

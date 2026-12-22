@@ -8,12 +8,11 @@
  * which re-instructs it.
  */
 
-import type { LessonsConfig, LessonsFerret } from '../../contract/index.ts';
-import { useEffect, useMemo, useState } from 'react';
-import { SettingGroup, SettingRow } from '@ferretry/app';
+import type { LessonsFerret } from '../../contract/index.ts';
+import { useMemo } from 'react';
+import { SettingGroup, SettingRow, useAction, useRead } from '@ferretry/app';
 import { cn } from '@ferretry/app/ui';
-import type { LessonsConnection } from './api.ts';
-import { fetchLessonsConfig, lessonsErrorMessage, patchLessonsConfig } from './api.ts';
+import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 import { Badge, Button, Loading } from '@ferretry/app/ui';
 import { basename, sessionName } from './model.ts';
 import { usePassiveLessons } from './passive.tsx';
@@ -26,57 +25,21 @@ export interface LessonsSettingsSurfaceProps {
 }
 
 export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSettingsSurfaceProps) {
-  const [config, setConfig] = useState<LessonsConfig | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [held, setHeld] = useState<readonly string[]>([]);
-  const [note, setNote] = useState<string | null>(null);
-  const [switching, setSwitching] = useState<string | null>(null);
+  const { api } = connection;
   const lessons = usePassiveLessons(connection);
   const byId = useMemo(() => new Map((ferrets ?? []).map(view => [view.ferretId, view])), [ferrets]);
-
-  // The default is read when the tab opens.
-  useEffect(() => {
-    let current = true;
-    fetchLessonsConfig(connection).then(
-      next => {
-        if (current) setConfig(next);
-      },
-      (reason: unknown) => {
-        if (current) setError(lessonsErrorMessage(reason));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [connection]);
-
-  const toggleDefault = async (passiveDefault: boolean) => {
-    setSaving(true);
-    setError(null);
-    setHeld([]);
-    try {
-      const { held: waiting = [], ...inEffect } = await patchLessonsConfig(connection, { passiveDefault });
-      setConfig(inEffect);
-      setHeld(waiting);
-    } catch (reason) {
-      setError(lessonsErrorMessage(reason));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const toggleFerret = async (ferretId: string, passive: boolean) => {
-    setSwitching(ferretId);
-    setNote(null);
-    try {
-      setNote((await lessons.set(ferretId, passive)).note);
-    } catch (reason) {
-      setNote(lessonsErrorMessage(reason));
-    } finally {
-      setSwitching(null);
-    }
-  };
+  // The default is read when the tab opens; a save answers the settings then in effect, and what waits for the owner.
+  const { value: config, error: unread, set } = useRead(call => api.config(call), [api]);
+  const saveDefault = useAction(async (passiveDefault: boolean) => {
+    const { held = [], ...inEffect } = await api.configure({ body: { passiveDefault } });
+    set(() => inEffect);
+    return held;
+  });
+  const held = saveDefault.answer ?? [];
+  const problem = saveDefault.error ?? unread;
+  const switchFerret = useAction(lessons.set);
+  const note = switchFerret.error === undefined ? switchFerret.answer?.note : lessonsErrorMessage(switchFerret.error);
+  const switching = switchFerret.pending?.[0];
 
   const on = config?.passiveDefault === true;
   const rows = lessons.records ?? [];
@@ -100,9 +63,9 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
               role="switch"
               aria-checked={on}
               aria-labelledby={labelId}
-              busy={saving}
-              disabled={config === null}
-              onClick={() => void toggleDefault(!on)}
+              busy={saveDefault.busy}
+              disabled={config === undefined}
+              onClick={() => void saveDefault.run(!on)}
               className={cn(
                 'flex min-h-[44px] min-w-[88px] shrink-0 items-center justify-center gap-2 rounded-control border px-3 text-ui font-semibold disabled:opacity-60',
                 // Important (!): .kt-btn loads after Tailwind and would otherwise paint On and Off the same.
@@ -110,7 +73,7 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
               )}
             >
               {/* While the machine saves, the spinner (the button's own mark) stands where the switch was. */}
-              {saving ? null : (
+              {saveDefault.busy ? null : (
                 <span
                   aria-hidden="true"
                   className={cn('relative h-5 w-9 rounded-full transition-colors', on ? 'bg-accent' : 'bg-surface-3')}
@@ -123,20 +86,20 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
                   />
                 </span>
               )}
-              {config === null ? '…' : on ? 'On' : 'Off'}
+              {config === undefined ? '…' : on ? 'On' : 'Off'}
             </Button>
           )}
         >
-          {held.length === 0 && error === null ? null : (
+          {held.length === 0 && problem === undefined ? null : (
             <div className="flex flex-col gap-1 pb-3 pl-panel pr-1">
               {held.map(sentence => (
                 <p key={sentence} role="status" className="m-0 text-meta text-warn" data-lessons-held="">
                   Waiting for your approval: {sentence}
                 </p>
               ))}
-              {error !== null && (
+              {problem !== undefined && (
                 <p role="alert" className="m-0 text-meta text-err">
-                  {error}
+                  {lessonsErrorMessage(problem)}
                 </p>
               )}
             </div>
@@ -144,7 +107,7 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
         </SettingRow>
       </SettingGroup>
       <SettingGroup label="Ferrets right now">
-        {note === null ? null : (
+        {note === undefined ? null : (
           <li className="py-2 pl-panel pr-1">
             <p role="status" className="m-0 rounded-control bg-surface-2 px-3 py-2 text-meta text-fg-soft">
               {note}
@@ -187,8 +150,8 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
                       aria-label={entry.passive ? 'Turn off' : 'Turn on'}
                       busy={switching === entry.ferretId}
                       busyLabel=""
-                      disabled={switching !== null}
-                      onClick={() => void toggleFerret(entry.ferretId, !entry.passive)}
+                      disabled={switchFerret.busy}
+                      onClick={() => void switchFerret.run(entry.ferretId, !entry.passive)}
                     >
                       {entry.passive ? 'Turn off' : 'Turn on'}
                     </Button>

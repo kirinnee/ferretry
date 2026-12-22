@@ -151,9 +151,8 @@ Every line must hold. A line the owner defers goes by name into the after-merge 
 
 ## After merge
 
-What 5.0 merges without is [after-merge.json](after-merge.json): three counts and the named items, each with an owner.
+What 5.0 merges without is [after-merge.json](after-merge.json): two counts and the named items, each with an owner.
 
-- `parityOpen`: parity rows outside Appendix D still `[ ]` in `docs/design/rebuild-parity.tsv`.
 - `portsPendingLines`: the open-gap lines: one `ports-pending/<slug>.txt` file each under every owning package (spine §7).
 - `guaranteesMissing`: kept Appendix D rows with no id-named test. Before-merge line 1 needs it at 0, so the change
   that closes the last row lowers it to 0, and from then on it stays 0.

@@ -28,7 +28,6 @@ import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
-import { StateSwitchUpgradeMarker } from './adapters/state-switch-upgrade-marker.ts';
 import {
   boardProjectOf,
   ownerFerretOf,
@@ -206,36 +205,6 @@ export function buildAccounts(
     run: async () => {
       const boot = await logins.sweepUnreferenced();
       if (boot.damaged !== undefined) kernel.log.warn('accounts: the account store is damaged', { why: boot.damaged });
-    },
-  });
-
-  // The switch upgrade runs once (a marker in state/, out of a ferret's reach); until it has, every account reads Ask first.
-  kernel.jobs.add({
-    id: 'accounts.switch-upgrade',
-    schedule: { onceAfterStart: true },
-    run: async () => {
-      try {
-        await defaults.upgradeSwitches(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'switch-upgrade')));
-      } catch (error) {
-        kernel.log.warn('accounts: the switch upgrade did not run; it tries again at the next start', {
-          why: error instanceof Error ? error.message : String(error),
-        });
-      }
-    },
-  });
-
-  // The kinds upgrade runs once too (W3-1): a marker in state/, and a failure tries again at the next start.
-  kernel.jobs.add({
-    id: 'accounts.kinds-upgrade',
-    schedule: { onceAfterStart: true },
-    run: async () => {
-      try {
-        await accounts.upgradeKinds(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'kinds-upgrade')));
-      } catch (error) {
-        kernel.log.warn('accounts: the kinds upgrade did not run; it tries again at the next start', {
-          why: error instanceof Error ? error.message : String(error),
-        });
-      }
     },
   });
 

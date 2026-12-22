@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { onboardingScreen } from '../../onboarding-screen.ts';
+import { OnboardingChanged } from '../../../contract/index.ts';
 import { readStepperFacts } from './stepper-facts.ts';
 import {
   allDone,
@@ -62,7 +62,7 @@ export function useStepper(
       });
     };
     read();
-    const stopSteps = onboardingScreen(client as PluginClient).subscribe(read);
+    const stopSteps = (client as PluginClient).subscribe(OnboardingChanged, read);
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') read();
     };

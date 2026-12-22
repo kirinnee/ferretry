@@ -1,5 +1,6 @@
-import { type PackRow, type PackTable, taskOfRow } from '../../contract/index.ts';
-import type { IPackGateway } from './gateway.ts';
+import type { PackRow, PackTable } from '../../contract/index.ts';
+import type { EndpointsClient } from '@ferretry/kernel/manifest';
+import type { PacksEndpoints } from '../../contract/endpoints.ts';
 
 /** Paints a cell amber; the identity when the terminal is not a person's. */
 export interface ICellColour {
@@ -23,7 +24,7 @@ const stateCell = (row: PackRow, nowMs: number): string =>
   row.state === 'ended' && row.endedAt !== undefined ? `ended ${sinceLabel(nowMs, row.endedAt)}` : row.state;
 
 const cardCell = (row: PackRow): string => {
-  const task = taskOfRow(row);
+  const task = row.task;
   return task === undefined ? '-' : [task.ref, task.lane].filter(part => part !== undefined).join(' ');
 };
 
@@ -89,7 +90,7 @@ export class PackCommandError extends Error {
  */
 export class PackTableController {
   constructor(
-    private readonly gateway: Pick<IPackGateway, 'table'>,
+    private readonly api: Pick<EndpointsClient<typeof PacksEndpoints>, 'table'>,
     private readonly out: { success(message: string): void },
     /** The ferret this runs inside, when it does. */
     private readonly caller: string | undefined,
@@ -104,7 +105,7 @@ export class PackTableController {
       throw new PackCommandError(
         'name the ferret whose pack to show: pack <id> (it defaults to the calling ferret only inside a ferret whose terminal passes FY_SESSION_ID)',
       );
-    const table = await this.gateway.table(root);
+    const table = await this.api.table({ params: { ferretId: root } });
     if (flags.json === true) {
       this.out.success(JSON.stringify(table, null, 2));
       return;

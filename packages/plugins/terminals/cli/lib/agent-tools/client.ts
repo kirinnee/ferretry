@@ -1,7 +1,11 @@
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { EndpointsClient, PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { AGENT_TOOL_MAX_WAIT_MS } from '../../../contract/index.ts';
-import { type SurfaceControlView, SurfaceControlViewSchema } from '../protocol/surface-control.ts';
+import {
+  AGENT_TOOL_MAX_WAIT_MS,
+  type SurfaceControlView,
+  TerminalToolAnswerSchema,
+  type TerminalsEndpoints,
+} from '../../../contract/index.ts';
 
 /**
  * The terminal verbs' one way to the daemon (today's `agent-tools/client.ts`, terminal half).
@@ -13,12 +17,6 @@ import { type SurfaceControlView, SurfaceControlViewSchema } from '../protocol/s
 
 /** The longest a `terminal wait` may wait in all; the daemon is asked in slices it can hold open. */
 export const TERMINAL_MAX_TOTAL_WAIT_MS = 120_000;
-
-const ROUTES = {
-  tools: 'POST /v1/ferrets/:ferretId/surfaces/terminals/tools',
-  controlView: 'GET /v1/ferrets/:ferretId/surfaces/terminals/control',
-  control: 'POST /v1/ferrets/:ferretId/surfaces/terminals/control',
-} as const;
 
 export type TerminalToolName =
   | 'terminal_list'
@@ -60,26 +58,11 @@ const ToolReportSchema = z.looseObject({
 });
 export type ToolReport = z.infer<typeof ToolReportSchema>;
 
-/** The kernel's `ToolResult` (text already masked), whose `data` is the tool's report when it gave one. */
-const ToolAnswerSchema = z.looseObject({
-  text: z.string(),
-  isError: z.boolean().optional(),
-  data: z.unknown().optional(),
-});
-
-/** One answer, as a report the verbs can render, read from either a `ToolResult` or a bare report. */
+/** One answer, as a report the verbs can render: the tool's own report when its `data` is one, else the answer's text. */
 function readAnswer(answer: unknown): { readonly report: ToolReport; readonly isError: boolean } {
-  const kernel = ToolAnswerSchema.safeParse(answer);
-  if (kernel.success) {
-    const data = ToolReportSchema.safeParse(kernel.data.data);
-    return {
-      report: data.success ? data.data : { summary: kernel.data.text },
-      isError: kernel.data.isError === true,
-    };
-  }
-  const bare = ToolReportSchema.safeParse(answer);
-  if (bare.success) return { report: bare.data, isError: false };
-  throw new TerminalToolsError('the daemon answered a terminal tool in a shape this build does not read');
+  const kernel = TerminalToolAnswerSchema.parse(answer);
+  const data = ToolReportSchema.safeParse(kernel.data);
+  return { report: data.success ? data.data : { summary: kernel.text }, isError: kernel.isError === true };
 }
 
 export interface TerminalWait {
@@ -90,7 +73,10 @@ export interface TerminalWait {
 }
 
 export class TerminalToolsClient {
-  constructor(private readonly client: PluginClient) {}
+  constructor(
+    private readonly api: EndpointsClient<typeof TerminalsEndpoints>,
+    private readonly client: PluginClient,
+  ) {}
 
   /** One tool call. `ferret` names the ferret a person acts on; absent, the caller is the ferret itself. */
   async call(
@@ -99,9 +85,7 @@ export class TerminalToolsClient {
     ferret?: string,
   ): Promise<{ readonly report: ToolReport; readonly isError: boolean }> {
     if (ferret !== undefined)
-      return readAnswer(
-        await this.client.call(ROUTES.tools, { params: { ferretId: ferret }, body: { tool, ...input } }),
-      );
+      return readAnswer(await this.api.tools({ params: { ferretId: ferret }, body: { tool, ...input } }));
     if (!callsTools(this.client))
       throw new TerminalToolsError(
         'this build cannot call a ferret’s own terminal tools from the command line yet: pass --ferret <id> to act on a ferret’s terminals yourself',
@@ -137,13 +121,11 @@ export class TerminalToolsClient {
     key: string,
     ferret: string,
   ): Promise<SurfaceControlView> {
-    return SurfaceControlViewSchema.parse(
-      await this.client.call(ROUTES.control, { params: { ferretId: ferret }, body: { action, key } }),
-    );
+    return await this.api.control({ params: { ferretId: ferret }, body: { action, key } });
   }
 
   /** Who drives which of a ferret's terminals, and what a person holds. */
   async view(ferret: string): Promise<SurfaceControlView> {
-    return SurfaceControlViewSchema.parse(await this.client.call(ROUTES.controlView, { params: { ferretId: ferret } }));
+    return await this.api.controlView({ params: { ferretId: ferret } });
   }
 }

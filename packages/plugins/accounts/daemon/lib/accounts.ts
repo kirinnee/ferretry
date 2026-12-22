@@ -63,7 +63,6 @@ import {
   normalisedTag,
   organisingOf,
   recipeRenamed,
-  upgradedKind,
   sealedNamesOf,
   twoFactorKeySummaryOf,
 } from '../../contract/routes/index.ts';
@@ -1332,24 +1331,6 @@ export class AccountDirectory {
       updatedAt: draft.at,
     };
     return to;
-  }
-
-  /**
-   * THE ONE-TIME KINDS UPGRADE (W3-1): every account with no kind written down gets one — an API key when it holds only
-   * a token ({@link upgradedKind}), otherwise a login. Nothing is dropped and a sealed field stays sealed (only the
-   * `kind` word is added). The marker is set only after the write, so a failure tries again at the next start; a rerun
-   * finds every account already marked and writes nothing.
-   */
-  async upgradeKinds(marker: { done(): Promise<boolean>; mark(): Promise<void> }): Promise<void> {
-    if (await marker.done()) return;
-    await this.transact(draft => {
-      for (const [handle, account] of Object.entries(draft.accounts)) {
-        if (account.kind !== undefined) continue;
-        const hasSignIns = signInsOf(draft.signIns, account.key).length > 0;
-        draft.accounts[handle] = { ...account, kind: upgradedKind({ ...account, hasSignIns }) };
-      }
-    });
-    await marker.mark();
   }
 
   /**

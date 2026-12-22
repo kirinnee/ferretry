@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { McpScanView } from '../../../contract/index.ts';
 import { NO_MCP_SERVERS, renderScan, runMcpScan } from '../../../cli/lib/mcp-first-run.ts';
 
@@ -48,9 +47,8 @@ describe('renderScan', () => {
 describe('runMcpScan', () => {
   const run = async (json: boolean) => {
     const reports: string[] = [];
-    const client = { call: async (route: string) => (route === 'GET /v1/onboarding/mcp/scan' ? view : undefined) };
     const code = await runMcpScan(
-      { client: client as unknown as PluginClient, out: { report: text => reports.push(text), warn: () => undefined } },
+      { scan: async () => view, out: { report: text => reports.push(text), warn: () => undefined } },
       { json },
     );
     return { code, reports };
