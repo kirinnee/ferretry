@@ -681,14 +681,14 @@ gate on ONE route, and no new capability, route or grant. `GET /v1/ferrets/:ferr
 (`operator`, `caller: 'any'`, `filesystem` _use_) and asks the same grant; the word says "this reader can show such a file". A daemon that does not
 know the word ignores it and refuses as before; a daemon never shows an ignored file to a reader that did not say it. What a viewer could see:
 
-|                                                                                                          | Before                                                 | After                                                                                                       |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| An ignored `.md`, `.mdx` or `.markdown` file whose own name Git ignores, with no ignored folder above it | its name, size and the refusal `ignored` with the rule | its text (masked as every read is), `ignored: true`, `readOnly: 'ignored'`, a version to follow a change by |
-| The same file asked WITHOUT the word, or by an agent                                                     | refused `ignored`                                      | refused `ignored`, unchanged                                                                                |
-| A file inside an ignored folder (`build/NOTES.md`)                                                       | refused                                                | refused (a listing of an ignored folder is refused too)                                                     |
-| An ignored file of any other kind (`.txt`, `.json`, a log)                                               | refused                                                | refused                                                                                                     |
-| `.env`, key files, `.git`, `node_modules`, anything on the denylist                                      | `403 denied`                                           | `403 denied`, whatever the name ends in                                                                     |
-| The file at `HEAD` (`rev=head`), as base64 (`format`), the media folder, a diff, a save                  | refused                                                | refused (`ignored=markdown` with `rev`, `format` or `scope` is `400 invalid_ignored`)                       |
+|                                                                                                                                                   | Before                                                 | After                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| An ignored `.md`, `.mdx` or `.markdown` file whose own name Git ignores, with no ignored folder above it and not everything in its folder ignored | its name, size and the refusal `ignored` with the rule | its text (masked as every read is), `ignored: true`, `readOnly: 'ignored'`, a version to follow a change by |
+| The same file asked WITHOUT the word, or by an agent                                                                                              | refused `ignored`                                      | refused `ignored`, unchanged                                                                                |
+| A file inside an ignored folder (`build/NOTES.md`), or in a folder whose contents are all ignored (`/secret/*`)                                   | refused                                                | refused (a listing of an ignored folder is refused too)                                                     |
+| An ignored file of any other kind (`.txt`, `.json`, a log)                                                                                        | refused                                                | refused                                                                                                     |
+| `.env`, key files, `.git`, `node_modules`, anything on the denylist                                                                               | `403 denied`                                           | `403 denied`, whatever the name ends in                                                                     |
+| The file at `HEAD` (`rev=head`), as base64 (`format`), the media folder, a diff, a save                                                           | refused                                                | refused (`ignored=markdown` with `rev`, `format` or `scope` is `400 invalid_ignored`)                       |
 
 Who: every device that may read files today (`filesystem` use, behind the machine's unlock) and no one else; **an agent never gains it** —
 its credential keeps the refusal, because the opening is for a person's reading, and an agent reads its own files with its own tools. What
@@ -697,10 +697,14 @@ the rule is, in order:
 1. **Only by the file's own real name**: the last segment ends in `.md`, `.mdx` or `.markdown` (a name that is only an extension is not one),
    the name has no second spelling (a link on the way, a name the walk resolves elsewhere, is closed), and the file is regular, within the
    mebibyte, text.
-2. **"Its own name is ignored" and "a folder above it is ignored" are told apart by Git's own answer**, never by reading rules ourselves: one
-   `git check-ignore` about the file and every folder above it (`a`, `a/b` for `a/b/c.md`); the file opens only when Git says the file is
-   ignored and says no folder above it is. A Git failure (a timeout, a lock, a corrupt index), or any doubt, is closed as it is today. (The idiom `/secret/*`
-   ignores what is in a folder and not the folder: its Markdown files are shown, because Git says the folder is not ignored.)
+2. **"Its own name is ignored" and "a folder above it is ignored, or everything in it is" are told apart by Git's own answer**, never by reading
+   rules ourselves: one `git check-ignore` about the file, every folder above it (`a`, `a/b` for `a/b/c.md`), and a made-up name with no extension
+   (`fy-ignore-probe`) in the file's folder and in each folder above it, the root included. The file opens only when Git says the file is ignored, says
+   no folder above it is, and says the made-up name is ignored nowhere on the way. The made-up name is what catches the idiom `/secret/*` (and a `*` line): it
+   ignores everything in a folder and not the folder, which is how people hide one, so a file there stays closed ("a file inside an ignored folder
+   stays closed" holds for it too). A rule that ignores only Markdown or one pattern of names (`*.local.md`), and a `!keep` line that un-ignores one
+   name (that file is then an ordinary one), do not reach the made-up name, so such a file is shown. A Git failure (a timeout, a lock, a corrupt
+   index), or any doubt, is closed as it is today.
 3. **Both sides of the check, and a last look.** The verdict is asked before the walk and after it, as for every read, and once more with the
    bytes in hand. If `.gitignore` changes during the read and the answers differ, the read is refused (`ignored`, "Git changed its mind about this
    file while it was being read"); the next read gives the settled answer. A file Git does not ignore is an ordinary one and is served as such.

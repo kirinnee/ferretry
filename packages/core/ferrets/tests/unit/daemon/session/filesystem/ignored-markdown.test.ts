@@ -4,6 +4,7 @@ import {
   AGENT_READ_FENCE,
   isMarkdownName,
   MAX_FILE_BYTES,
+  IGNORE_PROBE_NAME,
   ownNameIsTheIgnoredOne,
   parentPaths,
   SessionFilesystem,
@@ -104,6 +105,38 @@ describe('an ignored Markdown file, asked for by a person', () => {
     should(view.ignored).be.true();
     // The question was asked about the folder above the file, by name.
     should(git.ignoreCalls.some(call => call.rels.includes('docs'))).be.true();
+  });
+
+  it('should keep it closed when everything in its folder is ignored but not the folder (/secret/*), and open it when only its name is', async () => {
+    // Everything under docs/ is ignored: the file's name AND the made-up name beside it.
+    const contents = viewer(docs, {
+      ignoredPaths: (_cwd, rels) => new Set(rels.filter(rel => rel.startsWith('docs/'))),
+    });
+    const closed = await contents.filesystem.readFile(CWD, 'docs/NOTES.md', ASK);
+    should(closed.content).be.undefined();
+    should(closed.ignored).be.true();
+    // Only the file's own name is ignored (a *.md-style rule, or a `!keep` line un-ignoring the rest): shown.
+    const named = viewer(docs, { ignoredPaths: ignoring('docs/NOTES.md') });
+    should((await named.filesystem.readFile(CWD, 'docs/NOTES.md', ASK)).content).eql(TEXT);
+  });
+
+  it('should keep it closed when the made-up name is ignored in ANY folder above it, the root included', async () => {
+    const deep = [
+      ['a', directory([])],
+      ['a/b', directory([])],
+      ['a/b/N.md', textFile(TEXT)],
+    ] as const;
+    for (const folder of ['', 'a/', 'a/b/']) {
+      const { filesystem } = viewer(deep, {
+        ignoredPaths: (_cwd, rels) =>
+          new Set(rels.filter(rel => rel === 'a/b/N.md' || rel === `${folder}${IGNORE_PROBE_NAME}`)),
+      });
+
+      const view = await filesystem.readFile(CWD, 'a/b/N.md', ASK);
+
+      should(view.content).be.undefined();
+      should(view.ignored).be.true();
+    }
   });
 
   it('should keep it closed when Git cannot answer', async () => {
@@ -232,6 +265,7 @@ describe('ownNameIsTheIgnoredOne', () => {
     const answer = await ownNameIsTheIgnoredOne(git, '/pinned' as never, 'a/b/c.md');
 
     should(answer).be.true();
-    should(git.ignoreCalls.map(call => call.rels)).eql([['a/b/c.md', 'a', 'a/b']]);
+    const probe = IGNORE_PROBE_NAME;
+    should(git.ignoreCalls.map(call => call.rels)).eql([['a/b/c.md', 'a', 'a/b', probe, `a/${probe}`, `a/b/${probe}`]]);
   });
 });

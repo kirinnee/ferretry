@@ -29,6 +29,8 @@ const RULES = [
   'private/',
   'build/',
   '/secret/*',
+  '!/secret/KEEP.md',
+  '/deep/one/*',
   'plain-*.txt',
   '.env',
   '',
@@ -38,7 +40,7 @@ const RULES = [
 async function world() {
   const { root } = await tempRepository('ignored-md');
   await writeFile(path.join(root, '.gitignore'), RULES);
-  for (const dir of ['docs', 'private/deep', 'build/out', 'secret'])
+  for (const dir of ['docs', 'private/deep', 'build/out', 'secret/inner', 'deep/one'])
     await mkdir(path.join(root, dir), { recursive: true });
   const files = [
     'PLAN.local.md',
@@ -50,6 +52,9 @@ async function world() {
     'private/deep/NOTES.local.md',
     'build/out/NOTES.local.md',
     'secret/NOTES.md',
+    'secret/KEEP.md',
+    'secret/inner/NOTES.md',
+    'deep/one/NOTES.md',
     '.env',
   ];
   for (const file of files) await writeFile(path.join(root, file), TEXT);
@@ -74,12 +79,33 @@ describe('an ignored Markdown file, on a real git folder', () => {
     }
   });
 
-  it('should show a file under a folder whose CONTENTS are ignored, because Git says the folder is not (the idiom /secret/*)', async () => {
+  it('should keep a file closed when everything in its folder is ignored though the folder is not (the idiom /secret/*), at any depth', async () => {
     const root = await world();
 
-    const view = await shown(root, 'secret/NOTES.md');
+    for (const rel of ['secret/NOTES.md', 'secret/inner/NOTES.md', 'deep/one/NOTES.md']) {
+      const view = await shown(root, rel);
+
+      should(view.content).be.undefined();
+      should(view.ignored).be.true();
+    }
+  });
+
+  it('should show the one name a "!keep" line un-ignores as the ordinary file it is', async () => {
+    const root = await world();
+
+    const view = await shown(root, 'secret/KEEP.md');
 
     should(view.content).eql(TEXT);
+    should(view.ignored).be.undefined();
+  });
+
+  it('should keep every file closed when the whole repository is ignored (a "*" line)', async () => {
+    const root = await world();
+    await writeFile(path.join(root, '.gitignore'), '*\n!.gitignore\n');
+
+    const view = await shown(root, 'PLAN.local.md');
+
+    should(view.content).be.undefined();
     should(view.ignored).be.true();
   });
 
