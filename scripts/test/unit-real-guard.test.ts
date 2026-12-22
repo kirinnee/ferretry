@@ -74,8 +74,8 @@ describe('unit-real-guard', () => {
     ],
     [
       'a poll of short waits',
-      one(`for (let i = 0; i < 20; i += 1) await new Promise(done => setTimeout(done, 20));`),
-      'more than 250 ms of short waits',
+      one(`for (let i = 0; i < 52; i += 1) await new Promise(done => setTimeout(done, 40));`),
+      'more than 2000 ms of short waits',
     ],
   ])('refuses a real wait: %s', (_name, body, sentence) => {
     const { status, said } = run(body);
@@ -85,7 +85,7 @@ describe('unit-real-guard', () => {
     expect(run(body, 'wait').status).toBe(0);
   });
 
-  test('lets a fake clock, a cleared timer, a short turn and timers side by side through', () => {
+  test('lets a fake clock, a cleared timer, a short poll and timers side by side through', () => {
     const { status, said } = run(
       one(`
         jest.useFakeTimers();
@@ -96,7 +96,7 @@ describe('unit-real-guard', () => {
         if (!ran) throw new Error('the fake timer did not run');
         clearTimeout(setTimeout(() => undefined, 5_000));
         await Promise.all(Array.from({ length: 40 }, () => new Promise(done => setTimeout(done, 20))));
-        await new Promise(done => setTimeout(done, 5));`),
+        for (let poll = 0; poll < 60; poll += 1) await new Promise(done => setTimeout(done, 5));`),
     );
     expect(said).toContain('1 pass');
     expect(status).toBe(0);
