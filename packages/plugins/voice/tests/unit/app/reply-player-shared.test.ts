@@ -9,7 +9,6 @@ import {
 import type { PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { createReplyPlayer, createVoiceModePlayer } from '../../../app/lib/stream/reply-player.ts';
 import { outputRig } from '../../support/app/output-env.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 /**
  * V-11 (B-5): only a player made FOR VOICE MODE sounds through the page's ONE output (the `<audio>` element). A plain
@@ -24,7 +23,7 @@ const open = async (): Promise<PacketDecoder> => ({
   close: () => undefined,
 });
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await nextTurn();
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 const unit = () => Array.from({ length: framesFor(640) }, () => Uint8Array.of(1));
 

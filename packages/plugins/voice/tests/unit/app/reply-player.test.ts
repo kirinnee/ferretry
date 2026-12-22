@@ -3,7 +3,6 @@ import { UNIT_SAMPLES, framesFor } from '../../../contract/index.ts';
 import type { PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { replyHeard } from '../../../app/lib/stream/pausable-player.ts';
 import { createReplyPlayer, PLAYBACK_LEAD_S, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 /** A stand-in for the Opus decoder: a packet's first byte is the level of its 40 ms (/ 128), so the sound can be read off what is scheduled. */
 const fakeDecoder = (
@@ -31,7 +30,7 @@ const sound = (samples: number, level = 0): Uint8Array[] =>
 
 /** Lets what is being decoded be scheduled: decoding is one packet at a time, in order. */
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await nextTurn();
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 
 function fakeContext() {

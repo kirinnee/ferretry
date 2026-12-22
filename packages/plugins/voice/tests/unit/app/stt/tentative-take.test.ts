@@ -6,9 +6,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { IGNORED_TAIL_SAMPLES, QUIET_TAIL_RMS, TentativeTranscriber } from '../../../../app/lib/stt/tentative-take.ts';
-import { nextTurn } from '../../../support/turns.ts';
 
-const tick = (): Promise<void> => nextTurn();
+const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 
 const samples = (length: number, level: number): Float32Array => new Float32Array(length).fill(level);
 

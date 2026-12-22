@@ -12,7 +12,6 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 /**
  * PR 3449 r2: talking while the ferret works asks Conversation to stop its turn (speech wins). When the machine REFUSES that
@@ -121,7 +120,7 @@ function rig(answer: InterruptTurnResult, hook: Hook = { kind: 'answers' }) {
 }
 
 const settle = async (): Promise<void> => {
-  await interact(() => nextTurn());
+  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
 
 /** The ferret works; the person says enough words over it that speech wins asks for the stop. */

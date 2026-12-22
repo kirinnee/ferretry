@@ -21,7 +21,6 @@ import type { SpeakerPort, SpokenWord } from '../../../app/lib/voice-chat/ports.
 import { readingMark } from '../../../app/lib/voice-chat/reading-mark.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit, unitOf } from '../../support/app/stream-wire.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 /**
  * V4 in the panel: a `<voice>` line the ferret finishes mid-turn plays at once through the machine's voice, a stale progress
@@ -186,7 +185,7 @@ const tree = (r: ReturnType<typeof rig>, client = r.client): ReactElement => (
 );
 
 const settle = async (): Promise<void> => {
-  await interact(() => nextTurn());
+  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
 const talk = async (r: ReturnType<typeof rig>, pcm: Int16Array, count: number): Promise<void> => {
   await interact(() => {

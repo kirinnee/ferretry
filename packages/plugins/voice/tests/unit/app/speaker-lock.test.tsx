@@ -23,7 +23,6 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { createVoiceModeStore, useVoiceMode } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 /**
  * SPEAKER LOCK ON THE PAGE: the setting reaches the start record; a snapshot's `speaker` key becomes the quiet status line, the one
@@ -46,7 +45,7 @@ const frame = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
 const words = (text: string, rev: number, final = false, turn = 0): Partial<StreamSnapshot> => ({
   words: { turn, rev, offset: 0, total: text.length, text, final },
 });
-const settle = (): Promise<void> => interact(() => nextTurn());
+const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 
 function rig(settings: Partial<{ speakerLock: boolean; replyOnPhone: boolean }> = {}) {
   let listeners!: PluginSocketListeners;

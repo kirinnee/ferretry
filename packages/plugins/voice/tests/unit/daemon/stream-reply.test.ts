@@ -23,6 +23,7 @@ import { createReplyPlayer, type PlayerContext } from '../../../app/lib/stream/r
 import { openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { nextTurn } from '../../support/turns.ts';
+import { decodedOnce } from '../../support/daemon/decoded.ts';
 
 /** The unit every stream of the class sends, whatever it asked for. */
 const UNIT = downlinkUnitBytesOf('clean');
@@ -151,11 +152,10 @@ async function rig(
     ),
   );
   let echo: string | undefined;
-  const units = (): { snapshot: StreamSnapshot; packets: readonly Uint8Array[]; samples: number }[] =>
-    frames.map(frame => {
-      const { snapshot, packets } = decodeDownlinkUnit('clean', frame);
-      return { snapshot, packets, samples: (snapshot.audio?.samples ?? 0) + (snapshot.audio?.next?.samples ?? 0) };
-    });
+  const units = decodedOnce(frames, frame => {
+    const { snapshot, packets } = decodeDownlinkUnit('clean', frame);
+    return { snapshot, packets, samples: (snapshot.audio?.samples ?? 0) + (snapshot.audio?.next?.samples ?? 0) };
+  });
   return {
     clock,
     frames,

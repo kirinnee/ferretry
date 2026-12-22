@@ -27,6 +27,7 @@ import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/sessio
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { encodeHushFrame, encodeSpeakFrame } from '../../../contract/index.ts';
 import { nextTurn } from '../../support/turns.ts';
+import { decodedOnce } from '../../support/daemon/decoded.ts';
 
 const snapshotOf = (frame: Uint8Array): StreamSnapshot => decodeDownlinkUnit('clean', frame).snapshot;
 
@@ -164,7 +165,8 @@ async function rig(
     log: overrides.log ?? { info: () => undefined },
   });
   await stream.open();
-  const snapshots = (): StreamSnapshot[] => frames.map(snapshotOf);
+  const snapshotsOf = decodedOnce(frames, snapshotOf);
+  const snapshots = (): StreamSnapshot[] => [...snapshotsOf()];
   let echo: string | undefined;
   const view: Rig = {
     clock,

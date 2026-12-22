@@ -1,4 +1,5 @@
 import { fixedClock } from '@ferretry/kernel/testing';
+import { decodedOnce } from './decoded.ts';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
   type SpeakerAvailability,
@@ -181,7 +182,8 @@ export async function rig(
   });
   await stream.open();
   let echo: string | undefined;
-  const snapshots = (): StreamSnapshot[] => frames.map(snapshotOf);
+  const snapshotsOf = decodedOnce(frames, snapshotOf);
+  const snapshots = (): StreamSnapshot[] => [...snapshotsOf()];
   return {
     clock,
     sent,

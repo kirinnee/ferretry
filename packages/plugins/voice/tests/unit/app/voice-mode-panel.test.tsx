@@ -17,7 +17,6 @@ import { PANEL_CLASS, downUnit, micUnit, sentUnit, unitValue } from '../../suppo
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 /**
  * Voice mode's runner beside the composer (`conversation.composer`), against a fake machine: there is NO panel (the composer
@@ -139,7 +138,7 @@ const tree = (
 );
 
 const settle = async (): Promise<void> => {
-  await interact(() => nextTurn());
+  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
 const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
 const text = (selector: string): string => q(selector)?.textContent ?? '';

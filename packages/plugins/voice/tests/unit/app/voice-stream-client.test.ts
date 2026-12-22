@@ -9,7 +9,6 @@ import {
   openVoiceStream,
   VOICE_STREAM_ROUTE,
 } from '../../../app/lib/stream/voice-stream.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => downUnit({ nonce: NONCE, ...patch });
@@ -173,7 +172,7 @@ describe('the browser end of the voice stream', () => {
     const r = rig();
     r.failMic();
     r.listeners().onOpen?.();
-    await nextTurn();
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(r.events.micFailed).toBe(1);
     expect(r.events.ended).toHaveLength(1);
   });

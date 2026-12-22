@@ -9,7 +9,6 @@ import { SpeedupKeyRow } from '../../../../app/features/speedups/key-row.tsx';
 import { daemonConnection } from '../../../../app/shell-voice.ts';
 import { mount, must, submit, typeInto } from '../../../support/app/dom.ts';
 import type { SpeedupsView } from '../../../../contract/index.ts';
-import { nextTurn } from '../../../support/turns.ts';
 
 const AT = '2026-10-16T10:00:00.000Z' as Instant;
 const KEY = 'jev-test-0123456789abcdef';
@@ -54,7 +53,7 @@ function fake(calls: string[], bodies: string[]) {
     }) as never;
 }
 
-const settle = () => nextTurn();
+const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 describe('SpeedupKeyRow', () => {
   it('draws only the named provider, in the short form: no purpose line, "Get a key" and no URL text', async () => {

@@ -20,7 +20,6 @@ import {
   type TranscriptionLogStorage,
 } from '../../../../app/lib/stt/transcription-log.ts';
 import type { DictationTimeline } from '../../../../app/lib/stt/dictation-timeline.ts';
-import { nextTurn } from '../../../support/turns.ts';
 
 const NOW = 1_800_000_000_000;
 
@@ -71,7 +70,7 @@ const entry = (over: Partial<NewTranscriptionEntry> = {}): NewTranscriptionEntry
 
 const settle = async (): Promise<void> => {
   for (let n = 0; n < 20; n += 1) await Promise.resolve();
-  await nextTurn();
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
 };
 
 const counter = (): (() => string) => {

@@ -4,7 +4,6 @@ import { act } from 'react';
 import { voiceBuild } from '../../../app/vite-voice.ts';
 import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { type Mounted, mount } from '../../support/app/dom.ts';
-import { nextTurn } from '../../support/turns.ts';
 
 /**
  * Settings › Voice on 5.0 said "This copy of Ferretry was built without the on-device speech engine" for every
@@ -30,7 +29,7 @@ const drawVoiceTab = async (options?: Parameters<typeof voiceSurfaces>[1]): Prom
   const { VoiceTab } = voiceSurfaces(client, options);
   mounted = await mount(<VoiceTab />);
   // The voices read what is installed once the page mounts; give that its turns.
-  for (let turn = 0; turn < 20; turn += 1) await act(async () => nextTurn());
+  for (let turn = 0; turn < 20; turn += 1) await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)));
   return mounted.container.textContent ?? '';
 };
 
