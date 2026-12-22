@@ -11,6 +11,7 @@ import {
   ProfileClaudeSettingsSource,
   ProfileCodexSettingsSource,
 } from '../../../contract/index.ts';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
@@ -96,7 +97,7 @@ async function importTool(host: TestHost, tool: 'claude-code' | 'codex'): Promis
 describe('the setup import on a fresh home', () => {
   it('proposes with no assets folder yet (H1)', async () => {
     const { host, world } = await fresh();
-    await Bun.$`test ! -e ${join(world.fleet, 'assets')}`;
+    expect(existsSync(join(world.fleet, 'assets'))).toBe(false);
 
     const staged = await host.request('POST', '/v1/runtimes/proposals', {
       body: { change: { kind: 'setup.import', include: ['claude-code'] } },
