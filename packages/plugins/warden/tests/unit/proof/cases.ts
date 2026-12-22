@@ -388,8 +388,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Start or stop, no cause',
     test: 'kill a ferret outside Ferretry. Marked unwanted; one alert; revived once.',
-    status: 'pending',
-    slice: 'slice 1 (cause record)',
+    status: 'scenario',
   },
   {
     id: 'messages-1',
