@@ -33,8 +33,40 @@ const ACCT_1 = 'PROOF_BANK';
 const ACCT_2 = 'PROOF_MAIL';
 const ACCT_3 = 'PROOF_NOTE'; // a third made-up account, only for the cancelled-passkey run
 const VALUES = { [SECRET_A]: rnd(), [SECRET_B]: rnd() } as Record<string, string>;
-const PASSWORDS = { [ACCT_1]: rnd(), [ACCT_2]: rnd(), [ACCT_3]: rnd() } as Record<string, string>;
+const PASSWORDS = { PROOF_SOLO: rnd(), [ACCT_1]: rnd(), [ACCT_2]: rnd(), [ACCT_3]: rnd() } as Record<string, string>;
 const SENSITIVE = [...Object.values(VALUES), ...Object.values(PASSWORDS)];
+
+// ── the whole-bundle search ────────────────────────────────────────────────────────────────────────────────────────────
+const HIDDEN: { label: string; value: string }[] = [
+  ...Object.entries(VALUES).map(([n, v]) => ({ label: `secret ${n}`, value: v })),
+  ...Object.entries(PASSWORDS).map(([n, v]) => ({ label: `password of ${n}`, value: v })),
+  ...[ACCT_1, ACCT_2, ACCT_3].map(id => ({ label: `username of ${id}`, value: `${id.toLowerCase()}-user` })),
+  { label: 'username of PROOF_SOLO', value: 'proof-solo-user' },
+];
+/** What the browser held of the copy as it crossed the wire (each decrypted record of the export answer and the import request that carries a "ciphertext"): bytes counted, never printed. */
+const bundles: string[] = [];
+const countIn = (text: string, needle: string): number => (needle === '' ? 0 : text.split(needle).length - 1);
+const alignedBase64 = (bytes: Buffer, url: boolean): string[] =>
+  [0, 1, 2].map(k => {
+    const text = Buffer.concat([Buffer.alloc(k), bytes]).toString(url ? 'base64url' : 'base64').replace(/=+$/u, '');
+    return text.slice(k === 0 ? 0 : k === 1 ? 2 : 3, -1);
+  });
+/** How many times each hidden value shows in `text` as plain text, base64 (three alignments), base64url, hex, or inside any base64 run decoded. Labels and counts only. */
+function scanText(text: string): Record<string, number> {
+  const decoded: string[] = [];
+  for (const run of text.matchAll(/[A-Za-z0-9+/_-]{20,}={0,2}/gu))
+    decoded.push(Buffer.from(run[0].replace(/-/gu, '+').replace(/_/gu, '/'), 'base64').toString('latin1'));
+  const inside = decoded.join('\u0000');
+  const hits: Record<string, number> = {};
+  for (const { label, value } of HIDDEN) {
+    const bytes = Buffer.from(value);
+    let n = countIn(text, value) + countIn(text, bytes.toString('hex'));
+    for (const form of [...alignedBase64(bytes, false), ...alignedBase64(bytes, true)]) n += countIn(text, form);
+    n += countIn(inside, value) + countIn(inside, bytes.toString('hex'));
+    if (n > 0) hits[label] = n;
+  }
+  return hits;
+}
 const scrub = (text: string): string => SENSITIVE.reduce((out, value) => out.split(value).join('[value]'), text);
 
 const logFile = join(OUT, 'driver.log');
@@ -232,6 +264,35 @@ async function openPhone(browser: Browser, tag: string, view: { w: number; h: nu
     reducedMotion: 'reduce',
     ignoreHTTPSErrors: true,
     serviceWorkers: 'allow',
+  });
+  await context.exposeFunction('__fyKeep', (text: string) => {
+    bundles.push(text);
+  });
+  await context.addInitScript(() => {
+    const keep = (text: unknown): void => {
+      try {
+        if (typeof text === 'string' && text.includes('"ciphertext"')) (window as never as { __fyKeep: (t: string) => void }).__fyKeep(text);
+      } catch {
+        /* not ours */
+      }
+    };
+    const parse = JSON.parse;
+    JSON.parse = function (text: string, reviver?: never) {
+      keep(text);
+      return parse.call(this, text, reviver);
+    } as typeof JSON.parse;
+    const stringify = JSON.stringify;
+    JSON.stringify = function (...args: never[]) {
+      const out = (stringify as (...a: never[]) => string).apply(this, args);
+      keep(out);
+      return out;
+    } as typeof JSON.stringify;
+    const decode = TextDecoder.prototype.decode;
+    TextDecoder.prototype.decode = function (...args: never[]) {
+      const out = (decode as (...a: never[]) => string).apply(this, args);
+      keep(out);
+      return out;
+    };
   });
   const page = await context.newPage();
   page.on("requestfailed", request => log(`[${tag}] requestfailed ${request.url().replace(/code=[^&;]*/u, "code=…").slice(0, 120)} ${request.failure()?.errorText ?? ""}`));
@@ -641,7 +702,7 @@ async function main(): Promise<void> {
 
   // EXPERIMENT: a copy of one account alone (no secrets), first time
   try {
-    const put = await call(A, 'PUT', `/v1/accounts/PROOF_SOLO`, { label: 'Proof solo (made up)', username: 'proof-solo-user', password: rnd() });
+    const put = await call(A, 'PUT', `/v1/accounts/PROOF_SOLO`, { label: 'Proof solo (made up)', username: 'proof-solo-user', password: PASSWORDS.PROOF_SOLO });
     log(`made PROOF_SOLO on A: ${put.status}`);
     await openSecrets(phone, A);
     await chooseStep(phone, B, { secrets: [], accounts: ['PROOF_SOLO'] }, 'solo');
@@ -667,28 +728,41 @@ async function main(): Promise<void> {
   const finalB = await names(B);
   log(`B finally holds secrets [${finalB.secrets.join(',')}]`);
 
-  // (6) logs and audit
+  // (6) the sealed copy and both daemons' complete logs and audit files
   const sweep: string[] = [];
-  let clean6 = true;
-  for (const d of [A, B]) {
-    const files: string[] = [d.logs];
-    const logDir = join(d.home, 'logs');
-    if (existsSync(logDir)) for (const f of readdirSync(logDir)) files.push(join(logDir, f));
-    const audit = await call(d, 'GET', '/v1/audit');
-    const auditText = audit.text;
-    const texts = files.filter(f => statSync(f).isFile()).map(f => [f, readFileSync(f, 'utf8')] as const);
-    texts.push([`audit-route(${d.name})`, auditText]);
-    for (const [file, text] of texts) {
-      const hits = SENSITIVE.filter(v => text.includes(v)).length;
-      const blobs = (text.match(/[A-Za-z0-9+/=_-]{300,}/gu) ?? []).length;
-      if (hits > 0 || blobs > 0) clean6 = false;
-      sweep.push(`${d.name}:${file.replace(WORK, '')}: values found ${hits}, 300+ char base64 blobs ${blobs}, ${text.length} bytes`);
-    }
-    const copyLines = auditText.split(/[\n,]/u).filter(l => /copy|export|import|clone|secret/iu.test(l)).slice(0, 12).join(' | ');
-    log(`audit ${d.name} (copy-related fragments): ${copyLines.slice(0, 900)}`);
-    sweep.push(`audit ${d.name}: ${copyLines.slice(0, 500)}`);
+  const allFiles = (dir: string): string[] =>
+    !existsSync(dir)
+      ? []
+      : readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? allFiles(join(dir, e.name)) : [join(dir, e.name)]));
+  let found = 0;
+  const bundleBytes = bundles.reduce((n, t) => n + Buffer.byteLength(t), 0);
+  for (const [i, text] of bundles.entries()) {
+    const hits = scanText(text);
+    found += Object.keys(hits).length;
+    sweep.push(`wire record ${i + 1}: ${Buffer.byteLength(text)} bytes, hidden values found: ${Object.keys(hits).length ? JSON.stringify(hits) : 'none'}`);
   }
-  verdict(6, 'neither values nor the sealed copy are in either daemon log or audit; the audit names the copy on both', clean6 ? 'partly' : false, sweep.join(' // '));
+  const auditOk: Record<string, boolean> = {};
+  for (const d of [A, B]) {
+    const files = [d.logs, ...allFiles(join(d.home, 'logs')), ...allFiles(join(d.home, 'state')).filter(p => /audit/iu.test(p))].filter(p => existsSync(p) && statSync(p).isFile());
+    const audit = (await call(d, 'GET', '/v1/audit')).text;
+    const texts: [string, string][] = files.map(p => [p.replace(WORK, ''), readFileSync(p, 'utf8')]);
+    texts.push([`GET /v1/audit (${d.name})`, audit]);
+    for (const [file, text] of texts) {
+      const hits = scanText(text);
+      found += Object.keys(hits).length;
+      sweep.push(`${d.name} ${file}: ${Buffer.byteLength(text)} bytes, hidden values found: ${Object.keys(hits).length ? JSON.stringify(hits) : 'none'}`);
+    }
+    auditOk[d.name] = d === A ? /clone-export/u.test(audit) : /clone-import/u.test(audit);
+    sweep.push(`audit ${d.name} names the copy (${d === A ? 'clone-export' : 'clone-import'}): ${auditOk[d.name]}`);
+  }
+  // the search must bite: a hidden value pushed into a scratch copy of a real record is found, in each spelling
+  const sample = bundles[0] ?? '';
+  const first = HIDDEN[0] as { label: string; value: string };
+  const plantedIn = (planted: string) => Object.keys(scanText(`${sample}\n${planted}`)).includes(first.label);
+  const bites = [first.value, Buffer.from(first.value).toString('base64'), Buffer.from(first.value).toString('base64url'), Buffer.from(first.value).toString('hex'), Buffer.from(`xx${first.value}yy`).toString('base64')].map(plantedIn);
+  sweep.push(`search control: a ${first.label} placed in a scratch copy is found as plain/base64/base64url/hex/offset-base64: ${bites.join('/')}; the untouched record: ${Object.keys(scanText(sample)).length === 0 ? 'nothing found' : 'FOUND SOMETHING'}`);
+  const allBite = bites.every(Boolean);
+  verdict(6, 'neither the values nor the sealed copy are in either daemon log or audit; the audit names the copy on both', found === 0 && bundles.length >= 2 && bundleBytes > 0 && allBite && auditOk.Alpha === true && auditOk.Bravo === true, `${bundles.length} wire records (${bundleBytes} bytes: the export answer and the import request, both parts), hidden values found: ${found}; search control bites: ${allBite}; audit names the copy on A: ${auditOk.Alpha}, on B: ${auditOk.Bravo}; details in sweep.txt`);
 
 
   writeFileSync(join(OUT, 'sweep.txt'), sweep.join('\n'));
