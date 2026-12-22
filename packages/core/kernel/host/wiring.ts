@@ -16,7 +16,7 @@ import { machinePressure } from './adapters/machine-pressure.ts';
 import { diskFreeFraction } from './disk-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
-import { procIoPressure } from './adapters/proc-io-pressure.ts';
+import { PROC_CPU_PRESSURE_PATH, PROC_MEMORY_PRESSURE_PATH, procIoPressure } from './adapters/proc-io-pressure.ts';
 import { launchGuardFor } from './adapters/launch-guard.ts';
 import { neutralLaunchFactsFor } from './adapters/neutral-launch-facts.ts';
 import { NodeGzip } from './adapters/node-gzip.ts';
@@ -212,6 +212,10 @@ function loopHealthFor(
     diskSpace: () => facts.diskSpace(home),
     machine: { cpus: facts.cpus, totalMemoryBytes: facts.totalMemoryBytes },
     ioPressure: procIoPressure(clock),
+    stalls: {
+      cpu: procIoPressure(clock, PROC_CPU_PRESSURE_PATH),
+      memory: procIoPressure(clock, PROC_MEMORY_PRESSURE_PATH),
+    },
     ...(watchdogLimitMs > 0
       ? { watchdog: () => workerLoopWatchdog({ limitMs: watchdogLimitMs, nowMs: clock.nowMs, prefix: 'fyd ' }) }
       : {}),

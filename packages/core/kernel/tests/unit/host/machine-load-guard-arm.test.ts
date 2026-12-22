@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import type { KernelPorts } from '../../../contract/ports.ts';
+import type { KernelPorts, MachinePressure } from '../../../contract/ports.ts';
 import { armMachineLoadGuard } from '../../../host/machine-load-guard.ts';
+import { withStalls } from '../../../host/machine-loop.ts';
 
-function rig(read?: () => { loadPerCpu: number; freeMemoryRatio: number; daemonRssBytes: number }) {
+function rig(read?: () => MachinePressure) {
   let at = 0;
   let observer: ((lag: number) => void) | undefined;
   const logs: unknown[] = [];
@@ -75,4 +76,30 @@ test('older test hosts without metrics can arm and stop without an observer', ()
   const guard = rig().arm();
   expect(guard.view().shedOptional).toBe(false);
   guard.stop();
+});
+
+test('the stall readings of the cached sources are put into the sample the guard stands on, and a missing source leaves its key out', () => {
+  const stall = (avg10: number, full?: number) => ({
+    current: () => ({
+      some: { avg10, avg60: 0, avg300: 0 },
+      ...(full === undefined ? {} : { full: { avg10: full, avg60: 0, avg300: 0 } }),
+    }),
+    start: () => () => undefined,
+  });
+  const base = () => ({ loadPerCpu: 0, freeMemoryRatio: 0.5, daemonRssBytes: 1 });
+  expect(withStalls({ stalls: { cpu: stall(60), memory: stall(1) }, ioPressure: stall(5, 30) }, base)().stalls).toEqual(
+    {
+      cpu: 60,
+      memory: 1,
+      io: 30,
+    },
+  );
+  // PSI absent (macOS, a container): no sources, no key, never zero
+  expect(withStalls({}, base)().stalls).toBeUndefined();
+  // an io source with only `some` (a kernel that reports no `full`) is no io opinion
+  expect(withStalls({ ioPressure: stall(90) }, base)().stalls).toBeUndefined();
+  const host = rig(withStalls({ stalls: { cpu: stall(70) } }, base));
+  const guard = host.arm();
+  host.tick(1_000, 0);
+  expect(guard.view()).toMatchObject({ holdStarts: true, reason: 'load' });
 });

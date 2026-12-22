@@ -128,6 +128,12 @@ describe('speakableSegments: links, references and ids', () => {
     ]);
   });
 
+  test('a project reference is "project" and its handle as words; C++, +1 and a list marker stay as they are', () => {
+    expect(said('Ask +my-project about it, not C++ or +1 or + this.')).toEqual([
+      'Ask project my project about it, not C++ or +1 or + this.',
+    ]);
+  });
+
   test('a loop reference is "loop" and its id', () => {
     expect(said('Is ~L12 still running?')).toEqual(['Is loop L12 still running?']);
   });

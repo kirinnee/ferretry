@@ -388,6 +388,7 @@ function builtHalf(ferrets: FakeFerrets, files = new Map<string, string>(), reda
       usage: { enabled: () => false, current: () => undefined },
       logins: { enabled: () => false, current: () => undefined },
       conversation: { enabled: () => false, current: () => undefined },
+      mailbox: { enabled: () => false, current: () => undefined },
     },
     hooks: {} as never,
     kernel: {
