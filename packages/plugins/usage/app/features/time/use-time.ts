@@ -1,4 +1,5 @@
 import { useDocumentVisible } from '@ferretry/app/ui';
+import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TimeAnalysis, TimeCalls, TimePack } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
@@ -69,6 +70,13 @@ function useLiveRead<T>(
           (error: unknown) => {
             if (controller.signal.aborted) return;
             const refusal = timeRefusal(error);
+            // A right TAKEN AWAY (the grant) means what was read may not stay on screen: the sentence replaces it. A failure of any
+            // other kind, an unlock that ran out included, keeps the page and says since when.
+            if (isGrantRefusal(error)) {
+              latest.current = undefined;
+              setRead({ kind: 'refused', ...refusal });
+              return;
+            }
             const page = latest.current?.key === key ? latest.current : undefined;
             // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
             if (refusal.busy && page !== undefined) return;

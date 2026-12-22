@@ -4,6 +4,7 @@ import { PerformanceRecorder } from '../../../../app/lib/performance/recorder.ts
 import { jsonBytes, recordingClient } from '../../../../app/lib/performance/recording-client.ts';
 import { DaemonCallError } from '../../../../app/shell.ts';
 import { fakeClient } from '../support/client.ts';
+import { heldDaemon } from '../support/held-client.ts';
 import type { UsageClient } from '../../../../app/shell.ts';
 
 const handClock = () => {
@@ -17,6 +18,33 @@ const handClock = () => {
 };
 
 describe('recordingClient', () => {
+  it('should record a tagged read too, by route, as 200 when whole and 304 when unchanged', async () => {
+    // Arrange
+    const clock = handClock();
+    const recorder = new PerformanceRecorder(clock);
+    const subject = recordingClient(
+      heldDaemon(() => ({ rows: [1, 2, 3] })),
+      recorder,
+    );
+
+    // Act
+    const first = await subject.conditional?.('GET /v1/ferrets/:ferretId/context', { ferretId: 'f1' });
+    const etag = first !== undefined && 'etag' in first ? first.etag : undefined;
+    const second = await subject.conditional?.(
+      'GET /v1/ferrets/:ferretId/context',
+      { ferretId: 'f1' },
+      etag === undefined ? {} : { ifNoneMatch: etag },
+    );
+
+    // Assert — the caller's answers are intact; both reads are on the report.
+    should(second?.status).equal(304);
+    const [route] = recorder.report(60_000).routes;
+    should(route?.route).equal('GET /v1/ferrets/:ferretId/context');
+    should(route?.count).equal(2);
+    should(route?.failed).equal(0);
+    should(route?.bytesIn).equal(jsonBytes({ rows: [1, 2, 3] }));
+  });
+
   it('should record a call by route, with its duration, status and both sizes', async () => {
     // Arrange
     const clock = handClock();

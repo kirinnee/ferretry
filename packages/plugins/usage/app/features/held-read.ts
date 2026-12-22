@@ -1,4 +1,4 @@
-import { heldRead } from '@ferretry/kernel/manifest';
+import { heldRead, holdRead } from '@ferretry/kernel/manifest';
 import type { z } from 'zod';
 import type { UsageClient } from '../shell.ts';
 
@@ -19,17 +19,35 @@ export interface TaggedRead<T> {
   readonly wholeAt: number;
 }
 
-const parsedOf = new WeakMap<object, { readonly value: unknown; readonly at: number }>();
+interface Parsed {
+  readonly value: unknown;
+  readonly at: number;
+  /** `Date.now() - performance.now()` when it was parsed: it moves only when the device's clock was set. */
+  readonly skew: number;
+}
+
+const parsedOf = new WeakMap<object, Parsed>();
+
+/** A device clock set by more than this since the answer came makes "elapsed since then" untrue: the next read is whole. */
+const CLOCK_SET_MS = 5_000;
+
+const skewOf = (now: () => number): number => now() - performance.now();
 
 export interface TaggedInit {
   readonly params: Readonly<Record<string, string>>;
   readonly query?: Readonly<Record<string, string>>;
+  /** The query the held read is keyed by, when it differs from the one sent (a recompute sends `fresh` and is held as the plain read). */
+  readonly heldQuery?: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal | undefined;
 }
 
 /**
  * `whole` is a read a person asked for (Retry, Recompute) or one that must not be answered from what is held: a plain call, no tag,
  * exactly as before. Every read keeps `quiet: true`: the page reads on its own, and a passkey prompt waits for something the person does.
+ *
+ * A whole read REPLACES what is held for the plain read, under a tag no daemon names ("pressed"): the next poll is whole again and
+ * tagged after that. Left alone, the old body and tag would stay, and a daemon that still answers the old tag after a recompute would
+ * bring the old numbers back as "unchanged".
  */
 export async function readTagged<T>(
   client: UsageClient,
@@ -45,14 +63,34 @@ export async function readTagged<T>(
     quiet: true,
     ...(init.signal === undefined ? {} : { signal: init.signal }),
   };
-  if (whole) return { value: schema.parse(await client.call(route, common)), unchanged: false, wholeAt: now() };
+  const readWhole = async (): Promise<TaggedRead<T>> => {
+    const body = await client.call(route, common);
+    const value = schema.parse(body);
+    const at = now();
+    if (typeof body === 'object' && body !== null) {
+      parsedOf.set(body, { value, at, skew: skewOf(now) });
+      const heldQuery = init.heldQuery ?? init.query;
+      await holdRead(
+        client,
+        route,
+        { params: init.params, ...(heldQuery === undefined ? {} : { query: heldQuery }) },
+        { etag: '"pressed"', body },
+      );
+    }
+    return { value, unchanged: false, wholeAt: at };
+  };
+  if (whole) return await readWhole();
   const read = await heldRead<unknown>(client, route, common);
   const body = read.body;
   if (typeof body !== 'object' || body === null) return { value: schema.parse(body), unchanged: false, wholeAt: now() };
   const known = parsedOf.get(body);
-  if (read.unchanged && known !== undefined) return { value: known.value as T, unchanged: true, wholeAt: known.at };
+  if (read.unchanged && known !== undefined) {
+    // The device clock was set since the answer came: "time since then" is not what it was, so ask for the whole answer once.
+    if (Math.abs(skewOf(now) - known.skew) > CLOCK_SET_MS) return await readWhole();
+    return { value: known.value as T, unchanged: true, wholeAt: known.at };
+  }
   const value = schema.parse(body);
   const at = now();
-  parsedOf.set(body, { value, at });
+  parsedOf.set(body, { value, at, skew: skewOf(now) });
   return { value, unchanged: read.unchanged, wholeAt: at };
 }

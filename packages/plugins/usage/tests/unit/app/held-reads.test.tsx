@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { interact, mount } from '@ferretry/app/testing';
 import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
 import { fetchContext } from '../../../app/features/context/context-api.ts';
 import { growLive } from '../../../app/features/time/pack-model.ts';
+import { PackView } from '../../../app/features/time/pack-view.tsx';
 import { fetchPack } from '../../../app/features/time/time-api.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { contextAnalysis, IDS } from './support/context-analysis.ts';
@@ -21,6 +23,14 @@ const daemon = () =>
     route === CONTEXT ? contextAnalysis(query?.scope === 'self' ? 'self' : 'pack') : timePack(),
   );
 const POLL = { fresh: false, press: false } as const;
+const min = (ms: number | null | undefined): number => (ms ?? 0) / 60_000;
+/** A pack whose lead ferret is still running, as a real answer has it: no breakdown on a live lane. */
+const live = () => {
+  const base = timePack();
+  return timePack({
+    lanes: base.lanes.map(lane => (lane.ferret === base.ferret ? { ...lane, live: true, breakdown: undefined } : lane)),
+  });
+};
 
 describe('usage#0 Context and Pack ask "did anything change?"', () => {
   it('sends the tag it holds on the second read, and an unchanged answer is the SAME parsed object', async () => {
@@ -63,6 +73,29 @@ describe('usage#0 Context and Pack ask "did anything change?"', () => {
     // Only the two first polls were tagged reads (and had nothing to send yet): neither press went through the tag.
     expect(client.asked.map(ask => ask.route)).toEqual([CONTEXT, PACK]);
     expect(client.asked.every(ask => ask.init?.ifNoneMatch === undefined)).toBe(true);
+  });
+
+  it('a Recompute REPLACES what is held: the next poll shows the new figures, though the daemon still names the old tag', async () => {
+    let usd = 19_570_000;
+    const client = heldDaemon((_route, _params, query) => {
+      const base = contextAnalysis('pack');
+      return {
+        ...base,
+        kpis: { ...base.kpis, cost: { ...base.kpis.cost, usdMicros: query?.fresh === '1' ? 71_400_000 : usd } },
+      };
+    });
+    await fetchContext(client, IDS.mara, 'pack', POLL);
+    // The recompute is read whole; the daemon, as laurel found, keeps naming the SAME tag after it, with the new figure under it.
+    usd = 71_400_000;
+    const pressed = await fetchContext(client, IDS.mara, 'pack', { fresh: true, press: false });
+    expect(pressed.value.kpis.cost.usdMicros).toBe(71_400_000);
+    client.state.version = 1;
+    const next = await fetchContext(client, IDS.mara, 'pack', POLL);
+    expect(client.asked.at(-1)?.init?.ifNoneMatch).toBe('"pressed"');
+    expect(next.value.kpis.cost.usdMicros).toBe(71_400_000);
+    expect(next.unchanged).toBe(false);
+    // And after that the polls are tagged again.
+    expect((await fetchContext(client, IDS.mara, 'pack', POLL)).unchanged).toBe(true);
   });
 
   it('holds each scope, and each ferret, as its own read', async () => {
@@ -143,18 +176,57 @@ describe('usage#0 Context keeps its numbers when a background read fails', () =>
   });
 
   it('read, the right taken away: the figures are gone, and the sentence says why', async () => {
-    for (const refusal of [
-      new DaemonCallError(403, 'grant_not_granted', 'This device may not read this.'),
-      new DaemonCallError(401, 'unlock_required', 'Unlock this machine first.'),
-    ]) {
-      const { client, view } = await opened();
-      expect(text(view)).toContain('$19.57');
-      client.state.refuse = refusal;
-      await clock.wait(5_100);
-      expect(text(view)).not.toContain('$19.57');
-      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain(refusal.message);
-      view.unmount();
-    }
+    const { client, view } = await opened();
+    expect(text(view)).toContain('$19.57');
+    client.state.refuse = new DaemonCallError(403, 'grant_not_granted', 'This device may not read this.');
+    await clock.wait(5_100);
+    expect(text(view)).not.toContain('$19.57');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('This device may not read this.');
+    view.unmount();
+  });
+
+  it('read, the unlock runs out: a locked device keeps what it held, and says since when (owner ruling !A697)', async () => {
+    const { client, view } = await opened();
+    client.state.refuse = new DaemonCallError(401, 'unlock_required', 'Unlock this machine first.');
+    await clock.wait(5_100);
+    expect(text(view)).toContain('$19.57');
+    expect(view.container.querySelector('[data-context-stale]')).not.toBeNull();
+    view.unmount();
+  });
+
+  it('another ferret after a failed read never shows the first one’s figures', async () => {
+    const client = daemon();
+    let go: (id: string) => void = () => undefined;
+    const Host = () => {
+      const [subject, set] = useState<string>(IDS.mara);
+      go = set;
+      return <ContextPanel client={client} subject={subject} initialScope="pack" />;
+    };
+    const view = await mountOpened(<Host />);
+    await clock.wait(50);
+    expect(text(view)).toContain('$19.57');
+    client.state.refuse = new DaemonCallError(500, 'daemon_broke', 'The daemon broke.');
+    await interact(() => go(IDS.tobi));
+    await clock.wait(100);
+    expect(text(view)).not.toContain('$19.57');
+    view.unmount();
+  });
+
+  it('Try again on the page asks whole, with no tag (a poll before it did)', async () => {
+    const client = daemon();
+    client.state.refuse = new DaemonCallError(500, 'daemon_broke', 'The daemon broke.');
+    const view = await mountOpened(<ContextPanel client={client} subject={IDS.mara} initialScope="pack" />);
+    await clock.wait(50);
+    client.state.refuse = undefined;
+    const before = client.asked.length;
+    const again = [...view.container.querySelectorAll('button')].find(b => /try again/iu.test(b.textContent ?? ''));
+    if (again === undefined) throw new Error('no Try again button');
+    await interact(() => again.click());
+    await clock.wait(100);
+    expect(client.called.length).toBeGreaterThan(0);
+    expect(client.asked.length).toBe(before);
+    expect(text(view)).toContain('$19.57');
+    view.unmount();
   });
 
   it('a busy daemon is asked again and the page stays, unmarked; nothing read yet is still the sentence', async () => {
@@ -173,18 +245,67 @@ describe('usage#0 Context keeps its numbers when a background read fails', () =>
   });
 });
 
-describe('usage#0 a pack that is still running keeps growing after a 304', () => {
-  const live = (elapsedMinutes = 0) => {
-    const base = timePack();
-    return timePack({
-      lanes: base.lanes.map(lane =>
-        lane.ferret === base.ferret
-          ? { ...lane, live: true, breakdown: undefined, to: (lane.to ?? 0) + elapsedMinutes * 60_000 }
-          : lane,
-      ),
-    });
+describe('usage#0 Pack: what a refusal takes away, and what the page clock does', () => {
+  const pack = async (client: ReturnType<typeof daemon>) => {
+    const view = await mount(
+      <PackView client={client} open={() => undefined} pollMs={5_000} shown subject="f-milo" unit="time" />,
+    );
+    await clock.wait(50);
+    return view;
   };
+  const text = (view: { container: HTMLElement }): string =>
+    (view.container.textContent ?? '').replaceAll('\u00a0', ' ');
 
+  it('the right taken away clears the figures; an unlock that ran out keeps them with "Not updated since"', async () => {
+    const gone = daemon();
+    const view = await pack(gone);
+    expect(text(view)).toContain('6 ferrets.');
+    gone.state.refuse = new DaemonCallError(403, 'grant_not_granted', 'This device may not read this.');
+    await clock.wait(5_100);
+    expect(text(view)).not.toContain('6 ferrets.');
+    view.unmount();
+
+    const locked = daemon();
+    const kept = await pack(locked);
+    locked.state.refuse = new DaemonCallError(401, 'unlock_required', 'Unlock this machine first.');
+    await clock.wait(5_100);
+    expect(text(kept)).toContain('6 ferrets.');
+    expect(kept.container.querySelector('[data-time-stale]')?.textContent).toContain('Not updated since');
+    kept.unmount();
+  });
+
+  it('Try again on the Pack asks whole, with no tag', async () => {
+    const client = daemon();
+    client.state.refuse = new DaemonCallError(500, 'daemon_broke', 'The daemon broke.');
+    const view = await pack(client);
+    client.state.refuse = undefined;
+    const before = client.asked.length;
+    const again = [...view.container.querySelectorAll('button')].find(b => /try again/iu.test(b.textContent ?? ''));
+    if (again === undefined) throw new Error('no Try again button');
+    await interact(() => again.click());
+    await clock.wait(100);
+    expect(client.called.some(call => call.route === PACK)).toBe(true);
+    expect(client.asked.length).toBe(before);
+    view.unmount();
+  });
+
+  it('a device clock set forward or back asks for the whole pack once, so the running bar is true again', async () => {
+    const client = heldDaemon(() => live());
+    const first = await fetchPack(client, IDS.mara);
+    const was = Date.now;
+    try {
+      Date.now = () => was() + 3_600_000;
+      const polled = await fetchPack(client, IDS.mara);
+      // The tag was not sent as unchanged: the page asked whole and drew the daemon's own edge, not an hour of growth.
+      expect(min(polled.lanes[0]?.to)).toBe(min(first.lanes[0]?.to));
+      expect(client.called.some(call => call.route === PACK)).toBe(true);
+    } finally {
+      Date.now = was;
+    }
+  });
+});
+
+describe('usage#0 a pack that is still running keeps growing after a 304', () => {
   it('grows the last bar, its total and the wall by the time on the page clock; a stopped pack stays the same object', () => {
     const pack = live();
     const lane = pack.lanes[0]!;
@@ -202,6 +323,19 @@ describe('usage#0 a pack that is still running keeps growing after a 304', () =>
     expect(growLive(pack, 0)).toBe(pack);
     // The other lanes are not touched.
     expect(grown.lanes[1]).toBe(pack.lanes[1]!);
+  });
+
+  it('grows only a live lane without a breakdown: a stopped one never, and one with a breakdown never', () => {
+    const base = timePack();
+    const [one, two, ...rest] = base.lanes;
+    const stoppedNoBreakdown = { ...one!, live: false, breakdown: undefined };
+    const liveNoBreakdown = { ...two!, live: true, breakdown: undefined };
+    const liveWithBreakdown = { ...rest[0]!, live: true };
+    const mixed = { ...base, lanes: [stoppedNoBreakdown, liveNoBreakdown, liveWithBreakdown] };
+    const grown = growLive(mixed, 60_000);
+    expect(grown.lanes[0]).toBe(mixed.lanes[0]!);
+    expect(grown.lanes[2]).toBe(mixed.lanes[2]!);
+    expect(grown.lanes[1]?.to).toBe((mixed.lanes[1]?.to ?? 0) + 60_000);
   });
 
   it('is told from the page clock, not the daemon computedAt: a 304 a minute later reaches a minute further', async () => {

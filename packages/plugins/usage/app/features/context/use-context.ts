@@ -74,8 +74,9 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
             if (controller.signal.aborted) return;
             const refusal = refusalSentence(error);
             const page = latest.current?.key === key ? latest.current : undefined;
-            // A right taken away (the grant, an unlock) means these numbers may not stay on screen; anything else keeps them.
-            if (isGrantRefusal(error) || callRefusal(error)?.code === 'unlock_required') latest.current = undefined;
+            // A right TAKEN AWAY (the grant) means these numbers may not stay on screen. Anything else keeps them, an unlock that ran out
+            // included (a locked device keeps what it held, read-only): the page says since when.
+            if (isGrantRefusal(error)) latest.current = undefined;
             else if (page !== undefined) {
               // A busy daemon is asked again and the page stays up, unmarked: a moment, not a fault. Any other failure keeps the page
               // and says since when it is old.

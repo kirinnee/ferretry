@@ -19,7 +19,12 @@ export const fetchContext = async (
   await readTagged(
     client,
     'GET /v1/ferrets/:ferretId/context',
-    { params: { ferretId: ferret }, query: { scope, ...(how.fresh ? { fresh: '1' } : {}) }, signal },
+    {
+      params: { ferretId: ferret },
+      query: { scope, ...(how.fresh ? { fresh: '1' } : {}) },
+      heldQuery: { scope },
+      signal,
+    },
     ContextAnalysisSchema,
     how.fresh || how.press,
   );
