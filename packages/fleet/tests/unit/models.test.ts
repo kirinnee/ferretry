@@ -86,7 +86,40 @@ describe('the built-in model catalogs', () => {
 
   it('should give both sign-in logins a catalog of their own', () => {
     should(Object.values(SIGN_IN_MODEL_CATALOGS).every(id => CATALOGS[id] !== undefined)).be.true();
-    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql(['best', 'balanced', 'fast']);
+    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql([
+      'best',
+      'best',
+      'best',
+      'balanced',
+      'balanced',
+      'fast',
+    ]);
+  });
+
+  it('should launch on Opus 5.6, retain older choices and keep the Sonnet tier on 5.5', () => {
+    // Arrange
+    const catalog = CATALOGS.anthropic;
+
+    // Act
+    const derived = runtimeModels({ harness: 'claude', modelSet: undefined, catalog });
+
+    // Assert
+    should(derived.default).equal('claude-opus-5-6');
+    should(derived.env).match({
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-5',
+    });
+    should(derived.models.find(model => model.id === 'claude-opus-5-6')).match({
+      context: 1_000_000,
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      defaultEffort: 'medium',
+    });
+    should(derived.models.find(model => model.id === 'claude-sonnet-5-6')).match({
+      context: 1_000_000,
+      defaultEffort: 'medium',
+    });
+    should(derived.models.some(model => model.id === 'claude-opus-5-5')).be.true();
+    should(derived.models.some(model => model.id === 'claude-fable-5-2')).be.true();
   });
 
   it('should refuse to build when a shipped catalog is broken', () => {

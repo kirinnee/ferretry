@@ -153,6 +153,14 @@ Codex, run both:
 
 ## Changing the list
 
+The Anthropic catalog defaults to **Opus 5.6** (`claude-opus-5-6`), with 1M context, `medium`
+default effort and `low`, `medium`, `high`, `xhigh`, `max` efforts. Sonnet 5.6 is listed with the same
+context and efforts, but the Sonnet tier stays on 5.5. Opus 5.5 stays selectable, and Fable 5.2 is also listed.
+The [model overview](https://platform.claude.com/docs/en/models/overview) and
+[effort guide](https://platform.claude.com/docs/en/build-with-claude/effort) confirm these facts
+(checked December 21, 2026). Mantle keeps Opus 5.5 because its model list does not yet name a 5.6 id;
+each catalog's `unverified:` records platform-specific availability and price gaps.
+
 **For everyone:** edit `packages/fleet/models/<id>.yaml`, check it against the provider's documentation,
 update `verified:` and `unverified:`, and merge. Every paired daemon follows it within hours, without a release (§ Live updates).
 
@@ -268,9 +276,9 @@ each of those spellings.
 
 ### One row per model: the short tier names
 
-A transcript may say `opus`, `sonnet` or `haiku` where another says `claude-opus-5-5`. Those three words
+A transcript may say `opus`, `sonnet` or `haiku` where another says `claude-opus-5-6`. Those three words
 are the Anthropic catalog's tier slots (`tiers`), so they are **aliases of the model that catalog pins**:
-`opus` prices and groups as `claude-opus-5-5`, and Analytics shows one row for it. Another catalog that
+`opus` prices and groups as `claude-opus-5-6`, and Analytics shows one row for it. Another catalog that
 lists a model literally called `opus` (Microsoft Foundry does) does not make a second identity — only the
 maker's own catalog decides what a tier name means (`anthropicTierAliases` in
 `packages/daemon/src/lib/models/pricing.ts`; tests in `tests/unit/models/pricing.test.ts`).

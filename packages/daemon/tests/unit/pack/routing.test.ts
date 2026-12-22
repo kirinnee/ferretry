@@ -1,6 +1,8 @@
 import { describe, it } from 'bun:test';
+import { builtInModelCatalogs } from '@ferretry/fleet';
 import { MAX_ROUTING_PROMPT_CHARS, ModelsGuideFileSchema, RoutingPromptSchema } from '@ferretry/protocol';
 import should from 'should';
+import { modelCatalogsView } from '../../../src/lib/models/view.ts';
 import {
   cut,
   defaultPrompt,
@@ -92,6 +94,60 @@ describe('defaultPrompt', () => {
 
     // Assert
     should(prompt).containEql('critical code: gpt-5 at xhigh; for a second opinion from another family, opus at max.');
+  });
+
+  it('should keep another family as the everyday fallback when a second Sonnet version is listed', () => {
+    // Arrange
+    const anthropic = catalog('anthropic', 'Anthropic', {
+      claude: [
+        entry('claude-opus-5-6', 'Opus 5.6', 'best'),
+        entry('claude-sonnet-5-5', 'Sonnet 5.5', 'balanced'),
+        entry('claude-sonnet-5-6', 'Sonnet 5.6', 'balanced'),
+      ],
+    });
+
+    // Act
+    const prompt = defaultPrompt(fleetModels([anthropic, OPENAI], []), 'fy');
+
+    // Assert
+    should(prompt).containEql('Everyday coding: claude-sonnet-5-5, then gpt-mid.');
+    should(prompt).not.containEql('claude-sonnet-5-6');
+  });
+
+  it.each([
+    'anthropic',
+    'amazon-bedrock',
+    'google-vertex',
+    'vercel-ai-gateway',
+    'gateway',
+    'bedrock-mantle',
+    'microsoft-foundry',
+    'openrouter',
+  ])('should keep Sonnet 5.6 out of default routing with a real %s runtime', provider => {
+    // Arrange
+    const catalogs = modelCatalogsView(builtInModelCatalogs(), {
+      origin: 'https://example.test',
+      enabled: false,
+    }).catalogs;
+    const selected = catalogs.find(catalog => catalog.id === provider) as NonNullable<(typeof catalogs)[number]>;
+    const anthropic = catalogs.find(catalog => catalog.id === 'anthropic') as NonNullable<(typeof catalogs)[number]>;
+    const on = (catalog: typeof selected) =>
+      runtime(catalog.id, {
+        catalogId: catalog.id,
+        choices: (catalog.claude ?? []).map(model => choice(model.id, model.label)),
+      });
+    const cases = [[], [on(selected)], [on(selected), on(anthropic)]];
+
+    for (const here of cases) {
+      // Act
+      const prompt = defaultPrompt(fleetModels(catalogs, here), 'fy');
+      const everyday = prompt.split('\n').find(line => line.startsWith('- Everyday coding:')) as string;
+
+      // Assert
+      should(everyday).not.match(/sonnet-5[-.]6/u);
+      should(everyday).match(/then gpt-6\.1-sol\.$/u);
+      should(prompt).match(/for a second opinion from another family, gpt-6-astra at [a-z]+\./u);
+    }
   });
 
   it('should leave out a tier no catalog lists, and say so when there is nothing at all', () => {

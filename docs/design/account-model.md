@@ -625,7 +625,7 @@ components:
   hooks:
     format-on-save: { harness: claude, file: components/hooks/format-on-save.json }
   modelSets:
-    claude-models: { models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5], default: claude-opus-5-5 }
+    claude-models: { models: [claude-opus-5-6, claude-sonnet-5-5, claude-haiku-5-5], default: claude-opus-5-6 }
     codex-models: { models: [gpt-6], default: gpt-6 }
 
 profiles: # one per harness (P7): the generic parts plus that harness's own

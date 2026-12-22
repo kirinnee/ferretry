@@ -160,7 +160,7 @@ at most **1,200 characters**. Both deciders read the same text, in either mode:
 ```yaml
 # yaml-language-server: $schema=.schema/modelsGuide.json
 prompt: |
-  Planning, review and security-sensitive code: claude-opus-5-5 at max; gpt-6-astra for a second opinion.
+  Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
   Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
   When claude-work is low on quota, prefer glm-5.3.
 ```
@@ -264,7 +264,7 @@ from a person's shell — under `/tmp`, `/private/tmp`, `/var/tmp`, `/var/folder
 refused `scratch_cwd` unless `--allow-scratch` says it is meant. A parent's own folder is never refused.
 
 ```text
-fy new --runtime claude-auto-work --model claude-opus-5-5 --effort high --name "Fix Login Redirect" "<complete brief>"
+fy new --runtime claude-auto-work --model claude-opus-5-6 --effort high --name "Fix Login Redirect" "<complete brief>"
 fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mode picks
 ```
 
