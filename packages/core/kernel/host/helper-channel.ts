@@ -11,6 +11,7 @@ import type {
   ScratchDirectory,
   ScratchEntry,
 } from '../contract/ports.ts';
+import { holdProgram } from './adapters/held-descriptors.ts';
 import { closeConnection, listenPeerSocket, readNow, writeNow, type PeerConnection } from './adapters/peer-socket.ts';
 import type { ProcessFactsReader } from './adapters/process-facts.ts';
 import { judgePeer, judgeRequest, parseRequest, type ProcessFacts } from './lib/helper-attest.ts';
@@ -86,7 +87,14 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       if (!(await spec.helper.verify())) throw new Error('the helper program is not the one that was bound');
       const anchored = folder.anchored();
       const path = folder.anchored('h.sock');
-      const listener = await listenPeerSocket(path);
+      // The bound program, opened ONCE and compared with the identity it had when it was bound; docker is given this
+      // descriptor's path as the helper entry's text, so the kernel starts that very file. Held until the caller's close().
+      const held = holdProgram(spec.helper.program, identity);
+      const program = `/proc/${process.pid}/fd/${held.fd}`;
+      const listener = await listenPeerSocket(path).catch((error: unknown) => {
+        held.close();
+        throw error;
+      });
 
       let closed = false;
       let delivered = 0;
@@ -284,7 +292,8 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         }
       }, POLL_MS);
 
-      const close = async (): Promise<void> => {
+      /** Stops listening and delivering: every open connection ends and the socket goes. Nothing the caller handed to docker moves. */
+      const halt = async (): Promise<void> => {
         if (closed) return;
         closed = true;
         clearInterval(poll);
@@ -292,7 +301,16 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         for (const connection of [...connections]) end(connection);
         await listener.close();
       };
-      const deadline = setTimeout(() => void close(), spec.deadlineMs);
+      /**
+       * The CALLER's end, after docker has ended: the descriptors of the program and of every sealed file go only now. At the
+       * deadline they stay open, because docker may still be running and a number that was closed could be handed to
+       * another file, which docker would then start or read through the old path.
+       */
+      const close = async (): Promise<void> => {
+        await halt();
+        held.close();
+      };
+      const deadline = setTimeout(() => void halt(), spec.deadlineMs);
 
       const seal = async (what: HelperSeal): Promise<void> => {
         if (closed) throw new Error('the helper channel is closed');
@@ -315,10 +333,11 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         // 3. THEN verify what is there, so a change made before the record is seen as well.
         const at = (rel: string): ScratchEntry => entries[rels.indexOf(rel)] as ScratchEntry;
         for (const rel of what.directories) if (at(rel).kind !== 'directory') throw new Error(SEAL_SENTENCE);
+        // The entry's text is EXACTLY the daemon's descriptor of the program, and that route reaches the bound file.
         const entry = at(what.helper);
-        if (entry.kind !== 'link' || entry.target !== spec.helper.program) throw new Error(SEAL_SENTENCE);
-        const program = await stat(spec.helper.program, { bigint: true });
-        if (program.dev !== identity.device || program.ino !== identity.inode || !(await spec.helper.verify()))
+        if (entry.kind !== 'link' || entry.target !== program) throw new Error(SEAL_SENTENCE);
+        const route = await stat(folder.anchored(what.helper), { bigint: true });
+        if (route.dev !== identity.device || route.ino !== identity.inode || !(await spec.helper.verify()))
           throw new Error(SEAL_SENTENCE);
         for (const file of what.files) {
           if (at(file.rel).kind !== 'file') throw new Error(SEAL_SENTENCE);
@@ -333,6 +352,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
 
       return {
         path: path as FencedPath,
+        program: program as FencedPath,
         seal,
         parent: child => {
           if (named === undefined) throw new Error('the helper channel already has its parent');

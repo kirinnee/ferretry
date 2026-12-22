@@ -120,7 +120,7 @@ export type HelperRefusal =
 export interface HelperSeal {
   /** Folders that must exist as folders: every folder above `helper` and each file, and any other the caller names. */
   readonly directories: readonly string[];
-  /** The helper entry docker finds: it must be a link whose own text is the bound program's path. */
+  /** The helper entry docker finds: it must be a link whose own text is exactly {@link HelperChannel.program}. */
   readonly helper: string;
   /** Files that must hold exactly these bytes (docker's `config.json`). */
   readonly files: readonly { readonly rel: string; readonly bytes: Uint8Array }[];
@@ -133,6 +133,13 @@ export interface HelperChannel {
    * (`ScratchDirectory.anchored`) and keeps the folder, and so the descriptor, open until docker has ended.
    */
   readonly path: FencedPath;
+  /**
+   * The bound helper program, named THROUGH the daemon's own read-only descriptor of it (`/proc/<daemon pid>/fd/<m>`). The channel
+   * opened that descriptor once, in `open()`, compared it with the identity the program had when it was bound, and keeps it open
+   * until {@link HelperChannel.close}. The helper entry the caller makes is a link whose text is EXACTLY this, so the kernel
+   * starts that very file whatever its path, or any folder above it, is renamed to meanwhile; `seal()` refuses any other text.
+   */
+  readonly program: FencedPath;
   /**
    * Record the run folder, check what is there, and wait out the clock tick of the recorded times. Call it after the last
    * write and BEFORE docker is started; docker must be started only after the returned promise resolves. Refuses (throws)
@@ -150,7 +157,12 @@ export interface HelperChannel {
    * This is where the caller re-checks its own approval right before delivery.
    */
   serve(answer: (request: HelperRequest) => Promise<Uint8Array | undefined>): void;
-  /** Ends every open connection, unlinks the socket and refuses everything after. Idempotent. Always call it in `finally`. */
+  /**
+   * Ends every open connection, unlinks the socket, refuses everything after and ends the channel's descriptors of the program
+   * (and of every sealed file). Idempotent. Always call it in `finally`, AFTER docker has ended: the channel closes itself at its
+   * deadline, but only stops listening and delivering then, because docker may still be running and a descriptor number that was
+   * closed could be given to another file, which docker would then start or read through the old path.
+   */
   close(): Promise<void>;
 }
 
