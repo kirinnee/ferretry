@@ -18,7 +18,7 @@ import {
   windowSpan,
 } from './timeline-chart-model.ts';
 
-export const ROW_PX = 27;
+const ROW_PX = 27;
 
 export interface TimelineLaneViewProps {
   readonly lane: TimelineLane;

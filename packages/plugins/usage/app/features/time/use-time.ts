@@ -11,7 +11,7 @@ export type TimeRead =
   | { readonly kind: 'refused'; readonly why: string; readonly busy: boolean };
 
 /** Why a read failed, in a sentence a person can act on. A daemon that is busy says so and is asked again. */
-export function timeRefusal(error: unknown): { why: string; busy: boolean } {
+function timeRefusal(error: unknown): { why: string; busy: boolean } {
   const refusal = callRefusal(error);
   // A daemon that is busy says so in one sentence of ours, whatever words it used: the page asks again by itself.
   if (refusal?.code?.endsWith('_busy') === true)
