@@ -66,6 +66,7 @@ const setup = (
   registry.attachEditor('a.ts', bridge);
   return {
     registry,
+    scope,
     calls,
     fixture,
     hold: (): (() => void) => {
@@ -222,6 +223,40 @@ describe('a draft follows the file on disk', () => {
     t.busy(true);
     for (let at = 0; at < 3; at += 1) await t.registry.follow('a.ts');
     expect(t.reads()).toEqual([]);
+  });
+
+  it('a question that never ends does not stop the asking: another draft, another pairing, or a stopped question are asked again', async () => {
+    // The page was hidden (its question is stopped), then came back.
+    const t = setup({ content: THEIRS, version: V2 });
+    t.hold();
+    const stopped = new AbortController();
+    void t.registry.follow('a.ts', stopped.signal);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    stopped.abort();
+    void t.registry.follow('a.ts', new AbortController().signal);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(t.reads()).toHaveLength(2);
+    // The device was paired again: the new client is asked.
+    const paired = setup({ content: THEIRS, version: V2 });
+    paired.hold();
+    paired.registry.adopt(paired.scope);
+    void paired.registry.follow('a.ts');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    paired.registry.adopt(
+      scopeOf(fsClient(() => ({ files: { 'a.ts': { path: 'a.ts', content: THEIRS, version: V2 } } }))),
+    );
+    await paired.registry.follow('a.ts');
+    expect(paired.registry.get('a.ts')).toMatchObject({ version: V2 });
+    // Discard, then Edit again: the new draft is asked.
+    const again = setup({ content: THEIRS, version: V2 });
+    again.hold();
+    void again.registry.follow('a.ts');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    again.registry.drop('a.ts');
+    again.registry.begin(again.scope, 'a.ts', BASE, V1);
+    void again.registry.follow('a.ts');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(again.reads()).toHaveLength(2);
   });
 
   it('a question still out is not asked again for the same draft', async () => {

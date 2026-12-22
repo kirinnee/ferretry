@@ -124,8 +124,15 @@ export class DraftRegistry {
   readonly #keepAfterMs: number;
   readonly #restoreDeadlineMs: number;
   readonly #loadMerge: () => Promise<typeof import('./file-follow-merge.ts')>;
-  /** Paths with a "has it changed?" question out: one at a time per draft. */
-  readonly #asking = new Set<string>();
+  /**
+   * The "has it changed?" question out for each path: one at a time per draft. It stops counting as out when the draft is another one
+   * (Discard, then Edit again), the pairing is another (a new client), or it was stopped (the page was hidden): an old question that
+   * never ends must not keep a new one from being asked.
+   */
+  readonly #asking = new Map<
+    string,
+    { readonly draft: Draft; readonly epoch: number; readonly signal: AbortSignal | undefined }
+  >();
 
   constructor(options: DraftRegistryOptions | number = {}) {
     const given = typeof options === 'number' ? { deadlineMs: options } : options;
@@ -298,18 +305,21 @@ export class DraftRegistry {
    */
   async follow(path: string, signal?: AbortSignal): Promise<void> {
     const draft = this.#drafts.get(path);
-    if (draft === undefined || !canFollow(draft.state) || this.#asking.has(path)) return;
+    if (draft === undefined || !canFollow(draft.state)) return;
+    const out = this.#asking.get(path);
+    if (out !== undefined && out.draft === draft && out.epoch === this.#epoch && out.signal?.aborted !== true) return;
     if (this.#editors.get(path)?.busy() === true) return;
     const asked = draft.state.version;
     const epoch = this.#epoch;
     // While a change on the same lines waits for a choice, the question is about THAT version: nothing new to say until it moves.
     const known = draft.state.phase === 'dirty' ? (draft.state.incoming?.version ?? asked) : asked;
     let answer: Awaited<ReturnType<typeof fsApi.follow>>;
-    this.#asking.add(path);
+    const mark = { draft, epoch, signal };
+    this.#asking.set(path, mark);
     try {
       answer = await fsApi.follow(draft.scope, path, known, signal);
     } finally {
-      this.#asking.delete(path);
+      if (this.#asking.get(path) === mark) this.#asking.delete(path);
     }
     // A new pairing (another client) or a stopped asking: the answer is for what is no longer there.
     if (signal?.aborted === true || epoch !== this.#epoch) return;

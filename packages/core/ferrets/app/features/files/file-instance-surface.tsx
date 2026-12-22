@@ -167,6 +167,10 @@ export const useFileInstanceSurface = ({
   // The reading view as it is NOW, for after the question has been out for a while (it was asked with the render's own copy).
   const reading = useRef(file);
   reading.current = file;
+  const selectedInPane = (): boolean => {
+    const chosen = typeof document === 'undefined' ? null : document.getSelection();
+    return chosen !== null && !chosen.isCollapsed && paneRef.current?.contains(chosen.anchorNode) === true;
+  };
   const askAbout = async (signal: AbortSignal): Promise<void> => {
     if (filePath === null) return;
     if (drafts.get(filePath) !== undefined) {
@@ -176,6 +180,9 @@ export const useFileInstanceSurface = ({
     // Not while the person's own Reload is on its way: its answer is the newer one, and an older answer must never land over it.
     const known = file.data?.version;
     if (known === undefined || file.refreshing) return;
+    // The reader is selecting text in the pane (or left it selected after a copy): a change would replace it, so do not even ask. Asking
+    // and throwing the answer away would bring the whole file every turn.
+    if (selectedInPane()) return;
     let answer: Awaited<ReturnType<typeof fsApi.follow>>;
     try {
       answer = await fsApi.follow(scope, filePath, known, signal);
@@ -195,9 +202,8 @@ export const useFileInstanceSurface = ({
     const shown = reading.current;
     if (shown.refreshing || shown.data?.path !== filePath || shown.data.version !== known) return;
     if (drafts.get(filePath) !== undefined) return;
-    // The reader is selecting text in the pane: replacing its contents would take the selection away. The next question brings it.
-    const chosen = typeof document === 'undefined' ? null : document.getSelection();
-    if (chosen !== null && !chosen.isCollapsed && paneRef.current?.contains(chosen.anchorNode) === true) return;
+    // The same, after the answer: the selection may have been made while the question was out.
+    if (selectedInPane()) return;
     // Changed, or masked now: the new answer replaces the old quietly (the scroller stays where it was).
     file.accept(answer);
     setUpdated({ path: filePath, at: now() });

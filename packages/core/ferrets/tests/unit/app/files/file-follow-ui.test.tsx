@@ -247,7 +247,7 @@ describe('the reading view follows the file', () => {
     }
   });
 
-  it('text the reader has selected is not replaced under them: the change waits for the next question', async () => {
+  it('text the reader has selected is not replaced under them, and is not even asked about (the answer would be thrown away, whole file each time)', async () => {
     const mounted = await open(<Surface scope={fresh()} />);
     try {
       const root = must(mounted.container.querySelector('.kt-fs-pre'), 'the code');
@@ -262,12 +262,14 @@ describe('the reading view follows the file', () => {
       const chosen = must(document.getSelection(), 'a selection');
       chosen.setBaseAndExtent(must(node, 'a text node'), 0, must(node, 'a text node'), 2);
       setDisk(THEIRS, V2);
-      await askOnce();
+      for (let turn = 0; turn < 3; turn += 1) await askOnce();
+      expect(followReads()).toEqual([]);
       expect(text(mounted.container)).not.toContain('L8');
       expect(node?.isConnected).toBe(true);
       // The selection ends; the next question takes the change.
       chosen.removeAllRanges();
       await askOnce();
+      expect(followReads()).toHaveLength(1);
       expect(text(mounted.container)).toContain('L8');
     } finally {
       document.getSelection()?.removeAllRanges();

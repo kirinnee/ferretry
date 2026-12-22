@@ -3,6 +3,7 @@ import { undo } from '@codemirror/commands';
 import { history } from '@codemirror/commands';
 import { ChangeSet, EditorState } from '@codemirror/state';
 import { followSpec } from '../../../../app/features/files/file-follow-editor.ts';
+import { diff } from '@codemirror/merge';
 import { type FollowMerge, mergeDiskChange } from '../../../../app/features/files/file-follow-merge.ts';
 
 /** A small seeded generator: the same seed is the same file and the same edits, so a failure can be run again. */
@@ -232,5 +233,31 @@ describe('mergeDiskChange: base, mine, theirs -> the merged text, or "overlap"',
     expect(mergeDiskChange('x\n\n\n\ny\n', 'x\n\n\ny\n', 'x\nnew\n\n\ny\n').kind).toBe('overlap');
     // Lines that are all different still merge: nothing could be mistaken for anything else.
     expect(mergeDiskChange('a\nb\nc\nd\ne\n', 'a\nc\nd\ne\n', 'a\nb\nc\nd\nE\n').kind).toBe('merged');
+  });
+
+  it('a block that was rewritten is never given to the character diff; a small change inside a line is, and only its own few characters', () => {
+    const handed: number[] = [];
+    const counting: typeof diff = (a, b, config) => {
+      handed.push(a.length + b.length);
+      return diff(a, b, config);
+    };
+    const line = (at: number, tag: string): string => `  "key_${String(at)}": "${tag.repeat(60)}${String(at)}",`;
+    const file = (tag: string, from: number, to: number): string =>
+      `${Array.from({ length: 400 }, (_, at) => line(at, at >= from && at < to ? tag : 'a')).join('\n')}\n`;
+    // The ferret rewrites 300 lines of 400; the person typed one character on the first line.
+    const base = file('a', 0, 0);
+    const theirs = file('b', 50, 350);
+    const mine = `x${base}`;
+    const big = mergeDiskChange(base, mine, theirs, counting);
+    expect(big).toMatchObject({ kind: 'merged', text: `x${theirs}` });
+    // Nothing near 300 lines of text reached it (the whole block would be about 40,000 characters on each side).
+    expect(Math.max(0, ...handed)).toBeLessThanOrEqual(2000);
+    // A line that changed a little: only the few differing characters are handed over, and the splice is that small.
+    handed.length = 0;
+    const small = mergeDiskChange(base, mine, base.replace('"key_7"', '"key_7" /* f */'), counting);
+    if (small.kind !== 'merged') throw new Error('expected a merge');
+    expect(handed.length).toBeGreaterThan(0);
+    expect(Math.max(...handed)).toBeLessThan(40);
+    expect(small.splices.map(splice => splice.insert)).toEqual([' /* f */']);
   });
 });

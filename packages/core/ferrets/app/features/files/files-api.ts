@@ -79,6 +79,12 @@ const readJson = async <Schema extends z.ZodType>(
   return parsed.data;
 };
 
+/**
+ * A "has it changed?" question that has not been answered in this long fails (so the asking backs off and asks again): the page
+ * stopping its clock does not end a call, and a question stuck behind a sleeping relay must not stop the following for good.
+ */
+const FOLLOW_DEADLINE_MS = 20_000;
+
 /** A save waits this long for an answer: long enough for a passkey prompt, short enough that a machine asleep behind a relay frees the file. */
 const SAVE_DEADLINE_MS = 60_000;
 const NO_ANSWER = Symbol('no answer');
@@ -115,8 +121,20 @@ export const fsApi = {
    * "Has it changed?": the file read again, with the version this page holds. The machine answers without the text while the
    * file still has that version. Always quiet: it is the page's own question and never opens a passkey prompt.
    */
-  follow: (scope: FilesScope, path: string, known: string, signal: AbortSignal | undefined): Promise<FsFollow> =>
-    readJson(FsFollowSchema, scope, FILE, pathQuery(path, { known }), signal, { quiet: true }),
+  follow: async (
+    scope: FilesScope,
+    path: string,
+    known: string,
+    signal: AbortSignal | undefined,
+    deadlineMs: number = FOLLOW_DEADLINE_MS,
+  ): Promise<FsFollow> => {
+    const answer = await withDeadline(
+      readJson(FsFollowSchema, scope, FILE, pathQuery(path, { known }), signal, { quiet: true }),
+      deadlineMs,
+    );
+    if (answer === NO_ANSWER) throw new Error('The machine did not answer the question about this file in time.');
+    return answer;
+  },
   /** The bounded byte representation, for a rich preview: the SAME route and the same daemon-side gates as `file`. */
   preview: (scope: FilesScope, path: string, signal: AbortSignal | undefined, press?: ReadPress): Promise<FsFile> =>
     readJson(FsFileSchema, scope, FILE, pathQuery(path, { format: 'base64' }), signal, press),

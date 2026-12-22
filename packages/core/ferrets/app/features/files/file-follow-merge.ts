@@ -52,6 +52,53 @@ export type FollowMerge =
 /** The time the diff may take before it falls back to a coarser (still valid) one: a coarse diff only makes `overlap` likelier. */
 const DIFF_TIMEOUT_MS = 1000;
 
+/**
+ * What the character cut may spend, for the WHOLE merge. The editor only needs small splices where a line changed a little, so
+ * the cut looks at a block only when what is left of it (both sides, after the start and end they share are taken off) is this
+ * many characters or fewer, and stops looking once the merge has spent this long. A bigger block is replaced whole: the editor
+ * gets one larger splice, and the page is never held by a diff of text that was rewritten anyway.
+ */
+const CUT_MAX_CHARS = 2000;
+const CUT_BUDGET_MS = 100;
+const CUT_CALL_MS = 50;
+
+/** The character diff the cut uses (a test hands its own to see how much text reaches it). */
+type CharDiff = typeof diff;
+
+interface Cut {
+  readonly fromA: number;
+  readonly toA: number;
+  readonly fromB: number;
+  readonly toB: number;
+}
+
+/** One merge's cut: the edits that turn `a` into `b`, as small as the budget allows. */
+const cutter = (charDiff: CharDiff): ((a: string, b: string) => readonly Cut[]) => {
+  let spent = 0;
+  return (a, b) => {
+    // The start and end both share come off first (cheap, and most of a typed-over line is that). They never split a character pair.
+    let start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+    if (start > 0 && /[\ud800-\udbff]/u.test(a[start - 1] as string)) start -= 1;
+    let end = 0;
+    while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end])
+      end += 1;
+    if (end > 0 && /[\udc00-\udfff]/u.test(a[a.length - end] as string)) end -= 1;
+    const whole = [{ fromA: start, toA: a.length - end, fromB: start, toB: b.length - end }];
+    const [left, right] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
+    if (left.length + right.length > CUT_MAX_CHARS || spent > CUT_BUDGET_MS) return whole;
+    const began = performance.now();
+    const parts = charDiff(left, right, { timeout: CUT_CALL_MS });
+    spent += performance.now() - began;
+    return parts.map(part => ({
+      fromA: part.fromA + start,
+      toA: part.toA + start,
+      fromB: part.fromB + start,
+      toB: part.toB + start,
+    }));
+  };
+};
+
 /** The most distinct lines three texts may hold for the diff to give each its own symbol (one UTF-16 unit, below the surrogates). */
 const MAX_DISTINCT_LINES = 0xd7ff;
 
@@ -157,7 +204,7 @@ const toLf = (text: string, crlf: boolean): string => (crlf ? text.replaceAll('\
 const joined = (doc: Text, crlf: boolean): string => doc.sliceString(0, undefined, crlf ? '\r\n' : '\n');
 
 /** Merges what the disk changed (`base -> theirs`) into what the person typed (`base -> mine`), or says they meet. */
-export const mergeDiskChange = (base: string, mine: string, theirs: string): FollowMerge => {
+export const mergeDiskChange = (base: string, mine: string, theirs: string, charDiff: CharDiff = diff): FollowMerge => {
   const style = lineEndings(base);
   if (style === 'mixed' || lineEndings(mine) !== style || lineEndings(theirs) !== style) return { kind: 'overlap' };
   // The person already has what the disk has: the file simply is the person's text now.
@@ -183,11 +230,12 @@ export const mergeDiskChange = (base: string, mine: string, theirs: string): Fol
   const merged = mapped.apply(Text.of(m.split('\n')));
   const splices: Splice[] = [];
   const lines: LineRange[] = [];
+  const cut = cutter(charDiff);
   mapped.iterChanges((fromA, toA, fromB, toB, inserted) => {
     // A changed line is replaced whole for the DECISION, but cut down to the characters that differ for the EDITOR: the person's undo
     // then puts back only their own characters beside the disk's, never into the next line.
     const now = inserted.toString();
-    for (const part of diff(m.slice(fromA, toA), now, { timeout: DIFF_TIMEOUT_MS }))
+    for (const part of cut(m.slice(fromA, toA), now))
       if (part.toA > part.fromA || part.toB > part.fromB)
         splices.push({ from: fromA + part.fromA, to: fromA + part.toA, insert: now.slice(part.fromB, part.toB) });
     // The lines the disk's text now occupies in the merged text (a pure deletion marks the line the gap closed on). The break
