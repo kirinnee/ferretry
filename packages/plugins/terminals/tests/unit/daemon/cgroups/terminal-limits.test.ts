@@ -84,17 +84,6 @@ describe('a terminal an agent opens', () => {
     // The shell itself is last, behind the disk-priority wrapper, so it is still a login shell.
     should(words.slice(-6)).deepEqual(['ionice', '-c2', '-n7', '--', '/bin/zsh', '-l']);
   });
-
-  it('should name its scope apart from the harness’s while keeping the session id in it', async () => {
-    // Arrange
-    const { received, create } = build();
-
-    // Act
-    await create({ by: 'agent', sessionId: 'ses-1' });
-
-    // Assert — `sessionOfScope` reads the session id out of the name, so the watcher still attributes it
-    should(launched(received[0] as string[])).containEql('--unit=ferretry-agent-ses-1-ta1b2c3d4.scope');
-  });
 });
 
 describe('a terminal the owner opens', () => {

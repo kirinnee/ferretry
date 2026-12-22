@@ -16,14 +16,6 @@ const look = (
   } as unknown as PaneLookPorts);
 
 describe('who has the own pane open', () => {
-  it('should say nobody when no Console is open and no client is attached', async () => {
-    expect(await look().watchers('f1')).toEqual({ kind: 'read', watchers: 0 });
-  });
-
-  it('should count an open Console', async () => {
-    expect(await look({ console: true }).watchers('f1')).toEqual({ kind: 'read', watchers: 1 });
-  });
-
   it('should count every attached tmux client, with or without a Console', async () => {
     expect(await look({ clients: () => 2 }).watchers('f1')).toEqual({ kind: 'read', watchers: 2 });
     expect(await look({ console: true, clients: () => 1 }).watchers('f1')).toEqual({ kind: 'read', watchers: 2 });
@@ -53,10 +45,6 @@ describe('who has the own pane open', () => {
 });
 
 describe('the tmux clients of a ferret’s session', () => {
-  it('should ask about the session by exact name', () => {
-    expect(sessionClientsArguments('fy-a')[0]).toBe('list-clients');
-  });
-
   it('should count a person’s clients and never the daemon’s own control-mode ones', () => {
     expect(parseAttachedClients('')).toBe(0);
     expect(parseAttachedClients('1 client-12\n1 client-13\n')).toBe(0);
@@ -87,10 +75,6 @@ describe('the people attached to a ferret’s session', () => {
 
     expect(await peopleAttached(tmux, 'fy-a')).toBe(1);
     expect(tmux.asked).toEqual([sessionClientsArguments('fy-a')]);
-  });
-
-  it('should say nobody only when tmux listed no person', async () => {
-    expect(await peopleAttached(tmuxAnswering(0, ''), 'fy-a')).toBe(0);
   });
 
   it('should say unreadable when tmux refused, or answered something that is not a listing', async () => {

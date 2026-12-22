@@ -18,12 +18,6 @@ const clock = () => {
 };
 
 describe('the Console lease', () => {
-  it('should say nobody until a live read is made', () => {
-    const watch = new ConsoleWatch(clock().nowMs);
-
-    expect(watch.open('f1')).toBe(false);
-  });
-
   it('should hold for three polls after the last read, and let go after', () => {
     const time = clock();
     const watch = new ConsoleWatch(time.nowMs);

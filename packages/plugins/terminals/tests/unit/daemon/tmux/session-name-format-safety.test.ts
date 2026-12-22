@@ -14,21 +14,8 @@ import { terminalTmuxSessionName } from '../../../../daemon/lib/terminal/runtime
 /** Every character tmux's format expander, or its command parser, gives a meaning to. */
 const FORMAT_SIGNIFICANT = ['#', '{', '}', '(', ')', '[', ']', ',', '%', '$', '\\', "'", '"', ';', ' ', ':', '=', '~'];
 
-const HOSTILE_NAMES = [
-  '#{session_name}',
-  '##{session_name}',
-  '#(touch pwned)',
-  '#()',
-  '##(',
-  '###',
-  'last#',
-  'a#b',
-  '雪🦦##',
-  "q'uote",
-  'q"uote',
-  'per%cent',
-  'with space',
-];
+/** One name per way a hostile name attacks; the allowlist itself is probed exhaustively above, character by character. */
+const HOSTILE_NAMES = ['#{session_name}', '#(touch pwned)', "q'uote", 'with space', '雪🦦##'];
 
 /** The only characters a tmux session or window name may hold: the single allowlist in `address.ts`. */
 const ALLOWED = /^[a-z0-9_.-]$/u;
@@ -95,7 +82,7 @@ describe('ferretTmuxSession (the -s name of the runner)', () => {
 describe('terminalTmuxSessionName (the -s name of a terminal)', () => {
   const ID = '0123456789abcdef';
 
-  for (const owner of [...HOSTILE_NAMES, ...FORMAT_SIGNIFICANT.map(character => `own${character}er`)]) {
+  for (const owner of HOSTILE_NAMES) {
     it(`should sanitise the owner ${JSON.stringify(owner)} to [A-Za-z0-9_-] and keep the daemon id last`, () => {
       // Act
       const name = terminalTmuxSessionName(owner, ID);

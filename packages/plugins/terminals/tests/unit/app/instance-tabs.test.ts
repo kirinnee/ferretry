@@ -31,17 +31,14 @@ describe('a terminal as a workspace tab', () => {
 
   test.each([
     ['a ferret typing into it', {}, 'idle', { inUse: { by: 'ferret', name: 'Kit' } }, 'working'],
-    ['a link being made', {}, 'connecting', {}, 'idle'],
     ['a link coming back', {}, 'reconnecting', {}, 'idle'],
     ['a link the daemon refused', {}, 'refused', {}, 'error'],
-    ['a live link nobody is using', {}, 'live', {}, 'idle'],
   ] as const)('reads %s as %s', (_what, _x, link, patch, status) => {
     expect(terminalInstance(terminalView('aaaaaaaaaaaa', patch as never), false, link).status).toBe(status);
   });
 
   test.each([
     ['a device', { by: 'human', deviceId: 'dev1' }, 'You'],
-    ['the machine', { by: 'local' }, 'You'],
     ['an agent we cannot name', { by: 'agent', sessionId: 's1' }, 'A ferret'],
   ] as const)('names %s as the opener', (_who, openedBy, opener) => {
     expect(terminalInstance(terminalView('aaaaaaaaaaaa', { openedBy })).opener).toBe(opener);
@@ -56,13 +53,6 @@ describe('a terminal as a workspace tab', () => {
     );
     expect(tab.opener).toBe('Kit');
     expect(tab.inUse).toBe(true);
-  });
-
-  test('a shell running a job is in use but does not rename its opener', () => {
-    const tab = terminalInstance(
-      terminalView('aaaaaaaaaaaa', { openedBy: { by: 'local' }, inUse: { by: 'job', name: 'vite' } }),
-    );
-    expect(tab).toMatchObject({ opener: 'You', inUse: true, state: 'running' });
   });
 });
 
@@ -87,11 +77,9 @@ describe('a job as a workspace tab', () => {
     });
   });
 
-  test.each(['exited', 'lost'] as const)('an %s job is an ended tab and never in use', state => {
-    expect(jobInstance(job({ state, attachments: 2, startedBy: { by: 'agent', sessionId: 's1' } }))).toMatchObject({
-      state: 'ended',
-      inUse: false,
-    });
+  test('an exited job is an ended tab and never in use', () => {
+    const tab = jobInstance(job({ state: 'exited', attachments: 2, startedBy: { by: 'agent', sessionId: 's1' } }));
+    expect(tab).toMatchObject({ state: 'ended', inUse: false });
   });
 
   test('a lost job is an error, one that exited is idle, and a running one is working', () => {

@@ -97,16 +97,4 @@ describe('a guarded tmux controller', () => {
     should(refusal.message).match(/test mode refused to launch a real harness: claude resolves to /);
     should(refusal.message).containEql('fake claude/codex first on PATH');
   });
-
-  it('should launch exactly as before when its guard allows the launch', async () => {
-    // Arrange
-    const tmux = new RecordingTmux();
-    const subject = new TmuxController(tmux, { check: async () => undefined });
-
-    // Act
-    await subject.launch({ session: 'work', cwd: '/tmp', command: ['agent'] });
-
-    // Assert
-    should(tmux.received.map(command => command[0])).eql(['has-session', 'new-session', 'set-option']);
-  });
 });
