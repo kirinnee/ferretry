@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
+import { SHARP_RECONCILE_MS } from '../../../daemon/worker/sharp-settle.ts';
 import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
@@ -922,7 +923,8 @@ describe('a screen that watches the page sharply', () => {
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
         try {
           await seen.base.next(each => scaleOf(each) === scale, 'first picture', 0);
-          await quiet(seen, 1_500 + late * 2, 12_000);
+          // The chain has only ended once the look a guarded page may still owe (SHARP_RECONCILE_MS after its last change) had its chance.
+          await quiet(seen, SHARP_RECONCILE_MS + 500 + late * 2, 12_000);
           const frames = seen.arrivals.length,
             shots = wire.state.shots;
           await Bun.sleep(3_000);
