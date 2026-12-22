@@ -132,6 +132,8 @@
 /* The names stay at the top while the messages scroll under them; their solid background hides the lifelines' tops. */
 .fy-pm-board .fy-pm-head {
   background: var(--bg);
+  /* The strip spans the whole board, not only as far as the last lifeline. */
+  min-width: 100%;
   position: sticky;
   top: 0;
   z-index: 1;
