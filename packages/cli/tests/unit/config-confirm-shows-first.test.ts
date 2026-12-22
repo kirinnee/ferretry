@@ -1,0 +1,294 @@
+/**
+ * `fy config confirm <file>` SHOWS first, then asks, and confirms exactly what it showed (docs/config-files.md: "by the etag
+ * that was reviewed"). Through the shell's REAL verb table over a fake daemon that keeps a waiting change per file and
+ * answers `POST /v1/config/confirm` as the real one does: confirmed only when the etag sent is the etag waiting NOW.
+ */
+import { describe, it } from 'bun:test';
+import { state } from '@ferretry/kernel/host';
+import should from 'should';
+import { registry } from '../../src/generated/commands.ts';
+import { createPluginHost } from '../../src/adapters/plugin-host.ts';
+import type { DaemonReply, SendOptions } from '../../src/lib/client.ts';
+import type { DaemonRequest } from '../../src/lib/request.ts';
+import { runFy } from '../../src/lib/run.ts';
+import { fakeWorld, RecordingTransport } from './fakes.ts';
+
+interface Waiting {
+  etag: string;
+  changes: string[];
+  keys?: string[];
+}
+
+/** A daemon with waiting changes by file. A confirm is answered true only for the etag waiting at that moment. */
+class WaitingDaemon extends RecordingTransport {
+  confirmed: string[] = [];
+  constructor(readonly waiting: Record<string, Waiting>) {
+    super();
+  }
+  override async send(request: DaemonRequest, options?: SendOptions): Promise<DaemonReply> {
+    this.sent.push(request);
+    this.options.push(options);
+    const route = `${request.method} ${request.path.split('?')[0] as string}`;
+    if (route === 'GET /v1/config/status')
+      return {
+        status: 200,
+        body: {
+          directory: '/fake-home/config',
+          files: [],
+          issues: [],
+          pending: Object.entries(this.waiting).map(([path, held]) => ({
+            path,
+            etag: held.etag,
+            changes: held.changes,
+            ...(held.keys === undefined ? {} : { keys: held.keys }),
+          })),
+        },
+      };
+    if (route === 'POST /v1/config/confirm') {
+      const body = request.body as { path: string; etag: string };
+      const held = this.waiting[body.path];
+      const confirmed = held !== undefined && held.etag === body.etag;
+      if (confirmed) {
+        this.confirmed.push(body.path);
+        delete this.waiting[body.path];
+      }
+      return { status: 200, body: { path: body.path, confirmed } };
+    }
+    return { status: 404, body: { error: 'nothing here' } };
+  }
+  posts(): { path: string; etag: string }[] {
+    return this.sent
+      .filter(request => request.method === 'POST' && request.path.startsWith('/v1/config/confirm'))
+      .map(request => request.body as { path: string; etag: string });
+  }
+}
+
+const ETAG_A = `${'a'.repeat(8)}0123456789abcdef0123456789abcdef`;
+const ETAG_B = `${'b'.repeat(8)}0123456789abcdef0123456789abcdef`;
+
+/** A terminal that answers each question in turn (an `Error` answer: the input was closed). */
+function rig(waiting: Record<string, Waiting>, terminal: { answers: (string | Error)[] | 'none' }) {
+  const daemon = new WaitingDaemon(waiting);
+  const inventory = {
+    protocol: 'x' as never,
+    plugins: [
+      { id: 'kernel', on: true, contract: registry.kernel.contract },
+      ...registry.plugins.map(plugin => ({ id: plugin.id, on: true, contract: plugin.contract })),
+    ],
+  };
+  const made = fakeWorld({
+    registry,
+    inventory,
+    transport: daemon,
+    host: createPluginHost({
+      home: '/fake-home',
+      fs: state.createMemoryHostFs(),
+      cwd: () => '/fake-cwd',
+      readFile: async () => '',
+      readStdin: async () => '',
+      readBytes: async () => new Uint8Array(),
+      readStdinBytes: async () => new Uint8Array(),
+      pathExists: async () => false,
+    }),
+  });
+  const asked: string[] = [];
+  const answers = terminal.answers === 'none' ? [] : [...terminal.answers];
+  const world = {
+    ...made.world,
+    io:
+      terminal.answers === 'none'
+        ? made.io
+        : {
+            ...made.io,
+            isTty: true,
+            stdinIsTty: true,
+            out: made.io.out,
+            err: made.io.err,
+            ask: async (message: string) => {
+              asked.push(message);
+              // What the question's own answer does to the daemon is the test's business: see `between`.
+              between?.();
+              const next = answers.shift();
+              if (next instanceof Error) throw next;
+              return next ?? '';
+            },
+          },
+  };
+  let between: (() => void) | undefined;
+  return {
+    daemon,
+    io: made.io,
+    world: world as typeof made.world,
+    asked,
+    onAsk: (hook: () => void) => {
+      between = hook;
+    },
+  };
+}
+
+const HELD = (): Record<string, Waiting> => ({
+  'warden.yaml': { etag: ETAG_A, changes: ['the Warden may act alone', 'the daily cap goes up to 50'] },
+});
+
+describe('fy config confirm <file> at a terminal: shows first, asks, No is the default', () => {
+  it('prints the file, every sentence, "ALL of this goes into effect." and the full etag BEFORE it asks, and asks [y/N]', async () => {
+    const t = rig(HELD(), { answers: ['n'] });
+    await runFy(['config', 'confirm', 'warden.yaml'], t.world);
+    const shown = t.io.stdout();
+    should(shown).containEql('warden.yaml');
+    should(shown).containEql('the Warden may act alone');
+    should(shown).containEql('the daily cap goes up to 50');
+    should(shown).containEql('ALL of this goes into effect.');
+    should(shown).containEql(ETAG_A);
+    should(t.asked).have.length(1);
+    should(t.asked[0]).containEql('[y/N]');
+  });
+
+  for (const yes of ['y', 'Y', 'yes', ' YES ']) {
+    it(`"${yes}" confirms exactly the etag that was shown`, async () => {
+      const t = rig(HELD(), { answers: [yes] });
+      should(await runFy(['config', 'confirm', 'warden.yaml'], t.world)).equal(0);
+      should(t.daemon.posts()).eql([{ path: 'warden.yaml', etag: ETAG_A }]);
+      // The etag that was SENT is the one that was PRINTED, before the question.
+      const sent = t.daemon.posts()[0]?.etag as string;
+      should(t.io.stdout().indexOf(sent)).be.above(-1);
+      should(t.io.stdout().indexOf(sent)).be.below(t.io.stdout().indexOf('It is in effect now'));
+      should(t.io.stdout()).containEql('It is in effect now');
+    });
+  }
+
+  for (const [name, answer] of [
+    ['n', 'n'],
+    ['No', 'No'],
+    ['Enter alone', ''],
+    ['anything else', 'maybe'],
+    ['a closed input', new Error('closed')],
+  ] as const) {
+    it(`${name}: nothing is confirmed, it says the change still waits, and the exit is not zero`, async () => {
+      const t = rig(HELD(), { answers: [answer] });
+      should(await runFy(['config', 'confirm', 'warden.yaml'], t.world)).not.equal(0);
+      should(t.daemon.posts()).eql([]);
+      should(t.daemon.confirmed).eql([]);
+      should(t.io.stderr()).containEql('still waits');
+    });
+  }
+
+  it('THE ATTACK: a second change arrives while the person reads; the answer is yes; nothing is confirmed and it says to look again', async () => {
+    const t = rig(HELD(), { answers: ['y'] });
+    t.onAsk(() => {
+      t.daemon.waiting['warden.yaml'] = {
+        etag: ETAG_B,
+        changes: ['the Warden may act alone', 'the daily cap goes up to 50', 'the Warden may spend without asking'],
+      };
+    });
+    should(await runFy(['config', 'confirm', 'warden.yaml'], t.world)).not.equal(0);
+    // It sent what it SHOWED, never what it found afterwards, so the daemon refused.
+    should(t.daemon.posts()).eql([{ path: 'warden.yaml', etag: ETAG_A }]);
+    should(t.daemon.confirmed).eql([]);
+    should(t.io.stderr()).containEql('changed');
+    should(t.io.stderr()).containEql('config confirm warden.yaml');
+  });
+
+  it('with --etag at a terminal: no question, the same comparison', async () => {
+    const t = rig(HELD(), { answers: [] });
+    should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', ETAG_A], t.world)).equal(0);
+    should(t.asked).eql([]);
+    should(t.daemon.posts()).eql([{ path: 'warden.yaml', etag: ETAG_A }]);
+    should(t.io.stdout()).containEql(ETAG_A);
+    const wrong = rig(HELD(), { answers: [] });
+    should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', ETAG_B], wrong.world)).not.equal(0);
+    should(wrong.daemon.posts()).eql([]);
+  });
+});
+
+describe('fy config confirm <file> with no terminal: shows, refuses, unless --etag equals what waits now', () => {
+  it('prints the same and refuses with a non-zero exit, asking nothing and sending nothing', async () => {
+    const t = rig(HELD(), { answers: 'none' });
+    should(await runFy(['config', 'confirm', 'warden.yaml'], t.world)).not.equal(0);
+    should(t.io.stdout()).containEql('ALL of this goes into effect.');
+    should(t.io.stdout()).containEql(ETAG_A);
+    should(t.io.stderr()).containEql('--etag');
+    should(t.daemon.posts()).eql([]);
+  });
+
+  it('--etag with the full etag confirms it', async () => {
+    const t = rig(HELD(), { answers: 'none' });
+    should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', ETAG_A], t.world)).equal(0);
+    should(t.daemon.posts()).eql([{ path: 'warden.yaml', etag: ETAG_A }]);
+  });
+
+  for (const [name, etag] of [
+    ['a shortened etag', ETAG_A.slice(0, 12)],
+    ['a wrong etag', ETAG_B],
+    ['an old etag (the change moved on)', 'f'.repeat(40)],
+  ] as const) {
+    it(`${name} is refused: nothing is sent`, async () => {
+      const t = rig(HELD(), { answers: 'none' });
+      should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', etag], t.world)).not.equal(0);
+      should(t.daemon.posts()).eql([]);
+      should(t.io.stderr().length).be.above(0);
+    });
+  }
+
+  it('there is no --yes', async () => {
+    const t = rig(HELD(), { answers: 'none' });
+    should(await runFy(['config', 'confirm', 'warden.yaml', '--yes'], t.world)).not.equal(0);
+    should(t.daemon.posts()).eql([]);
+  });
+});
+
+describe('fy config confirm without a file lists what waits, with the FULL etag and the way on', () => {
+  it('two files waiting: each with its full etag and `fy config confirm <file>`; confirming one touches only that one', async () => {
+    const two = (): Record<string, Waiting> => ({
+      ...HELD(),
+      'usage.yaml': { etag: ETAG_B, changes: ['login "a"\'s daily hard limit goes up'] },
+    });
+    const list = rig(two(), { answers: 'none' });
+    should(await runFy(['config', 'confirm'], list.world)).equal(0);
+    const out = list.io.stdout();
+    should(out).containEql(ETAG_A).and.containEql(ETAG_B);
+    should(out).containEql('fy config confirm warden.yaml').and.containEql('fy config confirm usage.yaml');
+    const one = rig(two(), { answers: ['y'] });
+    should(await runFy(['config', 'confirm', 'usage.yaml'], one.world)).equal(0);
+    should(one.daemon.posts()).eql([{ path: 'usage.yaml', etag: ETAG_B }]);
+    should(one.io.stdout()).not.containEql('the Warden may act alone');
+    should(Object.keys(one.daemon.waiting)).eql(['warden.yaml']);
+  });
+});
+
+/** The code points of ESC, CR and the bidi controls in a text (none may reach the terminal). */
+const rawOf = (text: string): number[] =>
+  [...text]
+    .map(char => char.codePointAt(0) as number)
+    .filter(
+      code =>
+        code === 0x1b || code === 0x0d || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069),
+    );
+
+describe('control and bidi characters never reach the terminal raw', () => {
+  it('ESC, CR, LF and a bidi mark in a sentence, a file name and a key path are shown as visible escapes', async () => {
+    const evil = 'goes up\u001b[2J\rthe cap is \u202Egnihton\u202C\nreally';
+    const t = rig({ 'warden.yaml': { etag: ETAG_A, changes: [evil], keys: ['caps.da\u001bily'] } }, { answers: ['n'] });
+    await runFy(['config', 'confirm', 'warden.yaml'], t.world);
+    const everything = `${t.io.stdout()}${t.io.stderr()}${t.asked.join('')}`;
+    should(rawOf(everything)).eql([]);
+    should(everything).containEql('goes up');
+    const list = rig({ 'warden.yaml': { etag: ETAG_A, changes: [evil] } }, { answers: 'none' });
+    await runFy(['config', 'confirm'], list.world);
+    should(rawOf(list.io.stdout())).eql([]);
+  });
+});
+
+describe('the key paths of 4223, when the answer has them', () => {
+  it('prints them under the sentences; an old daemon without them is shown as before', async () => {
+    const withKeys = rig(
+      { 'usage.yaml': { etag: ETAG_A, changes: ['a limit goes up'], keys: ['budgets.a.daily.hard'] } },
+      { answers: ['n'] },
+    );
+    await runFy(['config', 'confirm', 'usage.yaml'], withKeys.world);
+    should(withKeys.io.stdout()).containEql('budgets.a.daily.hard');
+    const old = rig({ 'usage.yaml': { etag: ETAG_A, changes: ['a limit goes up'] } }, { answers: ['n'] });
+    should(await runFy(['config', 'confirm', 'usage.yaml'], old.world)).not.equal(0);
+    should(old.io.stdout()).containEql('a limit goes up');
+  });
+});

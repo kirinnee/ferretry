@@ -12,6 +12,7 @@
  * published under `config/.schema/`. GAP: `check` and the schema LIST still ask the daemon (any `fy` command starts
  * one), because only it holds the plugins' declarations that say which files exist and what each must contain.
  */
+import { terminalLine } from '@ferretry/kernel/contract';
 import { SCHEMA_FOLDER, SCHEMA_MANIFEST } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { daemonUrlPinned } from '../address.ts';
@@ -31,7 +32,14 @@ const IssueSchema = z.looseObject({
 });
 type Issue = z.infer<typeof IssueSchema>;
 
-const PendingSchema = z.looseObject({ path: NonEmpty, etag: NonEmpty, changes: z.array(NonEmpty).min(1) });
+const PendingSchema = z.looseObject({
+  path: NonEmpty,
+  etag: NonEmpty,
+  changes: z.array(NonEmpty).min(1),
+  /** The key paths that differ (the daemon's answer when it gives them; an older one does not). Never a value. */
+  keys: z.array(z.string()).optional(),
+  keysMore: z.number().int().positive().optional(),
+});
 type Pending = z.infer<typeof PendingSchema>;
 
 const StatusSchema = z.looseObject({
@@ -89,9 +97,31 @@ function renderIssue(issue: Issue): string {
   return `${where} ${issue.severity}: ${issue.message}${issue.fix === undefined ? '' : `\n  fix: ${issue.fix}`}`;
 }
 
-/** One held edit, and the command that confirms it. */
-function renderPending(pending: Pending, bin: string): string {
-  return `${pending.path} waits for your confirmation: ${pending.changes.join('; ')}\n  confirm: ${bin} config confirm ${pending.path}`;
+/**
+ * One held edit, and the command that confirms it. Every word in it came from a file or a ferret, so each is made safe for
+ * one terminal line first (`terminalLine`). `withEtag` also prints the FULL etag, as the list under `config confirm` does.
+ */
+function renderPending(pending: Pending, bin: string, withEtag = false): string {
+  const file = terminalLine(pending.path);
+  return [
+    `${file} waits for your confirmation: ${pending.changes.map(terminalLine).join('; ')}`,
+    ...(withEtag ? [`  etag: ${terminalLine(pending.etag)}`] : []),
+    `  confirm: ${bin} config confirm ${file}`,
+  ].join('\n');
+}
+
+/** What `config confirm <file>` shows BEFORE it asks: the file, every sentence, the key paths when known, and the etag it will confirm. */
+function renderToConfirm(pending: Pending): string {
+  const keys = (pending.keys ?? []).map(terminalLine);
+  return [
+    `${terminalLine(pending.path)} has a change waiting for you. This is all of it:`,
+    ...pending.changes.map(change => `  - ${terminalLine(change)}`),
+    ...(keys.length === 0
+      ? []
+      : [`  keys: ${keys.join(', ')}${pending.keysMore === undefined ? '' : ` and ${String(pending.keysMore)} more`}`]),
+    'ALL of this goes into effect.',
+    `etag: ${terminalLine(pending.etag)}`,
+  ].join('\n');
 }
 
 /** The whole report: every issue, every held edit, and one summary line. */
@@ -291,29 +321,58 @@ export const configWriteVerb: ShellVerb = async ctx => {
   }
 };
 
-/** `fy config confirm [file]`: put into effect the edit waiting for the owner, or list what waits. */
+/**
+ * `fy config confirm [file]`: with no file, list what waits (each with its FULL etag and the way on); with one, SHOW what waits
+ * (every sentence, "ALL of this goes into effect.", the etag) and only then ask, No being the default. A yes confirms exactly the
+ * etag that was SHOWN, so a change that arrived while the person read is never confirmed with it (docs/config-files.md: "by the
+ * etag that was reviewed"). With no terminal it refuses, unless `--etag <full etag>` equals the etag waiting now (never a prefix).
+ */
 export const configConfirmVerb: ShellVerb = async ctx => {
   const { pending } = await readStatus(ctx);
+  const bin = binary(ctx);
   const file = ctx.invocation.args[0];
   if (file === undefined) {
     ctx.world.io.out(
-      `${pending.length === 0 ? 'Nothing is waiting for your confirmation.' : pending.map(item => renderPending(item, binary(ctx))).join('\n')}\n`,
+      `${pending.length === 0 ? 'Nothing is waiting for your confirmation.' : pending.map(item => renderPending(item, bin, true)).join('\n')}\n`,
     );
     return EXIT.ok;
   }
   const held = pending.find(item => item.path === file);
   if (held === undefined) {
-    ctx.world.io.err(`${file} has no change waiting for your confirmation\n`);
+    ctx.world.io.err(`${terminalLine(file)} has no change waiting for your confirmation\n`);
     return EXIT.failure;
+  }
+  const again = `run ${bin} config confirm ${terminalLine(held.path)} and read it again`;
+  ctx.world.io.out(`${renderToConfirm(held)}\n`);
+  const given = text(ctx, 'etag');
+  if (given !== undefined) {
+    // Exactly the etag waiting now: never a shortened one, never one that moved on.
+    if (given !== held.etag) {
+      ctx.world.io.err(`--etag is not the etag waiting now, so nothing was confirmed; ${again}\n`);
+      return EXIT.failure;
+    }
+  } else if (ctx.world.io.ask === undefined) {
+    ctx.world.io.err(
+      `Nothing was confirmed: there is no terminal to ask on. After reading the above, confirm exactly this with \`${bin} config confirm ${terminalLine(held.path)} --etag ${terminalLine(held.etag)}\`\n`,
+    );
+    return EXIT.failure;
+  } else {
+    const answer = await ctx.world.io.ask('Put ALL of this into effect? [y/N]').catch(() => '');
+    if (!/^\s*(y|yes)\s*$/iu.test(answer)) {
+      ctx.world.io.err(`Nothing was confirmed: ${terminalLine(held.path)} still waits for your confirmation.\n`);
+      return EXIT.failure;
+    }
   }
   const result = ConfirmSchema.parse(
     await ctx.client(KERNEL).call('POST /v1/config/confirm', { body: { path: held.path, etag: held.etag } }),
   );
   if (!result.confirmed) {
-    ctx.world.io.err(`${file} changed again before it could be confirmed; run ${binary(ctx)} config confirm again\n`);
+    ctx.world.io.err(`${terminalLine(held.path)} changed after it was shown, so nothing was confirmed; ${again}\n`);
     return EXIT.failure;
   }
-  ctx.world.io.out(`Confirmed ${file}: ${held.changes.join('; ')}. It is in effect now.\n`);
+  ctx.world.io.out(
+    `Confirmed ${terminalLine(held.path)}: ${held.changes.map(terminalLine).join('; ')}. It is in effect now.\n`,
+  );
   return EXIT.ok;
 };
 
