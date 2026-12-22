@@ -581,11 +581,7 @@ export class WardenLeadTeller {
       } catch (error) {
         if (!(error instanceof OfflineRefusedError)) throw error;
         // Nothing was sent: this attempt is not counted, and the owner's list never stands in for the lead. The next online sweep tells it.
-        await remember(
-          previous === undefined
-            ? { at, to: 'unsent', pending: true, payload }
-            : { ...previous, pending: true, payload },
-        );
+        await remember({ ...(previous ?? { at, to: 'unsent' as const }), pending: true, payload });
         return 'unsent';
       }
       if (sent) {
