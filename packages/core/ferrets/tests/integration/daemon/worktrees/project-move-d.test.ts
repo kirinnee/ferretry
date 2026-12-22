@@ -365,4 +365,44 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
     expect((await w.listing()).worktrees.find(row => row.path === w.target)?.tracked).toBe('adopted');
   });
+
+  // Alone, never beside another case: `ferretWorld`'s own afterEach removes EVERY service home it made, so a case that ended
+  // would delete the home of the one still running.
+  for (const kind of ['start', 'resume'] as const)
+    test.serial(`a ferret ${kind} racing the Git move is refused before it can launch`, async () => {
+      const fleet = await ferretWorld();
+      const w = await fixture(`project-move-${kind}-race`, fleet.service);
+      let id: string | undefined;
+      if (kind === 'resume') {
+        const started = await fleet.service.start({ folder: w.target, by: 'owner' }, PERSON_ORIGIN);
+        if (!started.ok) throw new Error(started.error.reason);
+        id = started.value;
+        await fleet.service.stop(started.value, 'now');
+      }
+      const reviewed = await w.offer();
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const run = w.io.git.runBytes;
+      w.io.git.runBytes = async (program, args, options) => {
+        if (args.includes('move')) {
+          entered.resolve();
+          await release.promise;
+        }
+        return await run(program, args, options);
+      };
+      const moving = w.apply(reviewed);
+      try {
+        await entered.promise;
+        const result =
+          kind === 'start'
+            ? await fleet.service.start({ folder: w.target, by: 'owner' }, PERSON_ORIGIN)
+            : await fleet.service.resume(id as never, undefined, { origin: PERSON_ORIGIN });
+        expect(result).toMatchObject({ ok: false, error: { code: 'refused' } });
+      } finally {
+        release.resolve();
+        await moving;
+      }
+      expect((await moving).status).toBe(200);
+      expect(await Bun.file(path.join(reviewed.destination!, 'README.md')).text()).toBe('# fixture\n');
+    });
 });
