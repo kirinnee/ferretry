@@ -2344,7 +2344,7 @@ button.fy-context-ring::after {
   .fy-composer {
     margin-bottom: 0;
   }
-  .fy-chat-input {
+  .fy-chat-input[data-session-input] {
     --own-pad-bottom: 4px;
     padding-top: 0;
   }
