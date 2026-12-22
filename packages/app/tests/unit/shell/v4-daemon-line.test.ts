@@ -84,7 +84,7 @@ describe('a Ferretry 4 daemon (no plugin list, health says 4.x)', () => {
     expect(stop.why).not.toContain('install Ferretry 5.0 on that machine');
     inOrder(stop.next ?? '', [
       'install Ferretry 5.0 on that machine',
-      'the button below',
+      'The button below',
       "Ferretry isn't on that computer yet",
       'Ferretry 4 app or CLI',
     ]);
