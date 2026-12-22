@@ -4,7 +4,15 @@ import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/c
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
-import { AGENT_ORIGIN, FerretsPort, Harnesses, PERSON_ORIGIN, Runners } from '../../../contract/index.ts';
+import {
+  AGENT_ORIGIN,
+  FerretsPort,
+  Harnesses,
+  PERSON_ORIGIN,
+  Runners,
+  StartDecide,
+  type StartDecideInput,
+} from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import ferrets from '../../../daemon/index.ts';
 import { START_QUEUE_JOB } from '../../../daemon/lib/ferrets/start-queue-tick.ts';
@@ -41,6 +49,10 @@ test('a helper the machine cannot take waits in line, the line keeps its order w
         definePlugin({ ...fakePlugin('terminals'), hooks: { takes: [{ hook: Runners, key: 'tmux' }] } }),
         { build: () => ({ hooks: { 'runners:tmux': runner } }) },
       ),
+      // Packs' answer for a helper start: yes (the lead's limit is not what this test is about).
+      implementDaemon(definePlugin({ ...fakePlugin('packs'), hooks: { takes: [{ hook: StartDecide }] } }), {
+        build: () => ({ hooks: { 'start.decide': async (_input: StartDecideInput) => ({ allow: true }) as never } }),
+      }),
       implementDaemon(definePlugin({ ...fakePlugin('loops'), needs: { ferrets: FerretsPort } }), { build: () => ({}) }),
     ],
     gate: new StandInAdmission(() => ownerStanding()),
