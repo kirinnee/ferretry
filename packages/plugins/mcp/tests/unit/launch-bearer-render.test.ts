@@ -173,6 +173,10 @@ describe('a server reached at a url that nobody signed in to', () => {
 describe('bindings: the sign-in variables one ferret’s launch holds, by reference', () => {
   const launch = (held: readonly SecretName[], mcpFormat: 'json' | 'toml' | undefined = 'json') =>
     new McpLaunchParts({
+      tokenBindings: {
+        preparing: async () => async () => undefined,
+        committed: async () => new Map([[NAMES.variable, NAMES.access]]),
+      },
       client: 'fy',
       items: () => ITEMS,
       held: async () => new Set(held),

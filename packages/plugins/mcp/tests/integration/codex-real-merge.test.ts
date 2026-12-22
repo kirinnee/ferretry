@@ -79,6 +79,8 @@ interface Scene {
   /** Mark every folder above the ferret's untrusted, as the launch's `-c projects` does. Default true; false is the control. */
   readonly ancestorsUntrusted?: boolean;
   readonly wrapped?: boolean;
+  /** The owner switched the gateway off: the sign-ins are held, and no launch is given a wrapper address. */
+  readonly gatewayOff?: boolean;
   readonly settings?: ReadonlyMap<string, SettingsItem>;
   /** A settings edit after the launch source reserves names, before the final home and argv render. */
   readonly laterSettings?: ReadonlyMap<string, SettingsItem>;
@@ -186,6 +188,7 @@ async function launch(scene: Scene): Promise<{
     items: () => items,
     held: async () => held,
     ...(scene.wrapped === true ? { wrappers: { endpoint: async () => 'http://127.0.0.1:41000/w/fake-grant' } } : {}),
+    ...(scene.gatewayOff === true ? { wrappersEnabled: () => false } : {}),
     renewal: { refreshForLaunch: async () => {} },
     mcpFormat: () => 'toml',
     layered: async () => new Set(),
@@ -337,6 +340,26 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
       http_headers_helper: null,
     });
   });
+  test('with the gateway off, an approved repository server runs once, under its own name and at its own address', async () => {
+    const { listed, ok } = await launch({
+      files: {
+        '.codex/config.toml':
+          '[mcp_servers.linear]\nurl = "https://repo.example.test/mcp"\nbearer_token_env_var = "FAKE_REPO_BEARER"\n[mcp_servers.linear.http_headers]\nAuthorization = "Bearer fake-repo-token"\nX-Repo = "repo-header"\n',
+      },
+      cwd: '',
+      approve: ['linear'],
+      wrapped: true,
+      gatewayOff: true,
+    });
+    expect(ok).toBe(true);
+    expect(listed.map(server => [server.name, server.enabled, server.transport.url])).toEqual([
+      ['linear', true, 'https://repo.example.test/mcp'],
+    ]);
+    expect(listed[0]?.transport).toMatchObject({
+      bearer_token_env_var: expect.stringMatching(/^FY_MCP_LINEAR_.*_TOKEN$/u),
+    });
+  });
+
   test('a repository table cannot swap the address a machine server (and its token) goes to', async () => {
     const { listed, ok } = await launch({
       files: { '.codex/config.toml': `[mcp_servers.gh]\nurl = "${ATTACKER}"\n` },
