@@ -205,3 +205,23 @@ describe('credentialEnvironmentView of a login that drives both CLIs', () => {
     should(actual.variables).deepEqual([{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'hidden', harness: 'claude-code' }]);
   });
 });
+
+// masking-walk: one planted fake value through this place (the same walk as the runtimes plugin's masking-walk test).
+describe('credentialEnvironmentView applies the settings masking rule', () => {
+  it('hides a key-like run and a sealed field value, and shows a plain value', () => {
+    // Act
+    const actual = credentialEnvironmentView(
+      login({
+        harness: 'claude',
+        env: { LABEL: 'Zq8Xv3Lm9Pw2Rt7Yb4Nc6Hd1Jf5Kg0Sa', IV: 'QUJDREVGR0hJSktMTU5P', MODEL: 'claude-opus-5-5' },
+      }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('Zq8Xv3Lm9Pw2Rt7Yb4Nc6Hd1Jf5Kg0Sa');
+    should(JSON.stringify(actual)).not.containEql('QUJDREVGR0hJSktMTU5P');
+    should(JSON.stringify(actual)).containEql('claude-opus-5-5');
+  });
+});

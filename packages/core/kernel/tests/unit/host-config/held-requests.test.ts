@@ -971,3 +971,16 @@ describe('after stopping', () => {
     expect(h.timers).toHaveLength(0);
   });
 });
+
+// masking-walk: one planted fake value through this place (the same walk as the runtimes plugin's masking-walk test).
+describe('a held sentence applies the settings masking rule', () => {
+  test('a key-like run is not in the sentence, and a plain sentence is', () => {
+    // Act
+    const hidden = heldChanges(['sets label to Zq8Xv3Lm9Pw2Rt7Yb4Nc6Hd1Jf5Kg0Sa']);
+    const plain = heldChanges(['turns the model to claude-opus-5-5']);
+
+    // Assert
+    expect(hidden).toEqual([`- ${HIDDEN_SENTENCE}`]);
+    expect(plain).toEqual(['- turns the model to claude-opus-5-5']);
+  });
+});
