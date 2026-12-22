@@ -173,12 +173,9 @@ test('plan: tooling tests run (a changed one, and the one beside a changed scrip
     groups,
   );
   expect(p.scriptTests).toEqual(['scripts/ci/a.test.ts', 'scripts/ci/b.test.ts']);
-  expect(p.unjudged).toEqual([
-    '.github/workflows/ci.yaml',
-    'config/test-groups.json',
-    'scripts/ci/c.ts',
-    'scripts/ci/gone.ts (deleted)',
-  ]);
+  // config/test-groups.json and ci.yaml are read by the tiers gate, which runs here: judged, not listed.
+  expect(p.tiers).toBe(true);
+  expect(p.unjudged).toEqual(['scripts/ci/c.ts', 'scripts/ci/gone.ts (deleted)']);
   expect(render(p)).toContain('NOT JUDGED');
 });
 
@@ -196,5 +193,19 @@ test('plan: any non-doc change, a deleted file or a config edit runs the test ti
   expect(plan([], ['packages/plugins/x/daemon/lib/old.ts'], finder([]), groups).tiers).toBe(true);
   const docs = plan(['docs/standards/ci-cd/index.md', 'README.md'], [], finder([]), groups);
   expect(docs.tiers).toBe(false);
-  expect(render(docs)).toContain('test tiers gate (scripts/validate/test-tiers.sh): no (docs only)');
+  expect(render(docs)).toContain(
+    'test tiers gate (scripts/validate/test-tiers.sh): no (docs only, or nothing changed)',
+  );
+  // The gate scans every file under packages/ and scripts/ (a README there is read for a probe-port helper): only docs/ and a root *.md are exempt.
+  expect(plan(['packages/plugins/board/tests/unit/README.md'], [], finder([]), groups).tiers).toBe(true);
+  expect(plan(['scripts/local/try/README.md'], [], finder([]), groups).tiers).toBe(true);
+  // A file only the gate reads is judged by it when it runs; a workflow it does not read is still named.
+  const read = plan(
+    ['config/test-seconds.tsv', 'config/browser-tests.tsv', '.github/workflows/int-after.yaml'],
+    [],
+    finder([]),
+    groups,
+  );
+  expect(read.unjudged).toEqual(['.github/workflows/int-after.yaml']);
+  expect(plan(['config/test-seconds.tsv'], [], finder([]), groups).unjudged).toEqual([]);
 });

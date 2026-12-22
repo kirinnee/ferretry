@@ -23,7 +23,7 @@
  * test of that tier that lives in the file's package or imports it by name. A file only a test in another package reaches is the one gap
  * this heuristic can miss, and the report names the groups it ran so the author can add the group.
  */
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
 export type Kind = 'adapter' | 'lib';
@@ -145,8 +145,15 @@ export const plan = (
     /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
   );
   const isDoc = (f: string): boolean => f.startsWith('docs/') || f.endsWith('.md');
-  // The tiers gate reads the test files, config/test-groups.json, config/test-seconds.tsv, the CI budgets and the workflows: a minute, static, so any non-doc change runs it.
-  const tiers = touched.some(f => !isDoc(f));
+  // The tiers gate scans EVERY file under packages/ and scripts/ (a README there is read for a probe-port helper or a real-time escape), so only docs/ and a
+  // root *.md are exempt from it; any other change runs it (a minute, static).
+  const tiers = touched.some(f => !(f.startsWith('docs/') || /^[^/]+\.md$/u.test(f)));
+  // Files the gate reads on purpose (the hook's own list): judged by it when it runs, so they are not "not judged".
+  const tiersRead = (f: string): boolean =>
+    tiers &&
+    /^(config\/(test-.*|ci-budget\.json|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)|\.github\/workflows\/(ci|realworld)\.yaml)$/u.test(
+      f,
+    );
   const pickedFiles = new Set(picks.map(pick => pick.file));
   const testGroups = new Map<Tier, Map<string, string[]>>();
   const addGroup = (tier: Tier, owner: string, why: string): void => {
@@ -171,13 +178,14 @@ export const plan = (
   const scriptTests: string[] = [];
   const unjudged: string[] = [];
   for (const file of changed) {
-    if (file.startsWith('packages/') || isDoc(file)) continue;
+    if (file.startsWith('packages/') || isDoc(file) || tiersRead(file)) continue;
     const sibling = file.replace(/\.[^./]+$/u, '.test.ts');
     if (file.startsWith('scripts/') && /\.test\.tsx?$/u.test(file)) scriptTests.push(file);
     else if (file.startsWith('scripts/') && finder.exists(sibling)) scriptTests.push(sibling);
     else unjudged.push(file);
   }
-  for (const file of deleted) if (!file.startsWith('packages/') && !isDoc(file)) unjudged.push(`${file} (deleted)`);
+  for (const file of deleted)
+    if (!file.startsWith('packages/') && !isDoc(file) && !tiersRead(file)) unjudged.push(`${file} (deleted)`);
   // A changed test runs in its owner group (a red changed test fails there); a deleted one runs its group too (the rest of it must still pass).
   // What those tests covered is the ledger of the package's lib/adapters files: not judged here, and it says so.
   const notes: string[] = [];
@@ -224,7 +232,7 @@ export const groupsOf = (p: Plan, tier: Tier): string[] => {
 export const render = (p: Plan): string => {
   const lines = [
     `5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`,
-    `test tiers gate (scripts/validate/test-tiers.sh): ${p.tiers ? 'yes' : 'no (docs only)'}`,
+    `test tiers gate (scripts/validate/test-tiers.sh): ${p.tiers ? 'yes' : 'no (docs only, or nothing changed)'}`,
   ];
   for (const pick of p.picks)
     lines.push(`${pick.tier} ledger: ${pick.file} <- groups ${[...pick.groups.keys()].join(', ') || '(none)'}`);
@@ -322,7 +330,7 @@ const gitFinder = (): Finder => {
 };
 
 const NOT_JUDGED =
-  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier.";
+  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join.";
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
@@ -348,6 +356,7 @@ const main = async (): Promise<number> => {
   if (process.argv.includes('--plan')) return 0;
 
   mkdirSync('coverage/preflight', { recursive: true });
+  const startedAt = Date.now() - 1000;
   const gaps = [...p.gaps];
   if (p.checks) {
     console.log('▶️  5.0 checks');
@@ -359,7 +368,9 @@ const main = async (): Promise<number> => {
   }
   if (p.tiers) {
     console.log('▶️  test tiers gate');
-    const r = sh(['bash', './scripts/validate/test-tiers.sh'], {}, 'coverage/preflight/test-tiers.log');
+    // Through the pre-commit hook GitHub runs (a-test-tiers), which has ONLY the validator runtime on its PATH: a tool the devshell has and the hook does not
+    // (curl, diff, node, tar...) is red there and would be green when the script is run bare. The hook config is generated by the devshell.
+    const r = sh(['pre-commit', 'run', 'a-test-tiers', '--all-files'], {}, 'coverage/preflight/test-tiers.log');
     if (!r.ok)
       gaps.push(
         `test tiers gate failed (scripts/validate/test-tiers.sh: tiers, test-groups, test-seconds, segment budget, browser-test cap, slow files):\n${tail(r.text, 20)}`,
@@ -432,6 +443,19 @@ const main = async (): Promise<number> => {
         `${tier} ledger (groups run: ${(ran.get(tier) ?? []).join(', ')}):\n${tail(r.text, 20)}\n   fix: test the missed lines in the group that owns the file; if only a test in another package reaches it, the group choice here missed it: add that test to the file's own package, or judge the file with the full check`,
       );
     else console.log(tail(r.text, 1));
+  }
+
+  // THE 30-SECOND FILE GATE on this run's own reports (quick.sh and integration.sh run it the same way): test-tiers.sh only checks the committed table, so
+  // a file the table never measured, or a stale row, is caught here on the groups that just ran.
+  const reports = ['coverage/unit', 'coverage/int']
+    .filter(existsSync)
+    .flatMap(dir => [...new Bun.Glob('**/junit.xml').scanSync({ cwd: dir, absolute: false })].map(f => `${dir}/${f}`))
+    .filter(f => statSync(f).mtimeMs >= startedAt)
+    .sort();
+  if (reports.length > 0) {
+    console.log(`▶️  slow files (30 s gate) over ${String(reports.length)} report(s) of this run`);
+    const r = sh(['bun', 'scripts/ci/slow-files.ts', 'junit', ...reports], {}, 'coverage/preflight/slow-files.log');
+    if (!r.ok) gaps.push(`slow-files gate (scripts/ci/slow-files.ts junit) failed:\n${tail(r.text, 20)}`);
   }
 
   if (gaps.length === 0) {
