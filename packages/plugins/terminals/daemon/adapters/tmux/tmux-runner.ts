@@ -973,11 +973,14 @@ export class TmuxRunner implements Runner {
     handle: RunnerHandle,
     key: FormKey,
     ferret?: FerretId,
-    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+    options?: Pick<RunnerStop, 'refuseOverPrompt'> & { readonly last?: () => boolean },
   ): Promise<void> {
     if (!(FORM_KEYS as readonly string[]).includes(key))
       throw new TypeError('that key is not one a form is driven with');
     if (options?.refuseOverPrompt === true) {
+      // The unattended Escape has its own final refusal inside `stopTurn`; a last look cannot be run right before ITS send, so it is refused.
+      if (options.last !== undefined)
+        throw new PaneNotReadyError('a last look cannot guard the unattended stop', 'busy');
       if (key !== 'Escape')
         throw new PaneNotReadyError('prompt refusal is supported only for the Escape stop key', 'dialog');
       const stopped = await this.stopTurn(handle, { key, whenIdle: false, refuseOverPrompt: true }, ferret);
@@ -989,6 +992,8 @@ export class TmuxRunner implements Runner {
       return;
     }
     const pane = await this.guardedPane(handle, ferret);
+    // The caller's last word, synchronous, after every read of this binding and with nothing awaited before the send.
+    if (options?.last?.() === false) throw new PaneNotReadyError('the key was called off at the last moment', 'busy');
     try {
       await this.controller(pane.port, handle).sendKey(pane.session, key);
     } catch (error) {

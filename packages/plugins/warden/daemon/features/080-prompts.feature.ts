@@ -11,7 +11,7 @@ import { ferretScreenState } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
 import { apartFromHooksReview } from '../lib/hooks-trust.ts';
-import { DIALOG_CLEAR_REF, WardenDialogClear } from '../lib/dialog-clear.ts';
+import { DIALOG_CLEAR_REF, knownWords, WardenDialogClear } from '../lib/dialog-clear.ts';
 import { DIALOG_WATCH_REF, WardenDialogWatch } from '../lib/dialog-watch.ts';
 import { DialogLearnRefused } from '../lib/dialog-learn.ts';
 import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } from '../lib/command-prompt.ts';
@@ -77,7 +77,7 @@ function register({
   const mechanical = new MechanicalPrompts({
     frame: pane.frame,
     key: pane.key,
-    read: async id => await pane.words?.(id),
+    read: async id => knownWords(await pane.words?.(id)),
     folder: trustedPromptFolder(ferrets, () => host.projects?.()),
     live: async () => (await ferrets.list({ live: true })).map(ferret => ferret.id),
     screenState: screenStateOf,

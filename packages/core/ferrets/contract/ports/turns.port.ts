@@ -91,6 +91,12 @@ export interface FerretPrompt {
    * usable again, epoch milliseconds, absent when it gave none.
    */
   readonly limit?: { readonly notice: string; readonly spend: boolean; readonly retryAt?: number };
+  /**
+   * Present (`true`) ONLY when the ferret's recorded state could NOT be read: such a prompt shows nothing and proves nothing, so a
+   * reader that must tell "no dialog" from "could not look" (a Warden that keeps a receipt of a key it pressed) takes this as an
+   * UNKNOWN, never as an empty screen. A successful read of a ferret that asks nothing is `{}`, without this.
+   */
+  readonly unreadable?: true;
 }
 
 /** A ferret's turn documents, what its pane is asking and its last screen. */
@@ -103,8 +109,8 @@ export interface TurnsApi {
   turns?(ferret: FerretId, caller?: FerretId): Promise<FerretTurns | undefined>;
   /**
    * What the ferret's pane is asking right now (additive, U4): the dialog or permission prompt the turn watch recorded,
-   * masked, for Claude Code's panels. `undefined` for a ferret this daemon does not know; `{}` when nothing is asked or
-   * its state could not be read. Same `mayTouch` rule as `harness`: a `caller` reaching beyond itself and its helpers
+   * masked, for Claude Code's panels. `undefined` for a ferret this daemon does not know; `{}` when nothing is asked;
+   * `{ unreadable: true }` when its state could not be read (never `{}`: a failed read is not "nothing is asked"). Same `mayTouch` rule as `harness`: a `caller` reaching beyond itself and its helpers
    * is refused with a 403 `forbidden`. Read only: it never answers the dialog.
    */
   prompt?(ferret: FerretId, caller?: FerretId): Promise<FerretPrompt | undefined>;
