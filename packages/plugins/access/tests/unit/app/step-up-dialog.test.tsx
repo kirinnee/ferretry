@@ -16,6 +16,7 @@ import {
   sharedBoundNote,
   UNLOCK_COPY,
 } from '../../../app/features/step-up/step-up-dialog.tsx';
+import { machineNamedLine } from '../../../app/lib/name-machines.ts';
 import { type DaemonConnection, daemonConnection } from '../../../app/shell-grants.ts';
 import { stepUpStaysSentence } from '../../../app/lib/security-settings-client.ts';
 import { ownerCommandOffer } from '../../../app/lib/step-up-ceremony.ts';
@@ -663,7 +664,7 @@ describe('the step-up prompt for a device with no passkey (A555)', () => {
 
 describe('the passkey prompt of an accounts copy names the source machine', () => {
   const SOURCE = 'fy_daemon_ugA_1THY953Ix0HUK3vboYhWTP3kEydUdRzKhtApzJs';
-  const words = `save these logins on this machine. Save 1 account copied from ${SOURCE}, without 2FA keys`;
+  const words = `save these logins on this machine. Save 1 account copied from ${SOURCE}, without 2FA codes`;
   const subject = `imp_${'d'.repeat(64)}` as never;
   const lines = async (describeLine?: (line: string) => string) => {
     const { gate } = harness();
@@ -684,9 +685,9 @@ describe('the passkey prompt of an accounts copy names the source machine', () =
     }
   };
 
-  it('draws the line as the shell words it, so a known machine shows its name', async () => {
-    expect(await lines(line => line.replace(SOURCE, 'Alpha'))).toEqual([
-      'save these logins on this machine. Save 1 account copied from Alpha, without 2FA keys',
+  it('draws the line as the shell words it, so a known machine shows its name and its full id', async () => {
+    expect(await lines(machineNamedLine(new Map([[SOURCE, 'Alpha']])))).toEqual([
+      `save these logins on this machine. Save 1 account copied from Alpha (${SOURCE}), without 2FA codes`,
     ]);
   });
 

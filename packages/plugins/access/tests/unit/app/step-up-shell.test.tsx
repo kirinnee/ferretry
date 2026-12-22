@@ -11,6 +11,7 @@ import { CODE_PUBLICATION_REFUSAL } from '../../../../registry/contract/wire/sha
 import { currentInlineUnlock } from '../../../app/lib/inline-passkey-offer.ts';
 import { StepUpGate } from '../../../app/lib/step-up-gate.ts';
 import { daemonConnection, toBase64Url } from '../../../app/shell-grants.ts';
+import { PROMPT_SHOWS_THIS } from '../../../../../core/vault/app/features/copy/copy-words.ts';
 import { accessPasskey, PASSKEY_UNREACHABLE, passkeyNeed } from '../../../app/step-up-shell.tsx';
 import { interact, mount, must } from '../../support/app/dom.ts';
 import { DaemonClient } from '../../../../../app/src/client/daemon-client.ts';
@@ -698,5 +699,63 @@ describe('the unlock a card runs after "Passkey added" (S-11)', () => {
     harness([ONE]);
     const connection = daemonConnection({ daemonId: 'd1', baseUrl: ONE.address, deviceId: ONE.deviceId });
     expect(await currentInlineUnlock()?.needed(connection)).toBe(true);
+  });
+});
+
+describe('the second passkey prompt of a machine copy keeps the copy panel’s promise', () => {
+  const SOURCE = 'fy_daemon_ugA_1THY953Ix0HUK3vboYhWTP3kEydUdRzKhtApzJs';
+  const OTHER = 'fy_daemon_PGtnqHUA66rIyomwG4Ua75f6WJlQB6zkAgVMBoVlEaI';
+  const subject = `imp_${'e'.repeat(64)}`;
+  const refusal = (from: string) => ({
+    status: 403,
+    body: {
+      error: 'Confirm with a passkey.',
+      code: 'grant_step_up_required',
+      demand: {
+        capability: 'secrets',
+        axis: 'configure',
+        act: 'import-accounts',
+        subject,
+        summary: `Save 1 account copied from ${from}, without 2FA codes`,
+      },
+    },
+  });
+  const sheetFor = async (daemons: readonly PairedDaemon[], from: string): Promise<string> => {
+    const { provision } = harness(daemons);
+    const view = await mount(<provision.Prompts />);
+    try {
+      const need = passkeyNeed(refusal(from));
+      if (need === undefined) throw new Error('Expected a passkey need');
+      await interact(() => void provision.handler.confirm(STUDIO, need, 'explicit'));
+      await settle();
+      return must(dialogs(view.container)[0], 'the prompt').textContent ?? '';
+    } finally {
+      await view.unmount();
+    }
+  };
+
+  it('draws the id the copy panel tells the person to compare, through the shell’s own wiring', async () => {
+    // Press 2 of the panel says: "The passkey prompt on <machine> shows this fingerprint for this machine: <id>".
+    const promise = PROMPT_SHOWS_THIS('studio');
+    expect(promise).toContain('shows this fingerprint');
+    const sheet = await sheetFor([paired(SOURCE, 'Alpha', 'https://alpha.example'), STUDIO], SOURCE);
+    expect(sheet).toContain(`copied from Alpha (${SOURCE})`);
+  });
+
+  it('keeps the id alone for a machine this device does not list', async () => {
+    const sheet = await sheetFor([STUDIO], SOURCE);
+    expect(sheet).toContain(`copied from ${SOURCE},`);
+  });
+
+  it('a name that holds another machine’s id does not hide the real id', async () => {
+    const sheet = await sheetFor(
+      [
+        paired(SOURCE, `Nasty ${OTHER}`, 'https://alpha.example'),
+        paired(OTHER, 'Beta', 'https://beta.example'),
+        STUDIO,
+      ],
+      SOURCE,
+    );
+    expect(sheet).toContain(`copied from Nasty ${OTHER} (${SOURCE})`);
   });
 });

@@ -38,11 +38,11 @@ const plural = (count: number, one: string, many: string): string => `${String(c
 
 /**
  * The words the passkey prompt shows for the exact copy: where it goes (the target's whole daemon id, to compare with the
- * fingerprint the other machine shows), how many accounts and secrets, and whether 2FA keys travel. Never a value, and no name
+ * fingerprint the other machine shows), how many accounts and secrets, and whether 2FA codes travel. Never a value, and no name
  * a caller supplied: the id is the one the offer's own signature proved.
  */
 export function copyAccountsWords(target: CopyAccountsTarget): string {
-  return `Copy ${plural(target.accounts.length, 'account', 'accounts')} and ${plural(target.names.length, 'secret', 'secrets')}, ${target.seeds ? 'with 2FA keys' : 'without 2FA keys'}, to ${target.targetDaemonId}`;
+  return `Copy ${plural(target.accounts.length, 'account', 'accounts')} and ${plural(target.names.length, 'secret', 'secrets')}, ${target.seeds ? 'with 2FA codes' : 'without 2FA codes'}, to ${target.targetDaemonId}`;
 }
 
 /**
@@ -72,5 +72,5 @@ export function cloneImportWords(input: {
   readonly seeds: boolean;
   readonly sourceDaemonId: DaemonId;
 }): string {
-  return `Save ${plural(input.accounts.length, 'account', 'accounts')} copied from ${input.sourceDaemonId}, ${input.seeds ? 'with 2FA keys' : 'without 2FA keys'}`;
+  return `Save ${plural(input.accounts.length, 'account', 'accounts')} copied from ${input.sourceDaemonId}, ${input.seeds ? 'with 2FA codes' : 'without 2FA codes'}`;
 }

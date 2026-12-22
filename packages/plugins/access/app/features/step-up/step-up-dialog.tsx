@@ -99,7 +99,7 @@ export interface StepUpDialogProps {
   readonly copy?: PasskeyPromptCopy;
   /** How the machine is named to a person: its label, or its address. */
   readonly machineName: (daemonId: string) => string;
-  /** The words of one line of a bound prompt as the shell wants them said (a machine's id by the name this device gave it). */
+  /** The words of one line of a bound prompt as the shell wants them said (a machine's id as "name (full id)"). */
   readonly describeLine?: (line: string) => string;
 }
 
