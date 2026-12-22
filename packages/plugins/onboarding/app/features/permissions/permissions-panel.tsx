@@ -1,9 +1,11 @@
 /** The `onboarding.step` panel of the "Permissions" page, made for one machine's client (drawn by the setup flow). */
+import { isStepUpRefusal } from '@ferretry/app/ui';
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { defaultPick, type Harness, segmentsOf } from '../agents/agents-model.ts';
+import { DecideLaterButton, useStuck } from '../setup-flow/decide-later.tsx';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import {
   coveredBy,
@@ -14,7 +16,7 @@ import {
   UNREAD,
   UNREADABLE,
 } from './permissions-model.ts';
-import { FileRefused, type PermissionsFiles, PermissionsPage, type ReadFile } from './permissions-page.tsx';
+import { FileRefused, type PermissionsFiles, PermissionsPage, type ReadFile, within } from './permissions-page.tsx';
 
 const READ = 'GET /v1/config/file' as const;
 const WRITE = 'PUT /v1/config/file' as const;
@@ -34,9 +36,6 @@ const WroteSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
 const failureOf = (cause: unknown): { readonly status?: number; readonly carrier?: boolean; readonly code?: string } =>
   typeof cause === 'object' && cause !== null ? (cause as { status?: number; carrier?: boolean; code?: string }) : {};
 
-/** The daemon asked for the passkey and the person did not confirm it: pressing Next again asks once more. */
-const STEP_UP_REQUIRED = 'step-up-required';
-
 /** An answer from the daemon that says no (not the carrier failing, not a file that moved): asking again changes nothing. */
 const refusal = (cause: unknown): boolean => {
   const { status, carrier } = failureOf(cause);
@@ -45,7 +44,7 @@ const refusal = (cause: unknown): boolean => {
 
 /** Why the machine said no, in a sentence: a 403 is this device, anything else keeps the machine's own words. */
 const refusalWords = (cause: unknown): string =>
-  failureOf(cause).code === STEP_UP_REQUIRED
+  isStepUpRefusal(cause)
     ? 'you did not confirm with your passkey'
     : failureOf(cause).status === 403
       ? 'this device may not change how your AI tools are set up'
@@ -72,7 +71,7 @@ export const filesOf = (client: PluginClient): PermissionsFiles => ({
         ? 'held'
         : 'applied';
     } catch (cause) {
-      if (refusal(cause)) throw new FileRefused(refusalWords(cause), failureOf(cause).code === STEP_UP_REQUIRED);
+      if (refusal(cause)) throw new FileRefused(refusalWords(cause), isStepUpRefusal(cause));
       throw cause;
     }
   },
@@ -130,14 +129,26 @@ export function createPermissionsPanel(client: PluginClient, options: { readonly
   return function PermissionsPanel({ step }: PanelProps): ReactNode {
     const [installed, setInstalled] = useState<Installed>(null);
     const [again, setAgain] = useState(0);
+    /** How many reads of the list in a row failed: twice offers "Decide later". */
+    const [listFailures, setListFailures] = useState(0);
+    /** The panel has lifted the loading cover itself (a failed list is shown with Try again): a page that passes itself over must then SKIP, not ask the cover. */
+    const shown = useRef(false);
     const host = useRef(step);
     host.current = step;
     // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is how Try again asks for the list once more.
     useEffect(() => {
       let current = true;
-      readInstalled(client).then(
-        list => current && setInstalled(list),
-        () => current && setInstalled('failed'),
+      within(readInstalled(client)).then(
+        list => {
+          if (!current) return;
+          setListFailures(0);
+          setInstalled(list);
+        },
+        () => {
+          if (!current) return;
+          setListFailures(count => count + 1);
+          setInstalled('failed');
+        },
       );
       return () => {
         current = false;
@@ -166,9 +177,20 @@ export function createPermissionsPanel(client: PluginClient, options: { readonly
     // Whenever the page is not drawn (reading the list, a failed list, facts still coming) Next is off and nothing else speaks; the
     // footer is never left as it was. The failed list is shown (ready) so Try again can be pressed.
     const holding = harnesses === null;
+    const stuck = useStuck(holding, listFailures);
+    // A KNOWN list with no covered tool picked has nothing to ask: the page goes on (also after a failed read, when the cover is already up).
+    const empty = harnesses !== null && harnesses.length === 0;
+    useEffect(() => {
+      if (!empty) return;
+      if (shown.current) host.current?.skip('not-needed');
+      else host.current?.notNeeded();
+    }, [empty]);
     useEffect(() => {
       if (!holding) return;
-      if (installed === 'failed') host.current?.ready();
+      if (installed === 'failed') {
+        shown.current = true;
+        host.current?.ready();
+      }
       host.current?.act?.({ label: 'Next', disabled: true, onClick: () => undefined });
     }, [holding, installed]);
     useEffect(() => () => host.current?.act?.(null), []);
@@ -186,11 +208,18 @@ export function createPermissionsPanel(client: PluginClient, options: { readonly
             }}
           >
             Try again
-          </button>
+          </button>{' '}
+          <DecideLaterButton show={stuck} />
         </p>
       );
     if (harnesses === null)
-      return <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>;
+      return (
+        <>
+          <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>
+          <DecideLaterButton show={stuck} />
+        </>
+      );
+    if (empty) return null;
     return <PermissionsPage step={step} harnesses={harnesses} files={files} />;
   };
 }

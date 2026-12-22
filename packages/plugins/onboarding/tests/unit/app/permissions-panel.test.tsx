@@ -4,6 +4,7 @@
  * `pending` is never read as in effect; a refusal (403) is a no, not a retry; a list that cannot be read is NOT "no tools".
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { STEP_UP_REFUSAL_CODE } from '@ferretry/app/ui';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -26,6 +27,8 @@ interface World {
   listFails: boolean;
   /** The harnesses carry no install fact yet (the daemon keeps the facts in memory only). */
   noInstall?: boolean;
+  /** The machine lists no harness at all (a known, empty list). */
+  noTools?: boolean;
   /** Config reads wait for this before they answer (a slow or silent daemon). */
   gate?: Promise<void>;
   /** The code of the refusal a put throws (default forbidden). */
@@ -53,14 +56,20 @@ const clientOf = (w: World): PluginClient =>
         if (w.listFails) throw new Error('This machine did not answer.');
         return {
           steps: [],
-          harnesses: [
-            {
-              key: 'claude-code',
-              label: 'Claude Code',
-              ...(w.noInstall ? {} : { install: { found: true, version: '1.0.0' } }),
-            },
-            { key: 'codex', label: 'Codex', ...(w.noInstall ? {} : { install: { found: true, version: '1.0.0' } }) },
-          ],
+          harnesses: w.noTools
+            ? []
+            : [
+                {
+                  key: 'claude-code',
+                  label: 'Claude Code',
+                  ...(w.noInstall ? {} : { install: { found: true, version: '1.0.0' } }),
+                },
+                {
+                  key: 'codex',
+                  label: 'Codex',
+                  ...(w.noInstall ? {} : { install: { found: true, version: '1.0.0' } }),
+                },
+              ],
           complete: false,
           setUp: false,
         };
@@ -96,6 +105,7 @@ const stepOf = (picked: string | null = 'claude-code,codex'): StepHost =>
     remember: () => undefined,
     ready: () => calls.push('ready'),
     notNeeded: () => calls.push('notNeeded'),
+    skip: (why: string) => calls.push(`skip:${why}`),
     commit: (save: (() => Promise<void>) | null) => {
       held.save = save;
     },
@@ -260,7 +270,7 @@ describe('what the panel puts on the wire', () => {
   });
 
   it('a cancelled passkey says so (not "this device may not"), and pressing Next again asks again instead of going on', async () => {
-    const w = world({ put: { status: 403, message: 'The daemon answered 403.' }, putCode: 'step-up-required' });
+    const w = world({ put: { status: 403, message: 'The daemon answered 403.' }, putCode: STEP_UP_REFUSAL_CODE });
     await open(w, 'claude-code');
     await interact(async () => radio('auto').click());
     const first = await press();
@@ -268,5 +278,26 @@ describe('what the panel puts on the wire', () => {
     expect((first as Error).message).not.toContain('may not');
     w.put = 'applied';
     expect(await press()).toBe('went');
+  });
+
+  it('a known list with no tool that has a mode goes on (skip, as the cover is already up), also after a failed read', async () => {
+    const w = world({ listFails: true });
+    await open(w, null);
+    expect(view?.container.querySelector('[data-permissions-list-failed]')).not.toBeNull();
+    w.listFails = false;
+    w.noTools = true;
+    await interact(async () =>
+      must(view?.container.querySelector<HTMLButtonElement>('[data-permissions-retry="list"]'), 'Try again').click(),
+    );
+    await interact(() => new Promise(resolve => setTimeout(resolve, 30)));
+    expect(calls).toContain('skip:not-needed');
+    expect(view?.container.querySelector('[data-permissions-list-failed]')).toBeNull();
+  });
+
+  it('a known empty list on a first visit passes the page over with notNeeded (the cover is not up yet)', async () => {
+    const w = world({ noTools: true });
+    await open(w, null);
+    expect(calls).toContain('notNeeded');
+    expect(calls).not.toContain('skip:not-needed');
   });
 });

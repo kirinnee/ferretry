@@ -18,6 +18,7 @@
 import { ChoiceList } from '@ferretry/app';
 import { HELD_SAVE_WORDS, type StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { DecideLaterButton, useStuck } from '../setup-flow/decide-later.tsx';
 import { GoOnLater, HeldSave, RetryOrLater } from '../setup-flow/held-save.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import {
@@ -84,12 +85,29 @@ const sentenceOf = (cause: unknown): string => {
   return said === '' ? 'This machine did not answer.' : said;
 };
 
+/** How long one read or write may take before it counts as "the machine did not answer": a request that never ends is a failure, not a lock. */
+const REQUEST_WAIT_MS = 8_000;
+export const within = <T,>(work: Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('This machine did not answer.')), REQUEST_WAIT_MS);
+    work.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      cause => {
+        clearTimeout(timer);
+        reject(cause);
+      },
+    );
+  });
+
 const readAll = async (harnesses: readonly PermissionHarness[], files: PermissionsFiles): Promise<Reads> =>
   Object.fromEntries(
     await Promise.all(
       harnesses.map(async (harness): Promise<readonly [string, Read]> => {
         try {
-          const file = await files.read(harness.file);
+          const file = await within(files.read(harness.file));
           return [harness.key, { file, standing: standingOf(file), failed: null }];
         } catch (cause) {
           return [harness.key, { file: null, standing: UNREAD, failed: sentenceOf(cause) }];
@@ -115,8 +133,15 @@ export function PermissionsPage({
   const [attempt, setAttempt] = useState(0);
   /** Next is writing or reading again: what the files said before is no longer drawn (only a read that follows may speak). */
   const [checking, setChecking] = useState(false);
+  /** How many reads in a row left a file unread (a failed daemon): twice offers "Decide later". */
+  const [failedReads, setFailedReads] = useState(0);
+  const track = useCallback((read: Reads): void => {
+    setFailedReads(count => (Object.values(read).some(one => one.failed !== null) ? count + 1 : 0));
+  }, []);
   const host = useRef(step);
   host.current = step;
+  // Reading holds Next; held for 10 s, or two failed reads in a row, the page offers the one way out (recorded later).
+  const stuck = useStuck((reads === null || checking) && harnesses.length > 0, failedReads);
   /** Per tool, the pick its waiting change was sent with (this visit only): the same pick is not sent again. */
   const heldWith = useRef<Record<string, Mode>>({});
   /** What the first Next said (the pick and how each tool ended): the next Next with the same outcome goes on. */
@@ -136,12 +161,13 @@ export function PermissionsPage({
     void readAll(harnesses, files).then(read => {
       if (!current) return;
       setReads(read);
+      track(read);
       host.current?.ready();
     });
     return () => {
       current = false;
     };
-  }, [harnesses, files, attempt, none]);
+  }, [harnesses, files, attempt, none, track]);
 
   const tools = harnesses.filter(harness => reads?.[harness.key] !== undefined);
   const stateOf = (key: string): Standing => reads?.[key]?.standing ?? UNREAD;
@@ -178,7 +204,7 @@ export function PermissionsPage({
         const read = before[tool.key] as Read;
         if (read.file === null || planFor(read.standing, heldWith.current[tool.key], pick) !== 'write') continue;
         try {
-          const outcome = await api.write(tool.file, withMode(read.file.text, pick), read.file.etag);
+          const outcome = await within(api.write(tool.file, withMode(read.file.text, pick), read.file.etag));
           if (outcome === 'held') heldWith.current[tool.key] = pick;
         } catch (cause) {
           refused[tool.key] = {
@@ -190,6 +216,7 @@ export function PermissionsPage({
       // Every word comes from this read, never from what was sent: a failed attempt or a lost answer is read too.
       const after = await readAll(tools, api);
       setReads(after);
+      track(after);
       const items: Item[] = tools.map(tool => {
         const was = before[tool.key] as Read;
         const now = after[tool.key] as Read;
@@ -228,7 +255,7 @@ export function PermissionsPage({
     } finally {
       setChecking(false);
     }
-  }, []);
+  }, [track]);
 
   // One registration per KIND of Next and per pick: the frame clears its note whenever a save is registered, so an attempt (which
   // re-renders the page) must not register again, or the words it just said would vanish.
@@ -247,7 +274,12 @@ export function PermissionsPage({
 
   if (none) return null;
   if (reads === null)
-    return <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>;
+    return (
+      <>
+        <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>
+        <DecideLaterButton show={stuck} />
+      </>
+    );
   const skipping = shown === 'skip' ? writable : [];
   const firstFailed = failed[0];
   return (
@@ -259,7 +291,7 @@ export function PermissionsPage({
       <ChoiceList
         label="How much may ferrets do alone?"
         mode="one"
-        disabled={writable.length === 0}
+        disabled={writable.length === 0 || checking}
         groups={[{ id: 'permissions', label: 'Permissions', options: optionsOf(harnesses) }]}
         value={shown}
         onChange={next => setPicked(next as Mode)}
@@ -281,6 +313,11 @@ export function PermissionsPage({
         {checking ? (
           <p className="m-0" role="status" data-permissions-checking="">
             Checking what applies…
+          </p>
+        ) : null}
+        {checking ? (
+          <p className="m-0">
+            <DecideLaterButton show={stuck} />
           </p>
         ) : (
           tools.map(harness => (
@@ -319,7 +356,8 @@ export function PermissionsPage({
             }}
           >
             Try again
-          </button>
+          </button>{' '}
+          <DecideLaterButton show={stuck && !canGo} />
         </p>
       )}
     </div>
