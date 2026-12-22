@@ -7,6 +7,10 @@
  *     <ChoiceCards … />
  *   </StepPageFrame>
  *
+ * A FRAME WITH NO `pose` IS PLAIN (`fy-spf--plain`): it keeps its natural height. No 620px block, no ferret-high heading row, the line close
+ * under the title, and the sticky footer takes the surface it stands on (`--spf-fill`, the page by default). The fixed heights exist for the
+ * ferret and for one button place in the first run; a dialog stepper (create-project) has neither and keeps every pixel for its body.
+ *
  * ONE COLUMN, FOUR FIXED PLACES. Every page is the same column (`--col`, 560px; less on a phone), and in it, top to bottom:
  * the bar (‹ Back and how far: always there, even with no progress), the heading on its ledge, the body, the actions.
  * The ferret (`pose`) sits on the ledge at the end of the heading's row, so it never adds a row and never moves the question.
@@ -114,7 +118,12 @@ export function StepPageFrame({
   useStepFrameMarks(frame, page, footer);
   return (
     <StepDemoSlotContext.Provider value={slot}>
-      <section className="fy-spf" data-step-page="" aria-busy={next.busy === true || undefined} ref={frame}>
+      <section
+        className={pose === undefined ? 'fy-spf fy-spf--plain' : 'fy-spf'}
+        data-step-page=""
+        aria-busy={next.busy === true || undefined}
+        ref={frame}
+      >
         {/* The bar is always there, so the heading under it starts at the same height on every page: Back, how far, and nothing else. */}
         <div className="fy-spf__bar">
           <StepProgress {...(progress ?? {})} {...(back === undefined ? {} : { back })} />

@@ -168,3 +168,22 @@ describe('the bar alone', () => {
     expect(mounted.container.querySelector('.fy-sp-progress__count')?.textContent).toBe('1 of 3');
   });
 });
+
+describe('a frame with no ferret keeps its natural height', () => {
+  it("is plain (fy-spf--plain) without a pose, and is not with one: the fixed heights are the ferret page's", async () => {
+    const draw = async (pose?: 'sit') => {
+      mounted = await mount(
+        <StepPageFrame title="Where is the project?" {...(pose === undefined ? {} : { pose })} next={{ label: 'Next' }}>
+          <p>body</p>
+        </StepPageFrame>,
+      );
+      const root = must(mounted.container.querySelector('[data-step-page]'), 'the frame');
+      const plain = root.classList.contains('fy-spf--plain');
+      await mounted.unmount();
+      mounted = undefined;
+      return plain;
+    };
+    expect(await draw()).toBe(true);
+    expect(await draw('sit')).toBe(false);
+  });
+});

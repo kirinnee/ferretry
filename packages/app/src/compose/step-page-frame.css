@@ -166,7 +166,8 @@
   z-index: 10;
 }
 .fy-spf__footer[data-stuck='true'] {
-  background: var(--bg);
+  /* The surface the frame stands on: the page by default, a dialog sets `--spf-fill` to its own. */
+  background: var(--spf-fill, var(--bg));
   border-top-color: var(--border);
 }
 .fy-spf__actions {
@@ -271,6 +272,20 @@
   .fy-spf__head {
     gap: 24px;
   }
+}
+/* A PLAIN frame (no `pose`: the create-project dialog) keeps its natural height. Declared after the container rules so it wins. */
+.fy-spf--plain .fy-spf__head {
+  height: auto;
+}
+.fy-spf--plain .fy-spf__title {
+  padding-block: 4px;
+}
+.fy-spf--plain .fy-spf__page {
+  gap: 12px;
+  min-height: 0;
+}
+.fy-spf--plain .fy-spf__stage {
+  padding-block-start: 8px;
 }
 @media (min-width: 600px) {
   .fy-spf {

@@ -344,6 +344,22 @@ describe('the first run, end to end', () => {
         // ── "Which AI do you want to use?" is the first page, over the machine's REAL provider catalog ─────────────────
         await reach(tab, 'onboarding.agents');
         walked.push('onboarding.agents');
+        // "Connected to <machine>" is NOT drawn over a step page (it lay over the question, the ferret and the bar): it stays as a one-pixel status line for a screen reader.
+        const toastDrawn = await tab.evaluate(() => {
+          const toast = document.querySelector('[data-paired-toast]');
+          if (toast === null) return null;
+          const box = toast.getBoundingClientRect();
+          return {
+            w: box.width,
+            h: box.height,
+            close: document.querySelector('.fy-pair-toast__close')?.getBoundingClientRect().width ?? 0,
+          };
+        });
+        if (toastDrawn !== null)
+          expect(
+            Math.max(toastDrawn.w, toastDrawn.h, toastDrawn.close),
+            'the toast draws nothing over a step page',
+          ).toBeLessThanOrEqual(1);
         const agentRow = (row: string) => tab.locator(`[data-choice="${row}"]`);
         const agentBox = (row: string) => agentRow(row).locator('input');
         expect(await agentBox('claude-code').isChecked(), 'Which AI: Claude is installed here, so it is ticked').toBe(
