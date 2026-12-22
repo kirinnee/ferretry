@@ -35,7 +35,7 @@ const WINDOW_SETTLE_MS = 350;
  */
 function useLiveRead<T>(
   key: string,
-  load: (signal: AbortSignal) => Promise<T>,
+  load: (signal: AbortSignal, press: boolean) => Promise<T>,
   isLive: (answer: T) => boolean,
   shown: boolean,
   pollMs: number | undefined = undefined,
@@ -45,6 +45,8 @@ function useLiveRead<T>(
   const [round, setRound] = useState(0);
   // Which round the last read was made for: "Try again" starts a new one, and the effect below is re-run by it.
   const readRound = useRef(0);
+  // The round whose first read was made: Try again is a read the person asked for, and is whole, once; polls are not.
+  const pressedRound = useRef(0);
   const visible = useDocumentVisible() && shown;
   useEffect(() => {
     if (!visible || key === '') return;
@@ -54,7 +56,9 @@ function useLiveRead<T>(
     setRead({ kind: 'loading', previous: latest.current?.key === key ? latest.current.analysis : undefined });
     const run = (): void => {
       let next = pollMs ?? LIVE_POLL_MS;
-      load(controller.signal)
+      const press = round !== pressedRound.current;
+      pressedRound.current = round;
+      load(controller.signal, press)
         .then(
           analysis => {
             if (controller.signal.aborted) return;
@@ -114,7 +118,10 @@ export function useTimeAnalysis(
 
 /** The pack under one ferret, read only while it is asked for (`shown`). */
 export function usePackAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {
-  const load = useCallback(async (signal: AbortSignal) => await fetchPack(client, ferret, signal), [client, ferret]);
+  const load = useCallback(
+    async (signal: AbortSignal, press: boolean) => await fetchPack(client, ferret, signal, press),
+    [client, ferret],
+  );
   return useLiveRead(ferret, load, packLive, shown, pollMs);
 }
 

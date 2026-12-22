@@ -6,7 +6,11 @@ import { fetchContext } from './context-api.ts';
 
 export type ContextRead =
   | { readonly kind: 'loading'; readonly previous: ContextAnalysis | undefined }
-  | { readonly kind: 'ready'; readonly analysis: ContextAnalysis }
+  /**
+   * `unchanged`: the daemon said this is the answer already held (the same object), and `readAt` is when THIS page last heard it, on its
+   * own clock: the page says "up to date" from that, since the answer's own `computedAt` is old after a 304.
+   */
+  | { readonly kind: 'ready'; readonly analysis: ContextAnalysis; readonly unchanged: boolean; readonly readAt: number }
   | { readonly kind: 'refused'; readonly why: string; readonly busy: boolean };
 
 /** Why a read failed, in a sentence a person can act on. */
@@ -29,6 +33,8 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
   const latest = useRef<{ readonly key: string; readonly analysis: ContextAnalysis } | undefined>(undefined);
   const [round, setRound] = useState({ n: 0, fresh: false });
   const freshRound = useRef(0);
+  // The round whose first read was made: a round the person started (Try again, Recompute) is read whole, once; polls are tagged.
+  const pressedRound = useRef(0);
   const visible = useDocumentVisible() && shown;
   useEffect(() => {
     if (!visible || ferret === '') return;
@@ -40,12 +46,14 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
     const load = (): void => {
       const fresh = round.fresh && freshRound.current !== round.n;
       if (fresh) freshRound.current = round.n;
-      fetchContext(client, ferret, scope, fresh, controller.signal)
+      const press = round.n !== pressedRound.current;
+      pressedRound.current = round.n;
+      fetchContext(client, ferret, scope, { fresh, press }, controller.signal)
         .then(
-          analysis => {
+          ({ value: analysis, unchanged }) => {
             if (controller.signal.aborted) return;
             latest.current = { key, analysis };
-            setRead({ kind: 'ready', analysis });
+            setRead({ kind: 'ready', analysis, unchanged, readAt: Date.now() });
           },
           (error: unknown) => {
             if (controller.signal.aborted) return;

@@ -7,6 +7,8 @@ import {
   TimePackSchema,
 } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
+import { readTagged } from '../held-read.ts';
+import { growLive } from './pack-model.ts';
 
 /** The part of a ferret's timeline to read finely: offsets in ms from its start. Absent means all of it. */
 export interface TimeWindowQuery {
@@ -35,14 +37,23 @@ export const fetchTime = async (
   );
 
 /** One read of `GET /v1/ferrets/:ferretId/time/pack`, parsed against the contract like Time's. */
-export const fetchPack = async (client: UsageClient, ferret: string, signal?: AbortSignal): Promise<TimePack> =>
-  TimePackSchema.parse(
-    await client.call('GET /v1/ferrets/:ferretId/time/pack', {
-      params: { ferretId: ferret },
-      quiet: true,
-      ...(signal === undefined ? {} : { signal }),
-    }),
+export const fetchPack = async (
+  client: UsageClient,
+  ferret: string,
+  signal?: AbortSignal,
+  press = false,
+): Promise<TimePack> => {
+  // A poll asks "has it changed?" with the tag it holds; a read a person pressed (Try again) is whole. An unchanged pack is the same
+  // object, except while a lane is live: its last bars grow from the page's own clock, since the daemon says nothing new for minutes.
+  const read = await readTagged(
+    client,
+    'GET /v1/ferrets/:ferretId/time/pack',
+    { params: { ferretId: ferret }, signal },
+    TimePackSchema,
+    press,
   );
+  return read.unchanged ? growLive(read.value, Date.now() - read.wholeAt) : read.value;
+};
 
 /** One read of `GET /v1/ferrets/:ferretId/time/calls`, parsed against the contract like Time's. */
 export const fetchCalls = async (client: UsageClient, ferret: string, signal?: AbortSignal): Promise<TimeCalls> =>
