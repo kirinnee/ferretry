@@ -94,6 +94,18 @@ const ownerStatus = () =>
       ...NEW,
     },
     login: { source: 'configured', unknown: [], available: ['work'], ...NEW },
+    // The owner's own open machine notices (PR 4278): owner-only, so the projection must drop the whole block.
+    notices: [
+      {
+        id: 'n1',
+        title: 'secret-notice-title',
+        why: 'secret-notice-why',
+        howToResolve: 'x',
+        since: AT,
+        needsOwner: true,
+        ...NEW,
+      },
+    ],
     ...NEW,
   }) as unknown as Parameters<typeof ferretStatusView>[0];
 
@@ -104,6 +116,8 @@ describe('ferretStatusView is deny by default', () => {
     expect(text).not.toContain('zzNew');
     expect(text).not.toContain('secret-new-field');
     expect(text).not.toContain('4242');
+    expect(text).not.toContain('secret-notice');
+    expect(view).not.toHaveProperty('notices');
     expect(Object.keys(view).toSorted()).toEqual(
       [
         'actions',

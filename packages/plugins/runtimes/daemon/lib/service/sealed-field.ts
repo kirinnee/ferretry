@@ -12,3 +12,12 @@ const BASE64_VALUE = /^[A-Za-z0-9+/]{16,}={0,2}$/u;
  */
 export const componentSecret = (name: string, value: string): boolean =>
   looksSecret(name, value) || (SEALED_NAME.test(name) && BASE64_VALUE.test(value));
+
+/** Whether a list holds, at any depth, a named value that {@link componentSecret} refuses: `{"vault":[{"iv":"…"}]}`. */
+export const listSecret = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.some(listSecret);
+  if (typeof value !== 'object' || value === null) return false;
+  return Object.entries(value).some(([key, child]) =>
+    typeof child === 'string' ? componentSecret(key, child) : listSecret(child),
+  );
+};

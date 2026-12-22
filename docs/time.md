@@ -126,3 +126,20 @@ caller's reach is checked before the call meter is asked**: the meter's port doe
   name as Time's spans already carry it, a group word, offsets, a failed flag and the meter's numbers.
 - **Gaps**: runs still open are not listed; a fold cut by a limit says `partial`; a call that began before the meter followed the
   ferret has no row; the meter's rows are written every 10 s, so a call that just ended has no number yet.
+
+## Ask to merged (a task's page)
+
+A closed section on a task's page (`packages/plugins/loops/app/features/ask-to-merged/`) answers where the time of ONE task went,
+from the day the task was made to the merge of its pull request. **It measures nothing and adds no route**: it reads the task, its
+history (at most 10 pages of 50), the assigned ferrets, the newest pull request's CI runs, the review rounds and the questions
+about the task, once when it is opened. Each read keeps its own access check; a lane it may not read says "not available to you",
+what nobody recorded says "not known" or "none recorded". The lane of a moment is replayed from the events that carry one
+(`workLaneOf` is the only rule); the times add up to the task's age.
+
+- **Gap: token cost.** The section shows no cost. The only spend read is Usage's, and Loops reading Usage would close a circle
+  (usage → conversation → claude-code → warden → board → loops). It waits until that is cut, after 5.0.
+- **Gap: a note-only move.** A task the scheduler parked, stalled or lifted with only a note can show its earlier stage; the Board does not record those as moves yet. The same for a task ended by its deadline.
+- **Gap: CI** is the last version of the newest pull request only; earlier runs are not kept.
+- **Gap: proving** is not recorded, so the lane is left out. A ferret that held the task is drawn only for the time it held it; the
+  task's owner is drawn only if it was assigned; helpers are in each ferret's Pack.
+- **Gap: the start** is when the task was made; the ask itself has no time.
