@@ -64,3 +64,21 @@ describe('condition 3: a direct child of the very process we spawned, and that p
     expect(judgePeer(with_({ peerFirst: old, peerAgain: old }))).toBe('reused');
   });
 });
+
+describe('condition 4: the peer runs the bound helper program', () => {
+  test('SWAPPED HELPER: a peer running another file is refused', () => {
+    const swapped = { ...peerFacts, executable: { dev: 7n, ino: 9999n } };
+    expect(judgePeer(with_({ peerFirst: swapped, peerAgain: swapped }))).toBe('executable');
+  });
+  test('the same inode on another device is another file', () => {
+    const other = { ...peerFacts, executable: { dev: 8n, ino: 4242n } };
+    expect(judgePeer(with_({ peerFirst: other, peerAgain: other }))).toBe('executable');
+  });
+  test('an executable that changed between the two reads is refused', () => {
+    expect(judgePeer(with_({ peerAgain: { ...peerFacts, executable: { dev: 7n, ino: 1n } } }))).toBe('executable');
+  });
+  test('an unreadable executable, or a helper whose identity is unknown, refuses', () => {
+    expect(judgePeer(with_({ peerFirst: { ...peerFacts, executable: undefined } }))).toBe('unreadable');
+    expect(judgePeer(with_({ helper: undefined }))).toBe('unreadable');
+  });
+});
