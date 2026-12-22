@@ -9,26 +9,28 @@ import { useState } from 'react';
 import { SettingGroup, useAction, useRead } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { Save } from 'lucide-react';
+import type { LessonsGlobalDocument } from '../../contract/index.ts';
 import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 
 export function GlobalLessonsEditor({ connection: { api } }: { readonly connection: LessonsConnection }) {
-  const { value: document, error: unread, refresh, set } = useRead(call => api.global(call), [api]);
+  const { value: document, error: unread, set } = useRead(call => api.global(call), [api]);
   /** What the owner typed; `undefined` shows the document itself. */
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState(false);
   const draft = typed ?? document?.text ?? '';
   const save = useAction(async (text: string, etag: string) => {
     setSaved(false);
-    try {
-      const next = await api.writeGlobal({ body: { text, etag } });
+    const show = (next: LessonsGlobalDocument) => {
       set(() => next);
+      setTyped(undefined);
+    };
+    try {
+      show(await api.writeGlobal({ body: { text, etag } }));
       setSaved(true);
     } catch (reason) {
-      // The document moved, or the write was refused: show what is there now.
-      await refresh();
+      // The document moved, or the write was refused: show what is there now. Unread, what the owner typed stays.
+      await api.global().then(show, () => undefined);
       throw reason;
-    } finally {
-      setTyped(undefined);
     }
   });
   const problem = save.error ?? unread;

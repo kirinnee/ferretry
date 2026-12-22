@@ -112,13 +112,42 @@ describe('unwired-seams: R3 a port nothing reaches', () => {
     expect(unwiredSeams(f).map(s => s.seam)).not.toContain('port:lonely');
   });
 
-  test('a half reaches it through the endpoint table too: a client built over the table AND a row called', () => {
+  describe('a half reaches it through the endpoint table too: a row called on a client of that table', () => {
     const tables = [{ table: 'NotesEndpoints', rows: new Map([['list', 'GET /v1/notes']]) }];
     const client = 'const api = endpointsClient(NotesEndpoints, client);';
-    expect(callsOwnRow(tables, [client, 'await api.list()'])).toBe(true);
-    expect(callsOwnRow(tables, [client])).toBe(false);
-    expect(callsOwnRow(tables, ['endpointsClient(OtherEndpoints, client).list()'])).toBe(false);
-    expect(callsOwnRow([], [client, 'await api.list()'])).toBe(false);
+    test.each([
+      ['a name', [client, 'await api.list()'], true],
+      [
+        'a field',
+        ['({ key, api: endpointsClient(NotesEndpoints, client) })', 'useRead(call => connection.api.list(call), [])'],
+        true,
+      ],
+      ['no name', ['endpointsClient(NotesEndpoints, client).list()'], true],
+      ['a memo', ['const api = useMemo(() => endpointsClient(NotesEndpoints, client), [client]);', 'api.list()'], true],
+      [
+        'a function',
+        ['const notes = (client: Client) => endpointsClient(NotesEndpoints, client);', 'notes(client).list()'],
+        true,
+      ],
+      [
+        'a typed parameter',
+        [
+          'verbs(endpointsClient(NotesEndpoints, client))',
+          'f(api: EndpointsClient<typeof NotesEndpoints>) { api.list() }',
+        ],
+        true,
+      ],
+      [
+        'a named type',
+        ['type Notes = EndpointsClient<typeof NotesEndpoints>;', 'f(notes: Notes) { notes.list() }'],
+        true,
+      ],
+      ['no call', [client], false],
+      ['another object’s method', [client, 'unrelated.list()', 'myapi.list()'], false],
+      ['another table’s client', ['endpointsClient(OtherEndpoints, client).list()'], false],
+    ])('%s', (_, texts, reached) => {
+      expect(callsOwnRow(tables, texts)).toBe(reached);
+    });
   });
 
   test('a kernel-bound port is consumed by the kernel', () => {

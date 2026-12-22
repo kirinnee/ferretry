@@ -171,14 +171,26 @@ function namesOwnRoute(manifest: Manifest | undefined, texts: readonly string[])
 }
 
 /**
- * R3: whether these sources build a client over one of the plugin's own endpoint tables (`endpointsClient(NotesEndpoints,`)
- * and call one of its rows (`.list(`). A client nobody calls a row of reaches nothing.
+ * R3: whether these sources call a row of one of the plugin's own endpoint tables ON A CLIENT OF THAT TABLE: straight off
+ * `endpointsClient(NotesEndpoints, client)`, or off a name one was given (`const api =`, `api:`, a function that returns
+ * one) or typed as one (`api: EndpointsClient<typeof NotesEndpoints>`, or an alias of that). A client nobody calls a row of
+ * reaches nothing, and neither does another object's method of the same name.
  */
 export function callsOwnRow(tables: readonly EndpointRows[], texts: readonly string[]): boolean {
+  const source = texts.join('\n');
+  const names = (pattern: string): string[] =>
+    [...source.matchAll(new RegExp(pattern, 'g'))].map(m => escapeRe(m[1] ?? ''));
   return tables.some(({ table, rows }) => {
-    const client = new RegExp(`\\bendpointsClient\\(\\s*${escapeRe(table)}\\b`);
-    const row = new RegExp(`\\.(?:${[...rows.keys()].map(escapeRe).join('|')})\\s*\\(`);
-    return texts.some(text => client.test(text)) && texts.some(text => row.test(text));
+    const client = `endpointsClient\\(\\s*${escapeRe(table)}\\b`;
+    const type = `EndpointsClient<\\s*typeof ${escapeRe(table)}\\s*>`;
+    const types = [type, ...names(`type (\\w+) = ${type}`)].join('|');
+    const receivers = [
+      `${client}[^()]*\\)`,
+      ...names(`(\\w+)\\s*[:=]\\s*(?:(?:useMemo\\()?\\([^()]*\\)[^=]*=>\\s*)?${client}`),
+      ...names(`(\\w+)\\??: (?:${types})`),
+    ].join('|');
+    const row = [...rows.keys()].map(escapeRe).join('|');
+    return new RegExp(`(?:^|[^\\w])(?:${receivers})(?:\\([^()]*\\))?\\s*\\.(?:${row})\\s*\\(`).test(source);
   });
 }
 

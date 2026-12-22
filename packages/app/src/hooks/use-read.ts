@@ -1,11 +1,11 @@
 import { type DependencyList, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { startFeedAwarePoll } from '../poll/feed-aware-poll.ts';
-import { type ReadPress, readPress } from '../ui/read-press.ts';
+import type { ReadPress } from '../ui/read-press.ts';
 
 /**
  * What one read adds to its call; spread it in, or hand it straight to an endpoint (`api.list(call)`). `signal` ends the
- * request once its answer is no longer wanted, and a person's own "Try again" is `quiet: false`, so it may open the
- * passkey prompt that the page's own reads never open.
+ * request once its answer is no longer wanted. `quiet` is `false` for a person's own "Try again", which may open the
+ * passkey prompt at once, and `true` for a poll, which never opens it.
  */
 export type ReadCall = { readonly signal: AbortSignal } & ReadPress;
 
@@ -70,13 +70,13 @@ export function useRead<Value>(
     [subject],
   );
   const ask = useCallback(
-    async (pressed: boolean) => {
+    async (cause: ReadPress) => {
       subject.reading?.abort();
       const reading = new AbortController();
       subject.reading = reading;
       const { signal } = reading;
       try {
-        const value = await latest.current({ signal, ...readPress(pressed) });
+        const value = await latest.current({ signal, ...cause });
         if (!signal.aborted) show(() => ({ value }));
       } catch (error) {
         if (!signal.aborted) show(value => ({ value, error }));
@@ -86,10 +86,10 @@ export function useRead<Value>(
     },
     [subject, show],
   );
-  const refresh = useCallback(() => ask(false), [ask]);
+  const refresh = useCallback(() => ask({}), [ask]);
   const reload = useCallback(() => {
     show(value => ({ value }));
-    return ask(true);
+    return ask({ quiet: false });
   }, [ask, show]);
   const set = useCallback<Read<Value>['set']>(
     next => {
@@ -113,9 +113,9 @@ export function useRead<Value>(
   const every = typeof options.every === 'function' ? options.every(shown?.value) : options.every;
   useEffect(() => {
     if (every === undefined) return;
-    const read = () => (subject.reading === undefined ? refresh() : undefined);
+    const read = () => (subject.reading === undefined ? ask({ quiet: true }) : undefined);
     return startFeedAwarePoll({ read, everyMs: every, liveEveryMs: every, immediate: false });
-  }, [subject, refresh, every]);
+  }, [subject, ask, every]);
 
   return { value: shown?.value, error: shown?.error, reload, refresh, set };
 }

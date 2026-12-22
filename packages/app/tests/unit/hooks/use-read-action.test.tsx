@@ -106,7 +106,7 @@ describe('useRead', () => {
     expect(screen()).toEqual(['of b', undefined]);
   });
 
-  test('polls only while told to, and leaves a slow read to finish', async () => {
+  test('polls only while told to, never opens the prompt for it, and leaves a slow read to finish', async () => {
     await open(<Reader every={1} machine="a" />);
     await interact(() => Bun.sleep(5));
     expect(daemon.waiting.map(read => read.call?.signal.aborted)).toEqual([false]);
@@ -114,7 +114,7 @@ describe('useRead', () => {
     while (daemon.waiting.length < 2) await interact(() => Bun.sleep(1));
     await at(1, read => read.answer('done'));
     await interact(() => Bun.sleep(5));
-    expect([shown.value, daemon.waiting.length]).toEqual(['done', 2]);
+    expect([shown.value, ...daemon.waiting.map(read => read.call?.quiet)]).toEqual(['done', undefined, true]);
   });
 });
 
