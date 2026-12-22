@@ -157,6 +157,30 @@ describe('ConversationLeaseStateDisk files', () => {
     await should(reading).be.rejectedWith(`the lease for ${CONVERSATION} is not a regular file`);
   });
 
+  it('should give the time a lease was written, nothing for a missing or linked one, and an error, never "gone", when the pool is broken', async () => {
+    // Arrange
+    const { port, pool } = await home();
+    const subject = disk(port);
+    const linked = ConversationIdSchema.parse('linked');
+    await subject.write('claude', CONVERSATION, 'x');
+    await symlink(join(pool, `${CONVERSATION}.lease`), join(pool, 'linked.lease'));
+    const written = (await stat(join(pool, `${CONVERSATION}.lease`))).mtimeMs;
+
+    // Act
+    const present = await subject.modifiedAt('claude', CONVERSATION);
+    const link = await subject.modifiedAt('claude', linked);
+    const missing = await subject.modifiedAt('claude', ConversationIdSchema.parse('never-written'));
+    await rm(pool, { recursive: true });
+    await writeFile(pool, 'not a folder');
+    const broken = subject.modifiedAt('claude', CONVERSATION);
+
+    // Assert
+    should(present).equal(written);
+    should(link).be.undefined();
+    should(missing).be.undefined();
+    await should(broken).be.rejectedWith({ code: 'ENOTDIR' });
+  });
+
   it('should hand the process start to whoever decides', async () => {
     // Arrange
     const { port } = await home();
