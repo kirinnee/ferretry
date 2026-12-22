@@ -75,7 +75,7 @@ const projectView = (state: { gone: boolean }): ReferenceProofView => ({
     state.gone ? undefined : `/d/d1/projects/${key.toLowerCase() === 'shelved' ? 'id-shelved' : 'id-ferretry'}`,
   open: () => undefined,
 });
-const PROJECT_TEXT = 'see +ferretry, +old-name, +shelved, +ghost, `+ferretry` and C++ a++b +++ +1';
+const PROJECT_TEXT = 'see +ferretry, +old-name, +shelved, +ghost, `+ferretry`, `+shelved` and C++ a++b +++ +1';
 
 describe('chatReferenceSurface +project (the Markdown reader)', () => {
   const surfaceOf = (state: { gone: boolean }, navigated: string[]) =>
@@ -96,14 +96,27 @@ describe('chatReferenceSurface +project (the Markdown reader)', () => {
 
     // Assert
     const links = anchors(view);
-    should(links.map(link => link.textContent)).deepEqual(['+ferretry', '+old-name', '+shelved', '+ferretry']);
+    should(links.map(link => link.textContent)).deepEqual([
+      '+ferretry',
+      '+old-name',
+      '+shelved',
+      '+ferretry',
+      '+shelved',
+    ]);
     should(links.map(link => link.getAttribute('href'))).deepEqual([
       '/d/d1/projects/id-ferretry',
       '/d/d1/projects/id-ferretry',
       '/d/d1/projects/id-shelved',
       '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-shelved',
     ]);
-    should(links.map(link => link.hasAttribute('data-fy-reference-archived'))).deepEqual([false, false, true, false]);
+    should(links.map(link => link.hasAttribute('data-fy-reference-archived'))).deepEqual([
+      false,
+      false,
+      true,
+      false,
+      true,
+    ]);
     should(view.container.textContent).containEql('+ghost');
     should(view.container.textContent).containEql('C++ a++b +++ +1');
   });

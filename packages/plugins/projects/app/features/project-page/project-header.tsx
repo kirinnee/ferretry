@@ -55,18 +55,22 @@ export function ProjectHeader({
           onNavigate={onNavigate}
           className="m-0 font-display text-display font-bold tracking-display"
         />
+        {project.handle === undefined ? null : (
+          // The mark to paste into any message, written out and with a copy right beside it: copying needs no chat to be open.
+          <div className="flex min-w-0 items-center gap-xs text-meta text-muted">
+            <span className="min-w-0 font-mono [overflow-wrap:anywhere]" data-project-handle={project.handle}>
+              +{project.handle}
+            </span>
+            <CopyButton
+              label={`Copy +${project.handle}`}
+              text={`+${project.handle}`}
+              write={browserClipboardWriter()}
+            />
+          </div>
+        )}
         <HeaderFacts project={project} />
       </div>
       <div className="flex min-w-0 max-w-full flex-wrap items-start gap-md">
-        {project.handle === undefined ? null : (
-          // The mark to paste into any message: copying it needs no chat to be open, so it works from this page.
-          <CopyButton
-            label={`Copy +${project.handle}`}
-            text={`+${project.handle}`}
-            touch
-            write={browserClipboardWriter()}
-          />
-        )}
         <button
           className="kt-btn kt-btn--sm"
           type="button"

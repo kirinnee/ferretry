@@ -141,6 +141,7 @@ describe('ProjectDetailPage', () => {
       detail(client([], { [LIST]: [{ ...PROJECT, handle: 'ferretry' }] }), PROJECT.id, 'workstation', 'ferrets'),
     );
     await shown(withHandle);
+    expect(withHandle.container.querySelector('[data-project-handle="ferretry"]')?.textContent).toBe('+ferretry');
     expect(withHandle.container.querySelector('[aria-label="Copy +ferretry"]')).not.toBeNull();
     await withHandle.unmount();
     const without = await mount(detail(client(), PROJECT.id, 'workstation', 'ferrets'));

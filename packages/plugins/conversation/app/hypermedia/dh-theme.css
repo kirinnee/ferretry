@@ -292,16 +292,16 @@
   color: inherit;
 }
 
-/* An archived project still links, and says so: quieter, with a dashed underline (its tooltip says "archived"). */
+/* An archived project still links, and says so: a dashed underline (its tooltip says "archived"), no opacity: the text keeps its contrast. */
 .fy-hm .dh-doc a[data-fy-reference-archived] {
-  opacity: 0.75;
   text-decoration: underline dashed;
 }
 
 /* ...and says so in words, in a quiet small tail, so it reads on a phone and where a theme draws no link underline. A pseudo-element is
    not copied, so a copied message stays clean. */
 .fy-hm .dh-doc a[data-fy-reference-archived]::after {
-  content: ' (archived)';
+  content: '(archived)';
+  margin-inline-start: 0.3em;
   display: inline-block;
   font-size: 0.85em;
   font-weight: 400;

@@ -116,7 +116,7 @@ const projectView = (state: { gone: boolean }): ReferenceProofView => ({
     state.gone ? undefined : `/d/d1/projects/${key.toLowerCase() === 'shelved' ? 'id-shelved' : 'id-ferretry'}`,
   open: () => undefined,
 });
-const PROJECT_TEXT = 'see +ferretry, +old-name, +shelved, +ghost, `+ferretry` and C++ a++b +++ +1';
+const PROJECT_TEXT = 'see +ferretry, +old-name, +shelved, +ghost, `+ferretry`, `+shelved` and C++ a++b +++ +1';
 
 describe('+project in a Durian message', () => {
   const withProjects = (state: { gone: boolean }, navigated: string[]) => {
@@ -130,14 +130,27 @@ describe('+project in a Durian message', () => {
   it('links a live project, its old handle, an archived one (saying so) and one in code, and leaves the rest as text', async () => {
     const { container, unmount } = await draw(PROJECT_TEXT, withProjects({ gone: false }, []));
     const links = [...container.querySelectorAll('a[data-fy-reference]')];
-    expect(links.map(link => link.textContent)).toEqual(['+ferretry', '+old-name', '+shelved', '+ferretry']);
+    expect(links.map(link => link.textContent)).toEqual([
+      '+ferretry',
+      '+old-name',
+      '+shelved',
+      '+ferretry',
+      '+shelved',
+    ]);
     expect(links.map(link => link.getAttribute('href'))).toEqual([
       '/d/d1/projects/id-ferretry',
       '/d/d1/projects/id-ferretry',
       '/d/d1/projects/id-shelved',
       '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-shelved',
     ]);
-    expect(links.map(link => link.hasAttribute('data-fy-reference-archived'))).toEqual([false, false, true, false]);
+    expect(links.map(link => link.hasAttribute('data-fy-reference-archived'))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      true,
+    ]);
     expect(container.textContent).toContain('+ghost');
     // Durian's own reading of `++`, a leading `+` and `+1`: none of them is a project mark.
     expect(container.textContent).toContain('C++ a++b +++ +1');
