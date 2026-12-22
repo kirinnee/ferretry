@@ -34,7 +34,7 @@ function register({
   | 'bootRecovery'
   | 'automaticResume'
   | 'pulse'
-> & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove'> }) {
+> & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove' | 'outage'> }) {
   // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
   // the session journal said is now Ferrets' own `FerretSummary.cause`, read back as that one event (`reviveEventsOf`).
@@ -73,7 +73,8 @@ function register({
         ['boot-recovery'],
       );
     },
-    startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
+    // Machine load, or the internet is known to be down (the shared verdict, read synchronously: asked before every ferret).
+    startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true || late.outage.offlineKnown(),
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await late.facts.facts(), login),
     cutCommand: async id => await readCutProgram(conversation, kernel, id),

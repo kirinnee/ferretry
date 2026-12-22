@@ -22,24 +22,7 @@
  */
 
 import type { AgendaAsk, AgendaFormField, AgendaKind, AgendaQuestion } from './agenda.ts';
-import { type AgendaShape, kindOfAsk } from './agenda-task.ts';
-
-/** The heading of the card's segment that holds exactly the ask. */
-export const AGENDA_NEED_HEADING = 'What I need from you';
-
-/** What the owner is told to do, under the ask, by the card's shape. Plain words, one line each. */
-export const AGENDA_SHAPE_LEADS: Readonly<Record<AgendaShape, string>> = {
-  choice: 'Pick one option.',
-  yesno: 'Answer yes or no.',
-  approval: 'Approve or deny.',
-  review: 'Review it, then approve or request changes.',
-  reply: 'Type your answer below.',
-  answers: 'Reply with your answers below, numbered. Skip any you like.',
-  form: 'Fill in any of the fields, add anything else in the reply box, then tap Send.',
-  todo: 'Do these steps, then tap Mark as done.',
-  info: 'Nothing to decide. Tap Got it once you have read it.',
-  input: 'Type the value below.',
-};
+import { kindOfAsk } from './agenda-task.ts';
 
 /**
  * The refusals a raise that mixes shapes gets, from the CLI and from the daemon alike: each says what was wrong
@@ -63,78 +46,6 @@ export const AGENDA_SHAPE_ERRORS = {
   infoAsksNothing:
     'an info item only tells: no --question, --option or --step; the owner taps Got it. To ask → --kind reply',
 } as const;
-
-/** One kind as `fy agenda add --help` teaches it: what the owner sees, and an example raise. */
-interface ShapeHelp {
-  readonly kind: string;
-  readonly shows: string;
-  readonly example: string;
-}
-
-/** Every kind a ferret raises, with the shape it is drawn in and an example of each. */
-const SHAPE_HELP: readonly ShapeHelp[] = [
-  {
-    kind: 'choice',
-    shows: 'ONE question, then each option with what it means; the owner taps one (≤3, recommended tagged)',
-    example: `-k choice "Which region should the deploy use?" -o "EU: data stays in Europe" -o "US: cheapest" --recommend EU`,
-  },
-  {
-    kind: 'yesno',
-    shows: 'one yes-or-no question; the owner taps Yes or No',
-    example: `-k yesno "Restart the build box tonight?"`,
-  },
-  {
-    kind: 'permission',
-    shows: 'what is being approved and its effect (--impact); the owner taps Approve or Deny',
-    example: `-k permission "Delete the old backups?" --impact "Frees 40 GB; they cannot be restored"`,
-  },
-  {
-    kind: 'review',
-    shows: 'what to review (--link, --body-file); the owner taps Approve or Request changes',
-    example: `-k review "Is the new sign-in page right?" --link https://example.com/preview`,
-  },
-  {
-    kind: 'reply',
-    shows: 'an open question, no buttons; the owner types the answer in the reply box',
-    example: `-k reply "What should the welcome email say?"`,
-  },
-  {
-    kind: 'reply',
-    shows: 'SEVERAL questions or a mix: a numbered list of each answer wanted, no buttons; one reply answers all',
-    example: `-k reply "Three answers for the deploy" -q "Which region?" -q "OK to restart?" -q "Your work email?"`,
-  },
-  {
-    kind: 'form',
-    shows:
-      'SEVERAL STRUCTURED answers: radios, checkboxes and yes/no on the item, free text in the reply box; one Send answers all',
-    example: `-k form "Deploy settings" --field "1|one|Which region?|*EU: data stays in Europe|US: cheapest" --field "2|many|Which alerts?|Failures|Slow builds" --field "3|yesno|OK to restart?" --field "4|text|Anything else?"`,
-  },
-  {
-    kind: 'todo',
-    shows: 'numbered steps the owner ticks, then one Mark as done button',
-    example: `-k todo "Sign in to the work account" --step "Open **Settings › Logins**" --step "Run \`fy login work\`"`,
-  },
-  {
-    kind: 'info',
-    shows: 'something to know, nothing to decide; one Got it button',
-    example: `-k info "The nightly build is fixed"`,
-  },
-];
-
-/**
- * The `fy agenda add --help` table: each kind, what the owner's card shows, and an example (every example also
- * needs `-t`, `--premise` and `--context`).
- */
-export const agendaShapeHelp = (fy: string): string =>
-  [
-    'ONE ANSWER SHAPE PER KIND — the item shows exactly what you need, and nothing else:',
-    ...SHAPE_HELP.flatMap(each => [
-      `  ${each.kind.padEnd(11)}${each.shows}`,
-      `             e.g. ${fy} agenda add -t "<topic>" --premise … --context … ${each.example}`,
-    ]),
-    'Options are ONLY for a choice; steps ONLY for a to-do. Several structured answers is --kind form (--field each,',
-    'a leading * recommends an option; free text is a "text" field); other mixes are --kind reply with one --question each.',
-  ].join('\n');
 
 /**
  * The one line a ferret's prompt carries (`AGENDA_INSTRUCTION`): kind → shape, short on purpose — it is in every

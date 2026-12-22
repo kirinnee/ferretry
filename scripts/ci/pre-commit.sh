@@ -19,7 +19,12 @@ gates)
     SKIP=treefmt pre-commit run --all-files --show-diff-on-failure
   fi
   ;;
-*) echo "❌ usage: $0 [all|format|gates]" >&2 && exit 2 ;;
+# The hooks that must not share a runner with anything else (scripts/ci/gate-hooks.ts `alone`): their memory peak is the job's.
+typecheck)
+  mapfile -t hooks < <(bun scripts/ci/gate-hooks.ts alone)
+  for hook in "${hooks[@]}"; do ./scripts/ci/gate-hook.sh "${hook}"; done
+  ;;
+*) echo "❌ usage: $0 [all|format|gates|typecheck]" >&2 && exit 2 ;;
 esac
 
 echo "✅ Pre-commit gates passed (${part})"

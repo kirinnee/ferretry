@@ -223,3 +223,33 @@ describe('Claude Code actions show the wait (B5-24)', () => {
     }
   }
 });
+
+describe('Claude Code: the update to an unverified version asks first', () => {
+  it('opening the dialog and cancelling it write nothing; Confirm writes once and names the version the dialog shows', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ 'GET /v1/claude-code/update': VIEW, 'POST /v1/claude-code/update': VIEW }, calls);
+    const Settings = createSettings(client as PluginClient) as ComponentType;
+    const view = await open(<Settings />);
+    await settle();
+    const writes = (): Call[] => calls.filter(call => call.route.startsWith('POST'));
+
+    await interact(() => button(view.container, '[data-unverified-update]').click());
+    expect(document.body.textContent, 'the dialog says what the update does').toContain('could break');
+    expect(document.body.textContent, 'and names the version it would install').toContain('3.0.0');
+    expect(writes(), 'opening the dialog writes nothing').toHaveLength(0);
+
+    await interact(() => button(document, '[data-unverified-cancel]').click());
+    await settle();
+    expect(document.querySelector('[data-unverified-confirm]'), 'Cancel closes the dialog').toBeNull();
+    expect(writes(), 'Cancel writes nothing').toHaveLength(0);
+
+    await interact(() => button(view.container, '[data-unverified-update]').click());
+    await interact(() => button(document, '[data-unverified-confirm]').click());
+    await settle();
+    expect(writes(), 'Confirm writes exactly once').toHaveLength(1);
+    expect(writes()[0]?.init?.body, 'the write confirms and names the version the dialog said').toEqual({
+      confirmUnverified: true,
+      target: '3.0.0',
+    });
+  });
+});

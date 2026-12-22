@@ -360,6 +360,9 @@ const live = async (
   },
 ) => (await api().sends(F1)).sends.filter(row => row.withdrawn !== true);
 
+/** One turn of the event loop: what the queue's scheduled looks need to run, without the 1 ms floor a `setTimeout(0)` pays. */
+const turn = async (): Promise<void> => await new Promise<void>(resolve => setImmediate(resolve));
+
 /**
  * Lets the driven clock run in the queue's own steps, so every look it schedules on the way is taken. A ferret's `action`
  * is held a minute to ride with others, and an `fyi` up to ten, so a peer's message is typed only after that time has passed.
@@ -367,7 +370,7 @@ const live = async (
 const passed = async (clock: { advance(by: number): Promise<void> }, ms = 60_000): Promise<void> => {
   for (let gone = 0; gone < ms; gone += 5_000) {
     await clock.advance(5_000);
-    for (let index = 0; index < 10; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 10; index += 1) await turn();
   }
 };
 
@@ -2602,102 +2605,6 @@ describe('the port binds the Warden claim to the consumer the kernel built it fo
   });
 });
 
-/**
- * The rows the v4 → 5.0 conversion writes for an old Codex ledger (`v5SendLine` over `ledgerClaims`, copied from
- * its output): the first send delivered under a claim on `native-message-uuid`, an identical second one that
- * conversion could not prove names any input 5.0 emits — so it is `unaccounted` / `update_unconfirmed`, with its
- * `typedNotSent` kept. The one transcript entry is the OLD input, written before the second send was accepted.
- */
-const MIGRATED_MESSAGE = 'please look at the failing build and report back';
-const OLD_INPUT_AT = '2026-11-08T08:55:00.000Z';
-const migratedRows = (senderKind: 'human' | 'daemon') => [
-  {
-    sendId: 'first',
-    acceptedAt: OLD_INPUT_AT,
-    acceptedTurn: 0,
-    path: 'direct',
-    message: MIGRATED_MESSAGE,
-    matchText: MIGRATED_MESSAGE,
-    senderKind,
-    fate: 'delivered',
-    fateAt: OLD_INPUT_AT,
-    evidence: {
-      key: 'native-message-uuid',
-      harness: 'codex',
-      kind: 'response_item',
-      proof: 'normal-user-record',
-      observedAt: OLD_INPUT_AT,
-      shapeVersion: 1,
-      matchedTurn: 0,
-      tier: 'exact-text',
-    },
-    attempt: 1,
-    attemptAt: OLD_INPUT_AT,
-    at: OLD_INPUT_AT,
-  },
-  {
-    sendId: 'pending',
-    acceptedAt: '2026-11-08T08:55:02.000Z',
-    acceptedTurn: 0,
-    path: 'direct',
-    message: MIGRATED_MESSAGE,
-    matchText: MIGRATED_MESSAGE,
-    senderKind,
-    fate: 'unaccounted',
-    unaccountedReason: 'update_unconfirmed',
-    attempt: 1,
-    attemptAt: '2026-11-08T08:55:02.000Z',
-    typedNotSent: true,
-    at: '2026-11-08T08:55:02.000Z',
-  },
-];
-
-async function migratedWorld(senderKind: 'human' | 'daemon', options: { readonly enterStanding?: CallStanding } = {}) {
-  const { SENDS_STATE, SendLineSchema } = await import('../../../contract/index.ts');
-  const ferrets = new HarnessFerrets();
-  ferrets.reviewEntries = [{ id: 'native-a:2:0:message', at: OLD_INPUT_AT, role: 'user', text: MIGRATED_MESSAGE }];
-  const w = await conversation(ferrets, OPEN, { harness: 'codex' }, options);
-  for (const row of migratedRows(senderKind)) await w.state.append(SENDS_STATE, SendLineSchema.parse(row), 'f1');
-  const pending = async () => (await w.api().sends(F1)).sends.find(row => row.sendId === 'pending')!;
-  return { ...w, pending };
-}
-
-for (const senderKind of ['human', 'daemon'] as const)
-  describe(`RV5 AUTOMATIC: nothing automatic touches a migrated send's update_unconfirmed mark (${senderKind} send)`, () => {
-    test('the Warden’s verified Enter refuses it: no key pressed, the mark and the old claim stand', async () => {
-      const w = await migratedWorld(senderKind);
-      try {
-        expect((await w.pending()).unaccountedReason).toBe('update_unconfirmed');
-        w.ferrets.script.observe = async () =>
-          ok({ alive: true, dead: false, promptReady: true, activeWork: false, draft: MIGRATED_MESSAGE });
-        const acted = await w.api().resubmitStuck!(F1, { kind: 'warden' }, 'pending');
-        expect(acted).toEqual({ ok: true, value: 'refused' });
-        expect(w.ferrets.composerKeys).toEqual([]);
-        const saved = await w.pending();
-        expect(saved.fate).toBe('unaccounted');
-        expect(saved.unaccountedReason).toBe('update_unconfirmed');
-        expect(saved.evidence).toBeUndefined();
-      } finally {
-        await w.host.stop();
-      }
-    });
-
-    test('an Enter pressed for it (the send’s own enter) neither clears the mark nor lets the old input deliver it', async () => {
-      const w = await migratedWorld(senderKind);
-      try {
-        w.ferrets.script.observe = async () =>
-          ok({ alive: true, dead: false, promptReady: true, activeWork: false, draft: MIGRATED_MESSAGE });
-        await w.api().enterSend(F1, 'pending');
-        const saved = await w.pending();
-        expect(saved.fate).toBe('unaccounted');
-        expect(saved.unaccountedReason).toBe('update_unconfirmed');
-        expect(saved.evidence).toBeUndefined();
-      } finally {
-        await w.host.stop();
-      }
-    });
-  });
-
 test('RV5 RETRY ROUTE: a ferret is refused owner_only before the pending handler', async () => {
   const w = await conversation();
   try {
@@ -2723,113 +2630,23 @@ test('RV5 RETRY ROUTE: a person reaches the wired Retry, which refuses a send it
   }
 });
 
-for (const senderKind of ['human', 'daemon'] as const)
-  describe(`RV6 BYPASS: no path but a person's Retry presses a key for a migrated send (${senderKind} send)`, () => {
-    /** A pane that shows the flagged send's exact text, idle: the one pane an Enter could land in. */
-    const showingTheText = (w: Awaited<ReturnType<typeof migratedWorld>>) => {
-      w.ferrets.script.observe = async () =>
-        ok({ alive: true, dead: false, promptReady: true, activeWork: false, draft: MIGRATED_MESSAGE });
-    };
-    const untouched = async (w: Awaited<ReturnType<typeof migratedWorld>>) => {
-      expect(w.ferrets.composerKeys).toEqual([]);
-      const saved = await w.pending();
-      expect(saved.fate).toBe('unaccounted');
-      expect(saved.unaccountedReason).toBe('update_unconfirmed');
-      expect(saved.evidence).toBeUndefined();
-    };
-
-    test('a ferret’s Enter on the send’s route is refused owner_only before any key', async () => {
-      const w = await migratedWorld(senderKind, { enterStanding: ferretStanding(F1) });
-      try {
-        showingTheText(w);
-        const response = await w.host.request('POST', '/v1/ferrets/f1/sends/pending/enter', {
-          as: asFerret('f1'),
-          body: {},
-        });
-        expect(response.status).toBe(403);
-        expect(response.json()).toMatchObject({ code: 'owner_only' });
-        await untouched(w);
-      } finally {
-        await w.host.stop();
-      }
+test('a ferret’s Enter on an ordinary send still presses its key', async () => {
+  const w = await conversation(new HarnessFerrets(), OPEN, { harness: 'codex' }, { enterStanding: ferretStanding(F1) });
+  try {
+    const sent = await w.api().send(F1, { kind: 'owner' }, { message: 'an ordinary send', sendId: 'ordinary' });
+    expect(sent.ok).toBe(true);
+    w.ferrets.script.observe = async () =>
+      ok({ alive: true, dead: false, promptReady: true, activeWork: false, draft: 'an ordinary send' });
+    const response = await w.host.request('POST', '/v1/ferrets/f1/sends/ordinary/enter', {
+      as: asFerret('f1'),
+      body: {},
     });
-
-    test('a ferret’s Enter on an ordinary send still presses its key (the refusal is the migration mark’s alone)', async () => {
-      const w = await migratedWorld(senderKind, { enterStanding: ferretStanding(F1) });
-      try {
-        const sent = await w.api().send(F1, { kind: 'owner' }, { message: 'an ordinary send', sendId: 'ordinary' });
-        expect(sent.ok).toBe(true);
-        w.ferrets.script.observe = async () =>
-          ok({ alive: true, dead: false, promptReady: true, activeWork: false, draft: 'an ordinary send' });
-        const response = await w.host.request('POST', '/v1/ferrets/f1/sends/ordinary/enter', {
-          as: asFerret('f1'),
-          body: {},
-        });
-        expect(response.status).toBe(200);
-        expect(w.ferrets.composerKeys).toEqual(['submit:an ordinary send']);
-      } finally {
-        await w.host.stop();
-      }
-    });
-
-    test('a person’s Enter on the route is refused too, in words, with no key: only Retry sends it again', async () => {
-      const w = await migratedWorld(senderKind, { enterStanding: ownerStanding() });
-      try {
-        showingTheText(w);
-        const response = await w.host.request('POST', '/v1/ferrets/f1/sends/pending/enter', { as: owner(), body: {} });
-        expect(response.status).toBeGreaterThanOrEqual(400);
-        expect(JSON.stringify(response.json())).toContain("only a person's Retry sends it again");
-        await untouched(w);
-      } finally {
-        await w.host.stop();
-      }
-    });
-
-    test('the Warden-bound enterSend port is refused through the same service guard: no key', async () => {
-      const w = await migratedWorld(senderKind);
-      try {
-        showingTheText(w);
-        const acted = await w.api().enterSend(F1, 'pending');
-        expect(acted).toMatchObject({ ok: false });
-        await untouched(w);
-      } finally {
-        await w.host.stop();
-      }
-    });
-
-    test('the Warden-bound composer(submit) port is refused when the draft is the flagged send’s text: no key', async () => {
-      const w = await migratedWorld(senderKind);
-      try {
-        showingTheText(w);
-        const acted = await w.api().composer(F1, 'submit', MIGRATED_MESSAGE);
-        expect(acted).toMatchObject({ ok: false });
-        await untouched(w);
-      } finally {
-        await w.host.stop();
-      }
-    });
-
-    test('the person’s composer route is refused for that draft too, but a different draft is still submitted', async () => {
-      const w = await migratedWorld(senderKind);
-      try {
-        showingTheText(w);
-        const refused = await w.host.request('POST', '/v1/ferrets/f1/composer', {
-          as: owner(),
-          body: { action: 'submit', draft: MIGRATED_MESSAGE },
-        });
-        expect(refused.status).toBeGreaterThanOrEqual(400);
-        await untouched(w);
-
-        w.ferrets.script.observe = async () =>
-          ok({ alive: true, dead: false, promptReady: true, activeWork: false, draft: 'something else entirely' });
-        const other = await w.api().composer(F1, 'submit', 'something else entirely');
-        expect(other).toEqual({ ok: true, value: { action: 'submit', outcome: 'submitted' } });
-        expect(w.ferrets.composerKeys).toEqual(['submit:something else entirely']);
-      } finally {
-        await w.host.stop();
-      }
-    });
-  });
+    expect(response.status).toBe(200);
+    expect(w.ferrets.composerKeys).toEqual(['submit:an ordinary send']);
+  } finally {
+    await w.host.stop();
+  }
+});
 
 describe('a route that names a ferret takes its callsign as well as its id', () => {
   test('a send to a callsign reaches that ferret, in any case and with the composer’s colon', async () => {
@@ -2880,7 +2697,7 @@ describe('a route that names a ferret takes its callsign as well as its id', () 
 describe('a send to a box that cannot be read is kept and delivered once it reads clear', () => {
   /** Lets the tracker's scheduled looks, fired by the driven clock, run to the end. */
   const settle = async (): Promise<void> => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await turn();
   };
   /** Moves the clock in the tracker's own steps, so every look it schedules on the way is taken. */
   const pass = async (clock: { advance(by: number): Promise<void> }, ms: number): Promise<void> => {
@@ -2986,7 +2803,7 @@ describe('the mailbox is armed at boot, told when a ferret changes, and stopped 
     await host.stop();
   }, 30_000);
   const settled = async (): Promise<void> => {
-    for (let index = 0; index < 20; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 20; index += 1) await turn();
   };
   const occupied = (ferrets: HarnessFerrets) => {
     ferrets.script.deliver = async () => err({ refused: 'composer_occupied', draft: 'half a thought' });
@@ -3095,7 +2912,7 @@ describe('the mailbox is armed at boot, told when a ferret changes, and stopped 
  */
 describe('a ferret’s message to a Claude ferret goes through its channel', () => {
   const settle = async (): Promise<void> => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await turn();
   };
   const pass = async (clock: { advance(by: number): Promise<void> }, ms: number): Promise<void> => {
     for (let gone = 0; gone < ms; gone += 1_000) {
@@ -3553,7 +3370,7 @@ describe('a ferret’s message to a Claude ferret goes through its channel', () 
  */
 describe('a send waits for a safe pane and is typed within a second of it clearing', () => {
   const settle = async (): Promise<void> => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await turn();
   };
   const pass = async (clock: { advance(by: number): Promise<void> }, ms: number): Promise<void> => {
     for (let gone = 0; gone < ms; gone += 1_000) {

@@ -103,7 +103,6 @@ const reads = (w: { readonly stranger: string }): readonly (readonly [string, st
   ['the archive', '/v1/archived-sessions'],
   ['a pin board', `/v1/ferrets/${w.stranger}/pins`],
   ['the restart status', '/v1/restarts'],
-  ['a handover receipt', `/v1/ferrets/${w.stranger}/handover`],
   ['the relaunch settings', `/v1/ferrets/${w.stranger}/relaunch-settings`],
 ];
 

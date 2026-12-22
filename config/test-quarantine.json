@@ -24,20 +24,6 @@
     },
     {
       "tier": "int",
-      "file": "packages/app/tests/integration/loading-threshold.visual.test.ts",
-      "test": "a wait that outlasts 300 ms shows from about 300 ms > sheet: a 600 ms read → visible from ~300 ms, gone when the read answers, no copy left behind",
-      "issue": "https://github.com/kirinnee/ferretry/issues/3613",
-      "added": "2026-12-18"
-    },
-    {
-      "tier": "int",
-      "file": "packages/app/tests/integration/loading-threshold.visual.test.ts",
-      "test": "a wait that outlasts 300 ms shows from about 300 ms > bar (reduced motion): 600 ms read → visible from ~300 ms, held ≥ 300 ms",
-      "issue": "https://github.com/kirinnee/ferretry/issues/3613",
-      "added": "2026-12-18"
-    },
-    {
-      "tier": "int",
       "file": "packages/core/kernel/tests/integration/host/imports-descriptor-errno.test.ts",
       "test": "R-0198 every descriptor the held read opened is closed, on every path > R-0198 after a read whose holder throws while the file is open",
       "issue": "https://github.com/kirinnee/ferretry/issues/3614",

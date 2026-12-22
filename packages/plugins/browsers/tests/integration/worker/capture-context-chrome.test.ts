@@ -155,6 +155,7 @@ it('clean native frames take one selector scan per page, no snapshots and no ren
     // Bounded like the worker's own: an unbounded capture outlives this test's timeout and Bun waits on it for good.
     work => Promise.race([work, Bun.sleep(5_000).then(() => Promise.reject(new Error('capture did not answer')))]),
     () => Date.now(),
+    milliseconds => Bun.sleep(milliseconds),
   );
   await expect(capture.frame(target, 'unprimed-native-pixels', Date.now() / 1000)).rejects.toThrow();
   // The setup above leaves page and DOM events in flight, and each one rightly voids a clean scan (a frame is only trusted

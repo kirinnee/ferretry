@@ -114,10 +114,12 @@ export function fleetModels(
 
 /**
  * The models of one tier, a model a runtime here runs before one nothing here runs, each label once (the same
- * model resold by Bedrock or a gateway is one), in provider preference order.
+ * model resold by Bedrock or a gateway is one), in provider preference order. All Claude versions and
+ * resellers are one family; listing another version must not replace another family's fallback.
  */
 function ofTier(models: readonly PackFleetModel[], tier: Tier): readonly PackFleetModel[] {
   const seen = new Set<string>();
+  const families = new Set<string>();
   return models
     .filter(model => model.tier === tier)
     .map((model, index) => ({ model, index }))
@@ -128,6 +130,12 @@ function ofTier(models: readonly PackFleetModel[], tier: Tier): readonly PackFle
     .map(({ model }) => model)
     .filter(model => {
       const key = model.label.toLowerCase();
+      const claude =
+        (model.provider === 'microsoft-foundry' && harnessWords(model.harness)?.catalogHalf === 'claude') ||
+        /(?:^|[/.~])(?:anthropic[/.]|claude-)/iu.test(model.id);
+      const family = claude ? 'anthropic' : `${model.provider}/${model.harness}`;
+      if (families.has(family)) return false;
+      families.add(family);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

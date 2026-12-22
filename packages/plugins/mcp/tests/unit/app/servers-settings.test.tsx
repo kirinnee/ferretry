@@ -66,6 +66,19 @@ describe('DOM tests — Settings › MCP servers', () => {
     expect(root.querySelector('[data-settings="mcp"]')).not.toBeNull();
   });
 
+  it('says no server needs attention, not that the machine has none, when the chip has nothing under it', async () => {
+    const { root } = await settings({
+      'GET /v1/mcp': {
+        ...MCP,
+        servers: MCP.servers.filter(server => server.name === 'ferretry' || server.name === 'github'),
+      },
+    });
+    await click(root, '[data-context-chip="attention"]');
+    expect(root.querySelectorAll('[data-context-mcp]')).toHaveLength(0);
+    expect(text(root, '[data-context-note]')).toBe('No servers need attention.');
+    expect(text(root, '[data-settings="mcp"]')).not.toContain('No runtime on this machine');
+  });
+
   it('says "Seen by" in words: a runtime by its login, never by its stored name; a runtime not found by its tool', async () => {
     const { root } = await settings();
     const seen = (name: string): string => text(root, `[data-mcp-details="${name}"]`);

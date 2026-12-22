@@ -118,6 +118,7 @@ describe('shareView', () => {
       expiresAt: iso(T0 + HOUR),
       uses: { kind: 'multi', cap: 5 },
       state: 'live',
+      used: 1,
       usedBy: [{ clientName: 'Firefox', keyId: keyId(1), at: iso(T0) }],
     });
   });

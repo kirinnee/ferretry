@@ -704,9 +704,8 @@ the specification.
   dial-out as two identical rows makes exposure the easy default. The `kind` carries the consequence.
 - `{ kind: 'relay', source: 'discovery' }` makes the hosted default **an ordinary entry** rather than a
   special case, which subsumes the discovery-versus-configured-block branching that exists today.
-  `config/daemon.json`'s explicit block keeps winning: an operator's entry is never overwritten.
-- `host`/`port`/`relay` remain readable as the **legacy spelling** of a one-bind, one-relay list,
-  normalised on read. **Nothing derived is persisted** — the existing rule, respected.
+  An explicit entry in `config/connections.yaml` keeps winning: an operator's entry is never overwritten.
+- **Nothing derived is persisted** — the existing rule, respected.
 
 ### 6.3 The wire field
 
@@ -984,11 +983,11 @@ explicit guard is a one-line construction rather than a judgement call at each c
 
 ### Wave 4 — carriers, including multi-relay
 
-**4a** `carriers` parsed alongside the legacy keys, normalised on read; `Arrival` documented as the
+**4a** carrier settings declared in `config/connections.yaml`; `Arrival` documented as the
 generalisation of `loopback`; N relay links instead of one · **4b** the wire field on
 `PairingResponse` + `GET /v1/carriers` + the `version-skew` rule · **4c** client try-order and the
 disagreement rule · **4d** `fy daemon carrier add|ls|rm`; `fy daemon grants` with `fy daemon config`
-kept as an alias · **4e** remove the legacy `host`/`port`/`relay` keys.
+kept as an alias.
 
 ### Wave 5 — the doctrine article and client settings
 

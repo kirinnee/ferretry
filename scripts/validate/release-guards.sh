@@ -86,7 +86,26 @@ fail() {
 }
 
 workflows=(.github/workflows/*.yaml)
-json() { yq -o=json '.' "$1"; }
+# Each file is parsed once per run: yq costs ~35 ms a call and the rules below ask for the same file ~140 times. The parsing runs
+# side by side up front; the rules then read the JSON out of this shell's own memory (printf is a builtin, so a read forks nothing,
+# and a pipeline's subshell still sees it).
+declare -A json_text=()
+declare -A json_failed=()
+json_cache="$(mktemp -d)"
+trap 'rm -rf "${json_cache}"' EXIT
+for source in "${workflows[@]}" .releaserc.yaml .goreleaser.yaml; do
+  [[ -f ${source} ]] || continue
+  (yq -o=json '.' "${source}" >"${json_cache}/${source//\//_}" 2>/dev/null || rm -f "${json_cache}/${source//\//_}") &
+done
+wait
+for source in "${workflows[@]}" .releaserc.yaml .goreleaser.yaml; do
+  [[ -f ${source} ]] || continue
+  if [[ -f ${json_cache}/${source//\//_} ]]; then json_text[${source}]="$(<"${json_cache}/${source//\//_}")"; else json_failed[${source}]=1; fi
+done
+json() {
+  [[ -z ${json_failed[$1]:-} ]] || return 1
+  if [[ -n ${json_text[$1]+set} ]]; then printf '%s\n' "${json_text[$1]}"; else yq -o=json '.' "$1"; fi
+}
 
 # `on` as JSON; YAML 1.1 reads a bare `on` key as the boolean true, which yq keeps as "on".
 triggers() { json "$1" | jq -c '.on // .["true"] // {}'; }
@@ -113,7 +132,7 @@ if [[ -f ${release} ]]; then
     fail "every job of ${release} must repeat head_branch == 'main' in its if"
 fi
 if [[ -f .releaserc.yaml ]]; then
-  [[ "$(yq -o=json '.branches' .releaserc.yaml | jq -c '.')" == '["main"]' ]] ||
+  [[ "$(json .releaserc.yaml | jq -c '.branches')" == '["main"]' ]] ||
     fail ".releaserc.yaml must release main alone"
 fi
 
@@ -167,9 +186,9 @@ if [[ -f ${cd_workflow} ]]; then
     | any(contains("isPrerelease"))' >/dev/null ||
     fail "${cd_workflow}: the goreleaser job must prove a '-' tag was published as a GitHub pre-release (gh release view --json isPrerelease)"
   if [[ -f .goreleaser.yaml ]]; then
-    yq -o=json '.' .goreleaser.yaml | jq -e '.release.prerelease == "auto"' >/dev/null ||
+    json .goreleaser.yaml | jq -e '.release.prerelease == "auto"' >/dev/null ||
       fail '.goreleaser.yaml: release.prerelease must be auto, so a vX.Y.Z-rc.N tag is a GitHub pre-release and never "latest"'
-    yq -o=json '.' .goreleaser.yaml | jq -e '[.homebrew_casks[] | select(.name == "ferretry")] | length == 1 and all(.[]; .skip_upload == "auto")' >/dev/null ||
+    json .goreleaser.yaml | jq -e '[.homebrew_casks[] | select(.name == "ferretry")] | length == 1 and all(.[]; .skip_upload == "auto")' >/dev/null ||
       fail ".goreleaser.yaml: the ferretry cask must have skip_upload: auto, so a pre-release commits nothing to Casks/"
   fi
 fi

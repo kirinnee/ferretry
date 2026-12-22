@@ -1,3 +1,7 @@
+import { AccountExport } from './lib/account-export.ts';
+import { accountExportRoute } from './routes/export.ts';
+import { AccountReveal } from './lib/account-reveal.ts';
+import { accountRevealRoute } from './routes/reveal.ts';
 /**
  * HALF A of Accounts' daemon (rebuild unit accounts-a): accounts, sign-ins, saved logins and 2FA keys. It builds the
  * account store over the kernel's state port and the Vault's sealed store, and answers the `/v1/accounts` routes, the
@@ -24,7 +28,6 @@ import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
-import { StateSwitchUpgradeMarker } from './adapters/state-switch-upgrade-marker.ts';
 import {
   boardProjectOf,
   ownerFerretOf,
@@ -56,6 +59,8 @@ import { SessionSignInContext } from './lib/sign-in-context.ts';
 import { TwoFactorSeedAgendaAdapter } from './lib/two-factor-agenda.ts';
 import { lateSeedCards, TwoFactorSeedStages } from './lib/two-factor-seeds.ts';
 import { accountHint, accountRoutes, type RecipeMasking } from './routes/accounts.ts';
+import { importRoutes } from './routes/imports.ts';
+import { AccountImports } from './lib/import/stages.ts';
 
 import { accountSecurity } from './adapters/access-security.ts';
 
@@ -202,36 +207,6 @@ export function buildAccounts(
     },
   });
 
-  // The switch upgrade runs once (a marker in state/, out of a ferret's reach); until it has, every account reads Ask first.
-  kernel.jobs.add({
-    id: 'accounts.switch-upgrade',
-    schedule: { onceAfterStart: true },
-    run: async () => {
-      try {
-        await defaults.upgradeSwitches(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'switch-upgrade')));
-      } catch (error) {
-        kernel.log.warn('accounts: the switch upgrade did not run; it tries again at the next start', {
-          why: error instanceof Error ? error.message : String(error),
-        });
-      }
-    },
-  });
-
-  // The kinds upgrade runs once too (W3-1): a marker in state/, and a failure tries again at the next start.
-  kernel.jobs.add({
-    id: 'accounts.kinds-upgrade',
-    schedule: { onceAfterStart: true },
-    run: async () => {
-      try {
-        await accounts.upgradeKinds(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'kinds-upgrade')));
-      } catch (error) {
-        kernel.log.warn('accounts: the kinds upgrade did not run; it tries again at the next start', {
-          why: error instanceof Error ? error.message : String(error),
-        });
-      }
-    },
-  });
-
   // The file is one door to the switch and `setSwitch` another: whenever the config in effect moves, a rule an entry turned
   // down ends too, so no edit that removes the entry can bring it back (W1-12). Unbound until the rule service exists.
   kernel.config.watch(configDef, () => {
@@ -242,7 +217,12 @@ export function buildAccounts(
     });
   });
 
-  const routes = accountRoutes({
+  const imports = new AccountImports({
+    directory: accounts,
+    clock: { now: () => kernel.clock.nowMs() },
+    schedule: (expire, delay) => kernel.clock.after(milliseconds(delay), expire),
+  });
+  const baseRoutes = accountRoutes({
     accounts,
     health: narrowAccountHealth(
       index,
@@ -260,6 +240,27 @@ export function buildAccounts(
     links,
     ...(seeds === undefined ? {} : { seeds }),
   });
+
+  const routes = {
+    ...importRoutes(imports),
+    ...baseRoutes,
+    'POST /v1/accounts/export': accountExportRoute(ctx.needs.gate, new AccountExport(index, sealed, cipher, lock)),
+    'POST /v1/accounts/:id/reveal': accountRevealRoute(
+      ctx.needs.gate,
+      new AccountReveal(
+        index,
+        sealed,
+        cipher,
+        () => kernel.clock.nowMs(),
+        code => {
+          if (ctx.needs.vault.maskOwnerCode === undefined)
+            throw new ApiError(503, 'Code masking is unavailable.', 'reveal_mask_unavailable');
+          ctx.needs.vault.maskOwnerCode(code);
+        },
+      ),
+      accounts,
+    ),
+  };
 
   /** `account_hint`: the summary only, never a value (S13, I131). A page by name is read for its address (Browsers). */
   const accountHintTool: ToolHandler = async (call, input) => {

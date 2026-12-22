@@ -5,7 +5,7 @@ import type {
   TerminalHolder,
   TerminalHoldersView,
 } from '../../../../../contract/index.ts';
-import type { TerminalSlotsClient } from '../../../../../app/features/settings/terminal-slots-api.ts';
+import type { TerminalsApi } from '../../../../../app/lib/plugin-client.ts';
 import { TerminalSlotsSettings } from '../../../../../app/features/settings/terminal-slots-settings.tsx';
 import { daemonConnection } from '../../../../../app/shell.ts';
 import { interact, mount, must, ensureDom } from '@ferretry/app/testing';
@@ -14,6 +14,33 @@ import { settleUntil } from '@ferretry/app/testing';
 
 // These suites read the document directly; register one before any hook or test runs.
 ensureDom();
+
+/** The shape these scripted machines answer in: one request per path, the pressed flag riding along. */
+interface TerminalSlotsClient {
+  readonly request: (
+    path: string,
+    schema: unknown,
+    init?: { readonly method?: string; readonly pressed?: boolean },
+  ) => Promise<unknown>;
+}
+
+/** The two Settings calls as the table's functions, over a scripted machine. */
+const through =
+  (make: () => Promise<TerminalSlotsClient>) => async (): Promise<Pick<TerminalsApi, 'holders' | 'closeFinished'>> => {
+    const client = await make();
+    return {
+      holders: async init =>
+        (await client.request(
+          '/v1/terminals',
+          undefined,
+          init?.quiet === false ? { pressed: true } : undefined,
+        )) as TerminalHoldersView,
+      closeFinished: async () =>
+        (await client.request('/v1/terminals/close-finished', undefined, {
+          method: 'POST',
+        })) as CloseFinishedTerminalsResponse,
+    };
+  };
 
 const alpha = daemonConnection('alpha');
 const beta = daemonConnection('beta');
@@ -32,13 +59,13 @@ const machine = (reads: (TerminalHoldersView | Error)[], closed: CloseFinishedTe
   const calls: string[] = [];
   const createClient = async (): Promise<TerminalSlotsClient> =>
     ({
-      request: (async (path: string, _schema: unknown, init?: RequestInit) => {
+      request: async (path: string, _schema: unknown, init?: RequestInit) => {
         calls.push(`${init?.method ?? 'GET'} ${path}`);
         const next = init?.method === 'POST' ? closed : reads.shift();
         if (next === undefined) throw new Error('no read scripted');
         if (next instanceof Error) throw next;
         return next;
-      }) as TerminalSlotsClient['request'],
+      },
     }) satisfies TerminalSlotsClient;
   return { calls, createClient };
 };
@@ -53,7 +80,7 @@ describe('TerminalSlotsSettings', () => {
     let refused = true;
     const createClient = async (): Promise<TerminalSlotsClient> =>
       ({
-        request: (async (_path: string, _schema: unknown, init?: { readonly pressed?: boolean }) => {
+        request: async (_path: string, _schema: unknown, init?: { readonly pressed?: boolean }) => {
           reads.push(init?.pressed === true);
           if (refused)
             throw Object.assign(new Error('needs a passkey confirmation'), {
@@ -61,9 +88,9 @@ describe('TerminalSlotsSettings', () => {
               code: 'grant_step_up_required',
             });
           return { limit: 24, open: 1, holders: [live] };
-        }) as TerminalSlotsClient['request'],
+        },
       }) satisfies TerminalSlotsClient;
-    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={createClient} />);
+    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={through(createClient)} />);
     await settled(shown.container, '[data-confirm-to-see]');
     expect(shown.container.textContent).toContain('Confirm it’s you to see this');
     expect(shown.container.textContent).not.toContain('Reading');
@@ -86,7 +113,7 @@ describe('TerminalSlotsSettings', () => {
       ],
       { closed: 6, failed: 0, holders: [live] },
     );
-    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={daemon.createClient} />);
+    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={through(daemon.createClient)} />);
     await settled(shown.container, '[data-terminal-slots]');
 
     // Act
@@ -115,9 +142,11 @@ describe('TerminalSlotsSettings', () => {
     const none = machine([{ limit: 24, open: 0, holders: [] }], new Error('unreachable'));
 
     // Act
-    const withLive = await mount(<TerminalSlotsSettings connection={alpha} createClient={live1.createClient} />);
+    const withLive = await mount(
+      <TerminalSlotsSettings connection={alpha} createClient={through(live1.createClient)} />,
+    );
     await settled(withLive.container, '[data-terminal-slots]');
-    const empty = await mount(<TerminalSlotsSettings connection={alpha} createClient={none.createClient} />);
+    const empty = await mount(<TerminalSlotsSettings connection={alpha} createClient={through(none.createClient)} />);
     await settled(empty.container, '[data-terminal-slots]');
 
     // Assert
@@ -138,9 +167,13 @@ describe('TerminalSlotsSettings', () => {
     const silent = machine([new Error('')], new Error('unreachable'));
 
     // Act
-    const first = await mount(<TerminalSlotsSettings connection={alpha} createClient={refused.createClient} />);
+    const first = await mount(
+      <TerminalSlotsSettings connection={alpha} createClient={through(refused.createClient)} />,
+    );
     await settled(first.container, '[data-terminal-slots-failed]');
-    const second = await mount(<TerminalSlotsSettings connection={alpha} createClient={silent.createClient} />);
+    const second = await mount(
+      <TerminalSlotsSettings connection={alpha} createClient={through(silent.createClient)} />,
+    );
     await settled(second.container, '[data-terminal-slots-failed]');
 
     // Assert
@@ -156,7 +189,7 @@ describe('TerminalSlotsSettings', () => {
     const flaky = machine([new Error(dump), { limit: 24, open: 1, holders: [live] }], new Error('unreachable'));
 
     // Act
-    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={flaky.createClient} />);
+    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={through(flaky.createClient)} />);
     await settled(shown.container, '[data-terminal-slots-failed]');
     const sentence = shown.container.textContent ?? '';
     await interact(() =>
@@ -178,20 +211,22 @@ describe('TerminalSlotsSettings', () => {
     const thrown = {
       createClient: async (): Promise<TerminalSlotsClient> =>
         ({
-          request: (async () => {
+          request: async () => {
             throw 'plain';
-          }) as TerminalSlotsClient['request'],
+          },
         }) satisfies TerminalSlotsClient,
     };
 
     // Act
-    const failing = await mount(<TerminalSlotsSettings connection={alpha} createClient={closing.createClient} />);
+    const failing = await mount(
+      <TerminalSlotsSettings connection={alpha} createClient={through(closing.createClient)} />,
+    );
     await settled(failing.container, '[data-terminal-slots]');
     await interact(() =>
       must(failing.container.querySelector<HTMLButtonElement>('[data-terminal-slots-close]'), 'close').click(),
     );
     await settled(failing.container, '[data-terminal-slots-failed]');
-    const plain = await mount(<TerminalSlotsSettings connection={alpha} createClient={thrown.createClient} />);
+    const plain = await mount(<TerminalSlotsSettings connection={alpha} createClient={through(thrown.createClient)} />);
     await settled(plain.container, '[data-terminal-slots-failed]');
 
     // Assert
@@ -204,12 +239,12 @@ describe('TerminalSlotsSettings', () => {
   it('never shows one machine’s terminals under another', async () => {
     // Arrange
     const first = machine([{ limit: 24, open: 7, holders: [finished] }], new Error('unreachable'));
-    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={first.createClient} />);
+    const shown = await mount(<TerminalSlotsSettings connection={alpha} createClient={through(first.createClient)} />);
     await settled(shown.container, '[data-terminal-slots]');
 
     // Act — switch machine: the old list goes at once, the new machine's replaces it.
     const second = machine([{ limit: 8, open: 1, holders: [live] }], new Error('unreachable'));
-    await shown.render(<TerminalSlotsSettings connection={beta} createClient={second.createClient} />);
+    await shown.render(<TerminalSlotsSettings connection={beta} createClient={through(second.createClient)} />);
     await settleUntil(
       () => shown.container.querySelector('[data-terminal-slots-summary]')?.textContent?.includes('of 8') === true,
       'beta list',

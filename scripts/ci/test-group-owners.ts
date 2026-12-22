@@ -17,8 +17,10 @@
  *   bun scripts/ci/test-group-owners.ts <unit|int>           stdin: one path per line -> stdout `path<TAB>owner,owner`
  *   bun scripts/ci/test-group-owners.ts <unit|int> <group>   stdin: one path per line -> stdout `./path` the group runs
  *
- * The unit tier nests its groups on purpose: the FIRST owner wins (as before). An int file with more than one owner
- * is the gate's failure, never a choice made here.
+ * The unit tier nests its groups on purpose: the FIRST owner wins (as before). In the int tier the LONGEST matching prefix
+ * wins, so a pin may name one file (or a folder) inside a bigger pin's folder and move just that to another group: a
+ * plugin's tests stay where its folder pin puts them, and the few slow ones are placed by name. Two groups pinning the SAME
+ * longest prefix, or one file with no prefix at all, is the gate's failure, never a choice made here.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -52,7 +54,15 @@ export const hashedGroup = (folder: string, names: readonly string[]): string | 
 
 /** Every group that owns `file`, in the file's order; empty means the file is in no group. */
 export const ownersOf = (tier: Tier, file: string, groups: readonly TestGroup[]): readonly string[] => {
-  const pinned = groups.filter(group => group.prefixes.some(prefix => file.startsWith(prefix))).map(g => g.name);
+  const claims = groups
+    .map(group => ({
+      name: group.name,
+      length: Math.max(0, ...group.prefixes.filter(p => file.startsWith(p)).map(p => p.length)),
+    }))
+    .filter(claim => claim.length > 0);
+  // Int: only the groups holding the longest matching prefix (a tie is two owners, which the gate refuses).
+  const longest = tier === 'int' ? Math.max(0, ...claims.map(claim => claim.length)) : 0;
+  const pinned = claims.filter(claim => claim.length >= longest).map(claim => claim.name);
   if (pinned.length > 0 || tier !== 'int') return pinned;
   const folder = folderOf(file);
   const chosen = folder === undefined ? undefined : hashedGroup(folder, defaultGroups(groups));

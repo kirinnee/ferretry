@@ -8,7 +8,7 @@ import {
   type SessionProcessOutput,
   type SessionProcessOutputAvailability,
   type SessionProcessStopResult,
-} from '../../protocol/session-processes.ts';
+} from '../../../../contract/index.ts';
 import { truncateCommand } from './commands.ts';
 import type { EndedProcess, ProcessHistory } from './history.ts';
 import { cpuPercent, type ProcessEntry, parseProcessId, processEntries, stopOrder } from './model.ts';

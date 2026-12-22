@@ -1,31 +1,19 @@
-import { z } from 'zod';
 import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
+import { endpointsClient } from '@ferretry/kernel/manifest';
 import {
   approvalMark,
   CHANGED_SINCE,
   revisionOf,
   type ToolApproval,
-  ToolApprovalSchema,
   SECRET_NAME,
   SecretNameSchema,
   isToolHeld,
   MAX_RUN_MS,
-  ToolAddAnswerSchema,
   type ToolAddRequest,
-  ToolHeldAnswerSchema,
-  ToolListAnswerSchema,
-  ToolNeedAnswerSchema,
   InstallNameSchema,
   ToolNameSchema,
-  ToolRemoveAnswerSchema,
-  ToolRunAnswerSchema,
-  ToolSearchAnswerSchema,
   SEARCH_LIMIT_MAX,
-  ToolShowAnswerSchema,
-  ToolPackageFilesSchema,
-  ToolUseAnswerSchema,
-  ToolMovedAnswerSchema,
-  ToolUpdatesAnswerSchema,
+  ToolsEndpoints,
 } from '../../contract/index.ts';
 import { type PackageFolder, readPackageFolder } from './package-folder.ts';
 import {
@@ -41,9 +29,6 @@ import {
   renderUpdates,
   renderUse,
 } from './render.ts';
-
-/** An answer that may be the writer's "held for the owner" instead of the act's own. */
-const orHeld = <T extends z.ZodType>(schema: T) => z.union([ToolHeldAnswerSchema, schema]);
 
 const OK = 0;
 const FAILED = 1;
@@ -124,6 +109,7 @@ export function buildToolVerbs(
   disk: PackageFolder,
   cwd: () => string | undefined,
 ): Record<ToolVerb, VerbHandler> {
+  const api = endpointsClient(ToolsEndpoints, client);
   const usage = (message: string): number => {
     io.err(`${message}\n`);
     return USAGE;
@@ -167,7 +153,7 @@ export function buildToolVerbs(
         return usage(
           `${source} is neither a folder nor a tool name. A flake address alone carries no skill, secrets or expiry: give the package folder whose tool.yaml names the flake`,
         );
-      const answer = orHeld(ToolAddAnswerSchema).parse(await client.call('POST /v1/tools/installs', { body: request }));
+      const answer = await api.add({ body: request });
       return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderAdd(answer));
     },
     // The daemon alone decides (project, install, secrets, whether the program may run); nothing here can widen it. stdin is not
@@ -181,14 +167,12 @@ export function buildToolVerbs(
         io.err("Ferretry could not tell which folder you are in, so it cannot choose the project's install.\n");
         return FAILED;
       }
-      const answer = ToolRunAnswerSchema.parse(
-        await client.call('POST /v1/tools/run', {
-          body: { ...typed, cwd: folder },
-          // A run has effects: the daemon refuses a resend of this id while the run is still going, instead of running the tool twice.
-          headers: { 'x-fy-request-id': crypto.randomUUID() },
-          timeoutMs: RUN_REQUEST_MS,
-        }),
-      );
+      const answer = await api.run({
+        body: { ...typed, cwd: folder },
+        // A run has effects: the daemon refuses a resend of this id while the run is still going, instead of running the tool twice.
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+        timeoutMs: RUN_REQUEST_MS,
+      });
       if ('refused' in answer) {
         io.err(`${answer.refused}\n`);
         return FAILED;
@@ -204,13 +188,10 @@ export function buildToolVerbs(
       const why = textOf(invocation, 'why');
       if (tool === undefined || tool === '') return usage('name the tool: fy tool need <tool> --why "<reason>"');
       if (why === undefined || why.trim() === '') return usage('say why in one line: --why "<reason>"');
-      const answer = ToolNeedAnswerSchema.parse(
-        await client.call(
-          'POST /v1/tools/need',
-          has(invocation, 'update')
-            ? { body: { tool, why, update: true }, timeoutMs: FETCH_REQUEST_MS }
-            : { body: { tool, why } },
-        ),
+      const answer = await api.need(
+        has(invocation, 'update')
+          ? { body: { tool, why, update: true }, timeoutMs: FETCH_REQUEST_MS }
+          : { body: { tool, why } },
       );
       if ('refused' in answer) {
         io.err(`${answer.refused}\n`);
@@ -226,15 +207,13 @@ export function buildToolVerbs(
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > SEARCH_LIMIT_MAX))
         return usage(`--limit is a whole number from 1 to ${String(SEARCH_LIMIT_MAX)}`);
       const system = textOf(invocation, 'system');
-      const answer = ToolSearchAnswerSchema.parse(
-        await client.call('GET /v1/tools/search', {
-          query: {
-            q,
-            ...(limit === undefined ? {} : { limit: String(limit) }),
-            ...(system === undefined ? {} : { system }),
-          },
-        }),
-      );
+      const answer = await api.search({
+        query: {
+          q,
+          ...(limit === undefined ? {} : { limit: String(limit) }),
+          ...(system === undefined ? {} : { system }),
+        },
+      });
       if ('unavailable' in answer) {
         io.err(`${answer.unavailable}\n`);
         return FAILED;
@@ -242,34 +221,28 @@ export function buildToolVerbs(
       return print(invocation, answer, renderSearch(answer));
     },
     'tool ls': async invocation => {
-      const answer = ToolListAnswerSchema.parse(await client.call('GET /v1/tools', asks(invocation)));
+      const answer = await api.list(asks(invocation));
       return print(invocation, answer, renderList(answer));
     },
     'tool show': async invocation => {
       const tool = invocation.args[0];
       if (tool === undefined || tool === '') return usage('name the tool: fy tool show <tool>');
       if (invocation.options['files'] === true || invocation.options['files'] === 'true') {
-        const files = ToolPackageFilesSchema.parse(
-          await client.call('GET /v1/tools/:tool/package', { params: { tool }, ...asks(invocation) }),
-        );
+        const files = await api.package({ params: { tool }, ...asks(invocation) });
         io.out(`${JSON.stringify(files, null, 2)}\n`);
         return OK;
       }
-      const answer = ToolShowAnswerSchema.parse(
-        await client.call('GET /v1/tools/:tool', { params: { tool }, ...asks(invocation) }),
-      );
+      const answer = await api.show({ params: { tool }, ...asks(invocation) });
       return print(invocation, answer, renderShow(answer));
     },
     'tool rm': async invocation => {
       const [tool, install] = invocation.args;
       if (tool === undefined || install === undefined)
         return usage('name the tool and the install: fy tool rm <tool> <install>');
-      const answer = orHeld(ToolRemoveAnswerSchema).parse(
-        await client.call('DELETE /v1/tools/installs/:tool/:install', {
-          params: { tool, install },
-          ...asks(invocation),
-        }),
-      );
+      const answer = await api.remove({
+        params: { tool, install },
+        ...asks(invocation),
+      });
       return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderRemove(answer));
     },
     'tool update': async invocation => {
@@ -278,19 +251,15 @@ export function buildToolVerbs(
       const to = textOf(invocation, 'to');
       const named = textOf(invocation, 'project');
       const offer = async (project: string) =>
-        ToolApprovalSchema.parse(
-          await client.call('GET /v1/tools/update-offer', {
-            query: { tool, project },
-            timeoutMs: FETCH_REQUEST_MS,
-          }),
-        );
+        await api.offer({
+          query: { tool, project },
+          timeoutMs: FETCH_REQUEST_MS,
+        });
       const rows = async () =>
-        ToolUpdatesAnswerSchema.parse(
-          await client.call('GET /v1/tools/updates', {
-            query: { tool, ...(named === undefined ? {} : { project: named }) },
-            timeoutMs: FETCH_REQUEST_MS,
-          }),
-        );
+        await api.updates({
+          query: { tool, ...(named === undefined ? {} : { project: named }) },
+          timeoutMs: FETCH_REQUEST_MS,
+        });
       if (to === undefined) {
         const answer = await rows();
         // Each update is resolved to its exact program before it is shown; one that cannot be says why.
@@ -319,29 +288,23 @@ export function buildToolVerbs(
         if (revisionOf(approve.to.ref) !== to || approvalMark(approve) !== seen)
           return usage(`${CHANGED_SINCE}: run \`fy tool update ${tool}\` again`);
       }
-      const answer = orHeld(ToolMovedAnswerSchema).parse(
-        await client.call('POST /v1/tools/update', {
-          body: { tool, approve, ...(named === undefined ? {} : { project: named }) },
-          timeoutMs: FETCH_REQUEST_MS,
-        }),
-      );
+      const answer = await api.update({
+        body: { tool, approve, ...(named === undefined ? {} : { project: named }) },
+        timeoutMs: FETCH_REQUEST_MS,
+      });
       return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderUpdated(answer));
     },
     'tool undo': async invocation => {
       const tool = invocation.args[0];
       if (tool === undefined || tool === '') return usage('name the tool: fy tool undo <tool>');
-      const answer = orHeld(ToolMovedAnswerSchema).parse(
-        await client.call('POST /v1/tools/undo', { body: { tool, ...project(invocation) } }),
-      );
+      const answer = await api.undo({ body: { tool, ...project(invocation) } });
       return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderUndo(answer));
     },
     'tool use': async invocation => {
       const [tool, install] = invocation.args;
       if (tool === undefined || install === undefined)
         return usage('name the tool and the install: fy tool use <tool> <install>');
-      const answer = orHeld(ToolUseAnswerSchema).parse(
-        await client.call('POST /v1/tools/use', { body: { tool, install, ...project(invocation) } }),
-      );
+      const answer = await api.use({ body: { tool, install, ...project(invocation) } });
       return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderUse(answer));
     },
   };
