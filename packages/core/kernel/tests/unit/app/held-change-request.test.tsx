@@ -15,6 +15,8 @@ import {
   heldChangeKind,
   EDITED_WORDS,
   REFUSE_ALSO_DROPS,
+  movedSince,
+  seenEdits,
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
@@ -214,14 +216,139 @@ describe('an edit that moved under the card', () => {
     expect(moved.container.querySelector('[data-held-change-edited]')).not.toBeNull();
     expect(moved.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled).toBe(true);
     await moved.unmount();
-    // What is no longer held is forgotten: the path is a first sight again.
-    etag = 'three';
-    const gone = card(route => (route === 'GET /v1/config/status' ? status([]) : {}));
-    await heldChangeKind(gone.client, 'm1').list();
-    const after = await kind.list();
-    const fresh = await mount(<>{after[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
-    expect(fresh.container.querySelector('[data-held-change-edited]')).toBeNull();
-    await fresh.unmount();
+  });
+});
+
+/** The edited warning of the card a kind lists for `path`, drawn. */
+const editedOf = async (
+  card: { render: (own: { onDone: () => void; onRefresh: () => void }) => ReactNode } | undefined,
+) => {
+  const drawn = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+  const edited = drawn.container.querySelector('[data-held-change-edited]') !== null;
+  const allow = drawn.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled;
+  await drawn.unmount();
+  return { edited, allow };
+};
+
+describe('what the owner was first shown is not forgotten by a read', () => {
+  it('a swap through a moment when nothing is held is still an edit (harmless -> text in effect -> bad)', async () => {
+    let held: readonly object[] = [{ ...pending, path: 'swap.yaml', etag: 'harmless' }];
+    const w = card(route => (route === 'GET /v1/config/status' ? status(held) : {}));
+    const kind = heldChangeKind(w.client, 'swap-m');
+    const first = await kind.list();
+    expect(await editedOf(first[0])).toEqual({ edited: false, allow: false });
+    // The text already in effect is written back: nothing is held, and the card reads that.
+    held = [];
+    expect(await kind.list()).toEqual([]);
+    // The bad text is held under the same words.
+    held = [{ ...pending, path: 'swap.yaml', etag: 'bad' }];
+    const back = await kind.list();
+    expect(await editedOf(back[0])).toEqual({ edited: true, allow: true });
+  });
+
+  it('two machines with one path: one machine’s read neither clears the other’s memory nor makes a false alarm', async () => {
+    let a: readonly object[] = [];
+    let b: readonly object[] = [{ ...pending, path: 'both.yaml', etag: 'b1' }];
+    const wa = card(route => (route === 'GET /v1/config/status' ? status(a) : {}));
+    const wb = card(route => (route === 'GET /v1/config/status' ? status(b) : {}));
+    const kindA = heldChangeKind(wa.client, 'two-a');
+    const kindB = heldChangeKind(wb.client, 'two-b');
+    expect(await editedOf((await kindB.list())[0])).toEqual({ edited: false, allow: false });
+    // A reads and lists nothing: B's memory stays.
+    await kindA.list();
+    b = [{ ...pending, path: 'both.yaml', etag: 'b2' }];
+    expect(await editedOf((await kindB.list())[0])).toEqual({ edited: true, allow: true });
+    // A's first edit of the same path is a first sight, never an alarm.
+    a = [{ ...pending, path: 'both.yaml', etag: 'a1' }];
+    expect(await editedOf((await kindA.list())[0])).toEqual({ edited: false, allow: false });
+  });
+
+  it('the same etag with other words is edited (a value-free sentence, or a removal that loses something else)', async () => {
+    let held: readonly object[] = [
+      { ...pending, path: 'words.yaml', etag: 'same', changes: ['raises the limit from 1 to 2'] },
+    ];
+    const w = card(route => (route === 'GET /v1/config/status' ? status(held) : {}));
+    const kind = heldChangeKind(w.client, 'words-m');
+    await kind.list();
+    held = [{ ...pending, path: 'words.yaml', etag: 'same', changes: ['raises the limit from 1 to 99'] }];
+    expect(await editedOf((await kind.list())[0])).toEqual({ edited: true, allow: true });
+  });
+
+  it('is cleared only by the owner’s own Allow or Refuse on this card: the next edit is a first sight again', async () => {
+    let etag = 'one';
+    const w = card(route =>
+      route === 'GET /v1/config/status'
+        ? status([{ ...pending, path: 'done.yaml', etag }])
+        : { path: 'done.yaml', confirmed: true },
+    );
+    const kind = heldChangeKind(w.client, 'done-m');
+    const first = await kind.list();
+    const drawn = await mount(<>{first[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    await press(drawn.container, '[data-held-change-allow]');
+    await drawn.unmount();
+    etag = 'two';
+    expect(await editedOf((await kind.list())[0])).toEqual({ edited: false, allow: false });
+  });
+});
+
+describe('the cards a long-open page has seen are bounded', () => {
+  it('lists far more held changes than the memory keeps, and each card still draws', async () => {
+    const many = Array.from({ length: 230 }, (_, index) => ({
+      ...pending,
+      path: `many${String(index)}.yaml`,
+      etag: 'm',
+    }));
+    const w = card(route => (route === 'GET /v1/config/status' ? status(many) : {}));
+    const kind = heldChangeKind(w.client, 'many-m');
+    const cards = await kind.list();
+    expect(cards).toHaveLength(230);
+    expect((await kind.list()).map(each => each.key)).toEqual(cards.map(each => each.key));
+  });
+});
+
+describe('the memory of what was shown', () => {
+  const one = { etag: 'e1', changes: ['a'] };
+
+  it('is bounded: past the cap the oldest path is forgotten', () => {
+    const memory = seenEdits(2);
+    memory.first('m', 'a.yaml', one);
+    memory.first('m', 'b.yaml', one);
+    memory.first('m', 'c.yaml', one);
+    expect(memory.size()).toBe(2);
+    expect(memory.first('m', 'a.yaml', { etag: 'e2', changes: ['a'] })).toBeUndefined();
+    expect(memory.first('m', 'c.yaml', one)).toEqual(one);
+  });
+
+  it('keeps one entry per machine and path, replaces it when the owner looked again, and forgets it on forget', () => {
+    const memory = seenEdits();
+    expect(memory.first('m1', 'a.yaml', one)).toBeUndefined();
+    expect(memory.first('m2', 'a.yaml', { etag: 'x', changes: ['b'] })).toBeUndefined();
+    expect(memory.first('m1', 'a.yaml', { etag: 'e9', changes: ['z'] })).toEqual(one);
+    memory.looked('m1', 'a.yaml', { etag: 'e9', changes: ['z'] });
+    expect(memory.first('m1', 'a.yaml', one)).toEqual({ etag: 'e9', changes: ['z'] });
+    memory.forget('m1', 'a.yaml');
+    expect(memory.first('m1', 'a.yaml', one)).toBeUndefined();
+    expect(memory.size()).toBe(2);
+  });
+
+  it('says an edit moved when its etag or its words differ, never for a first sight', () => {
+    expect(movedSince(undefined, one)).toBe(false);
+    expect(movedSince(one, { etag: 'e1', changes: ['a'] })).toBe(false);
+    expect(movedSince(one, { etag: 'e2', changes: ['a'] })).toBe(true);
+    expect(movedSince(one, { etag: 'e1', changes: ['b'] })).toBe(true);
+    expect(movedSince(one, { etag: 'e1', changes: ['a', 'b'] })).toBe(true);
+  });
+});
+
+describe('a removal', () => {
+  const removal = { path: 'limits.yaml', etag: 'absent', changes: ['lifts the limit from 9 to 10'] };
+
+  it('draws "The removal of" and not "A change to"', async () => {
+    const view = await mount(card(() => ({}), removal).element);
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('The removal of limits.yaml loosens');
+    expect(text).not.toContain('A change to');
+    await view.unmount();
   });
 });
 

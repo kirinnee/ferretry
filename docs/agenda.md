@@ -894,12 +894,19 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   **Refuse**, and Refuse is the recommended one.
 - **A new etag is a new Request.** The Request's key is a digest of the file and the edit's full etag. When the file's held
   edit changes (a ferret rewrites it, a hand edit, another ferret overwrites it) the old Request ends `cleared` and a new one is
-  raised and pushed, so an Allow never rides from one text to another. The one exception is the OWNER's own save over the waiting
+  raised, so an Allow never rides from one text to another. **Nothing pushes these Requests** (the kernel never calls
+  `requestPush`, and `config-held:` is not a push prefix): the owner sees one only in the app, so the Requests entry below is the
+  warning of a swap. The one exception is the OWNER's own save over the waiting
   edit: they wrote that text, so it stays the same Request, now naming the current edit, the ferret kept and "and your own
   save" said.
-- **The Requests entry refuses a swap too.** In the Requests screen, if the etag shown for a path differs from the one it first showed,
-  the entry says "This change was edited since you opened it", keeps Allow off until the owner has looked again (an explicit
-  press, or following its Review link to Settings › Files), and links the file.
+- **The Requests entry refuses a swap too.** In the Requests screen, if the etag OR the sentences shown for a path differ from the
+  ones it first showed, the entry says "This change was edited since you opened it", keeps Allow off until the owner has looked again
+  (an explicit press, or following its Review link to Settings › Files), and links the file. What it first showed is remembered **per
+  machine and path**, is never forgotten because a read does not list the path (a ferret can swap the text through a moment when
+  nothing is held, and another machine's read says nothing of this one), and goes only when the owner's own Allow or Refuse on that
+  entry succeeds; the memory holds at most 200 paths. A removal reads "The removal of <file>". A removal's etag is always
+  `absent`, so the etag alone cannot tell two removals of one file apart (the sentences are compared too, but the Request's key and
+  Allow do not use them yet: a declared gap until the kernel's `absent` etag is fixed).
 - **It ends by itself.** When the edit is confirmed, discarded, or saved so that it no longer loosens, the daemon ends the
   Request as settled. A restart ends the ones whose edit is gone.
 - **Asked again.** A Request the daemon ended is never reused: the same edit made again (after a Refuse, after an Allow and a
@@ -917,7 +924,10 @@ Requests screen shows the change as it is now); several held edits by one ferret
 each is not built); a Request the owner answered or dismissed while the edit stayed held is not raised again for that edit, and
 one the owner answered that the daemon then ended before a restart is the one case a repeated edit is not asked about; a
 Request raised for an edit before a restart is not given its author again (the status says it is not known); the plugin switch
-(`POST /v1/plugins/switch`) does not claim itself as the owner's, so a held switch reads as made by nobody known.
+(`POST /v1/plugins/switch`) does not claim itself as the owner's, so a held switch reads as made by nobody known; a ferret that
+is renamed after it made an edit still has the OLD callsign in the Request's stored text (the entry looks the name up fresh), so
+that text can later point at another ferret; an edit that has had 20 Requests is no longer raised: the daemon says so once in its log
+and the entry in the app is the only sign.
 
 ## Verbs
 

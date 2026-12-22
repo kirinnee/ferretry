@@ -268,6 +268,8 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   /** Who claimed the write that made each held etag (`<path>@<etag>`). */
   const claims = new Map<string, HeldWriter>();
   const writes = new Map<string, Set<Promise<void>>>();
+  /** The edits that reached {@link MAX_REISSUE}: said once, never looked up again. */
+  const gaveUp = new Set<string>();
   /** The Requests this daemon ended: the same edit made again is a NEW Request, never one of these. */
   const ended = new Set<string>();
   let swept = false;
@@ -376,6 +378,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     edit: HeldConfigEdit,
     before: HeldAuthor | undefined,
   ): Promise<void> => {
+    if (gaveUp.has(key)) return;
     try {
       const author = carried(edit, before);
       for (let n = 0; n <= MAX_REISSUE; n += 1) {
@@ -399,7 +402,9 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
           return;
         }
       }
-      throw new Error('too many requests for one edit');
+      // Said once and no more: this is not a fault to retry, so it is no trouble and no 30 s warning loop.
+      gaveUp.add(key);
+      options.log.warn('a held change has had too many requests; no more are raised for it', { path: edit.path });
     } catch {
       // Raised again by the retry, the next move or boot. Only the path is named, never a sentence.
       trouble = true;
@@ -448,8 +453,14 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       }
     }
     for (const [key, edit] of wanted) if (!tracked.has(key)) await raise(asks, key, edit, replaced.get(key)?.author);
-    // A claim is kept only while its edit is held.
-    const keep = new Set([...wanted.values()].map(claimKey));
+    // A claim is kept only while its edit is held. The held list is read NOW, not before the raise: a write that landed while
+    // the raise was out keeps its author.
+    // The edits given up on are remembered while held; of those no longer held only the newest {@link MAX_CLAIMS} are.
+    for (const old of gaveUp) {
+      if (gaveUp.size <= MAX_CLAIMS) break;
+      if (!wanted.has(old)) gaveUp.delete(old);
+    }
+    const keep = new Set([...wanted.values(), ...options.held()].map(claimKey));
     for (const key of [...claims.keys()]) if (!keep.has(key)) claims.delete(key);
   };
 

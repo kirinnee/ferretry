@@ -9,10 +9,13 @@
  *   gets (the shell raises the passkey around the call). REFUSE is `POST /v1/config/discard {path, etag}`.
  * - A STALE etag (the edit moved after it was read) is said, and the card reads again.
  * - WHO made it is one sentence the daemon wrote (the ferret by callsign, from the session credential, or "not known").
- * - AN EDIT THAT MOVED UNDER THE CARD cannot ride on a look at the old one: when the etag of a path differs from the one
- *   first shown here, the card says it was edited since you opened it, keeps Allow off until the owner has looked at it
- *   again (an explicit press, never the card's own re-read), and links the file in Settings › Files. A sentence without a
- *   value ("changed Codex hooks") stands for any text, so only an etag the owner has looked at is ever confirmed.
+ * - AN EDIT THAT MOVED UNDER THE CARD cannot ride on a look at the old one: when the etag OR the sentences of a path differ
+ *   from the ones first shown here, the card says it was edited since you opened it, keeps Allow off until the owner has
+ *   looked at it again (an explicit press, never the card's own re-read), and links the file in Settings › Files. A sentence
+ *   without a value ("changed Codex hooks") stands for any text, so only an etag the owner has looked at is ever confirmed.
+ *   What was first shown is remembered per MACHINE and path ({@link seenEdits}), is never forgotten because a read does not
+ *   list it (the edit may be swapped through a moment when nothing is held), and goes only when the owner's own Allow or
+ *   Refuse on this card succeeds.
  * Nothing here reads a file.
  *
  * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself.
@@ -48,6 +51,9 @@ export const EDITED_WORDS =
 /** What Refuse drops besides the loosening the card names: the whole waiting version goes, so a save that waits with it goes too. */
 export const REFUSE_ALSO_DROPS =
   'Refuse puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.';
+
+/** The etag of a held REMOVAL (the daemon's `ABSENT_CONFIG_ETAG`): the card words it "The removal of". */
+const REMOVAL_ETAG = 'absent';
 
 /** One held edit: what it changes, who made it, and the two acts. */
 export function HeldChangeCard({
@@ -93,8 +99,9 @@ export function HeldChangeCard({
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
       <p className="m-0 break-words text-ui leading-base text-fg">
-        A change to <strong>{pending.path}</strong> loosens what this machine allows, so it is held. The earlier version
-        stays in effect until you decide.
+        {pending.etag === REMOVAL_ETAG ? 'The removal of ' : 'A change to '}
+        <strong>{pending.path}</strong> loosens what this machine allows, so it is held. The earlier version stays in
+        effect until you decide.
       </p>
       <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6">
         {pending.changes.map(change => (
@@ -171,22 +178,80 @@ export function HeldChangeCard({
   );
 }
 
-/** When each held edit was first seen here, so the host orders cards newest first and a re-read does not reshuffle them. */
-const firstSeen = new Map<string, string>();
+/** How many entries each memory below keeps; the oldest goes first. */
+const MAX_REMEMBERED = 200;
+
+/** What the owner was first shown (or has looked at again) of one held edit. */
+export interface SeenEdit {
+  readonly etag: string;
+  readonly changes: readonly string[];
+}
+
+const sameSentences = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((sentence, index) => sentence === b[index]);
+
+/** Whether an edit is not the one that was seen: another etag, or other words (a removal's etag is always the same). */
+export const movedSince = (seen: SeenEdit | undefined, now: SeenEdit): boolean =>
+  seen !== undefined && (seen.etag !== now.etag || !sameSentences(seen.changes, now.changes));
+
 /**
- * The etag of each path the owner has been shown (or has looked at again). A card whose etag differs is an edit that moved
- * after it was first shown. Kept per page load, bounded by the files a machine declares.
+ * The edit first shown for each MACHINE and path. It is never pruned by a read that does not list the path (an edit can be
+ * swapped through a moment when nothing is held, and another machine's read says nothing of this one): it goes when the
+ * owner's own Allow or Refuse succeeds ({@link forget}), or as the oldest of a bounded number.
  */
-const shownEtag = new Map<string, string>();
+export function seenEdits(cap: number = MAX_REMEMBERED) {
+  const seen = new Map<string, SeenEdit>();
+  const keyOf = (daemon: string, path: string): string => `${daemon}\u0000${path}`;
+  const put = (daemon: string, path: string, edit: SeenEdit): void => {
+    const key = keyOf(daemon, path);
+    seen.delete(key);
+    seen.set(key, edit);
+    for (const old of seen.keys()) {
+      if (seen.size <= cap) break;
+      seen.delete(old);
+    }
+  };
+  return {
+    /** What was first shown for this path on this machine; it remembers `now` when nothing was. */
+    first(daemon: string, path: string, now: SeenEdit): SeenEdit | undefined {
+      const first = seen.get(keyOf(daemon, path));
+      if (first === undefined) put(daemon, path, now);
+      return first;
+    },
+    /** The owner looked at this edit again: it is the one they have seen now. */
+    looked: put,
+    /** The owner's own Allow or Refuse on this card succeeded. */
+    forget(daemon: string, path: string): void {
+      seen.delete(keyOf(daemon, path));
+    },
+    size: (): number => seen.size,
+  };
+}
+
+/** What the owner has seen, per machine and path, for this page load. */
+const seen = seenEdits();
+
+/** When each held edit was first seen here (per machine), so the host orders cards newest first and a re-read does not reshuffle them. */
+const firstSeen = new Map<string, string>();
 
 /** One held edit as a card of the Requests modal. `reviewTo` is Settings › Files on this machine. */
-export function heldChangeCard(client: KernelClient, pending: ConfigPending, reviewTo?: string): RequestCard {
+export function heldChangeCard(
+  client: KernelClient,
+  pending: ConfigPending,
+  reviewTo?: string,
+  daemon: string = '',
+): RequestCard {
   const key = `config-held:${pending.path}@${pending.etag}`;
-  const raisedAt = firstSeen.get(key) ?? new Date().toISOString();
-  firstSeen.set(key, raisedAt);
-  const first = shownEtag.get(pending.path);
-  if (first === undefined) shownEtag.set(pending.path, pending.etag);
-  const edited = first !== undefined && first !== pending.etag;
+  const memory = `${daemon}\u0000${key}`;
+  const raisedAt = firstSeen.get(memory) ?? new Date().toISOString();
+  firstSeen.delete(memory);
+  firstSeen.set(memory, raisedAt);
+  for (const old of firstSeen.keys()) {
+    if (firstSeen.size <= MAX_REMEMBERED) break;
+    firstSeen.delete(old);
+  }
+  const now = { etag: pending.etag, changes: pending.changes };
+  const edited = movedSince(seen.first(daemon, pending.path, now), now);
   return {
     key,
     ...(pending.ask === undefined ? {} : { ask: pending.ask }),
@@ -200,8 +265,13 @@ export function heldChangeCard(client: KernelClient, pending: ConfigPending, rev
         pending={pending}
         edited={edited}
         {...(reviewTo === undefined ? {} : { reviewTo })}
-        onLooked={etag => void shownEtag.set(pending.path, etag)}
-        onDone={onDone}
+        onLooked={() => seen.looked(daemon, pending.path, now)}
+        onDone={() => {
+          // Only the owner's own Allow or Refuse on this card ends what was shown of this path.
+          seen.forget(daemon, pending.path);
+          firstSeen.delete(memory);
+          onDone();
+        }}
         onRefresh={onRefresh}
       />
     ),
@@ -212,16 +282,8 @@ export function heldChangeCard(client: KernelClient, pending: ConfigPending, rev
 export function heldChangeKind(client: KernelClient, daemon?: string): RequestKind {
   const reviewTo = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'kernel', 'files');
   return {
-    list: async () => {
-      const held = (await readConfigStatus(client)).pending;
-      const cards = held.map(pending => heldChangeCard(client, pending, reviewTo));
-      // What is no longer held is forgotten, so neither map grows with the edits a long-open page has seen.
-      const keys = new Set(cards.map(card => card.key));
-      for (const key of [...firstSeen.keys()]) if (!keys.has(key)) firstSeen.delete(key);
-      const paths = new Set(held.map(pending => pending.path));
-      for (const path of [...shownEtag.keys()]) if (!paths.has(path)) shownEtag.delete(path);
-      return cards;
-    },
+    list: async () =>
+      (await readConfigStatus(client)).pending.map(pending => heldChangeCard(client, pending, reviewTo, daemon)),
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),
   };
 }

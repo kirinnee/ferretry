@@ -54,6 +54,7 @@ function fakeAsks(): HeldRequestAsks & {
   readonly asks: Ask[];
   readonly raised: HeldRequestInput[];
   failRaises: number;
+  raiseDelay: number;
 } {
   const asks: Ask[] = [];
   const raised: HeldRequestInput[] = [];
@@ -61,7 +62,9 @@ function fakeAsks(): HeldRequestAsks & {
     asks,
     raised,
     failRaises: 0,
+    raiseDelay: 0,
     raiseRequest: async (input: HeldRequestInput, meta: { readonly requestId: string }) => {
+      if (self.raiseDelay > 0) await Bun.sleep(self.raiseDelay);
       if (self.failRaises > 0) {
         self.failRaises -= 1;
         throw new Error('asks is busy');
@@ -95,7 +98,12 @@ function fakeAsks(): HeldRequestAsks & {
         : { raiseKey: found.key, ...(found.closeReason === undefined ? {} : { closeReason: found.closeReason }) };
     },
   };
-  return self as unknown as HeldRequestAsks & { asks: Ask[]; raised: HeldRequestInput[]; failRaises: number };
+  return self as unknown as HeldRequestAsks & {
+    asks: Ask[];
+    raised: HeldRequestInput[];
+    failRaises: number;
+    raiseDelay: number;
+  };
 }
 
 function harness(
@@ -830,7 +838,90 @@ describe('the same edit made again', () => {
       await settle();
     }
     expect(h.asks.raised.length).toBeLessThanOrEqual(22);
-    expect(h.lines.join('\n')).toContain('could not be raised');
+    // Said ONCE, and it is no trouble: no 30 s retry is armed and no warning repeats.
+    const said = h.lines.filter(line => line.includes('too many requests'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('voice.yaml');
+    expect(h.lines.filter(line => line.includes('could not be raised'))).toHaveLength(0);
+    expect(h.timers).toHaveLength(0);
+  });
+
+  test('past the cap a later reconcile looks nothing up and says nothing more', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1')] });
+    h.raiser.start();
+    await settle();
+    for (let round = 0; round < 25; round += 1) {
+      h.held.length = 0;
+      h.move('voice.yaml', 'valid');
+      await settle();
+      h.held.push(edit('voice.yaml', 'e1'));
+      h.move('voice.yaml', 'held');
+      await settle();
+    }
+    const raised = h.asks.raised.length;
+    h.move('voice.yaml', 'held');
+    await settle();
+    h.move('voice.yaml', 'held');
+    await settle();
+    expect(h.asks.raised).toHaveLength(raised);
+    expect(h.lines.filter(line => line.includes('too many requests'))).toHaveLength(1);
+  });
+});
+
+describe('the edits given up on are bounded', () => {
+  test('more edits given up on than the memory keeps: none is forgotten while held, the oldest once gone', async () => {
+    const h = harness();
+    const edits = Array.from({ length: 205 }, (_, index) => edit(`f${String(index)}.yaml`, 'e1'));
+    for (const each of edits)
+      for (let n = 0; n <= 20; n += 1)
+        h.asks.asks.push({
+          id: `S${each.path}.${String(n)}`,
+          key: n === 0 ? heldKeyOf(each) : `${heldKeyOf(each)}.${String(n)}`,
+          input: heldRequestOf(each),
+          state: 'dismissed',
+          closeReason: 'source-gone',
+        });
+    h.held.push(...edits);
+    h.raiser.start();
+    await settle();
+    await Bun.sleep(50);
+    expect(h.lines.filter(line => line.includes('too many requests'))).toHaveLength(205);
+    expect(h.asks.raised).toHaveLength(0);
+    // While they are all held none is forgotten (no thrash), however many.
+    h.move('f0.yaml', 'held');
+    await settle();
+    await Bun.sleep(50);
+    expect(h.lines.filter(line => line.includes('too many requests'))).toHaveLength(205);
+    // Once they are gone only the newest 200 are remembered: the oldest is looked at (and said) again, the newest is not.
+    h.held.splice(0, h.held.length, edits[204] as HeldConfig);
+    h.move('f204.yaml', 'held');
+    await settle();
+    h.held.push(edits[0] as HeldConfig);
+    h.move('f0.yaml', 'held');
+    await settle();
+    await Bun.sleep(50);
+    expect(h.lines.filter(line => line.includes('too many requests'))).toHaveLength(206);
+  });
+});
+
+describe('a second write that lands while the first one is being raised', () => {
+  test('keeps its author: wren then mallory 20 ms later names mallory, not "nobody claimed"', async () => {
+    const h = harness();
+    h.asks.raiseDelay = 80;
+    h.raiser.start();
+    await settle();
+    h.raiser.writing({ ferret: 'f-wren' }, 'voice.yaml')('e1');
+    h.held.splice(0, h.held.length, edit('voice.yaml', 'e1'));
+    h.move('voice.yaml', 'held');
+    await Bun.sleep(20);
+    h.raiser.writing({ ferret: 'f-mallory' }, 'voice.yaml')('e2');
+    h.held.splice(0, h.held.length, edit('voice.yaml', 'e2'));
+    h.move('voice.yaml', 'held');
+    await Bun.sleep(400);
+    const last = h.asks.raised.at(-1)?.context ?? '';
+    expect(last).toContain('Made by the ferret :mallory (named by its session credential).');
+    expect(last).not.toContain('nobody claimed');
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).madeByLine).toContain(':mallory');
   });
 });
 
