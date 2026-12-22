@@ -153,10 +153,17 @@ export function TreeCanvas({
     });
   }, [layout, size]);
 
-  // Cards that were not there on the last drawing slide out of the one they hang from.
+  // Cards that were not there on the last drawing slide out of the one they hang from. The set is fixed until the layout changes again,
+  // so a later render (a new height, a selection) does not take the attribute away and cut the slide short.
   const seen = useRef<ReadonlySet<string>>(new Set());
   const born = useRef(false);
-  const fresh = born.current ? layout.nodes.filter(node => !seen.current.has(node.id)) : [];
+  const fresh = useMemo(
+    () =>
+      born.current
+        ? new Set(layout.nodes.filter(node => !seen.current.has(node.id)).map(node => node.id))
+        : new Set<string>(),
+    [layout],
+  );
   useEffect(() => {
     seen.current = new Set(layout.nodes.map(node => node.id));
     born.current = layout.nodes.length > 0;
@@ -339,7 +346,7 @@ export function TreeCanvas({
               const foldable = info.below > 0 && !node.chip && node.id !== here;
               const from = at.get(parentOf.get(node.id) ?? '');
               const by = startedBy(node.id);
-              const slides = fresh.some(candidate => candidate.id === node.id) && from !== undefined;
+              const slides = fresh.has(node.id) && from !== undefined;
               return (
                 <div
                   aria-expanded={info.below > 0 ? isOpen : undefined}

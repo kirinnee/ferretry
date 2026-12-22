@@ -320,17 +320,18 @@ describe('moving', () => {
     const pinch = new window.WheelEvent('wheel', {
       bubbles: true,
       cancelable: true,
-      ctrlKey: true,
       deltaY: -100,
       clientX: 50,
       clientY: 50,
     });
+    Object.defineProperty(pinch, 'ctrlKey', { value: true });
     await act(async () => {
       surface.dispatchEvent(pinch);
     });
     expect(scale()).toBeGreaterThan(start);
     expect(pinch.defaultPrevented).toBe(true);
-    const out = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, metaKey: true, deltaY: 100 });
+    const out = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 });
+    Object.defineProperty(out, 'metaKey', { value: true });
     await act(async () => {
       surface.dispatchEvent(out);
     });
