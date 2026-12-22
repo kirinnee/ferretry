@@ -11,3 +11,4 @@ export interface BoardAgendaContextSources {
 export function boardAgendaContext(sources: BoardAgendaContextSources): AgendaBoardContext {
   return { focusOf: async ferret => await sources.focusOf(ferret) };
 }
+// preflight smoke
