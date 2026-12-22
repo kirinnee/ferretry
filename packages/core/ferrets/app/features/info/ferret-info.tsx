@@ -111,7 +111,7 @@ const reading = (read: InfoRead<unknown>): ReactNode =>
   read.kind === 'failed' ? (
     <InfoNote>{`Couldn’t read this ferret: ${read.reason}`}</InfoNote>
   ) : (
-    <Loading kind="page" label="Reading this ferret…" />
+    <Loading kind="panel" label="Reading this ferret…" />
   );
 
 /** Setup › Info: what this ferret IS: its name, task, state, folder, worktree, lineage and times. */

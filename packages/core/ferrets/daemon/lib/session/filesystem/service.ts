@@ -436,10 +436,37 @@ export class SessionFilesystem {
       // saving `f.txt`) takes the same lock for the same file.
       return await hooks.locks.run(
         `${pinned.rootReal}/${rel}`,
-        async () => await this.saveLocked(pinned, rel, bytes, input, hooks),
+        async () =>
+          await this.saveLocked(pinned, rel, bytes, input, hooks).catch((error: unknown) =>
+            this.rewrittenIsNotGone(pinned, rel, error),
+          ),
       );
     } finally {
       await pinned.close();
+    }
+  }
+
+  /**
+   * A save that met "nothing at the name" says so only when nothing is there. A ferret that REWROTE the file (a write in
+   * place moves its change time, a rename puts another file at the name) makes the early checks fail as "not found", and the
+   * person's page reads that as a deletion; if a file is at the name now, the answer is the one every later look gives:
+   * `changed` (409). Nothing was written either way, and a name with nothing at it stays `not_found`.
+   */
+  private async rewrittenIsNotGone(pinned: PinnedRoot, rel: string, error: unknown): Promise<never> {
+    if (error instanceof FsError && error.code === 'not_found' && (await this.fileIsAt(pinned, rel)))
+      throw new SaveRefusal('changed', `${rel} changed while it was being saved, so nothing was written`);
+    throw error;
+  }
+
+  private async fileIsAt(pinned: PinnedRoot, rel: string): Promise<boolean> {
+    let target: PinnedTarget | undefined;
+    try {
+      target = await pinned.open(rel);
+      return target.metadata.type === 'file';
+    } catch {
+      return false;
+    } finally {
+      await target?.close();
     }
   }
 

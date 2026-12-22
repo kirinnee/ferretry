@@ -1996,6 +1996,10 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
     if (rest === '/prompt') return json({ turnState: 'your-turn', turnStateAt: ago(2) });
     if (rest === '/sends') return json([]);
     if (rest === '/queue') return json({ items: [] });
+    // Context and Time read the transcripts, which this fake machine does not have: a refusal in words, so the panel's first read ENDS
+    // (a loader that never stops would also hold every picture of the page back).
+    if (rest === '/context' || rest === '/time')
+      return json({ code: 'no-transcripts', error: 'This fake machine keeps no transcripts to read.' }, 404);
     if (rest === '/agenda')
       return json({
         v: 1,
