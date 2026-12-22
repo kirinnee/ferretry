@@ -13,8 +13,10 @@ import {
 } from '../../../app/features/time/pack-model.ts';
 import { fakeClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
+import { openAllSections, startClosed } from './support/folds.ts';
 import { timePack } from './support/time-pack.ts';
 
+startClosed();
 const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
 const click = (container: HTMLElement, selector: string) =>
   interact(() => (container.querySelector(selector) as HTMLElement).click());
@@ -106,10 +108,12 @@ describe('usage#0 Time: the pack', () => {
     );
     await interact(() => (pack as HTMLElement).click());
     await pause(20);
+    await openAllSections(view.container);
     expect(view.container.querySelector('[data-time-say]')?.textContent?.replaceAll('\u00a0', ' ')).toBe(
       '6 ferrets. Three waited 2 h 10 min for other ferrets.',
     );
     await click(view.container, '[data-segment="cool"]');
+    await openAllSections(view.container);
     expect(view.container.querySelector('[data-pack-handoffs]')?.textContent).toContain(
       'otto and pax did not say they were done.',
     );

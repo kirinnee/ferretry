@@ -9,6 +9,7 @@ import type { OverviewBar, TimelineBar, TimelineLane } from '@ferretry/app/ui';
 import type { TimeAnalysis, TimeBeside, TimeCostParts, TimeKind, TimeSpan, TimeTurn } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { formatDuration } from './format.ts';
+import { countedMs, type LeftOut, NOTHING_LEFT_OUT, notCounted } from './left-out.ts';
 
 export type TimeUnit = 'time' | 'cost';
 
@@ -25,7 +26,11 @@ export const KIND_WORD: Readonly<Record<TimeKind, string>> = {
   none: 'Nothing recorded',
 };
 
-/** Theme tokens only (`--viz-n` and the status tokens); waiting is told by stripes, never by this colour alone. */
+/**
+ * Theme tokens only; waiting is told by stripes, never by this colour alone. The kinds that are work take `--viz-n`; the two that
+ * are not (idle, nothing recorded) take two quiet neutrals, and NO kind takes `--accent`, which is the model's colour in some themes
+ * (tests/unit/app/time-kind-colours.test.ts holds every theme to "no two kinds alike").
+ */
 export const KIND_TONE: Readonly<Record<TimeKind, string>> = {
   model: 'var(--viz-1)',
   build: 'var(--viz-2)',
@@ -34,8 +39,8 @@ export const KIND_TONE: Readonly<Record<TimeKind, string>> = {
   ferret: 'var(--viz-5)',
   you: 'var(--viz-6)',
   sleep: 'var(--viz-7)',
-  idle: 'var(--accent)',
-  none: 'var(--pend)',
+  idle: 'var(--fg-soft)',
+  none: 'var(--border-strong)',
 };
 
 /** A turn is no category of cost, so it has no category colour: the parts under it carry those. */
@@ -59,7 +64,17 @@ export interface BreakdownRow {
   readonly value: number;
   /** Whole percent; the rows add up to 100. */
   readonly share: number;
+  /** Drawn as an outline only (idle and nothing recorded are not work): a different FORM, so no colour has to carry the difference. */
+  readonly hollow?: boolean;
+  /** Hollow with a dashed outline: told from the other hollow kind by its form, since two quiet neutrals can sit close in a theme. */
+  readonly dashed?: boolean;
 }
+
+/** The kinds that are not work: idle and "Nothing recorded" are drawn hollow, in every theme. */
+export const HOLLOW_KINDS: ReadonlySet<TimeKind> = new Set<TimeKind>(['idle', 'none']);
+
+/** Of the two hollow kinds, "Nothing recorded" has a dashed outline and idle a solid one. */
+export const DASHED_KINDS: ReadonlySet<TimeKind> = new Set<TimeKind>(['none']);
 
 /**
  * Whole-percent shares that add up to exactly 100 (the largest remainders take the spare points), where a part that is not
@@ -107,15 +122,19 @@ const failuresOf = (analysis: TimeAnalysis): ReadonlyMap<TimeKind, number> => {
 export function backgroundFailures(
   analysis: TimeAnalysis,
   rows: readonly BreakdownRow[],
+  leftOut: LeftOut = NOTHING_LEFT_OUT,
 ): readonly { readonly word: string; readonly failed: number }[] {
   const shown = new Set(rows.map(row => row.key));
   return [...failuresOf(analysis)]
-    .filter(([kind]) => !shown.has(kind))
+    .filter(([kind]) => !shown.has(kind) && !leftOut.has(kind))
     .map(([kind, failed]) => ({ word: KIND_WORD[kind], failed }));
 }
 
-/** Where the time went: one row per kind (waiting and working of a kind together), largest first. A row is striped when all of it was waiting. */
-export function timeRows(analysis: TimeAnalysis): readonly BreakdownRow[] {
+/**
+ * Where the time went: one row per kind (waiting and working of a kind together), largest first, of the kinds that are counted (the
+ * ones in `leftOut` have no row, and the shares are of what is counted). A row is striped when all of it was waiting.
+ */
+export function timeRows(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT_OUT): readonly BreakdownRow[] {
   const kinds = new Map<TimeKind, { ms: number; working: number }>();
   const failures = failuresOf(analysis);
   for (const total of analysis.totals) {
@@ -125,7 +144,7 @@ export function timeRows(analysis: TimeAnalysis): readonly BreakdownRow[] {
     kinds.set(total.kind, row);
   }
   const rows = [...kinds.entries()]
-    .filter(([, row]) => row.ms > 0)
+    .filter(([kind, row]) => row.ms > 0 && !leftOut.has(kind))
     .map(([kind, row]) => ({
       key: kind,
       word: KIND_WORD[kind],
@@ -133,9 +152,26 @@ export function timeRows(analysis: TimeAnalysis): readonly BreakdownRow[] {
       striped: row.working === 0,
       value: row.ms,
       failed: failures.get(kind) ?? 0,
+      hollow: HOLLOW_KINDS.has(kind),
+      dashed: DASHED_KINDS.has(kind),
     }))
     .sort((a, b) => b.value - a.value);
   return withShares(rows);
+}
+
+/** The kinds left out that have time, largest first, as rows with no share: they sit at the end of the list, dimmed. */
+export function leftOutRows(analysis: TimeAnalysis, leftOut: LeftOut): readonly BreakdownRow[] {
+  return notCounted(analysis, leftOut).map(each => ({
+    key: each.kind,
+    word: KIND_WORD[each.kind],
+    tone: KIND_TONE[each.kind],
+    striped: false,
+    value: each.ms,
+    failed: 0,
+    share: 0,
+    hollow: HOLLOW_KINDS.has(each.kind),
+    dashed: DASHED_KINDS.has(each.kind),
+  }));
 }
 
 /** Where the money went: the four parts of the cost, largest first. */
@@ -158,8 +194,10 @@ export interface Headline {
   readonly sub: string;
 }
 
-const msOf = (analysis: TimeAnalysis, kinds: readonly TimeKind[]): number =>
-  analysis.totals.filter(total => kinds.includes(total.kind)).reduce((sum, total) => sum + total.ms, 0);
+const msOf = (analysis: TimeAnalysis, kinds: readonly TimeKind[], leftOut: LeftOut): number =>
+  analysis.totals
+    .filter(total => kinds.includes(total.kind) && !leftOut.has(total.kind))
+    .reduce((sum, total) => sum + total.ms, 0);
 
 /** How the largest kind of time is named when it is not builds, tests and CI. */
 const LARGEST_SENTENCE: Readonly<Record<Exclude<TimeKind, 'build' | 'ci'>, (spent: string, wall: string) => string>> = {
@@ -172,27 +210,43 @@ const LARGEST_SENTENCE: Readonly<Record<Exclude<TimeKind, 'build' | 'ci'>, (spen
   none: (spent, wall) => `No record explains ${spent} of ${wall}.`,
 };
 
+/** What the builds-and-CI group is called when one of its two kinds is left out: only what is counted is named. */
+const buildsGroup = (
+  leftOut: LeftOut,
+): { readonly name: string; readonly went: (spent: string, wall: string) => string } => {
+  if (leftOut.has('ci'))
+    return { name: 'Builds and tests', went: (spent, wall) => `${spent} of ${wall} went on builds and tests.` };
+  if (leftOut.has('build'))
+    return { name: 'Waiting for CI', went: (spent, wall) => `${spent} of ${wall} was spent waiting for CI.` };
+  return { name: 'Builds, tests and CI', went: (spent, wall) => `${spent} of ${wall} went on builds, tests and CI.` };
+};
+
 /** The one sentence over the page for a duration: builds, tests and CI when they are the largest group, else the honest largest. */
-export function durationHeadline(analysis: TimeAnalysis): Headline {
-  const wall = analysis.wallMs;
-  if (wall <= 0) return { say: 'No time has been recorded yet.', sub: '' };
-  const builds = msOf(analysis, ['build', 'ci']);
-  const model = msOf(analysis, ['model']);
+export function durationHeadline(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT_OUT): Headline {
+  if (analysis.wallMs <= 0) return { say: 'No time has been recorded yet.', sub: '' };
+  // The sentence speaks of what is counted: the same set the shares and the timeline read.
+  const wall = countedMs(analysis, leftOut);
+  if (wall <= 0) return { say: 'Every kind of time is left out, so there is nothing to count.', sub: '' };
+  const builds = msOf(analysis, ['build', 'ci'], leftOut);
+  const model = msOf(analysis, ['model'], leftOut);
   const others = (Object.keys(LARGEST_SENTENCE) as (keyof typeof LARGEST_SENTENCE)[])
-    .map(kind => ({ kind, ms: msOf(analysis, [kind]) }))
+    .filter(kind => !leftOut.has(kind))
+    .map(kind => ({ kind, ms: msOf(analysis, [kind], leftOut) }))
     .sort((a, b) => b.ms - a.ms);
   const top = others[0];
   const wallText = formatDuration(wall);
   const eachOnce = 'Each minute is counted once.';
+  const group = buildsGroup(leftOut);
   if (builds > 0 && (top === undefined || builds >= top.ms))
     return {
-      say: `${formatDuration(builds)} of ${wallText} went on builds, tests and CI.`,
-      sub: `The model itself worked for ${formatDuration(model)}. ${eachOnce}`,
+      say: group.went(formatDuration(builds), wallText),
+      // A kind left out is not told as 0: its sentence is simply not said.
+      sub: leftOut.has('model') ? eachOnce : `The model itself worked for ${formatDuration(model)}. ${eachOnce}`,
     };
   if (top === undefined) return { say: `${wallText} was recorded.`, sub: eachOnce };
   return {
     say: LARGEST_SENTENCE[top.kind](formatDuration(top.ms), wallText),
-    sub: builds > 0 ? `Builds, tests and CI took ${formatDuration(builds)}. ${eachOnce}` : eachOnce,
+    sub: builds > 0 ? `${group.name} took ${formatDuration(builds)}. ${eachOnce}` : eachOnce,
   };
 }
 
@@ -275,7 +329,13 @@ export interface ClockFor {
 const percent = (part: number, whole: number): number =>
   whole > 0 ? Math.max(1, Math.round((part / whole) * 100)) : 0;
 
-function spanBar(span: TimeSpan | TimeBeside, lane: string, wall: number, clock: ClockFor['at']): TimelineBar {
+function spanBar(
+  span: TimeSpan | TimeBeside,
+  lane: string,
+  wall: number,
+  clock: ClockFor['at'],
+  leftOut: LeftOut,
+): TimelineBar {
   const label = spanLabel(span);
   const length = span.to - span.from;
   // A short stretch is told to the second; a long one to the minute.
@@ -300,6 +360,8 @@ function spanBar(span: TimeSpan | TimeBeside, lane: string, wall: number, clock:
     ...(span.failed === true ? { failed: true } : {}),
     readout: `${first}\n${second}`,
     group: span.kind,
+    // A left-out kind is drawn dimmed: it is on the timeline, and not counted.
+    ...(leftOut.has(span.kind) ? { dim: true } : {}),
   };
 }
 
@@ -308,12 +370,16 @@ export const overviewOf = (analysis: TimeAnalysis): readonly OverviewBar[] =>
   analysis.main.map(span => ({ from: span.from, to: span.to, tone: KIND_TONE[span.kind], striped: span.waiting }));
 
 /** The lanes of the duration timeline: what the ferret was doing, and (only when there are any) what ran beside it. */
-export function timeLanes(analysis: TimeAnalysis, clock: ClockFor['at']): readonly TimelineLane[] {
+export function timeLanes(
+  analysis: TimeAnalysis,
+  clock: ClockFor['at'],
+  leftOut: LeftOut = NOTHING_LEFT_OUT,
+): readonly TimelineLane[] {
   const lanes: TimelineLane[] = [
     {
       key: 'main',
       label: 'What it was doing',
-      bars: analysis.main.map(span => spanBar(span, 'm', analysis.wallMs, clock)),
+      bars: analysis.main.map(span => spanBar(span, 'm', analysis.wallMs, clock, leftOut)),
     },
   ];
   if (analysis.beside.length > 0)
@@ -321,7 +387,7 @@ export function timeLanes(analysis: TimeAnalysis, clock: ClockFor['at']): readon
       key: 'beside',
       label: 'In the background, not in the totals',
       short: 'Background, not in totals',
-      bars: analysis.beside.map(span => spanBar(span, 'b', analysis.wallMs, clock)),
+      bars: analysis.beside.map(span => spanBar(span, 'b', analysis.wallMs, clock, leftOut)),
     });
   return lanes;
 }
@@ -398,3 +464,49 @@ export const dearestTurns = (analysis: TimeAnalysis, count = 5): readonly TimeTu
     .filter(turn => turn.usdMicros !== null && turn.usdMicros > 0)
     .sort((a, b) => (b.usdMicros ?? 0) - (a.usdMicros ?? 0))
     .slice(0, count);
+
+/** The one closed line of "Where it went": the two largest parts and their shares ("Model thinking 38%, Builds and tests here 25%"). */
+export function whereSummary(rows: readonly BreakdownRow[], leftOutOnly: boolean): string {
+  if (rows.length === 0) return leftOutOnly ? 'Only left-out time was recorded.' : 'Nothing to split yet.';
+  return rows
+    .slice(0, 2)
+    .map(row => `${row.word} ${String(row.share)}%`)
+    .join(', ');
+}
+
+/** The closed line of the timeline: how long it is (or what it cost) and how many pieces it has. */
+export function timelineSummary(analysis: TimeAnalysis, unit: TimeUnit, leftOut: LeftOut = NOTHING_LEFT_OUT): string {
+  if (unit === 'cost') {
+    const turns = `${String(analysis.turnsTotal)} ${analysis.turnsTotal === 1 ? 'turn' : 'turns'}`;
+    // A cost that is not known is said so, as the headline over the page does: never $0.00.
+    const { cost } = analysis;
+    if (cost.usdMicros === 0 && (cost.why !== undefined || cost.unpricedCalls > 0)) return `Cost not known, ${turns}`;
+    return `${usdText(cost.usdMicros)} over ${turns}`;
+  }
+  // With a kind left out the line speaks of what is counted, as the shares and the sentence over the page do.
+  const out = notCounted(analysis, leftOut).length > 0;
+  // The daemon folds short neighbours into one span that says how many it holds: a stretch is each of them, not each drawn piece.
+  const stretches = analysis.main
+    .filter(span => !out || !leftOut.has(span.kind))
+    .reduce((sum, span) => sum + (span.folded ?? 1), 0);
+  const length = out ? countedMs(analysis, leftOut) : analysis.wallMs;
+  return `${formatDuration(length)} ${out ? 'counted' : 'in all'}, ${String(stretches)} ${stretches === 1 ? 'stretch' : 'stretches'}`;
+}
+
+/** The closed line of "Longest waits": the longest one, or that there is none. */
+export function waitsSummary(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT_OUT): string {
+  // The longest wait that is COUNTED: idle (left out at the start) would name itself every time and hide everything else. When only
+  // left-out waits exist, the longest of them is named.
+  const longest = analysis.longestWaits.find(span => !leftOut.has(span.kind)) ?? analysis.longestWaits[0];
+  return longest === undefined
+    ? 'Nothing waited long enough to list.'
+    : `Longest: ${spanLabel(longest)}, ${formatDuration(longest.to - longest.from)}`;
+}
+
+/** The closed line of "Dearest turns": the dearest one, or that none has a price. */
+export function turnsSummary(analysis: TimeAnalysis): string {
+  const dearest = dearestTurns(analysis, 1)[0];
+  return dearest === undefined
+    ? 'No turn has a price to list.'
+    : `Dearest: Turn ${String(dearest.n)}, ${usdText(dearest.usdMicros ?? 0)}`;
+}

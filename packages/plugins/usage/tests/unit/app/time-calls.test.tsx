@@ -15,9 +15,11 @@ import { fakeClient, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import type { CallRow } from '../../../contract/index.ts';
 import { pageClock } from './support/page-clock.ts';
+import { openAllSections, startClosed } from './support/folds.ts';
 import { RUNS, TREE, timeCalls } from './support/time-calls.ts';
 
 const clock = pageClock();
+startClosed();
 const pause = (ms: number) => clock.wait(ms);
 const choose = async (container: HTMLElement, word: string) =>
   interact(() =>
@@ -37,6 +39,7 @@ const opened = async (calls: unknown, extra: Record<string, unknown> = {}) => {
   await pause(20);
   await choose(view.container, 'Calls');
   await pause(20);
+  await openAllSections(view.container);
   return { client, view };
 };
 
@@ -114,6 +117,28 @@ describe('usage#0 Time: the calls', () => {
     await view.unmount();
   });
 
+  it('a tapped call opens the Timeline first, even when the Timeline was hidden and the page was never opened', async () => {
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/time': () => timeAnalysis({ computedAt: new Date(Date.now()).toISOString() as never }),
+      'GET /v1/ferrets/:ferretId/time/calls': () => timeCalls(),
+    });
+    const view = await mount(<TimePanel client={client} subject={FERRET} />);
+    await pause(20);
+    const q = (selector: string) => view.container.querySelector(selector) as HTMLElement | null;
+    // Hide the Timeline from the Show or hide menu, then go to Calls: nothing of Time is open.
+    await interact(() => (q('[data-fold-show]') as HTMLElement).click());
+    await interact(() => (q('[data-fold-tick="timeline"]') as HTMLElement).click());
+    expect(q('[data-fold="timeline"]')).toBeNull();
+    await choose(view.container, 'Calls');
+    await pause(20);
+    await openAllSections(view.container);
+    await interact(() => (q('[data-calls-list="slowest"] button') as HTMLElement).click());
+    await pause(500);
+    expect(q('[data-fold="timeline"]')?.hasAttribute('data-open')).toBe(true);
+    expect(q('[data-tl-bar]')).not.toBeNull();
+    await view.unmount();
+  });
+
   it('a daemon with no meter has no CPU or memory column and says why once; no calls is one sentence and nothing else', async () => {
     const why = 'This daemon has no call meter (it measures on Linux only), so CPU and memory are not measured here.';
     const off = timeCalls({ meter: { state: 'off', why }, heaviest: [] });
@@ -159,6 +184,18 @@ describe('usage#0 Time: the command tree', () => {
     window.localStorage.clear();
     forgetFoldStores();
   };
+  /** The calls page with every section closed, as a person finds it (the other suites open them all first). */
+  const closedPage = async (calls: unknown) => {
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/time': () => timeAnalysis({ computedAt: new Date(Date.now()).toISOString() as never }),
+      'GET /v1/ferrets/:ferretId/time/calls': () => calls,
+    });
+    const view = await mount(<TimePanel client={client} subject={FERRET} />);
+    await pause(20);
+    await choose(view.container, 'Calls');
+    await pause(20);
+    return { client, view };
+  };
   type Held = { container: HTMLElement };
   const toggle = (view: Held) =>
     interact(() =>
@@ -195,7 +232,7 @@ describe('usage#0 Time: the command tree', () => {
 
   it('starts closed with one line that says the answer, and mounts nothing of the tree', async () => {
     fresh();
-    const { view } = await opened(timeCalls({ tree: TREE }));
+    const { view } = await closedPage(timeCalls({ tree: TREE }));
     const fold = view.container.querySelector('[data-fold="command-tree"]') as HTMLElement;
     expect(fold.querySelector('[data-fold-toggle]')?.getAttribute('aria-expanded')).toBe('false');
     expect(nbsp(fold.querySelector('[data-fold-summary]')?.textContent)).toBe(
@@ -207,7 +244,7 @@ describe('usage#0 Time: the command tree', () => {
 
   it('opens to one table: the biggest kind open one level, the sentence, the outside-work words and a legend, with no "at least" in the heads', async () => {
     fresh();
-    const { view } = await opened(timeCalls({ tree: TREE }));
+    const { view } = await closedPage(timeCalls({ tree: TREE }));
     await toggle(view);
     expect(say(view)).toBe('12 measured type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.');
     expect(view.container.querySelectorAll('[data-tree-table]')).toHaveLength(1);
@@ -243,7 +280,7 @@ describe('usage#0 Time: the command tree', () => {
 
   it('opens a row on a tap on its name, shows what it started, and closes it again', async () => {
     fresh();
-    const { view } = await opened(timeCalls({ tree: TREE }));
+    const { view } = await closedPage(timeCalls({ tree: TREE }));
     await toggle(view);
     await interact(() => opener(view, 'typecheck|direnv').click());
     expect(rowIds(view)).toContain('typecheck|direnv>bash');
@@ -261,7 +298,7 @@ describe('usage#0 Time: the command tree', () => {
 
   it('sorts by processor time, and the legend and the bars follow', async () => {
     fresh();
-    const { view } = await opened(timeCalls({ tree: TREE }));
+    const { view } = await closedPage(timeCalls({ tree: TREE }));
     await toggle(view);
     await choose(view.container, 'By processor');
     expect(rowIds(view).filter(id => id.startsWith('kind:'))).toEqual(['kind:test', 'kind:typecheck']);
@@ -271,7 +308,7 @@ describe('usage#0 Time: the command tree', () => {
 
   it('shows one row per program over all kinds, with no time column, and opens to the kinds', async () => {
     fresh();
-    const { view } = await opened(timeCalls({ tree: TREE }));
+    const { view } = await closedPage(timeCalls({ tree: TREE }));
     await toggle(view);
     await choose(view.container, 'By program');
     expect(rowIds(view)[0]).toBe('word:bun');
@@ -286,7 +323,7 @@ describe('usage#0 Time: the command tree', () => {
 
   it('filters by kind and by program; the sentence and the totals follow and say so, a hit stays under the rows above it, and it clears', async () => {
     fresh();
-    const { view } = await opened(timeCalls({ tree: TREE }));
+    const { view } = await closedPage(timeCalls({ tree: TREE }));
     await toggle(view);
     await panel(view);
     expect(
@@ -329,13 +366,13 @@ describe('usage#0 Time: the command tree', () => {
     fresh();
     const summary = (held: Held): string | null | undefined =>
       held.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent;
-    const off = await opened(timeCalls({ meter: { state: 'off', why: 'none here' } }));
+    const off = await closedPage(timeCalls({ meter: { state: 'off', why: 'none here' } }));
     expect(summary(off.view)).toBe('none here');
     await toggle(off.view);
     expect(off.view.container.querySelector('[data-tree-say]')?.textContent).toBe('none here');
     await off.view.unmount();
     fresh();
-    const stopped = await opened(timeCalls({ tree: { groups: [], unmeasured: 4, leftOut: 1, noEnd: 2 } }));
+    const stopped = await closedPage(timeCalls({ tree: { groups: [], unmeasured: 4, leftOut: 1, noEnd: 2 } }));
     expect(summary(stopped.view)).toBe('Nothing was measured for this ferret.');
     await toggle(stopped.view);
     expect(stopped.view.container.querySelector('[data-tree-say]')?.textContent).toBe(
@@ -346,7 +383,7 @@ describe('usage#0 Time: the command tree', () => {
     expect(stopped.view.container.querySelector('[data-tree-table]')).toBeNull();
     await stopped.view.unmount();
     fresh();
-    const live = await opened(timeCalls({ live: true }));
+    const live = await closedPage(timeCalls({ live: true }));
     const text = 'Measured from now on. Commands show up here as the ferret works.';
     expect(summary(live.view)).toBe(text);
     await toggle(live.view);

@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react';
 import type { TimeAnalysis } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
+import { type LeftOut, NOTHING_LEFT_OUT } from './left-out.ts';
 import { costTimeline, overviewOf, timeLanes } from './time-model.ts';
 import type { TimeUnit } from './time-model.ts';
 
@@ -27,6 +28,7 @@ export function TimeTimeline({
   dimGroup,
   reveal,
   partial,
+  leftOut = NOTHING_LEFT_OUT,
 }: {
   readonly analysis: TimeAnalysis;
   /** The read that draws the bars: a finer one for the window when it has arrived, else the whole one. */
@@ -39,6 +41,8 @@ export function TimeTimeline({
   readonly reveal: { readonly key: string; readonly n: number } | undefined;
   /** Only the first part of the ferret was read: the range says so instead of "All of it". */
   readonly partial: boolean;
+  /** Kinds of time that are not counted: their bars are drawn dimmed. */
+  readonly leftOut?: LeftOut;
 }) {
   const startMs = analysis.startedAt === null ? 0 : Date.parse(analysis.startedAt);
   const clockAt = useCallback(
@@ -46,7 +50,7 @@ export function TimeTimeline({
       clockText(startMs + offset, zone, { seconds, day: dayCrossed(startMs, analysis.wallMs, zone) }),
     [startMs, analysis.wallMs, zone],
   );
-  const time = useMemo(() => timeLanes(picture, clockAt), [picture, clockAt]);
+  const time = useMemo(() => timeLanes(picture, clockAt, leftOut), [picture, clockAt, leftOut]);
   const cost = useMemo(() => costTimeline(analysis, clockAt), [analysis, clockAt]);
   const axis = useCallback(
     (offset: number): string => {

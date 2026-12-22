@@ -35,7 +35,8 @@ import type { AnalyticsRequest } from './analytics-custom-query.tsx';
 import { type AnalyticsMachine, askEveryMachine } from './analytics-fanout.ts';
 import { fetchCommandInsights } from '../commands/command-insights-api.ts';
 import type { CommandRequest } from '../commands/command-insights-section.tsx';
-import { AnalyticsOverviewPage } from './analytics-overview-page.tsx';
+import { AnalyticsOverviewPage, type CostRequest } from './analytics-overview-page.tsx';
+import { fetchRunningCost } from './running-now-api.ts';
 import { AnalyticsQueryPage, type AnalyticsQueryPageProps } from './analytics-query-page.tsx';
 import { SystemPage } from '../system/system-page.tsx';
 import { InsightsTimeZonePicker } from './insights-time-zone-picker.tsx';
@@ -66,6 +67,8 @@ export interface GlobalAnalyticsPageProps {
   readonly requestAnalytics?: AnalyticsRequest;
   /** Injectable reader of one machine's command costs; defaults to this daemon's client. */
   readonly requestCommands?: CommandRequest;
+  /** Injectable reader of one machine's running ferrets; defaults to this daemon's client. */
+  readonly requestCost?: CostRequest;
   /** The clock the window ends on. */
   readonly now?: () => Date;
   /** A query handed in by a link; defaults to this page's own `?q=`. */
@@ -83,6 +86,7 @@ export function GlobalAnalyticsPage({
   onQueryChange,
   requestAnalytics: injected,
   requestCommands: injectedCommands,
+  requestCost: injectedCost,
   now,
   initialQuery,
   QueryPage = AnalyticsQueryPage,
@@ -98,6 +102,10 @@ export function GlobalAnalyticsPage({
   const requestCommands = useMemo<CommandRequest>(
     () => injectedCommands ?? ((_daemon, from, to) => fetchCommandInsights(client, { from, to, timeZone: zone })),
     [client, injectedCommands, zone],
+  );
+  const requestCost = useMemo<CostRequest>(
+    () => injectedCost ?? (() => fetchRunningCost(client)),
+    [client, injectedCost],
   );
   const machines = useMemo<readonly AnalyticsMachine[]>(
     () => given ?? [{ connection, name: THIS_MACHINE_NAME }],
@@ -136,8 +144,9 @@ export function GlobalAnalyticsPage({
         <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-sm">
           <InsightsTimeZonePicker choice={zoneChoice} onChoose={chooseZone} />
           <DataViewSwitch />
-          <div className="w-48">
+          <div className="min-w-0 max-w-full">
             <Segmented<InsightsView>
+              fit
               label="Insights page"
               name="analytics-view"
               options={VIEWS}
@@ -157,7 +166,7 @@ export function GlobalAnalyticsPage({
       </header>
       {view === 'system' ? (
         <main
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
           aria-label="System"
           data-daemon={connection.daemonId}
         >
@@ -167,7 +176,7 @@ export function GlobalAnalyticsPage({
         </main>
       ) : view === 'overview' ? (
         <main
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
           aria-label="Global insights"
           data-daemon={connection.daemonId}
         >
@@ -177,6 +186,7 @@ export function GlobalAnalyticsPage({
               machines={machines}
               requestAnalytics={requestAnalytics}
               requestCommands={requestCommands}
+              requestCost={requestCost}
               now={now ?? browserClock.now}
               timeZone={zone}
             />

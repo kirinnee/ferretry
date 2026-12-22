@@ -79,6 +79,9 @@ export interface WaitNotices {
 
 const declaredWaitNote = (ferret: FerretSummary): string => {
   const wait = ferret.waiting;
+  // Still `starting` with a wait: it is in the machine's start line, not parked by anything it declared.
+  if (ferret.state === 'starting' && wait?.condition !== undefined)
+    return `the ferret is in line (${wait.condition}); this keeps waiting until it starts and finishes`;
   const on = wait?.condition === undefined ? '' : ` on ${wait.condition}`;
   const until = wait?.until === undefined ? ' (open-ended)' : ` until ${wait.until}`;
   return `the ferret declared a wait${on}${until}; the daemon will wake it, so this keeps waiting`;
