@@ -329,14 +329,16 @@ describe('a random walk over the reply voice row', () => {
             ?.getAttribute('data-voice-reply-source');
           expect({ label, shown }).toEqual({ label, shown: world.effective() });
         }
-        // 4. THE GATE OF "Keep this machine's voice": only while ElevenLabs is what waits and the free voice is what is in effect.
-        if (!world.statusDirty() && !world.dirty() && !store.get().replyOnPhone) {
+        // 4. THE GATE OF "Keep this machine's voice": only while ElevenLabs is what waits and the free voice is what is in effect, and
+        // never on a device that is on its own phone voice (the press would switch that off).
+        if (!world.statusDirty() && !world.dirty()) {
           const keep = mounted.container.querySelector('[data-voice-reply-keep]') !== null;
           const wanted =
             world.file.held.length > 0 &&
             !world.file.invalid &&
             providerOf(world.file.text) === 'elevenlabs' &&
-            world.effective() === 'kokoro';
+            world.effective() === 'kokoro' &&
+            !store.get().replyOnPhone;
           expect({ label, keep }).toEqual({ label, keep: wanted });
         }
       }

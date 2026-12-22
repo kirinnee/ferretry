@@ -728,6 +728,37 @@ describe('the row names the voice IN EFFECT, not the file (what the machine real
     expect(saved).toEqual([]);
   });
 
+  test('a device on the phone voice is offered no Keep button (it would switch the phone voice off): the press on On this machine is still there', async () => {
+    const { state } = source('elevenlabs', 'applied', {
+      filePending: true,
+      pending: HELD_SAVE_WORDS,
+      inEffect: 'kokoro',
+      lastInEffect: 'kokoro',
+    });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    expect(q('[data-voice-reply-keep]')).toBeNull();
+    expect(radio('On this machine')).toBeDefined();
+  });
+
+  test('a click on ElevenLabs while a save is out (the choices are switched off) opens no cost question and writes nothing', async () => {
+    const { state, saved } = source('kokoro', 'applied', {
+      filePending: true,
+      pending: HELD_SAVE_WORDS,
+      inEffect: 'elevenlabs',
+      lastInEffect: 'elevenlabs',
+      busy: 'saving',
+    });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: false });
+    await mountRow(store, state);
+    await interact(() => (radio('ElevenLabs').closest('label') as HTMLElement).click());
+    await idle();
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+    expect(saved).toEqual([]);
+  });
+
   test("the phone's own voice stays the one highlighted, whatever is in effect on the machine", async () => {
     const { state } = source('elevenlabs', 'applied', { inEffect: 'kokoro', lastInEffect: 'kokoro' });
     const store = new LiveVoiceSettingsStore(null);

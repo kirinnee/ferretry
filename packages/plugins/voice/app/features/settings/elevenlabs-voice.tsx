@@ -206,6 +206,8 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
       setBusy('saving');
       setError(null);
       let outcome: 'applied' | 'pending';
+      let putSent = false;
+      let statusReading: Promise<{ readonly failure?: string }> | null = null;
       try {
         const file = await readConfigFile(client, VOICE_FILE);
         const text = withReplyVoice(file.text, patch);
@@ -213,6 +215,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
           setError('voice.yaml has a problem; fix it in the Files panel first.');
           return false;
         }
+        putSent = true;
         const written = await writeConfigFile(client, VOICE_FILE, text, file.etag);
         outcome = written.outcome;
         // The answer is the PUT's alone. A change that was ALREADY waiting makes the person's own change wait with it (`joined`).
@@ -226,11 +229,16 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
         setError(changeRefusalSentence(cause));
         return false;
       } finally {
+        // The moment the PUT has answered (or was refused, or got no answer: it may have been applied all the same) the voice
+        // highlighted is no longer one the machine said: drop it ("Checking…") and read the status at once, beside the file.
+        if (putSent) statusReading = readStatus();
         setBusy(null);
       }
       // What the machine says now is read separately: a read that fails says so on its own line and changes nothing above.
-      const read = await readAgain('Saved, but voice.yaml could not be read again: ', false);
-      const statusRead = await readStatus();
+      const [read, statusRead] = await Promise.all([
+        readAgain('Saved, but voice.yaml could not be read again: ', false),
+        statusReading ?? readStatus(),
+      ]);
       if (statusRead.failure !== undefined && read.known)
         setReadProblem(`Saved, but the ElevenLabs status could not be read again: ${statusRead.failure}`);
       return outcome;
@@ -430,7 +438,13 @@ export function ReplyVoiceSourceRow({
    */
   const pressedSelected = (target: EventTarget): void => {
     const pressed = target instanceof Element ? target.closest('label')?.querySelector('input')?.value : undefined;
-    if (pressed === 'elevenlabs' && source === 'elevenlabs' && (!fileKnown || choice.provider !== 'elevenlabs'))
+    // A click on a choice that is switched off (a save is out) is only a press: it never opens the question.
+    if (
+      busy !== 'saving' &&
+      pressed === 'elevenlabs' &&
+      source === 'elevenlabs' &&
+      (!fileKnown || choice.provider !== 'elevenlabs')
+    )
       choose('elevenlabs');
     else takePress();
   };
@@ -561,7 +575,7 @@ export function ReplyVoiceSourceRow({
           <p className="fy-vs-note" role="status" data-tone="warn" data-voice-reply-pending="">
             {pending}
             {joinedNote && filePending ? ' Your change waits with it.' : ''}
-            {waitsFor === 'elevenlabs' && inEffect === 'kokoro' && (
+            {!onPhone && waitsFor === 'elevenlabs' && inEffect === 'kokoro' && (
               <span className="mt-2 flex">
                 <button
                   type="button"
