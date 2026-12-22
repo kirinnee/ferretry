@@ -179,6 +179,8 @@ async function openPhone(browser: Browser, tag: string, view: { w: number; h: nu
     serviceWorkers: 'allow',
   });
   const page = await context.newPage();
+  page.on("requestfailed", request => log(`[${tag}] requestfailed ${request.url().replace(/code=[^&;]*/u, "code=…").slice(0, 120)} ${request.failure()?.errorText ?? ""}`));
+  page.on("websocket", socket => log(`[${tag}] websocket ${socket.url().slice(0, 80)}`));
   page.on('pageerror', error => log(`[${tag}] pageerror: ${scrub(String(error).slice(0, 200))}`));
   page.on('console', message => {
     if (message.type() === 'error') log(`[${tag}] console.error: ${scrub(message.text().slice(0, 200))}`);
@@ -237,8 +239,12 @@ async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
     window.location.hash = f;
   }, fragment);
   await p.page.getByRole('button', { name: 'Connect' }).click({ timeout: 60_000 });
-  const add = p.page.locator('[data-first-passkey-add]');
-  await add.waitFor({ timeout: 90_000 });
+  const add = p.page.locator("[data-first-passkey-add]");
+  await add.waitFor({ timeout: 45_000 }).catch(async error => {
+    await shot(p, "pair-stuck");
+    log(`[${p.tag}] pairing stuck; page says: ${(await pageText(p)).slice(0, 700)}`);
+    throw error;
+  });
   await add.click();
   const unlock = p.page.locator('[data-passkey-unlock]');
   await unlock.waitFor({ timeout: 60_000 });
