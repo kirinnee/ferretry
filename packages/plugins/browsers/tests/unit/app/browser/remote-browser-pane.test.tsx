@@ -1001,6 +1001,7 @@ describe('RemoteBrowserPane viewport', () => {
       ['page-b', { width: 1280, height: 800 }],
     ]);
     active = 'page-a';
+    startedAt = '2026-12-22T10:00:00.000Z';
     /** Refuse the next resize, as a browser that was busy would. */
     refuseResizes = 0;
     readonly resizes: { page: string; width: number; height: number }[] = [];
@@ -1009,6 +1010,7 @@ describe('RemoteBrowserPane viewport', () => {
       return {
         ...runningStatus(),
         activePageId: this.active,
+        startedAt: this.startedAt,
         viewport: { ...(this.sizes.get(this.active) as { width: number; height: number }) },
       } as BrowserStatus;
     }
@@ -1025,13 +1027,18 @@ describe('RemoteBrowserPane viewport', () => {
       }
       return { status: this.status() };
     };
+    /** The browser is stopped and started again: new pages, and the same ids come round again at the default size. */
+    restart(): void {
+      this.startedAt = '2026-12-22T11:00:00.000Z';
+      for (const page of this.sizes.keys()) this.sizes.set(page, { width: 1280, height: 800 });
+    }
     /** Someone else (another screen, the ferret) lays the page on screen out at this size. */
     elsewhere(width: number, height: number): void {
       this.sizes.set(this.active, { width, height });
     }
   }
 
-  const mountSized = async (extra: Record<string, unknown> = {}) => {
+  const mountSized = async (extra: Record<string, unknown> = {}, nodes: typeof nodeMock = nodeMock) => {
     const daemon = new SizedDaemon();
     const poll = pollSeam();
     const observer = sizeObserver();
@@ -1047,7 +1054,7 @@ describe('RemoteBrowserPane viewport', () => {
       now: () => clock,
       ...extra,
     };
-    const renderer = await mountPane(<RemoteBrowserPane {...props} />, nodeMock);
+    const renderer = await mountPane(<RemoteBrowserPane {...props} />, nodes);
     /** The box is judged; its ask, if any, runs after the debounce. */
     const settle = async (): Promise<void> => {
       await runAsync(async () => {
@@ -1128,6 +1135,146 @@ describe('RemoteBrowserPane viewport', () => {
       run(() => pane.observer.resize({ width: 900, height: 700 }));
       await pane.settle();
       expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 900, height: 700 });
+    });
+
+    it('takes a size another screen set back only after an act that comes AFTER the change', async () => {
+      const pane = await mountSized();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // Ten seconds on, inside the 20 s since this pane opened, a phone sizes the page; nobody touches this screen after that.
+      pane.later(10_000);
+      pane.daemon.elsewhere(390, 844);
+      await pane.pollOnce();
+      pane.later(5_000);
+      await pane.pollOnce();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 390, height: 844 });
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // An act that comes after the change takes it back.
+      await runAsync(async () => pane.renderer.update(<RemoteBrowserPane {...pane.props} isActive={false} />));
+      await runAsync(async () => pane.renderer.update(<RemoteBrowserPane {...pane.props} />));
+      await pane.settle();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 900, height: 700 });
+    });
+
+    it('counts a page found at the size it wants as held, so a size the ferret sets later is left alone', async () => {
+      const pane = await mountSized();
+      pane.daemon.sizes.set('page-a', { width: 900, height: 700 });
+      await pane.pollOnce();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      expect(pane.daemon.resizes).toEqual([]);
+
+      pane.later(10_000);
+      pane.daemon.elsewhere(390, 844);
+      await pane.pollOnce();
+      pane.later(5_000);
+      await pane.pollOnce();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 390, height: 844 });
+      expect(pane.daemon.resizes).toEqual([]);
+    });
+
+    it('forgets what it asked of the pages when the browser is started again, as the page ids come round again', async () => {
+      const pane = await mountSized();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      pane.later(30_000);
+      pane.daemon.restart();
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toHaveLength(2);
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 900, height: 700 });
+    });
+  });
+
+  describe('a press and a new layout', () => {
+    const pointer = (over: Record<string, unknown> = {}) => ({
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 24,
+      clientY: 32,
+      button: 0,
+      buttons: 1,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      preventDefault: () => undefined,
+      currentTarget: {
+        setPointerCapture: () => undefined,
+        hasPointerCapture: () => false,
+        releasePointerCapture: () => undefined,
+      },
+      ...over,
+    });
+    const box = { left: 0, top: 0, width: 640, height: 480 };
+    /** A picture of 640x480 on screen, so a layout of another shape is a layout whose picture is not here yet. */
+    const pictureNodes: typeof nodeMock = {
+      createNodeMock: (element: { type: unknown }) =>
+        element.type === 'img'
+          ? { naturalWidth: 640, naturalHeight: 480, getBoundingClientRect: () => box }
+          : element.type === 'div'
+            ? {
+                nodeName: 'DIV',
+                clientLeft: 0,
+                clientTop: 0,
+                scrollLeft: 0,
+                scrollTop: 0,
+                getBoundingClientRect: () => box,
+              }
+            : nodeMock.createNodeMock(element),
+    };
+    const mountLive = async (nodes: typeof nodeMock = nodeMock) => {
+      const stream = sockets();
+      const pane = await mountSized(
+        { socketFactory: stream.factory, createObjectUrl: () => 'blob:frame', revokeObjectUrl: () => undefined },
+        nodes,
+      );
+      const socket = stream.opened[0] as FakeSocket;
+      run(() => {
+        socket.readyState = 1;
+        socket.emit('open', new Event('open'));
+        socket.emit('message', new MessageEvent('message', { data: frame('page-a') }));
+      });
+      painted(pane.renderer);
+      const surface = () => pane.renderer.root.findByProps({ className: 'fy-remote-browser-input' });
+      const presses = () => socket.inputs().filter(input => input.kind === 'mouse' && input.type === 'mousePressed');
+      return { pane, surface, presses };
+    };
+
+    it('lays the page out anew only after a held pointer is let go', async () => {
+      const { pane, surface } = await mountLive();
+      run(() => surface().props.onPointerDown(pointer()));
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      // The drag goes on in the layout it began in; the ask waits.
+      expect(pane.daemon.resizes).toEqual([]);
+      expect(pane.debounce.live()).toHaveLength(1);
+
+      run(() => surface().props.onPointerUp(pointer({ buttons: 0 })));
+      await pane.settle();
+      expect(pane.daemon.resizes).toHaveLength(1);
+    });
+
+    it('drops a press made over the old picture while the new layout is on its way, and the next one after it is here', async () => {
+      const { pane, surface, presses } = await mountLive(pictureNodes);
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // Over the 4:3 picture of the old layout, a press would land somewhere else in the 900x700 one.
+      run(() => surface().props.onPointerDown(pointer()));
+      run(() => surface().props.onPointerUp(pointer({ buttons: 0 })));
+      expect(presses()).toHaveLength(0);
+
+      pane.later(2_500);
+      run(() => surface().props.onPointerDown(pointer({ pointerId: 2 })));
+      expect(presses()).toHaveLength(1);
     });
   });
 

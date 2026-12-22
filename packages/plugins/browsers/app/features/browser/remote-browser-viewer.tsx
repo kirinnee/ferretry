@@ -71,6 +71,8 @@ export interface RemoteBrowserViewerHandle {
   readonly insertText: (text: string, activity?: RemoteHumanActivity) => boolean;
   readonly sendKey: (event: RemoteKeyEvent, type: 'keyDown' | 'keyUp') => boolean;
   readonly releaseKeys: () => void;
+  /** True while any pointer is held down on the picture: the host lays the page out anew only after it is let go, or a drag ends elsewhere. */
+  readonly pointerHeld: () => boolean;
 }
 
 export interface RemoteBrowserViewerProps {
@@ -102,6 +104,11 @@ export interface RemoteBrowserViewerProps {
   readonly onDisplayStateChange?: (state: RemoteBrowserDisplayState) => void;
   /** Asks for a picture that stopped again. `false` when the ask did not get there; otherwise a picture, or the word that it stopped again, follows. */
   readonly onReloadPicture?: () => Promise<boolean>;
+  /**
+   * The layout this screen asked the daemon for a moment ago, until its picture is here (null when none is on its way). A press made
+   * over a picture of another shape than that would land on something else in the new layout, so it is dropped, with its release.
+   */
+  readonly awaitedSize?: () => { readonly width: number; readonly height: number } | null;
   readonly now?: () => number;
 }
 
@@ -206,6 +213,7 @@ export function RemoteBrowserViewer({
   onDisplayStateChange,
   onReloadPicture,
   now = Date.now,
+  awaitedSize,
 }: RemoteBrowserViewerProps) {
   const [streamState, setDisplayState] = useState<RemoteBrowserDisplayState>('idle');
   /** The page whose live picture the daemon said stopped, until a picture of it comes; and whether it is being asked for again. */
@@ -434,11 +442,16 @@ export function RemoteBrowserViewer({
     };
   }, [fit, frameVisible, measureInputSurface]);
 
-  useImperativeHandle(ref, () => ({ insertText, sendKey: pressKey, releaseKeys: releasePressedKeys }), [
-    insertText,
-    pressKey,
-    releasePressedKeys,
-  ]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      insertText,
+      sendKey: pressKey,
+      releaseKeys: releasePressedKeys,
+      pointerHeld: () => pressedPointersRef.current.size > 0,
+    }),
+    [insertText, pressKey, releasePressedKeys],
+  );
 
   useEffect(() => {
     if (!interactive || !isActive || typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -720,7 +733,24 @@ export function RemoteBrowserViewer({
     if (type === 'mousePressed') onHumanActivity?.('pointer');
   };
 
+  const droppedPointersRef = useRef(new Set<number>());
+  /** This screen asked for another layout and its picture is not here yet: a press over the old picture would land on something else. */
+  const layoutOnItsWay = (): boolean => {
+    const wanted = awaitedSize?.() ?? null;
+    const image = imageRef.current;
+    return (
+      wanted !== null &&
+      image !== null &&
+      Math.abs(image.naturalWidth / image.naturalHeight - wanted.width / wanted.height) > 0.01
+    );
+  };
+
   const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (layoutOnItsWay()) {
+      droppedPointersRef.current.add(event.pointerId);
+      event.preventDefault();
+      return;
+    }
     pressedPointersRef.current.set(event.pointerId, remotePointerButton(event.button));
     event.currentTarget.setPointerCapture(event.pointerId);
     if (event.pointerType === 'touch') {
@@ -734,6 +764,7 @@ export function RemoteBrowserViewer({
 
   const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const pressedButton = pressedPointersRef.current.get(event.pointerId);
+    if (droppedPointersRef.current.delete(event.pointerId)) return;
     pressedPointersRef.current.delete(event.pointerId);
     sendPointer(event, 'mouseReleased', pressedButton);
     if (event.currentTarget.hasPointerCapture(event.pointerId))

@@ -557,7 +557,11 @@ describe('remote browser frame and geometry helpers', () => {
   });
 
   it('maps responsive and desktop viewports plus edge canvas points', () => {
-    expect(remoteViewportForContainer(12.4, 900.7, 'responsive')).toEqual({ width: 320, height: 901 });
+    // Under the 320x240 floor both sides grow together: the shape is the panel's, so there is no grey to fill.
+    expect(remoteViewportForContainer(283, 700, 'responsive')).toEqual({ width: 320, height: 792 });
+    expect(remoteViewportForContainer(100, 100, 'responsive')).toEqual({ width: 320, height: 320 });
+    expect(remoteViewportForContainer(600, 200, 'responsive')).toEqual({ width: 720, height: 240 });
+    expect(remoteViewportForContainer(320, 240, 'responsive')).toEqual({ width: 320, height: 240 });
     // Over the cap a panel is laid out at the cap in ITS OWN shape, so a picture of it has no grey bars to fill.
     expect(remoteViewportForContainer(3000, 3000, 'responsive')).toEqual({ width: 1200, height: 1200 });
     expect(remoteViewportForContainer(3840, 1200, 'responsive')).toEqual({ width: 1920, height: 600 });

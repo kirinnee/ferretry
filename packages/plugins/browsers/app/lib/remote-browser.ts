@@ -460,7 +460,8 @@ export const remoteViewportForContainer = (
   if (mode === 'desktop') return { width: 1280, height: 800 };
   // A panel bigger than the cap is laid out at the cap IN ITS OWN SHAPE (both sides shrink together): capping each side alone gave a
   // picture of another shape than the panel, and the difference stayed grey however it was scaled. The floor is the contract's.
-  const shrink = Math.min(1, REMOTE_MAX_LAYOUT_WIDTH / width, REMOTE_MAX_LAYOUT_HEIGHT / height);
+  const grow = Math.max(1, 320 / width, 240 / height);
+  const shrink = Math.min(grow, REMOTE_MAX_LAYOUT_WIDTH / width, REMOTE_MAX_LAYOUT_HEIGHT / height);
   return {
     width: Math.max(320, Math.round(width * shrink)),
     height: Math.max(240, Math.round(height * shrink)),

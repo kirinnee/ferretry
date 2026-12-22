@@ -72,11 +72,21 @@ export interface SizeFacts {
   readonly now: number;
   /** When the person last acted on this screen's page (or came back to it), or null. */
   readonly claimedAt: number | null;
+  /** When the size the daemon reports now was first seen here: only an act AFTER it takes the page back. */
+  readonly changedAt: number;
   /** When this screen last took a page back from another size. */
   readonly takeBacks: readonly number[];
 }
 
-export const decideSize = ({ wanted, reported, sizing, now, claimedAt, takeBacks }: SizeFacts): SizeDecision => {
+export const decideSize = ({
+  wanted,
+  reported,
+  sizing,
+  now,
+  claimedAt,
+  changedAt,
+  takeBacks,
+}: SizeFacts): SizeDecision => {
   const wantedKey = viewportKey(wanted);
   if (reported !== null && viewportKey(reported) === wantedKey) return 'none';
   // A page this screen has not asked for, or a different size than it last asked for (its own box moved): this screen decides.
@@ -85,13 +95,23 @@ export const decideSize = ({ wanted, reported, sizing, now, claimedAt, takeBacks
   if (now - sizing.askedAt < ASK_SETTLE_MS) return 'none';
   if (!sizing.held) return sizing.attempts < MAX_ATTEMPTS ? 'ask' : 'none';
   // It held, and someone else changed it since: only the screen being used takes it back, and not in a loop.
-  if (claimedAt === null || now - claimedAt > CLAIM_WINDOW_MS) return 'none';
+  if (claimedAt === null || claimedAt < changedAt || now - claimedAt > CLAIM_WINDOW_MS) return 'none';
   return takeBacks.filter(at => now - at < TAKE_BACK_WINDOW_MS).length < MAX_TAKE_BACKS ? 'ask' : 'none';
 };
 
 /** What this screen remembers once it has seen the daemon's report: an ask that shows there has taken hold. */
 export const observeReport = (sizing: PageSizing | undefined, reported: ReportedViewport): PageSizing | undefined =>
   sizing !== undefined && !sizing.held && viewportKey(reported) === sizing.asked ? { ...sizing, held: true } : sizing;
+
+/** A page found at the size this screen wants counts as held, though this screen never asked for it. */
+export const observeFit = (
+  sizing: PageSizing | undefined,
+  reported: ReportedViewport,
+  wanted: WantedViewport,
+): PageSizing | undefined =>
+  viewportKey(reported) === viewportKey(wanted) && (sizing?.asked !== viewportKey(wanted) || !sizing.held)
+    ? { asked: viewportKey(wanted), askedAt: 0, attempts: 0, held: true }
+    : sizing;
 
 /** The take-backs still counted after this one: those of the last minute, and now. */
 export const withTakeBack = (takeBacks: readonly number[], now: number): readonly number[] => [

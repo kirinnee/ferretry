@@ -3,6 +3,7 @@ import {
   ASK_SETTLE_MS,
   CLAIM_WINDOW_MS,
   decideSize,
+  observeFit,
   MAX_ATTEMPTS,
   MAX_TAKE_BACKS,
   observeReport,
@@ -20,6 +21,7 @@ const facts = (over: Partial<Parameters<typeof decideSize>[0]> = {}): Parameters
   sizing: undefined,
   now: 100_000,
   claimedAt: null,
+  changedAt: 0,
   takeBacks: [],
   ...over,
 });
@@ -66,6 +68,28 @@ describe('which size this screen asks for', () => {
     expect(decideSize(facts({ sizing: held, claimedAt: 99_000, takeBacks: recent.map(at => at - 60_000) }))).toBe(
       'ask',
     );
+  });
+
+  it('takes a page back only for an act that comes after the size changed', () => {
+    const held = asked({ held: true });
+    expect(decideSize(facts({ sizing: held, claimedAt: 99_000, changedAt: 99_500 }))).toBe('none');
+    expect(decideSize(facts({ sizing: held, claimedAt: 99_500, changedAt: 99_500 }))).toBe('ask');
+    expect(decideSize(facts({ sizing: held, claimedAt: 99_800, changedAt: 99_500 }))).toBe('ask');
+  });
+
+  it('counts a page found at the wanted size as held, whatever it remembered', () => {
+    const found = { width: 628, height: 826, scale: 2 };
+    expect(observeFit(undefined, found, wanted)).toEqual({
+      asked: viewportKey(wanted),
+      askedAt: 0,
+      attempts: 0,
+      held: true,
+    });
+    expect(observeFit(asked(), found, wanted)?.held).toBe(true);
+    const kept = asked({ held: true });
+    expect(observeFit(kept, found, wanted)).toBe(kept);
+    // Another size is not a fit: what was remembered stays.
+    expect(observeFit(undefined, { width: 1280, height: 800 }, wanted)).toBeUndefined();
   });
 
   it('counts only the take-backs of the last minute', () => {

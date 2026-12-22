@@ -33,9 +33,11 @@ import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from 
 import { KEYBOARD_CAPTURE_ATTRIBUTE, useKeyboardOpen } from '@ferretry/app/ui';
 import {
   decideSize,
+  observeFit,
   observeReport,
   type PageSizing,
   recordAsk,
+  viewportKey,
   wantedViewport,
   withTakeBack,
 } from '../../lib/remote-viewport-sync.ts';
@@ -249,6 +251,8 @@ export function RemoteBrowserPane({
   const reportedRef = useRef<{ readonly pageId: string; readonly viewport: BrowserStatus['viewport'] } | null>(null);
   const claimedAtRef = useRef<number | null>(null);
   const takeBacksRef = useRef<number[]>([]);
+  const askedRef = useRef<{ readonly width: number; readonly height: number; readonly at: number } | null>(null);
+  const changedRef = useRef<{ readonly key: string; readonly at: number }>({ key: '', at: 0 });
   const pairingRef = useRef<{ readonly connection: BrowserDaemon; readonly scope: BrowserSessionScope } | null>(null);
   const scopeEpochRef = useRef(0);
   const keyboardOpenRef = useRef(keyboardOpen);
@@ -316,6 +320,8 @@ export function RemoteBrowserPane({
       const reported = reportedRef.current;
       if (reported === null) return;
       const { pageId } = reported;
+      const fits = observeFit(sizingRef.current.get(pageId), reported.viewport, wanted);
+      if (fits !== undefined) sizingRef.current.set(pageId, fits);
       const judge = (): boolean =>
         decideSize({
           wanted,
@@ -323,11 +329,17 @@ export function RemoteBrowserPane({
           sizing: sizingRef.current.get(pageId),
           now: now(),
           claimedAt: claimedAtRef.current,
+          changedAt: changedRef.current.at,
           takeBacks: takeBacksRef.current,
         }) === 'ask';
       if (!judge()) return;
-      cancelPending = delay(() => {
+      const fire = (): void => {
         cancelPending = null;
+        // Never lay the page out anew under a held pointer: a drag would end somewhere else.
+        if (viewerRef.current?.pointerHeld() === true) {
+          cancelPending = delay(fire, resizeDebounceMs);
+          return;
+        }
         if (scopeEpoch !== scopeEpochRef.current) return;
         // The phone's keyboard shortens this box, but the page keeps the size it was laid out at: re-laying it out under every
         // keyboard press made the page jump and flicker. The next box after the keyboard is down is judged as usual.
@@ -337,13 +349,15 @@ export function RemoteBrowserPane({
         const before = sizingRef.current.get(pageId);
         if (before?.held === true) takeBacksRef.current = [...withTakeBack(takeBacksRef.current, now())];
         sizingRef.current.set(pageId, recordAsk(before, wanted, now()));
+        askedRef.current = { width: viewport.width, height: viewport.height, at: now() };
         runAction({
           action: 'resize',
           width: viewport.width,
           height: viewport.height,
           ...(scale > 1 ? { scale } : {}),
         });
-      }, resizeDebounceMs);
+      };
+      cancelPending = delay(fire, resizeDebounceMs);
     };
     considerRef.current = consider;
     // Coming back to this pane is acting on it: it may take the page back from a size another screen left.
@@ -368,25 +382,36 @@ export function RemoteBrowserPane({
   const reportedPage =
     status !== null && status.state === 'running' && 'activePageId' in status ? status.activePageId : undefined;
   const reportedViewport = reportedPage === undefined ? undefined : status?.viewport;
+  // A browser started again counts its pages from the beginning: what was asked of the old one's pages says nothing about these.
+  const browserStarted = status !== null && status.state === 'running' ? status.startedAt : undefined;
+  const startedRef = useRef(browserStarted);
+  useEffect(() => {
+    if (browserStarted === undefined || startedRef.current === browserStarted) return;
+    startedRef.current = browserStarted;
+    sizingRef.current = new Map();
+    takeBacksRef.current = [];
+  }, [browserStarted]);
   useEffect(() => {
     if (reportedPage === undefined || reportedViewport === undefined) {
       reportedRef.current = null;
       return;
     }
     reportedRef.current = { pageId: reportedPage, viewport: reportedViewport };
+    const changedKey = `${reportedPage} ${viewportKey(reportedViewport)}`;
+    if (changedRef.current.key !== changedKey) changedRef.current = { key: changedKey, at: now() };
     const sizing = sizingRef.current.get(reportedPage);
     const seen = observeReport(sizing, reportedViewport);
     if (seen !== undefined && seen !== sizing) sizingRef.current.set(reportedPage, seen);
     const latest = latestSizeRef.current;
     if (latest !== null) considerRef.current?.(latest);
-  }, [reportedPage, reportedViewport]);
+  }, [now, reportedPage, reportedViewport]);
 
   // The person acting on the page claims it for this screen; the newest box is judged at once, so a page another screen sized is taken back.
   const claim = useCallback(
     (kind: RemoteHumanActivity) => {
       const before = claimedAtRef.current;
       claimedAtRef.current = now();
-      if (before === null || now() - before > 5_000) {
+      if (before === null || before < changedRef.current.at || now() - before > 5_000) {
         const latest = latestSizeRef.current;
         if (latest !== null) considerRef.current?.(latest);
       }
@@ -610,6 +635,9 @@ export function RemoteBrowserPane({
           onDisplayStateChange={setDisplayState}
           onReloadPicture={reloadPicture}
           onHumanActivity={claim}
+          awaitedSize={() =>
+            askedRef.current !== null && now() - askedRef.current.at < 2_000 ? askedRef.current : null
+          }
           onTouchInputFocus={() => textInputRef.current?.focus({ preventScroll: true })}
           socketFactory={socketFactory}
           createObjectUrl={createObjectUrl}
