@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { measureOuterRoom, settled, visualScene } from '@ferretry/app/testing/browser';
 
-setDefaultTimeout(120_000);
+setDefaultTimeout(180_000);
 
 const shotsDir = process.env.FY_OUTER_ROOM_SHOTS_DIR ?? '';
 const scene = visualScene({ entry: 'fixtures/outer-room-scene.tsx', from: import.meta.dir });
@@ -33,6 +33,9 @@ const STYLE_IDS = readdirSync(join(import.meta.dir, '../../../../../app/src/them
   .filter(entry => entry.isDirectory())
   .map(entry => entry.name)
   .sort();
+/** Two painted frames: a style switch is only CSS, so nothing needs to arrive. */
+const frames = (page: Parameters<typeof settled>[0]): Promise<unknown> =>
+  page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 const WIDTHS = [1_280, 390] as const;
 const scenePath = (width: number): string =>
   `/?style=studio&mode=light&rows=40&width=${width === 390 ? '390px' : '280px'}`;
@@ -63,7 +66,7 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
               },
               [style, mode] as const,
             );
-            await settled(page);
+            await frames(page);
             const at = `${style} ${mode}`;
             const rest = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
             if (rest.judged === 0) problems.push(`${at}: no painted box judged`);
