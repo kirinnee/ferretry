@@ -22,7 +22,7 @@ export const lessonsHref = (route: object): string => {
 
 /** The ferret directory: `null` until the first read answers, and for a daemon that cannot answer it. */
 const useLessonsFerrets = ({ api }: LessonsConnection): readonly LessonsFerret[] | null =>
-  useRead(() => api.directory(), [api]).value ?? null;
+  useRead(call => api.directory(call), [api]).value ?? null;
 
 export function lessonsSurfaces(connection: LessonsConnection) {
   function LessonsScreen() {

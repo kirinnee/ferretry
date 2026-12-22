@@ -29,7 +29,7 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
   const lessons = usePassiveLessons(connection);
   const byId = useMemo(() => new Map((ferrets ?? []).map(view => [view.ferretId, view])), [ferrets]);
   // The default is read when the tab opens; a save answers the settings then in effect, and what waits for the owner.
-  const { value: config, error: unread, set } = useRead(() => api.config(), [api]);
+  const { value: config, error: unread, set } = useRead(call => api.config(call), [api]);
   const saveDefault = useAction(async (passiveDefault: boolean) => {
     const { held = [], ...inEffect } = await api.configure({ body: { passiveDefault } });
     set(() => inEffect);

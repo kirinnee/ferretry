@@ -12,7 +12,7 @@ import { Save } from 'lucide-react';
 import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 
 export function GlobalLessonsEditor({ connection: { api } }: { readonly connection: LessonsConnection }) {
-  const { value: document, error: unread, reload, set } = useRead(() => api.global(), [api]);
+  const { value: document, error: unread, refresh, set } = useRead(call => api.global(call), [api]);
   /** What the owner typed; `undefined` shows the document itself. */
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState(false);
@@ -25,7 +25,7 @@ export function GlobalLessonsEditor({ connection: { api } }: { readonly connecti
       setSaved(true);
     } catch (reason) {
       // The document moved, or the write was refused: show what is there now.
-      await reload();
+      await refresh();
       throw reason;
     } finally {
       setTyped(undefined);

@@ -38,7 +38,7 @@ export function usePassiveLessons(
   { api }: LessonsConnection,
   pollMs: number = PASSIVE_LESSONS_POLL_MS,
 ): PassiveLessonsState {
-  const { value, error, set: show } = useRead(() => api.ferrets(), [api], { every: pollMs });
+  const { value, error, set: show } = useRead(call => api.ferrets(call), [api], { every: pollMs });
   const set = useCallback(
     async (ferretId: string, passive: boolean) => {
       const result = await api.setPassive({ params: { ferretId }, body: { passive } });

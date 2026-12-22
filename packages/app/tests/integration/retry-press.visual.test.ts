@@ -1,5 +1,5 @@
 /**
- * A TRY AGAIN IS A PRESS, in a real browser, over fake data (`fixtures/retry-press-scene.tsx`): the app's real `useContextRead` and
+ * A TRY AGAIN IS A PRESS, in a real browser, over fake data (`fixtures/retry-press-scene.tsx`): the app's real `useRead` and
  * `ContextFailure`, a fake machine that refuses a read and asks for the passkey only for a read the person pressed for, and a stand-in
  * for Access's prompt. The page's own opening read opens no prompt; Try again opens it; Cancel closes it; Try again opens it AGAIN
  * (a Cancel must not leave the button dead). The ceremony is a fake that does nothing; this test never creates, asks for or asserts a

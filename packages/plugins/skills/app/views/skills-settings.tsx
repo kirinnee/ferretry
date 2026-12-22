@@ -5,8 +5,8 @@
  * It is the machine's inventory (`GET /v1/skills`, docs/skills-inventory.md), not one ferret's: a skill another one of the
  * same name hides (`shadowedBy`) is still listed here, because a person may open it on purpose.
  */
-import { SettingGroup } from '@ferretry/app';
-import { Button, ContextFailure, Loading, type ReadPress, useContextRead } from '@ferretry/app/ui';
+import { type ReadCall, SettingGroup, useRead } from '@ferretry/app';
+import { Button, ContextFailure, Loading, loadFailureReason } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useState } from 'react';
 import type { SkillEntry } from '../../contract/index.ts';
@@ -72,25 +72,19 @@ function Group({
 /** One daemon's Skills settings tab: built once per client. */
 export function createSkillsSettings(client: Pick<PluginClient, 'call'>): AppComponent<SettingsProps> {
   return function SkillsSettings(): ReactNode {
-    const loader = useCallback((_signal: AbortSignal, press: ReadPress) => readMachineSkills(client, press), []);
-    const read = useContextRead(loader, true);
+    const { value: inventory, error, reload } = useRead(call => readMachineSkills(client, call), []);
     const [opened, setOpened] = useState<SkillEntry | null>(null);
-    const loadFile = useCallback(
-      async (path: string, _signal: AbortSignal, press: ReadPress) =>
-        await readSkillFile(client, path, undefined, press),
-      [],
-    );
-    if (read.load.kind === 'failed')
+    const loadFile = useCallback((path: string, call: ReadCall) => readSkillFile(client, path, undefined, call), []);
+    if (error !== undefined)
       return (
         <ContextFailure
           machineName={MACHINE}
           what="read this machine’s skills"
-          reason={read.load.reason}
-          onRetry={read.reload}
+          reason={loadFailureReason(error)}
+          onRetry={() => void reload()}
         />
       );
-    if (read.load.kind !== 'ready') return <Loading kind="page" label="Reading skills…" />;
-    const inventory = read.load.value;
+    if (inventory === undefined) return <Loading kind="page" label="Reading skills…" />;
     return (
       <section className="fy-sk flex min-w-0 flex-col" aria-label="Skills" data-settings="skills">
         <p className="m-0 mb-6 text-meta text-muted">

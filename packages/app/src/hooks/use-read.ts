@@ -1,41 +1,50 @@
 import { type DependencyList, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { startFeedAwarePoll } from '../poll/feed-aware-poll.ts';
+import { type ReadPress, readPress } from '../ui/read-press.ts';
+
+/**
+ * What one read adds to its call; spread it in, or hand it straight to an endpoint (`api.list(call)`). `signal` ends the
+ * request once its answer is no longer wanted, and a person's own "Try again" is `quiet: false`, so it may open the
+ * passkey prompt that the page's own reads never open.
+ */
+export type ReadCall = { readonly signal: AbortSignal } & ReadPress;
 
 /** What a screen knows of one thing it reads from the daemon. */
 export interface Read<Value> {
-  /** The last good answer: a later failure leaves it on screen. `undefined` until the first one. */
+  /** The last good answer: a later failure leaves it here. `undefined` until the first one. */
   readonly value: Value | undefined;
-  /** Why the newest read failed; `undefined` once a read succeeds again. */
+  /** Why the newest read failed; `undefined` once one succeeds, or once a person has pressed to try again. */
   readonly error: unknown;
-  /** Reads again now. Never rejects: a failure becomes `error`. */
+  /** A person's "Try again". Only a button calls it. */
   readonly reload: () => Promise<void>;
+  /** The page's own re-read (after a write, a sign-in, a dialog closing). Neither ever rejects. */
+  readonly refresh: () => Promise<void>;
   /** Puts an answer the screen already holds on it (what a write just returned), with no read. */
   readonly set: (next: (current: Value | undefined) => Value | undefined) => void;
 }
 
-/** One subject of one mounted hook: `deps` changing starts another, and nothing an old one hears is shown. */
+/** One subject of one mounted hook: `deps` changing starts another, and nothing the old one hears is shown. */
 interface Subject {
   live: boolean;
-  /** Counts reads, so an answer that arrives after a newer one is dropped. */
-  asked: number;
-  shown: number;
+  /** The read in flight. */
+  reading: AbortController | undefined;
 }
 
 /**
- * READS ONE THING FROM THE DAEMON AND KEEPS IT ON SCREEN. Every screen needs the same four rules, so they are here once:
- * an answer that arrives after the screen closed, after `deps` changed or after a newer answer is dropped; the last good
- * answer stays through a failure; a poll rests while the tab is hidden and never piles up behind a slow read; and a
- * change of `deps` starts from nothing, so one machine's answer is never drawn under another's name.
+ * READS ONE THING FROM THE DAEMON AND KEEPS IT ON SCREEN. Every screen needs the same rules, so they are here once: a
+ * read is cancelled by a newer one, by `deps` changing and by the screen closing, and its answer is then never drawn;
+ * the last good answer stays through a failure; a poll rests while the tab is hidden and never cancels a slow read; and
+ * a change of `deps` starts from nothing, so one machine's answer is never drawn under another's name.
  *
  * `read` may be a new function on every render: `deps` alone says when it is a different thing being read.
  *
  * ```ts
- * const lessons = useRead(() => api.list(), [api]);
- * const scan = useRead(() => api.scan(), [api], { every: scan => (scan?.running ? 2_000 : undefined) });
+ * const lessons = useRead(call => api.list(call), [api]);
+ * const scan = useRead(call => api.scan(call), [api], { every: scan => (scan?.running ? 2_000 : undefined) });
  * ```
  */
 export function useRead<Value>(
-  read: () => Promise<Value>,
+  read: (call: ReadCall) => Promise<Value>,
   deps: DependencyList,
   options: {
     /** Milliseconds between reads while the tab is shown, or what the answer on screen makes them; absent, it reads once. */
@@ -45,55 +54,61 @@ export function useRead<Value>(
   const latest = useRef(read);
   latest.current = read;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `deps` IS the identity of what is read
-  const subject = useMemo<Subject>(() => ({ live: true, asked: 0, shown: 0 }), deps);
+  const subject = useMemo<Subject>(() => ({ live: true, reading: undefined }), deps);
   const [held, setHeld] = useState<{
     readonly subject: Subject;
     readonly value?: Value | undefined;
     readonly error?: unknown;
-  }>({
-    subject,
-  });
+  }>({ subject });
 
-  const set = useCallback<Read<Value>['set']>(
-    next => {
-      if (!subject.live) return;
-      setHeld(current => ({ subject, value: next(current.subject === subject ? current.value : undefined) }));
+  /** Draws `next` of what this subject has on screen, unless the screen has moved on. */
+  const show = useCallback(
+    (next: (value: Value | undefined) => { readonly value: Value | undefined; readonly error?: unknown }) => {
+      if (subject.live)
+        setHeld(current => ({ subject, ...next(current.subject === subject ? current.value : undefined) }));
     },
     [subject],
   );
-
-  const reload = useCallback(async () => {
-    subject.asked += 1;
-    const turn = subject.asked;
-    const land = (show: () => void): void => {
-      if (!subject.live || turn < subject.shown) return;
-      subject.shown = turn;
-      show();
-    };
-    try {
-      const value = await latest.current();
-      land(() => setHeld({ subject, value }));
-    } catch (error) {
-      land(() =>
-        setHeld(current => ({ subject, value: current.subject === subject ? current.value : undefined, error })),
-      );
-    }
-  }, [subject]);
+  const ask = useCallback(
+    async (pressed: boolean) => {
+      subject.reading?.abort();
+      const reading = new AbortController();
+      subject.reading = reading;
+      const { signal } = reading;
+      try {
+        const value = await latest.current({ signal, ...readPress(pressed) });
+        if (!signal.aborted) show(() => ({ value }));
+      } catch (error) {
+        if (!signal.aborted) show(value => ({ value, error }));
+      } finally {
+        if (subject.reading === reading) subject.reading = undefined;
+      }
+    },
+    [subject, show],
+  );
+  const refresh = useCallback(() => ask(false), [ask]);
+  const reload = useCallback(() => {
+    show(value => ({ value }));
+    return ask(true);
+  }, [ask, show]);
+  const set = useCallback<Read<Value>['set']>(next => show(value => ({ value: next(value) })), [show]);
 
   useEffect(() => {
     subject.live = true;
-    void reload();
+    void refresh();
     return () => {
       subject.live = false;
+      subject.reading?.abort();
     };
-  }, [subject, reload]);
+  }, [subject, refresh]);
 
   const shown = held.subject === subject ? held : undefined;
   const every = typeof options.every === 'function' ? options.every(shown?.value) : options.every;
   useEffect(() => {
     if (every === undefined) return;
-    return startFeedAwarePoll({ read: reload, everyMs: every, liveEveryMs: every, immediate: false });
-  }, [reload, every]);
+    const read = () => (subject.reading === undefined ? refresh() : undefined);
+    return startFeedAwarePoll({ read, everyMs: every, liveEveryMs: every, immediate: false });
+  }, [subject, refresh, every]);
 
-  return { value: shown?.value, error: shown?.error, reload, set };
+  return { value: shown?.value, error: shown?.error, reload, refresh, set };
 }

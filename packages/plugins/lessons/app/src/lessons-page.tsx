@@ -68,8 +68,8 @@ function LessonsHub({
   timeZone,
 }: LessonsPageProps) {
   const { api } = connection;
-  const { value: proposals, error, reload, set: setProposals } = useRead(() => api.list(), [api]);
-  const defaultAgent = useRead(() => api.config(), [api]).value?.agent;
+  const { value: proposals, error, refresh, set: setProposals } = useRead(call => api.list(call), [api]);
+  const defaultAgent = useRead(call => api.config(call), [api]).value?.agent;
   const [tab, setTab] = useState<ProposalState>('pending');
   const [source, setSource] = useState<SourceFilter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -85,9 +85,9 @@ function LessonsHub({
   const wasRunning = useRef(false);
   useEffect(() => {
     const running = scan?.state === 'running';
-    if (wasRunning.current && !running) void reload();
+    if (wasRunning.current && !running) void refresh();
     wasRunning.current = running;
-  }, [scan, reload]);
+  }, [scan, refresh]);
 
   const replace = (next: ProposalView) =>
     setProposals(current => (current ?? []).map(proposal => (proposal.id === next.id ? next : proposal)));

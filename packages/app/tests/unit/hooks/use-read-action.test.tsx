@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { type Action, useAction } from '../../../src/hooks/use-action.ts';
-import { type Read, useRead } from '../../../src/hooks/use-read.ts';
+import { type Read, type ReadCall, useRead } from '../../../src/hooks/use-read.ts';
 import { interact, mount, type Mounted, registerDom } from '../../support/dom.ts';
 
 beforeAll(registerDom);
@@ -14,72 +14,93 @@ afterEach(async () => {
 const asked = () => {
   const waiting: {
     readonly of: string;
+    readonly call: ReadCall | undefined;
     readonly answer: (value: string) => void;
     readonly refuse: (why: Error) => void;
   }[] = [];
   return {
     waiting,
-    read: (of: string) => new Promise<string>((answer, refuse) => waiting.push({ of, answer, refuse })),
+    read: (of: string, call?: ReadCall) =>
+      new Promise<string>((answer, refuse) => waiting.push({ of, call, answer, refuse })),
   };
 };
 
 describe('useRead', () => {
   let shown: Read<string>;
-  const daemon = asked();
+  let daemon: ReturnType<typeof asked>;
   function Reader({ machine, every }: { readonly machine: string; readonly every?: number }) {
-    shown = useRead(() => daemon.read(machine), [machine], { every: value => (value === 'done' ? undefined : every) });
+    shown = useRead(call => daemon.read(machine, call), [machine], {
+      every: value => (value === 'done' ? undefined : every),
+    });
     return null;
   }
+  const open = async (element = <Reader machine="a" />) => {
+    daemon = asked();
+    view = await mount(element);
+  };
   const at = async (index: number, act: (read: (typeof daemon.waiting)[number]) => void) =>
     await interact(() => act(daemon.waiting[index] as (typeof daemon.waiting)[number]));
-  afterEach(() => {
-    daemon.waiting.length = 0;
-  });
+  const screen = () => [shown.value, (shown.error as Error | undefined)?.message];
 
   test('keeps the last good answer through a failure, and clears the failure when a read succeeds', async () => {
-    view = await mount(<Reader machine="a" />);
-    expect([shown.value, shown.error]).toEqual([undefined, undefined]);
+    await open();
+    expect(screen()).toEqual([undefined, undefined]);
     await at(0, read => read.answer('one'));
-    expect(shown.value).toBe('one');
-    await interact(() => void shown.reload());
+    expect(screen()).toEqual(['one', undefined]);
+    await interact(() => void shown.refresh());
     await at(1, read => read.refuse(new Error('away')));
-    expect([shown.value, (shown.error as Error).message]).toEqual(['one', 'away']);
-    await interact(() => void shown.reload());
+    expect(screen()).toEqual(['one', 'away']);
+    await interact(() => void shown.refresh());
+    expect(screen()).toEqual(['one', 'away']);
     await at(2, read => read.answer('two'));
-    expect([shown.value, shown.error]).toEqual(['two', undefined]);
+    expect(screen()).toEqual(['two', undefined]);
     await interact(() => shown.set(current => `${current}!`));
-    expect(shown.value).toBe('two!');
+    expect(screen()).toEqual(['two!', undefined]);
   });
 
-  test('drops an answer that a newer one has overtaken', async () => {
-    view = await mount(<Reader machine="a" />);
+  test('only a person’s Try again may open the passkey prompt, and it takes the failure off the screen', async () => {
+    await open();
+    await at(0, read => read.refuse(new Error('away')));
     await interact(() => void shown.reload());
+    expect(screen()).toEqual([undefined, undefined]);
+    await at(1, read => read.answer('one'));
+    await interact(() => void shown.refresh());
+    expect(daemon.waiting.map(read => read.call?.quiet)).toEqual([undefined, false, undefined]);
+  });
+
+  test('a newer read cancels the older one, whose answer is never drawn', async () => {
+    await open();
+    await interact(() => void shown.refresh());
+    expect(daemon.waiting.map(read => read.call?.signal.aborted)).toEqual([true, false]);
     await at(1, read => read.answer('newer'));
     await at(0, read => read.answer('older'));
-    expect(shown.value).toBe('newer');
+    expect(screen()).toEqual(['newer', undefined]);
   });
 
-  test('another subject starts from nothing, and the old one’s late answer is never shown', async () => {
-    view = await mount(<Reader machine="a" />);
+  test('another subject starts from nothing, and nothing the old one hears is shown', async () => {
+    await open();
     await at(0, read => read.answer('of a'));
     const old = shown;
-    await interact(() => void old.reload());
-    await view.render(<Reader machine="b" />);
-    expect(shown.value).toBeUndefined();
-    await at(1, read => read.answer('late, of a'));
+    await interact(() => void old.refresh());
+    await view?.render(<Reader machine="b" />);
+    expect(screen()).toEqual([undefined, undefined]);
+    expect(daemon.waiting.map(read => [read.of, read.call?.signal.aborted])).toEqual([
+      ['a', false],
+      ['a', true],
+      ['b', false],
+    ]);
+    await at(2, read => read.answer('of b'));
+    await at(1, read => read.refuse(new Error('late, of a')));
     await interact(() => old.set(() => 'set, of a'));
-    expect(shown.value).toBeUndefined();
-    expect(daemon.waiting.map(read => read.of)).toEqual(['a', 'a', 'b']);
-    await at(2, read => read.refuse(new Error('away')));
-    expect([shown.value, (shown.error as Error).message]).toEqual([undefined, 'away']);
+    expect(screen()).toEqual(['of b', undefined]);
   });
 
-  test('polls only while told to, one read at a time', async () => {
-    view = await mount(<Reader every={1} machine="a" />);
+  test('polls only while told to, and leaves a slow read to finish', async () => {
+    await open(<Reader every={1} machine="a" />);
+    await interact(() => Bun.sleep(5));
+    expect(daemon.waiting.map(read => read.call?.signal.aborted)).toEqual([false]);
     await at(0, read => read.answer('one'));
     while (daemon.waiting.length < 2) await interact(() => Bun.sleep(1));
-    await interact(() => Bun.sleep(5));
-    expect(daemon.waiting).toHaveLength(2);
     await at(1, read => read.answer('done'));
     await interact(() => Bun.sleep(5));
     expect([shown.value, daemon.waiting.length]).toEqual(['done', 2]);

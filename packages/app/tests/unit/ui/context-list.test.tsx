@@ -6,10 +6,8 @@ import {
   loadFailureReason,
   matchesQuery,
   plainFailure,
-  useContextRead,
 } from '../../../src/ui/context-list.tsx';
-import { type ReadPress, readPress } from '../../../src/ui/read-press.ts';
-import { settleUntil } from '../../../src/testing/settle.ts';
+import { readPress } from '../../../src/ui/read-press.ts';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
 
 let open: Mounted | null = null;
@@ -88,106 +86,6 @@ describe('a failure in plain words', () => {
     expect(loadFailureReason(new Error('the daemon said no'))).toBe('the daemon said no');
     expect(loadFailureReason(new Error('  '))).toBe('The daemon did not answer.');
     expect(loadFailureReason('x')).toBe('The daemon did not answer.');
-  });
-});
-
-describe('a lazy read', () => {
-  function Probe({
-    loader,
-    wanted,
-  }: {
-    readonly loader: (signal: AbortSignal, press: ReadPress) => Promise<string>;
-    readonly wanted: boolean;
-  }) {
-    const { load, reload, refresh } = useContextRead(loader, wanted);
-    return (
-      <div>
-        <span data-state>{load.kind === 'ready' ? `ready:${load.value}` : load.kind}</span>
-        <button type="button" data-reload onClick={reload} />
-        <button type="button" data-refresh onClick={refresh} />
-      </div>
-    );
-  }
-  const state = (): string => open?.container.querySelector('[data-state]')?.textContent ?? '';
-  const wait = (want: string) => settleUntil(() => state() === want, `the read to be ${want}`, interact);
-
-  it('reads nothing until it is wanted, then once, and again only on retry', async () => {
-    let reads = 0;
-    const loader = async () => {
-      reads += 1;
-      return `v${reads}`;
-    };
-    open = await mount(<Probe loader={loader} wanted={false} />);
-    expect(state()).toBe('idle');
-    expect(reads).toBe(0);
-    await open.render(<Probe loader={loader} wanted />);
-    await wait('ready:v1');
-    await interact(() => open?.container.querySelector<HTMLButtonElement>('[data-reload]')?.click());
-    await wait('ready:v2');
-    expect(reads).toBe(2);
-  });
-
-  it('keeps the rows on screen through a refresh, but not across a different list', async () => {
-    const first = async () => 'one';
-    let release: (value: string) => void = () => undefined;
-    const second = () => new Promise<string>(resolve => (release = resolve));
-    open = await mount(<Probe loader={first} wanted />);
-    await wait('ready:one');
-    await open.render(<Probe loader={second} wanted />);
-    expect(state()).toBe('loading');
-    await interact(async () => release('two'));
-    await wait('ready:two');
-  });
-
-  it('says a failed read as a value and recovers on retry', async () => {
-    let fail = true;
-    const loader = async () => {
-      if (fail) throw new Error('nope');
-      return 'fine';
-    };
-    open = await mount(<Probe loader={loader} wanted />);
-    await wait('failed');
-    fail = false;
-    await interact(() => open?.container.querySelector<HTMLButtonElement>('[data-reload]')?.click());
-    await wait('ready:fine');
-  });
-
-  it('marks only a Try again read as the person’s own press (quiet: false), once, never the opening or a new list', async () => {
-    const seen: ReadPress[] = [];
-    const loader = async (_signal: AbortSignal, press: ReadPress) => {
-      seen.push(press);
-      return `v${seen.length}`;
-    };
-    open = await mount(<Probe loader={loader} wanted />);
-    await wait('ready:v1');
-    await interact(() => open?.container.querySelector<HTMLButtonElement>('[data-reload]')?.click());
-    await wait('ready:v2');
-    // Another list is not a press, and the press is spent: nothing carries over to it.
-    const other = async (_signal: AbortSignal, press: ReadPress) => {
-      seen.push(press);
-      return 'other';
-    };
-    await open.render(<Probe loader={other} wanted />);
-    await wait('ready:other');
-    expect(seen).toEqual([{}, { quiet: false }, {}]);
-  });
-
-  it('re-reads quietly for the page’s own refresh (after a write, a sign-in, a dialog closing), never as a press', async () => {
-    const seen: ReadPress[] = [];
-    const loader = async (_signal: AbortSignal, press: ReadPress) => {
-      seen.push(press);
-      return `v${seen.length}`;
-    };
-    open = await mount(<Probe loader={loader} wanted />);
-    await wait('ready:v1');
-    await interact(() => open?.container.querySelector<HTMLButtonElement>('[data-refresh]')?.click());
-    await wait('ready:v2');
-    // A refresh leaves no press behind, and Try again after it is still the person's own.
-    await interact(() => open?.container.querySelector<HTMLButtonElement>('[data-reload]')?.click());
-    await wait('ready:v3');
-    await interact(() => open?.container.querySelector<HTMLButtonElement>('[data-refresh]')?.click());
-    await wait('ready:v4');
-    expect(seen).toEqual([{}, {}, { quiet: false }, {}]);
   });
 });
 

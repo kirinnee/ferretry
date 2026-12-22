@@ -14,17 +14,18 @@ import {
   daemonFerretScope,
   daemonOfClient,
   PanelSlot,
+  type Read,
+  type ReadCall,
+  useRead,
 } from '@ferretry/app';
 import {
   Button,
-  type ContextRead,
   ContextFailure,
   ContextFilterBar,
   ContextNote,
   Loading,
   contextEmptyCopy,
-  type ReadPress,
-  useContextRead,
+  loadFailureReason,
 } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
@@ -129,7 +130,7 @@ function SkillsList({
   rowSlot,
   searchDebounceMs,
 }: {
-  readonly read: ContextRead<FerretSkillsInventory>;
+  readonly read: Read<FerretSkillsInventory>;
   readonly query: string;
   readonly onQueryChange: (query: string) => void;
   readonly chip: SkillChip;
@@ -140,14 +141,18 @@ function SkillsList({
   readonly rowSlot?: (skill: SkillEntry, invocation: string) => ReactNode;
   readonly searchDebounceMs?: number;
 }): ReactNode {
-  const { load, reload } = read;
-  if (load.kind === 'failed')
+  const { value: inventory, error, reload } = read;
+  if (error !== undefined)
     return (
-      <ContextFailure machineName={MACHINE} what="read this ferret’s skills" reason={load.reason} onRetry={reload} />
+      <ContextFailure
+        machineName={MACHINE}
+        what="read this ferret’s skills"
+        reason={loadFailureReason(error)}
+        onRetry={() => void reload()}
+      />
     );
-  if (load.kind !== 'ready') return <Loading kind="page" label="Reading skills…" />;
+  if (inventory === undefined) return <Loading kind="page" label="Reading skills…" />;
 
-  const inventory = load.value;
   const skills = sortedSkills(inventory.skills);
   const chips = skillChips(skills, query);
   // A chip this ferret has no skill for (Project, outside a project) reads as All.
@@ -215,13 +220,9 @@ function FerretSkills({
   const [chip, setChip] = useState<SkillChip>('all');
   const [opened, setOpened] = useState<SkillEntry | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const loader = useCallback(
-    (_signal: AbortSignal, press: ReadPress) => readFerretSkillsInventory(client, ferretId, press),
-    [client, ferretId],
-  );
-  const read = useContextRead(loader, true);
+  const read = useRead(call => readFerretSkillsInventory(client, ferretId, call), [client, ferretId]);
   const loadFile = useCallback(
-    async (path: string, _signal: AbortSignal, press: ReadPress) => await readSkillFile(client, path, ferretId, press),
+    (path: string, call: ReadCall) => readSkillFile(client, path, ferretId, call),
     [client, ferretId],
   );
   const scope = useMemo(() => {
@@ -230,7 +231,7 @@ function FerretSkills({
   }, [client, ferretId]);
 
   const daemon = daemonOfClient(client);
-  const inventory = read.load.kind === 'ready' ? read.load.value : undefined;
+  const inventory = read.error === undefined ? read.value : undefined;
   const addSlot =
     daemon === undefined || inventory === undefined ? undefined : (
       <PanelSlot

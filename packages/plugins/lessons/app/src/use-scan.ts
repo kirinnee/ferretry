@@ -18,7 +18,7 @@ export interface LessonsScanControl {
 }
 
 export function useLessonsScan({ api }: LessonsConnection, pollMs: number = SCAN_POLL_MS): LessonsScanControl {
-  const { value, set } = useRead(() => api.scan(), [api], {
+  const { value, set } = useRead(call => api.scan(call), [api], {
     every: view => (view?.scan?.state === 'running' ? pollMs : undefined),
   });
 
