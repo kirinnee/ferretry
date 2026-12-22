@@ -149,22 +149,25 @@ const stepsOf = (
   row: TimeBreakdownRow,
   ferret: { id: string; name: string },
   single: boolean,
-  floorKinds: ReadonlySet<TimeKind>,
+  floorKeys: ReadonlySet<string>,
 ): readonly Step[] =>
   pathOf(row, ferret)
     // a type or a program that is named is a floor where its kind has an "Other names" cell; the cell itself, the kind and the ferret are exact
     .map((step, at) =>
-      at >= 2 && step.through !== true && row.other !== true && floorKinds.has(row.kind)
+      at >= 2 && step.through !== true && row.other !== true && floorKeys.has(floorKey(row))
         ? { ...step, floor: true as const }
         : step,
     )
     .slice(single ? 1 : 0);
 
-/** The kinds that have an "Other names" cell among the cells that are counted: what is named under them is a floor. */
-const floorKindsOf = (inputs: readonly SankeyInput[], left: Filters): ReadonlySet<TimeKind> =>
+/** An "Other names" cell stands for one kind AND one waiting state: the named cells of the same two are floors. */
+const floorKey = (row: Pick<TimeBreakdownRow, 'kind' | 'waiting'>): string => `${row.kind}:${String(row.waiting)}`;
+
+/** The (kind, waiting) pairs that have an "Other names" cell among the cells that are counted: what is named beside them is a floor. */
+const floorKeysOf = (inputs: readonly SankeyInput[], left: Filters): ReadonlySet<string> =>
   new Set(
     inputs.flatMap(input =>
-      input.rows.filter(row => row.other === true && row.ms > 0 && !isLeftOut(left, row)).map(row => row.kind),
+      input.rows.filter(row => row.other === true && row.ms > 0 && !isLeftOut(left, row)).map(floorKey),
     ),
   );
 
@@ -205,7 +208,7 @@ export function buildSankey(
   };
   const single = inputs.length === 1;
   const shift = single ? 1 : 0;
-  const floorKinds = floorKindsOf(inputs, left);
+  const floorKeys = floorKeysOf(inputs, left);
   const nodes = new Map<string, Draft>();
   const links = new Map<string, { from: string; to: string; ms: number }>();
   const raw = new Map<string, { path: string[]; ms: number }>();
@@ -225,7 +228,7 @@ export function buildSankey(
       }
       if (row.ms <= 0) continue;
       total += row.ms;
-      const path = stepsOf(row, ferret, single, floorKinds);
+      const path = stepsOf(row, ferret, single, floorKeys);
       const key = path.map(step => step.id).join('>');
       const cell = raw.get(key) ?? { path: path.map(step => step.id), ms: 0 };
       cell.ms += row.ms;
@@ -246,6 +249,8 @@ export function buildSankey(
           onto: step.through === true ? path[index + 1]?.id : undefined,
         };
         draft.ms += row.ms;
+        // a node is a floor once any cell in it is
+        if (step.floor === true) draft.floor = true;
         if (row.waiting) draft.waitingMs += row.ms;
         if (index < path.length - 1) draft.out += row.ms;
         draft.ferrets.set(ferret.id, (draft.ferrets.get(ferret.id) ?? 0) + row.ms);
@@ -421,14 +426,14 @@ export function buildSankeyTree(
   }
   const roots = new Map<string, Draft>();
   const single = inputs.length === 1;
-  const floorKinds = floorKindsOf(inputs, left);
+  const floorKeys = floorKeysOf(inputs, left);
   for (const input of inputs) {
     const ferret = { id: `f:${input.ferret ?? 'self'}`, name: input.name };
     for (const row of input.rows) {
       if (isLeftOut(left, row) || row.ms <= 0) continue;
       let level = roots;
       let trail = '';
-      stepsOf(row, ferret, single, floorKinds)
+      stepsOf(row, ferret, single, floorKeys)
         .filter(step => step.through !== true)
         .forEach((step, index) => {
           trail = `${trail}/${step.id}`;
@@ -443,6 +448,7 @@ export function buildSankeyTree(
             children: new Map<string, Draft>(),
           };
           draft.ms += row.ms;
+          if (step.floor === true) draft.floor = true;
           if (row.waiting) draft.waitingMs += row.ms;
           level.set(trail, draft);
           level = draft.children;

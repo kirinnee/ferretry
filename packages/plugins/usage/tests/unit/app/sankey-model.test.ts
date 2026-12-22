@@ -464,6 +464,19 @@ describe('the words on the picture', () => {
       new Set(['/k:build/w:build:c:test']),
     );
     expect(rows.filter(each => each.floor === true).map(each => each.name)).toEqual(['Tests', 'bun']);
+    // an "Other names" cell stands for one kind AND one waiting state: a named cell of the other waiting state is exact
+    const mixed = one([
+      row({ kind: 'build', command: 'test', target: 'bun', ms: MIN, waiting: true }),
+      row({ kind: 'build', other: true, ms: MIN }),
+    ]);
+    expect(col(mixed, 2).find(node => node.name === 'Tests')?.floor).toBeUndefined();
+    // a node is a floor once any cell in it is
+    const either = one([
+      row({ kind: 'build', command: 'test', target: 'bun', ms: MIN, waiting: true }),
+      row({ kind: 'build', command: 'test', target: 'bun', ms: MIN }),
+      row({ kind: 'build', other: true, ms: MIN }),
+    ]);
+    expect(col(either, 2).find(node => node.name === 'Tests')?.floor).toBe(true);
     // an "Other names" cell that is left out makes nothing a floor
     const gone = one(
       [row({ kind: 'build', command: 'test', target: 'bun', ms: MIN }), row({ kind: 'build', other: true, ms: MIN })],
