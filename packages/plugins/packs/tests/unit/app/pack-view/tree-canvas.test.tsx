@@ -120,7 +120,7 @@ describe('the canvas', () => {
     expect(calls.toggled).toEqual(['f-tobi']);
     expect(calls.selected).toEqual([]);
   });
-  it('selects a card on a press, and not when the press was on a link or a button inside it', async () => {
+  it('does not select on a press of the card box: the page’s card has its own link and details button', async () => {
     const calls: Calls = { selected: [], toggled: [] };
     view = await mount(
       canvas(
@@ -137,9 +137,9 @@ describe('the canvas', () => {
     );
     const { card } = parts(view);
     await click(card('f-wren').querySelector('span') as Element);
-    expect(calls.selected).toEqual(['f-wren']);
+    await click(card('f-wren'));
     await click(card('f-wren').querySelector('a') as Element);
-    expect(calls.selected).toEqual(['f-wren']);
+    expect(calls.selected).toEqual([]);
   });
   it('marks the selected card, and each card as a tree item with its level, whether it is open, and who started it', async () => {
     view = await mount(canvas({ selected: 'f-tobi', open: new Set(['f-mara']) }));
@@ -230,10 +230,10 @@ describe('moving', () => {
     });
     expect(transform()).not.toBe(empty);
     await click(target);
-    // The click that ends a drag is swallowed; the next real click selects.
+    // The click that ends a drag is swallowed, and a click on the box selects nothing.
     expect(calls.selected).toEqual([]);
     await click(target);
-    expect(calls.selected).toEqual(['f-tobi']);
+    expect(calls.selected).toEqual([]);
   });
   it('does not move for a press of 4 px or less', async () => {
     view = await mount(canvas());

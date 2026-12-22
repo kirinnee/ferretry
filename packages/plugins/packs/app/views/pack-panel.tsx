@@ -269,7 +269,9 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                         const member = tree.nodes.get(id)?.member;
                         return member === undefined ? null : (
                           <div className="fy-pk-node" data-chip={info.chip ? '' : undefined}>
-                            <b>{member.name}</b>
+                            <button onClick={() => openChat(id)} type="button">
+                              {member.name}
+                            </button>
                           </div>
                         );
                       }}

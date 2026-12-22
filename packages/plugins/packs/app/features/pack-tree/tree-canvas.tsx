@@ -230,18 +230,13 @@ export function TreeCanvas({
   const onPointerEnd = (event: PointerEvent): void => {
     pointers.current.delete(event.pointerId);
   };
-  // A drag is never a click, on a card or on a link inside it; a click on the card itself selects it.
+  // A drag is never a click, on a card, a link or a button inside it, or on the +N. The card BOX has no press of its own: the page's card
+  // carries its own name link and details button; Enter on a focused card is the one select the canvas makes.
   const onClickCapture = (event: React.MouseEvent): void => {
-    if (dragged.current) {
-      event.stopPropagation();
-      event.preventDefault();
-      dragged.current = false;
-      return;
-    }
-    const target = event.target as HTMLElement;
-    if (target.closest('a,button,input,select,textarea,[data-pack-fold]') !== null) return;
-    const id = target.closest('[data-pack-node]')?.getAttribute('data-pack-node');
-    if (id !== null && id !== undefined) onSelect(id);
+    if (!dragged.current) return;
+    event.stopPropagation();
+    event.preventDefault();
+    dragged.current = false;
   };
 
   // KEYBOARD. The view follows a focus that came from the keyboard, not one a press gave.

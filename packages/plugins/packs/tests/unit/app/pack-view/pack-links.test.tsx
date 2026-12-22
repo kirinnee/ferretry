@@ -85,7 +85,7 @@ describe('Open chat and Reply open the registered Conversation page of the machi
   it('opens /d/<machine>/ferrets/<id>/chat from the tree', async () => {
     view = await mount(draw('laptop'));
     await settle();
-    await click(view.container.querySelector('[data-pack-node="f-tobi"]'));
+    await click(view.container.querySelector('[data-pack-node="f-tobi"] button'));
     expect(window.location.pathname).toBe('/d/laptop/ferrets/f-tobi/chat');
     expect(landed()).toMatchObject(chatOf('laptop', 'f-tobi'));
   });
@@ -125,15 +125,15 @@ describe('Open chat and Reply open the registered Conversation page of the machi
     sidePanelRequests.length = 0;
     view = await mount(draw('laptop'));
     await settle();
-    await click(view.container.querySelector('[data-pack-node="f-tobi"]'));
+    await click(view.container.querySelector('[data-pack-node="f-tobi"] button'));
     expect(sidePanelRequests).toEqual([]);
-    await click(view.container.querySelector('[data-pack-node="f-mara"]'));
+    await click(view.container.querySelector('[data-pack-node="f-mara"] button'));
     expect(sidePanelRequests).toEqual([{ daemon: 'laptop', ferret: 'f-mara', panelId: 'chat' }]);
   });
   it('says so, and goes nowhere, when no installed plugin declares a chat page', async () => {
     view = await mount(draw('laptop', false));
     await settle();
-    await click(view.container.querySelector('[data-pack-node="f-tobi"]'));
+    await click(view.container.querySelector('[data-pack-node="f-tobi"] button'));
     expect(window.location.pathname).toBe('/');
     expect(view.container.querySelector('[data-pack-unlinked]')?.textContent).toContain('no chat page');
   });
@@ -149,11 +149,11 @@ describe('Open chat and Reply open the registered Conversation page of the machi
     );
     view = await mount(toggling(installed));
     await settle();
-    await click(view.container.querySelector('[data-pack-node="f-tobi"]'));
+    await click(view.container.querySelector('[data-pack-node="f-tobi"] button'));
     expect(view.container.querySelector('[data-pack-unlinked]')).not.toBeNull();
     installed = true;
     await view.render(toggling(installed));
-    await click(view.container.querySelector('[data-pack-node="f-tobi"]'));
+    await click(view.container.querySelector('[data-pack-node="f-tobi"] button'));
     expect(view.container.querySelector('[data-pack-unlinked]')).toBeNull();
     expect(landed()).toMatchObject(chatOf('laptop', 'f-tobi'));
   });
