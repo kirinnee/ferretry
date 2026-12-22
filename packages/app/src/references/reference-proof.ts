@@ -50,7 +50,7 @@ export interface ReferenceProofScope {
 export interface ReferenceProofAnswer {
   /** The CANONICAL key (a project's current handle, a task's id): the key as typed may be an old alias or another case. */
   readonly key: string;
-  /** What a link says on hover. Plain text; never put in an address. */
+  /** The thing's own name, plain text; never put in an address. A reader may use it for a label; none shows it on hover yet. */
   readonly title?: string;
   readonly state: 'open' | 'archived' | 'closed';
 }

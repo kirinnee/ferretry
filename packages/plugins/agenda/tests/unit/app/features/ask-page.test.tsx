@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
@@ -514,6 +514,30 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     ).toBeTruthy();
     // The generic Done row does not stand in for the round.
     expect([...root.querySelectorAll('button')].some(button => button.textContent === 'Done')).toBe(false);
+  });
+
+  it('links a +project in the ask’s words when the machine proves it, and leaves an unknown one as text', async () => {
+    const proof = {
+      scope: 'machine',
+      subscribe: () => () => undefined,
+      watch: () => () => undefined,
+      prove: (key: string) => (key.toLowerCase() === 'ferretry' ? { key: 'ferretry', state: 'open' } : undefined),
+      href: (key: string) => (key.toLowerCase() === 'ferretry' ? '/d/x/projects/id-ferretry' : undefined),
+    };
+    const table = setup({
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, premise: 'For +ferretry and +ghost: the spec needs your yes.' },
+    });
+    mounted = await mountShell(
+      <WithAppHooks provided={{ 'conversation.reference-proof.project': proof }}>
+        <AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />
+      </WithAppHooks>,
+    );
+    const root = mounted.container;
+    const links = [...root.querySelectorAll('a[data-fy-reference]')].filter(link => link.textContent?.startsWith('+'));
+    expect(links.map(link => link.textContent)).toEqual(['+ferretry']);
+    expect(links[0]?.getAttribute('href')).toBe('/d/x/projects/id-ferretry');
+    expect(root.textContent).toContain('+ghost');
   });
 
   it('answers the round with Approve through the agenda’s own route, under the etag it read, once', async () => {

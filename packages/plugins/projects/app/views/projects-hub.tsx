@@ -49,7 +49,6 @@ import { BringBackOffer } from '../features/archive/bring-back-offer.tsx';
 import { AddProjectForm } from './add-project-form.tsx';
 import { useMissingFolders } from '../features/move-folder/use-missing-folders.ts';
 import { CopySettingsHost, offersCopy } from '../features/settings-copy/copy-section.tsx';
-import { AddProjectToChat } from '../features/add-to-chat/add-project-to-chat.tsx';
 import { ProjectCard } from './project-card.tsx';
 import { ProjectSuggestions } from './project-suggestions.tsx';
 
@@ -440,11 +439,6 @@ export function ProjectsHub({
                       client !== undefined && offersCopy(group, daemon) && group !== undefined
                         ? () => setCopying(group)
                         : undefined
-                    }
-                    addToChat={
-                      here && client !== undefined && daemon !== undefined ? (
-                        <AddProjectToChat client={client} daemon={daemon} project={project} projects={projects ?? []} />
-                      ) : undefined
                     }
                   />
                 ))}
