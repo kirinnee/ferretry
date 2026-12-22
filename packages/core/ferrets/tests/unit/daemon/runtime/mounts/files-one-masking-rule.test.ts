@@ -7,10 +7,7 @@ import {
 } from '../../../../../daemon/lib/runtime/mounts/session-filesystem.ts';
 import { redactedDiffText } from '../../../../../daemon/lib/session/filesystem/index.ts';
 import { redactedFile } from '../../../../../daemon/lib/session/filesystem/redacted-file.ts';
-import {
-  type SessionFileWriter,
-  SessionFilesystem,
-} from '../../../../../daemon/lib/session/filesystem/index.ts';
+import { type SessionFileWriter, SessionFilesystem } from '../../../../../daemon/lib/session/filesystem/index.ts';
 import { jsonOf, requestOf } from '../../support/requests.ts';
 import { FakeRootPinner, FakeSessionGit, textFile, treeOf } from '../../session/filesystem/support.ts';
 
@@ -59,8 +56,7 @@ function mount(text: string) {
   const routes = sessionFilesystemRoutes({ filesystem, reach, redaction: new FakeRedaction(new Map()) });
   return {
     written,
-    read: async () =>
-      jsonOf<Record<string, unknown>>(await routes[READ](requestOf({ query: { path: 'a.txt' } }))),
+    read: async () => jsonOf<Record<string, unknown>>(await routes[READ](requestOf({ query: { path: 'a.txt' } }))),
     save: async (body: unknown) =>
       await routes[SAVE](requestOf({ method: 'PUT', params: { ferretId: 'f1' }, query: { path: 'a.txt' }, body })),
   };

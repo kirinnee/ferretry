@@ -152,9 +152,12 @@ describe('a text made from a masked read never writes the placeholder over the r
     {
       name: 'config_write',
       send: async (w, text, etag) => {
-        await w.agent.run(AgentConfigCallSchema.parse({ tool: 'config.write', path: PATH, text, etag }) as AgentConfigCall, {
-          credential: { kind: 'authenticated', tokenClass: 'ferret', ferret: 'wren' },
-        });
+        await w.agent.run(
+          AgentConfigCallSchema.parse({ tool: 'config.write', path: PATH, text, etag }) as AgentConfigCall,
+          {
+            credential: { kind: 'authenticated', tokenClass: 'ferret', ferret: 'wren' },
+          },
+        );
       },
     },
   ];
