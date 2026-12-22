@@ -63,6 +63,25 @@ function parkedFirstWrite(port: ConfigPort) {
   return { gated, reached: reached.promise, release: () => gate.resolve(undefined) };
 }
 
+/** `port`, except that the first etag asked of it is answered only after `release()`; `reached` settles once it is asked. */
+function parkedFirstEtag(port: ConfigPort) {
+  const gate = Promise.withResolvers<undefined>();
+  const reached = Promise.withResolvers<undefined>();
+  let parked = false;
+  const gated = {
+    ...port,
+    etag: async (...args: Parameters<ConfigPort['etag']>) => {
+      if (!parked) {
+        parked = true;
+        reached.resolve(undefined);
+        await gate.promise;
+      }
+      return await port.etag(...args);
+    },
+  } as ConfigPort;
+  return { gated, reached: reached.promise, release: () => gate.resolve(undefined) };
+}
+
 describe('two settings saves made in a forced order, through the real kernel writer', () => {
   it('should keep both saves, each setting as its save left it', async () => {
     // Arrange: the first save (the warden off) has read the file and waits to write.
@@ -173,6 +192,36 @@ describe('two settings saves made in a forced order, through the real kernel wri
     should(port.fileState(WARDEN_CONFIG).state).equal('held');
     should(disk()).match(/JEV_API_KEY/u);
     should(disk()).match(/threshold: 0\.8/u);
+  });
+
+  it('should answer a first save that names the Jev key with a read-it-again answer, or keep both saves, when another save lands while its etag is awaited', async () => {
+    // Arrange: the first save asks for the file's etag and is held there; the file is read only when that answers.
+    const { port } = await world(true);
+    const { gated, reached, release } = parkedFirstEtag(port);
+    const first = new ConfigWardenConfigStore(gated);
+    const now = effectiveWardenConfig(port.file(WARDEN_CONFIG) ?? {});
+    const firstSave = first.write(
+      { ...now, guard: { ...now.guard, threshold: 0.8 } },
+      { guard: { threshold: 0.8 } } as WardenConfigPatch,
+      { nameJevKey: true },
+    );
+    await reached;
+
+    // Act: another save of the same section lands; then the etag is answered.
+    await new ConfigWardenConfigStore(port).write({ ...now, guard: { ...now.guard, usdPerMillionInputTokens: 3 } }, {
+      guard: { usdPerMillionInputTokens: 3 },
+    } as WardenConfigPatch);
+    release();
+    const answer = await firstSave.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Assert: either the first was told to read again, or both saves are kept; never the second one undone.
+    if (answer !== undefined) should(answer).be.instanceOf(WardenConfigMoved);
+    const guard = (port.file(WARDEN_CONFIG) as WardenFile).guard;
+    should(guard?.usdPerMillionInputTokens).equal(3);
+    if (answer === undefined) should(guard?.threshold).equal(0.8);
   });
 
   it('should hold a save that loosens, with nothing waiting before, when the caller may not loosen', async () => {
