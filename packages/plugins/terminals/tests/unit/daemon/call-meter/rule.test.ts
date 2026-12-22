@@ -394,7 +394,7 @@ describe('the at-least rule: a number is never above the truth of that command',
         const out = invisible ? gap : wrong;
         if (verdict.cpuMs > truth + 20)
           out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.cpuMs}, true ${truth}`);
-        if (verdict.peakBytes > memory * 4096)
+        if (verdict.peakBytes !== null && verdict.peakBytes > memory * 4096)
           out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.peakBytes / 4096} pages, true ${memory}`);
         if (pl.work > 10_000 && truth > 0) below.push((truth - verdict.cpuMs) / truth);
       }
