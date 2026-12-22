@@ -91,13 +91,40 @@ const contextFor = (cell: CellLike, extra: BrowserContextOptions | undefined): B
 const pageHtml = (css: string): string =>
   `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
 
+/**
+ * ONE scene server per entry per test process. Starting the real-app server (Vite, then compiling every module the entry reaches)
+ * costs ~25 s; the visual files of one run (a shard is one process) that draw the same entry share one instead of paying it each.
+ * It is stopped when the process exits, never by a file: a sibling file may still be about to open it.
+ */
+const sceneServers = new Map<string, Promise<string>>();
+const sharedSceneServer = (entry: string): Promise<string> => {
+  const known = sceneServers.get(entry);
+  if (known !== undefined) return known;
+  const started = (async () => {
+    const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
+    process.once('exit', () => child.kill());
+    const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
+    const first = await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('the scene server did not start')), START_BUDGET_MS - 30_000),
+      ),
+    ]);
+    return (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
+      .origin;
+  })();
+  sceneServers.set(entry, started);
+  // A failed start is not remembered: the next file asks again.
+  started.catch(() => sceneServers.delete(entry));
+  return started;
+};
+
 export function visualScene(options: VisualSceneOptions): VisualScene {
   const entry = resolve(options.from ?? process.cwd(), options.entry);
   const shotsDir = options.shots === undefined ? '' : (process.env[`FY_${options.shots}_SHOTS_DIR`] ?? '');
   let directory = '';
   let origin = '';
   let httpServer: ReturnType<typeof Bun.serve> | undefined;
-  let sceneChild: ReturnType<typeof Bun.spawn> | undefined;
 
   const buildBundle = async (): Promise<void> => {
     directory = await mkdtemp(join(tmpdir(), 'ferretry-visual-scene-'));
@@ -130,16 +157,7 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
   };
 
   const startServer = async (): Promise<void> => {
-    sceneChild = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
-    const reader = (sceneChild.stdout as ReadableStream<Uint8Array>).getReader();
-    const first = await Promise.race([
-      reader.read(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('the scene server did not start')), START_BUDGET_MS - 30_000),
-      ),
-    ]);
-    origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-      .origin;
+    origin = await sharedSceneServer(entry);
   };
 
   beforeAll(async () => {
@@ -149,7 +167,6 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
   }, START_BUDGET_MS);
 
   afterAll(async () => {
-    sceneChild?.kill();
     httpServer?.stop(true);
     if (directory !== '') await rm(directory, { force: true, recursive: true });
   });
