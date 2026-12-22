@@ -99,3 +99,6 @@ export * from './link-graph.tsx';
 export * from './radar-chart.tsx';
 export * from './viz-tone.ts';
 export * from './timeline-chart.tsx';
+export * from './fold.tsx';
+export * from './fold-model.ts';
+export { forgetFoldStores } from './fold-store.ts';

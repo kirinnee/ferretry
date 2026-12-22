@@ -12,7 +12,7 @@ import { Button } from '@ferretry/app/ui';
 import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 import './end-page.css';
-import type { Unsaved } from './use-setup-flow.ts';
+import type { Unsaved } from './use-answers.ts';
 import { type ReactNode, useMemo } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import type { RuntimesRead } from './runtimes-made.ts';
