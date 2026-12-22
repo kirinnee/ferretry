@@ -52,7 +52,11 @@ const readProgress = (client: PluginClient) => async () =>
     await client.call('GET /v1/runtimes/machine/tools/install/progress', { quiet: true }),
   );
 
-export function createAgentsPanel(client: PluginClient) {
+/** `progressMs` and `slowMs` are test seams (how often the page asks, and how long before Next is free). */
+export function createAgentsPanel(
+  client: PluginClient,
+  timing: { readonly progressMs?: number; readonly slowMs?: number } = {},
+) {
   const progress = readProgress(client);
   const read = readProviders(client);
   const readInstalled = readHarnesses(client);
@@ -72,6 +76,7 @@ export function createAgentsPanel(client: PluginClient) {
         hosts={hosts}
         install={install}
         readProgress={progress}
+        {...timing}
       />
     );
   };

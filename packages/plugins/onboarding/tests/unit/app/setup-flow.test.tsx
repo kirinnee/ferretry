@@ -275,9 +275,11 @@ function RuntimeReadyLikePage({
 
 /** The machine the flow under test talks to, set by `setup`: the real picker and the scan reader below talk through its client. */
 let flowClient: PluginClient | undefined;
+/** How the real AI picker is timed in a test (default: as shipped). */
+let agentsTiming: { progressMs?: number; slowMs?: number } = {};
 /** The real AI picker (what the shell mounts), made for the flow's own client. */
 function RealAgentsPage({ step }: { readonly step: StepHost }): ReactNode {
-  const Panel = useMemo(() => createAgentsPanel(must(flowClient, 'a client')), []);
+  const Panel = useMemo(() => createAgentsPanel(must(flowClient, 'a client'), agentsTiming), []);
   return <Panel step={step} />;
 }
 /** The real Permissions page (what the shell mounts), made for the flow's own client. */
@@ -406,6 +408,10 @@ function setup(options: {
   /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
   readonly configFiles?: Record<string, string | null>;
   /** What the machine says about its tools (`GET /v1/onboarding/host-tools`): rows, or `fails` when the read is refused. */
+  /** What the install progress route answers (default: nothing runs). */
+  readonly installProgress?: () => unknown;
+  /** Called when the install route is called. */
+  readonly onInstall?: () => void;
   readonly hostTools?: readonly { id: string; label: string; state: string; needed: string; line: string }[] | 'fails';
 
   /** Answers the permission files and the page's own (quiet) list read by itself: a fake daemon that misbehaves as the test says. */
@@ -447,11 +453,14 @@ function setup(options: {
           return options.scan === 'finds' ? hostScan(true) : {};
         }
         if (route === 'POST /v1/runtimes/machine/tools/install') {
+          options.onInstall?.();
           const harnesses = (request as { body?: { harnesses: string[] } } | undefined)?.body?.harnesses ?? [];
           return {
             outcomes: harnesses.map(harness => ({ harness, outcome: 'installed', command: 'install', output: [] })),
           };
         }
+        if (route === 'GET /v1/runtimes/machine/tools/install/progress')
+          return options.installProgress?.() ?? { running: false, items: [] };
         if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
         if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
         if (route === 'GET /v1/runtimes')
@@ -1509,6 +1518,41 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     expect(pageKey()).not.toBe('codex.installed');
     // The machine hears nothing about Codex until the run ends, and then only that it was skipped.
     expect(run.arrived.filter(row => row.step === 'installed').map(row => row.state)).not.toContain('pending');
+  });
+
+  it('another install runs and is slow: Next goes on and installs nothing, and the closing page names the ticked tool that was left out, even though the page was gone before its effect ran', async () => {
+    agentsTiming = { progressMs: 20, slowMs: 300 };
+    try {
+      let installs = 0;
+      const run = setup({
+        scan: 'plans',
+        machines: [machine()],
+        installProgress: () => ({
+          running: true,
+          items: [{ harness: 'claude-code', how: 'Install Claude Code.', stage: 'installing' }],
+        }),
+        onInstall: () => {
+          installs += 1;
+        },
+      });
+      view = await mount(run.tree);
+      await settle();
+      await interact(() => box('codex')?.click());
+      await settle(200);
+      // Another install runs (Claude Code, from a second device): Next waits, then goes on after 3 "minutes" and installs nothing.
+      await settle(600);
+      for (let round = 0; round < 10 && view?.container.querySelector('[data-flow-end]') === null; round += 1) {
+        await next();
+        await settle(60);
+      }
+      expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+      expect(installs).toBe(0);
+      expect(view?.container.querySelector('[data-flow-end-late-installs]')?.textContent).toBe(
+        'Codex was not installed, because another install was running. Go back to the AI tools page to install it.',
+      );
+    } finally {
+      agentsTiming = {};
+    }
   });
 
   it('ticking Codex too, from the first page, walks both segments in order; unticking Claude drops its pages', async () => {

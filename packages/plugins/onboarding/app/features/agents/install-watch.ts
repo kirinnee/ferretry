@@ -138,6 +138,7 @@ export function step(state: Watch, event: Event): Out {
           found,
           seen: new Set([...state.seen, ...found].filter(key => running.has(key))),
           progress: event.progress,
+          dropUpTo: event.id,
           lastOk: event.now,
           now: Math.max(state.now, event.now),
           moved: sig === state.moved.sig ? state.moved : { sig, at: event.now },

@@ -24,7 +24,7 @@ describe('what the closing page says about a tool still installing when the pers
       'Codex was installed. Sign in to it in Settings › Logins.',
     ]);
     expect(lateInstallLines(['codex'], progress('failed'), label)).toEqual([
-      'Codex could not be installed. Try again in Settings.',
+      'Codex could not be installed. Go back to the AI tools page to try again.',
     ]);
     const still = 'Codex was still installing when you went on. Once it is ready, sign in to it in Settings › Logins.';
     expect(lateInstallLines(['codex'], progress('installing'), label)).toEqual([still]);
@@ -39,7 +39,7 @@ describe('what the closing page says about a tool still installing when the pers
     expect(closingInstallWords({ ...base, signedInHere: true })).toBeUndefined();
     expect(closingInstallWords({ ...base, still: [] })).toBeUndefined();
     expect(closingInstallWords({ ...base, still: [], notInstalled: ['codex'], signedInHere: true })).toBe(
-      'Codex was not installed, because another install was running. Install it in Settings.',
+      'Codex was not installed, because another install was running. Go back to the AI tools page to install it.',
     );
     expect(notInstalledKeys({ notInstalled: 'codex,chrome' })).toEqual(['codex', 'chrome']);
     expect(notInstalledKeys({})).toEqual([]);

@@ -145,4 +145,18 @@ describe('what the agents page believes about an install (the pure model)', () =
     expect(out.tick).toEqual([]);
     expect(nextAction(out.state, SLOW)).toBe('install');
   });
+  it('reads can overtake each other: after read 2 is taken in, read 1 arriving later changes nothing', () => {
+    const first = send(initial(0));
+    const second = send(first.state);
+    let state = step(second.state, {
+      type: 'read',
+      id: second.id,
+      now: 5,
+      progress: progress(item('codex', 'installing')),
+    }).state;
+    expect([...state.found]).toEqual(['codex']);
+    const late = step(state, { type: 'read', id: first.id, now: 6, progress: IDLE });
+    expect(late.state).toBe(state);
+    expect([...state.found]).toEqual(['codex']);
+  });
 });

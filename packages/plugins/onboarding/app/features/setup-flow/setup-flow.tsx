@@ -107,10 +107,14 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         if (!current) return;
         const labels = new Map((flow.flow?.harnesses ?? []).map(harness => [harness.key, harness.label]));
         const labelOf = (key: string): string => labels.get(key) ?? key;
+        const hereKeys = new Set(
+          (flow.flow?.harnesses ?? []).filter(harness => harness.install?.found === true).map(harness => harness.key),
+        );
         setLateInstalls(
           closingInstallWords({
-            still: stillKeys === '' ? [] : stillKeys.split(','),
-            notInstalled: notKeys === '' ? [] : notKeys.split(','),
+            // Said only while true: a tool the machine's list says is here is left out (that list is read when the setup opens).
+            still: (stillKeys === '' ? [] : stillKeys.split(',')).filter(key => !hereKeys.has(key)),
+            notInstalled: (notKeys === '' ? [] : notKeys.split(',')).filter(key => !hereKeys.has(key)),
             signedInHere,
             progress,
             labelOf,

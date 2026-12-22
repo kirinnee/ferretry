@@ -181,9 +181,12 @@ function walk(seed: number): void {
   const deliver = (index: number, lost: boolean): void => {
     const [pending] = queue.splice(index, 1);
     if (pending === undefined) return;
+    const accepted = !lost && pending.id > state.dropUpTo;
     apply(
       lost ? { type: 'lost', id: pending.id, now } : { type: 'read', id: pending.id, now, progress: pending.progress },
     );
+    // The run this page last READ as running: it must never start an install over it.
+    if (accepted) lastRunRead = pending.runAtSend;
   };
   const here = (): ReadonlySet<string> => new Set(daemon.installed);
   const press = (): void => {

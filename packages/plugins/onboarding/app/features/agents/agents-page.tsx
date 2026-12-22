@@ -455,6 +455,13 @@ export function AgentsPage({
               // neither here nor running is named on the closing page.
               const here = new Set(installed.filter(isInstalled).map(tool => tool.key));
               fire({ type: 'went-on', ticked: pickNow.current.ticked, here });
+              // The frame turns the page the moment this returns, so what the closing page needs is remembered NOW, not by the effect.
+              const gone = watchNow.current;
+              host.current?.remember?.({
+                stillInstalling: [...gone.found].join(','),
+                notInstalled: [...gone.deferred].join(','),
+                watchSeen: [...gone.seen].join(','),
+              });
               return;
             }
             if (action === 'wait')

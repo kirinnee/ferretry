@@ -20,7 +20,10 @@ export const notInstalledKeys = (memory: Readonly<Record<string, unknown>>): rea
 
 /** A tool the person ticked that was never installed, because another install was running when they went on. */
 const notInstalledLines = (keys: readonly string[], labelOf: (key: string) => string): readonly string[] =>
-  keys.map(key => `${labelOf(key)} was not installed, because another install was running. Install it in Settings.`);
+  keys.map(
+    key =>
+      `${labelOf(key)} was not installed, because another install was running. Go back to the AI tools page to install it.`,
+  );
 
 /**
  * The one closing text about tools that were not set up when the person went on, or nothing. The "still installing" sentence is for a tool
@@ -52,7 +55,7 @@ export function lateInstallLines(
     return stage === 'done'
       ? `${label} was installed. Sign in to it in Settings › Logins.`
       : stage === 'failed'
-        ? `${label} could not be installed. Try again in Settings.`
+        ? `${label} could not be installed. Go back to the AI tools page to try again.`
         : `${label} was still installing when you went on. Once it is ready, sign in to it in Settings › Logins.`;
   });
 }
