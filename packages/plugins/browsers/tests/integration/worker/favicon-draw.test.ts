@@ -143,3 +143,16 @@ describe('drawing an SVG icon in the page’s isolated world', () => {
     expect(page.calls).toHaveLength(2);
   });
 });
+
+describe('what a document’s draws are remembered for', () => {
+  it('keeps a few answers per document and then starts over, so a page cannot grow it', async () => {
+    const page = port(ok());
+    for (let n = 0; n < 12; n += 1)
+      await drawSvgVia(page, passthrough, 1, 'L1', new TextEncoder().encode(`<svg id="${n}"/>`));
+    expect(page.calls).toHaveLength(12);
+    await drawSvgVia(page, passthrough, 1, 'L1', new TextEncoder().encode('<svg id="11"/>'));
+    expect(page.calls).toHaveLength(12);
+    await drawSvgVia(page, passthrough, 1, 'L1', new TextEncoder().encode('<svg id="0"/>'));
+    expect(page.calls).toHaveLength(13);
+  });
+});
