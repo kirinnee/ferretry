@@ -10,7 +10,7 @@
  * save rewrites a file on the machine.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { type KeptDraft, useKeptDraft } from '../../hooks/use-kept-draft.ts';
 import {
   ChoiceCards,
@@ -217,6 +217,12 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
   const [busy, setBusy] = useState(false);
   // What the last save said, kept with the place that made it: a failure shows on THAT bar, not at the foot of the page.
   const [outcomes, setOutcomes] = useState<Readonly<Partial<Record<SavePlace, VoiceCleanupSave>>>>({});
+  // A held outcome is about the change that waited: when the file stops waiting it is dropped, so it cannot come back for somebody else's.
+  const waitingNow = state.waiting !== null;
+  useEffect(() => {
+    if (!waitingNow)
+      setOutcomes(known => (Object.values(known).some(outcome => outcome?.kind === 'pending') ? {} : known));
+  }, [waitingNow]);
   const commitFrom =
     (place: SavePlace) =>
     async (patch: VoiceCleanupPatch): Promise<VoiceCleanupSave> => {

@@ -9,13 +9,13 @@
  * costs the machine (disk while installed, memory only while in use), because the person decides that.
  */
 import { AlertTriangle, Check, Download, Trash2, X, Zap } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
-import { MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
+import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { ModelNotice } from './model-notice.tsx';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
@@ -321,7 +321,14 @@ export function VoiceModeSettings({
     document.getElementById(wanted)?.focus();
   }, [drawn]);
 
-  useEngineFileWatch(client, setView, () => setError(null));
+  // The held line of this panel's own pick: dropped ONLY when voice.yaml was read and no longer waits (any other error stays).
+  const heldLine = useRef<string | null>(null);
+  const dropHeld = useCallback(() => {
+    const held = heldLine.current;
+    heldLine.current = null;
+    if (held !== null) setError(now => (now === held ? null : now));
+  }, []);
+  useEngineFileWatch(client, setView, dropHeld);
 
   const { lost, recheck } = useInstallPoll({
     client,
@@ -335,9 +342,11 @@ export function VoiceModeSettings({
       if (client === null) return;
       setBusy(true);
       setError(null);
+      heldLine.current = null;
       try {
         setView(await work(client));
       } catch (cause) {
+        heldLine.current = cause instanceof HeldPick ? reason(cause) : null;
         setError(reason(cause));
       } finally {
         setBusy(false);

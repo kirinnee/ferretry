@@ -70,8 +70,12 @@ const connection = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127
 const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 30)));
 
 /** A machine that answers the engine's state from the pick it was last given, and a voice.yaml it saves. */
-function machine(initial: string, options: { readonly refuse?: boolean; readonly hold?: readonly string[] } = {}) {
+function machine(
+  initial: string,
+  options: { readonly refuse?: boolean; readonly hold?: readonly string[]; readonly ownFrameFirst?: boolean } = {},
+) {
   let file = initial;
+  let waiting = false;
   // What the machine RUNS: an applied pick is in effect at once, a held one only once it is confirmed (a frame for voice.yaml follows).
   let effective = readMachineEngine(initial) ?? 'google';
   const listeners = new Set<() => void>();
@@ -97,14 +101,26 @@ function machine(initial: string, options: { readonly refuse?: boolean; readonly
   };
   const client = fake(
     async (path, schema, init) => {
+      // Over a network the reads the frame started end AFTER the save's own answer.
+      if (options.ownFrameFirst === true && init?.method !== 'PUT')
+        await new Promise(resolve => setTimeout(resolve, 40));
       if (path === '/v1/voice/engine') return schema.parse(view());
-      if (path.startsWith('/v1/config/file?')) return schema.parse({ text: file, etag: `etag-${writes.length}` });
+      if (path.startsWith('/v1/config/file?'))
+        return schema.parse({ text: file, etag: `etag-${writes.length}`, ...(waiting ? { state: 'pending' } : {}) });
       if (path === '/v1/config/file' && init?.method === 'PUT') {
         if (options.refuse === true) throw new Error('The machine refused the change.');
         const body = JSON.parse(init.body ?? '{}') as { text: string };
         writes.push({ text: body.text, etag: '' });
         file = body.text;
-        if (options.hold !== undefined) return schema.parse({ outcome: 'pending', pending: { changes: options.hold } });
+        if (options.hold !== undefined) {
+          waiting = true;
+          // The kernel's own frame for this very write comes BEFORE the answer reaches the page (measured: 18 ms against 21 ms).
+          if (options.ownFrameFirst === true) {
+            for (const listener of listeners) listener();
+            await new Promise(resolve => setTimeout(resolve, 5));
+          }
+          return schema.parse({ outcome: 'pending', pending: { changes: options.hold } });
+        }
         effective = readMachineEngine(file) ?? 'google';
         return schema.parse({ outcome: 'applied' });
       }
@@ -120,10 +136,14 @@ function machine(initial: string, options: { readonly refuse?: boolean; readonly
     writes,
     file: () => file,
     /** A confirm made elsewhere: the held pick is in effect now, and the kernel says voice.yaml moved. */
-    confirmElsewhere: () => {
+    confirmElsewhere: (frame = true) => {
+      waiting = false;
       effective = readMachineEngine(file) ?? 'google';
-      for (const listener of listeners) listener();
+      if (frame) for (const listener of listeners) listener();
     },
+    effective: () => effective,
+    /** What the file says (a pick that is already the file's writes nothing). */
+    inFile: () => readMachineEngine(file) ?? 'google',
   };
 }
 
@@ -226,6 +246,20 @@ describe('the speech model row', () => {
     expect((panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement).checked).toBe(true);
   });
 
+  test('its OWN held save sends a frame before the answer: the held line stays (it goes only when the file is read as not waiting), and another error is never cleared by a frame', async () => {
+    const held = machine(FILE, { hold: ['conversation messages may now go out'], ownFrameFirst: true });
+    const panel = await renderPanel(held.client);
+    for (let step = 0; step < 4; step += 1) await settle();
+    const small = panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement;
+    await interact(() => small.click());
+    for (let step = 0; step < 6; step += 1) await settle();
+    expect(panel.textContent).toContain('Your change waits with it.');
+    expect((panel.querySelector('input[type="radio"][value="google"]') as HTMLInputElement).checked).toBe(true);
+    held.confirmElsewhere();
+    for (let step = 0; step < 6; step += 1) await settle();
+    expect(panel.textContent).not.toContain('Your change waits with it.');
+  });
+
   test('a file or machine that refuses the pick leaves a sentence, never a half-saved choice', async () => {
     const broken = machine('machineEngine: google-huge\n');
     await expect(saveMachineEngine(broken.client, 'google-small')).rejects.toThrow('voice.yaml has a problem');
@@ -258,4 +292,50 @@ describe('the speech model row', () => {
     });
     expect((await renderPanel(installing)).querySelector('[data-voice-engine-choice]')).toBeNull();
   });
+});
+
+describe('a small random walk over the speech model line (the kernel own frame comes before the answer, some frames are lost)', () => {
+  for (const seed of [3, 11, 29, 47, 83, 101]) {
+    test(`seed ${String(seed)}: the held line follows the file: a held pick keeps it through its own frame, a confirm heard by frame clears it, the row shows what runs`, async () => {
+      let state = seed;
+      const next = () => {
+        state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+        return state / 2 ** 32;
+      };
+      const world = machine(FILE, { hold: ['conversation messages may now go out'], ownFrameFirst: true });
+      const panel = await renderPanel(world.client);
+      for (let step = 0; step < 4; step += 1) await settle();
+      let held = false;
+      for (let count = 0; count < 14; count += 1) {
+        const move = (['small', 'large', 'confirm', 'confirmQuiet'] as const)[Math.floor(next() * 4)] ?? 'small';
+        const label = `seed ${String(seed)} step ${String(count)} (${move})`;
+        if (move === 'small' || move === 'large') {
+          const radio = panel.querySelector(
+            `input[type="radio"][value="${move === 'small' ? 'google-small' : 'google'}"]`,
+          ) as HTMLInputElement;
+          if (radio.checked || world.inFile() === (move === 'small' ? 'google-small' : 'google')) continue;
+          await interact(() => radio.click());
+          for (let wait = 0; wait < 6; wait += 1) await settle();
+          held = true;
+          expect({ label, line: panel.textContent?.includes('Your change waits with it.') }).toEqual({
+            label,
+            line: true,
+          });
+        } else {
+          world.confirmElsewhere(move === 'confirm');
+          for (let wait = 0; wait < 6; wait += 1) await settle();
+          if (move === 'confirm') {
+            held = false;
+            expect({ label, line: panel.textContent?.includes('Your change waits with it.') }).toEqual({
+              label,
+              line: false,
+            });
+            const shown = (panel.querySelector('input[type="radio"]:checked') as HTMLInputElement | null)?.value;
+            expect({ label, shown }).toEqual({ label, shown: world.effective() });
+          }
+        }
+      }
+      expect(held === true || held === false).toBe(true);
+    });
+  }
 });

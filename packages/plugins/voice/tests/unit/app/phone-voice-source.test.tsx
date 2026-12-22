@@ -7,6 +7,7 @@ import {
   type ReplyVoiceSourceState,
 } from '../../../app/features/settings/elevenlabs-voice.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
+import type { FreshRead } from '../../../app/features/settings/elevenlabs-voice.tsx';
 import { DEFAULT_REPLY_VOICE_CHOICE } from '../../../app/lib/reply-voice-config.ts';
 import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
@@ -45,8 +46,11 @@ const source = (
   provider: ReplyProvider = 'kokoro',
   outcome: ReplySaveOutcome = 'applied',
   over: Partial<ReplyVoiceSourceState> = {},
+  /** What a read made NOW says; by default what the page itself believes (a page that is up to date). */
+  fresh?: FreshRead,
 ) => {
   const saved: unknown[] = [];
+  const reads: number[] = [];
   const state: ReplyVoiceSourceState = {
     choice: { ...DEFAULT_REPLY_VOICE_CHOICE, provider },
     filePending: false,
@@ -58,13 +62,22 @@ const source = (
     pending: null,
     readProblem: null,
     ...over,
+    refresh: async () => {
+      reads.push(reads.length);
+      return (
+        fresh ??
+        (state.fileKnown
+          ? { known: true, provider: state.choice.provider, pending: state.filePending }
+          : { known: false })
+      );
+    },
     save: async patch => {
       saved.push(patch);
       return outcome;
     },
     loadVoices: async () => undefined,
   };
-  return { state, saved };
+  return { state, saved, reads };
 };
 
 const mountRow = async (store: LiveVoiceSettingsStore, state: ReplyVoiceSourceState) => {
@@ -310,6 +323,58 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
     });
   });
 
+  describe('ONE rule: the phone voice is left only on an answer made fresh for THIS press', () => {
+    const press = async (state: ReplyVoiceSourceState) => {
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      await interact(() => Promise.resolve());
+      return store;
+    };
+
+    test('the page is OUT OF DATE (it still reads the free voice; ElevenLabs was confirmed elsewhere and the frame never came): the press reads first, sees ElevenLabs and saves, the phone voice is left only when that applied', async () => {
+      const held = source('kokoro', 'pending', {}, { known: true, provider: 'elevenlabs', pending: false });
+      const store = await press(held.state);
+      expect(held.reads.length).toBe(1);
+      expect(held.saved).toEqual([{ provider: 'kokoro' }]);
+      expect(store.get().replyOnPhone).toBe(true);
+      const applied = source('kokoro', 'applied', {}, { known: true, provider: 'elevenlabs', pending: false });
+      expect((await press(applied.state)).get().replyOnPhone).toBe(false);
+    });
+
+    test('the read made by the press FAILS (the page said "free" a minute ago): nothing is written and the phone voice stays', async () => {
+      const { state, saved } = source('kokoro', 'applied', {}, { known: false });
+      const store = await press(state);
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('the file is INVALID while ElevenLabs stays in effect: the read is not known, nothing is written, the phone voice stays', async () => {
+      const { state, saved } = source('kokoro', 'applied', { fileKnown: false }, { known: false });
+      const store = await press(state);
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('the fresh read says the free voice and nothing waits: only this device leaves its voice, nothing is written', async () => {
+      const { state, saved } = source('elevenlabs', 'applied', {}, { known: true, provider: 'kokoro', pending: false });
+      const store = await press(state);
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(false);
+    });
+
+    test('"Try again" reads again when the source is not known', async () => {
+      const { state, reads } = source('kokoro', 'applied', {
+        fileKnown: false,
+        readProblem: 'voice.yaml has a problem; fix it in the Files panel first.',
+      });
+      await mountRow(new LiveVoiceSettingsStore(null), state);
+      await interact(() => (q('[data-voice-reply-retry]') as HTMLButtonElement).click());
+      expect(reads.length).toBe(1);
+    });
+  });
+
   test('the first read of voice.yaml failed: no source is shown chosen, the row says so, and the read problem is on its own line', async () => {
     const { state } = source('kokoro', 'applied', {
       fileKnown: false,
@@ -317,7 +382,7 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
     });
     await mountRow(new LiveVoiceSettingsStore(null), state);
     expect(q('[data-voice-reply-source]')?.getAttribute('data-voice-reply-source')).toBe('unknown');
-    expect(document.body.textContent).toContain('Not read yet');
+    expect(document.body.textContent).toContain('Not known');
     expect(q('[data-voice-reply-read-problem]')?.textContent).toContain('Could not read what is in use');
     expect(
       Array.from(mounted?.container.querySelectorAll('input[type="radio"]') ?? []).some(

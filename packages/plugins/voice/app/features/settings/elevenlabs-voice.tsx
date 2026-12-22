@@ -58,6 +58,14 @@ const READ_WORDS = 'Could not read what is in use (voice.yaml): ';
 const number = (value: number): string => value.toLocaleString('en-US');
 const reason = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
+/** What a read of voice.yaml made NOW says: known (a file that checks, in effect or waiting) or not known (a read that failed, an invalid or unparsable file). */
+export type FreshRead =
+  | { readonly known: true; readonly provider: ReplyProvider; readonly pending: boolean }
+  | { readonly known: false };
+
+/** The words every Voice form says for a file that does not check (one sentence, the same everywhere). */
+const FILE_PROBLEM_WORDS = 'voice.yaml has a problem; fix it in the Files panel first.';
+
 /** How a save ended, judged by the PUT alone: `applied` (in effect), `pending` (held for the owner) or `false` (refused or failed). */
 export type ReplySaveOutcome = 'applied' | 'pending' | false;
 
@@ -76,6 +84,8 @@ export interface ReplyVoiceSourceState {
   readonly pending: string | null;
   /** A read that failed after a save (or on opening), on its own line: it changes neither a save's answer nor the phone voice. */
   readonly readProblem: string | null;
+  /** Reads voice.yaml NOW (a press's own fresh answer): what the page believes may be out of date, never the money rule's ground. */
+  readonly refresh: () => Promise<FreshRead>;
   /** Writes the change; the outcome is the PUT's alone. */
   readonly save: (patch: ReplyVoicePatch) => Promise<ReplySaveOutcome>;
   readonly loadVoices: () => Promise<void>;
@@ -96,26 +106,43 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
   // Only the newest read counts.
   const ticket = useRef(0);
 
+  // `forget`: a read that fails (or finds a file that does not check) makes the source UNKNOWN; right after a save the answer already
+  // stands on the PUT, so a failing read then says so on its own line and changes nothing else.
   const readAgain = useCallback(
-    async (said: string): Promise<boolean> => {
-      if (client === null) return false;
+    async (said: string, forget = true): Promise<FreshRead> => {
+      if (client === null) return { known: false };
       const mine = ++ticket.current;
       try {
         const file = await readConfigFile(client, VOICE_FILE);
-        if (ticket.current !== mine) return true;
-        setFileChoice(readReplyVoice(file.text) ?? DEFAULT_REPLY_VOICE_CHOICE);
-        setFilePending(fileIsPending(file));
-        setFileKnown(true);
-        if (!fileIsPending(file)) setOwnHeld(null);
-        setReadProblem(null);
-        return true;
+        const choice = file.state === 'invalid' ? null : readReplyVoice(file.text);
+        if (choice === null) {
+          if (ticket.current === mine) {
+            setFileKnown(false);
+            setFilePending(false);
+            setReadProblem(FILE_PROBLEM_WORDS);
+          }
+          return { known: false };
+        }
+        const pending = fileIsPending(file);
+        if (ticket.current === mine) {
+          setFileChoice(choice);
+          setFilePending(pending);
+          setFileKnown(true);
+          if (!pending) setOwnHeld(null);
+          setReadProblem(null);
+        }
+        return { known: true, provider: choice.provider, pending };
       } catch (cause) {
-        if (ticket.current === mine) setReadProblem(`${said}${reason(cause)}`);
-        return false;
+        if (ticket.current === mine) {
+          setReadProblem(`${said}${reason(cause)}`);
+          if (forget) setFileKnown(false);
+        }
+        return { known: false };
       }
     },
     [client],
   );
+  const refresh = useCallback(() => readAgain(READ_WORDS), [readAgain]);
 
   useEffect(() => {
     if (client === null) return undefined;
@@ -165,11 +192,11 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
         setBusy(null);
       }
       // What the machine says now is read separately: a read that fails says so on its own line and changes nothing above.
-      const read = await readAgain('Saved, but voice.yaml could not be read again: ');
+      const read = await readAgain('Saved, but voice.yaml could not be read again: ', false);
       try {
         setStatus(await client.request(ELEVENLABS_PATH, ElevenLabsStatusSchema, { quiet: true }));
       } catch (cause) {
-        if (read) setReadProblem(`Saved, but the ElevenLabs status could not be read again: ${reason(cause)}`);
+        if (read.known) setReadProblem(`Saved, but the ElevenLabs status could not be read again: ${reason(cause)}`);
       }
       return outcome;
     },
@@ -200,6 +227,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     error,
     pending,
     readProblem,
+    refresh,
     save,
     loadVoices,
   };
@@ -285,6 +313,25 @@ export function ReplyVoiceSourceRow({
   const eleven = !onPhone && fileKnown && choice.provider === 'elevenlabs';
   // Said when "Use ElevenLabs" was pressed and nothing could be written because something already waits.
   const [joinedNote, setJoinedNote] = useState(false);
+  // Said again for somebody else's change: it goes when the file stops waiting.
+  useEffect(() => {
+    if (!filePending) setJoinedNote(false);
+  }, [filePending]);
+  /**
+   * THE ONE PLACE this device's own voice is left, and only on an answer made fresh for THIS press: the save this press made came back
+   * `applied`, or a read of voice.yaml made after the press worked, is in effect (not waiting, not invalid) and already says the voice
+   * pressed. What the page believes may be out of date (a frame lost, a read that failed): it is never the ground. Anything else: stay.
+   */
+  const reach = async (next: ReplyProvider): Promise<void> => {
+    const fresh = await state.refresh();
+    if (!fresh.known) return;
+    if (fresh.provider === next) {
+      if (!fresh.pending) device.update({ replyOnPhone: false });
+      else if (next === 'elevenlabs') setJoinedNote(true);
+      return;
+    }
+    if ((await state.save({ provider: next })) === 'applied') device.update({ replyOnPhone: false });
+  };
   const choose = (next: SourceId): void => {
     if (next === 'elevenlabs' && (onPhone || choice.provider !== 'elevenlabs')) {
       setAsking(true);
@@ -296,29 +343,11 @@ export function ReplyVoiceSourceRow({
       device.update({ replyOnPhone: true });
       return;
     }
-    // The free machine voice. Save FIRST and leave the phone's own voice only when the machine APPLIED it: ElevenLabs may be what the
-    // machine uses, and a held or refused save must never leave the device speaking through it. With nothing to write, leave only when
-    // the file was read and nothing waits.
-    if (next !== choice.provider) {
-      void state.save({ provider: next }).then(outcome => {
-        if (outcome === 'applied' && onPhone) device.update({ replyOnPhone: false });
-      });
-      return;
-    }
-    if (onPhone && fileKnown && !filePending) device.update({ replyOnPhone: false });
+    void reach(next);
   };
   const accept = (): void => {
     setAsking(false);
-    // The file already names ElevenLabs: nothing to write. The phone's own voice is left only when that is IN EFFECT (nothing waits).
-    if (choice.provider === 'elevenlabs') {
-      if (fileKnown && !filePending) device.update({ replyOnPhone: false });
-      else if (filePending) setJoinedNote(true);
-      return;
-    }
-    // Save FIRST; the phone's voice is left only when the machine APPLIED the change, never for a held or refused one.
-    void state.save({ provider: 'elevenlabs' }).then(outcome => {
-      if (outcome === 'applied') device.update({ replyOnPhone: false });
-    });
+    void reach('elevenlabs');
   };
   const decline = (): void => setAsking(false);
   const askId = useId();
@@ -342,7 +371,7 @@ export function ReplyVoiceSourceRow({
         onPhone
           ? PHONE_VOICE_NAME
           : !fileKnown
-            ? 'Not read yet'
+            ? 'Not known'
             : filePending
               ? 'Waiting for you'
               : eleven
@@ -367,12 +396,14 @@ export function ReplyVoiceSourceRow({
     >
       <div className="fy-vs-body">
         <div ref={group} tabIndex={-1} className="outline-none" data-voice-reply-source-group="">
-          <Segmented
+          <Segmented<SourceId | ''>
             label="Reply voice source"
             value={source}
             disabled={busy === 'saving'}
             options={SOURCES.map(option => ({ id: option.id, label: option.label }))}
-            onChange={choose}
+            onChange={next => {
+              if (next !== '') choose(next);
+            }}
           />
         </div>
         {asking && (
@@ -451,9 +482,22 @@ export function ReplyVoiceSourceRow({
           </>
         )}
         {readProblem !== null && (
-          <p className="fy-vs-note" role="status" data-tone="warn" data-voice-reply-read-problem="">
-            {readProblem}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="fy-vs-note m-0" role="status" data-tone="warn" data-voice-reply-read-problem="">
+              {readProblem}
+            </p>
+            {!fileKnown && (
+              <button
+                type="button"
+                className="kt-btn max-md:min-h-[44px]"
+                disabled={busy === 'saving'}
+                onClick={() => void state.refresh()}
+                data-voice-reply-retry=""
+              >
+                Try again
+              </button>
+            )}
+          </div>
         )}
         {error !== null && (
           <p role="alert" className="fy-vs-note" data-tone="warn">

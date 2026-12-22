@@ -413,6 +413,9 @@ describe('a held outcome of this page goes when the file no longer waits (a conf
     // The kernel's frame, a re-read: the file no longer waits.
     await shown?.render(<VoiceCleanupSettings state={{ ...waiting, waiting: null }} />);
     expect(c.querySelector('[data-cleanup-outcome]')).toBeNull();
+    // Later SOMEBODY ELSE's change waits: the old words do not come back for it.
+    await shown?.render(<VoiceCleanupSettings state={{ ...waiting, waiting: HELD_SAVE_WORDS }} />);
+    expect(c.querySelector('[data-cleanup-outcome]')).toBeNull();
   });
 });
 

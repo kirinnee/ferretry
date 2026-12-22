@@ -12,6 +12,9 @@ import type { VoiceEngineClient } from './voice-engine-api.ts';
 
 const VOICE_FILE = 'voice.yaml';
 
+/** The pick was saved and is HELD with somebody's waiting change: the words say what waits (kept apart from any other error). */
+export class HeldPick extends Error {}
+
 /** Saves the pick in voice.yaml against the etag just read. Throws a sentence a person reads when the file cannot take it. */
 export async function saveMachineEngine(client: VoiceEngineClient, pick: VoiceGoogleChoice): Promise<void> {
   let held: readonly string[] | undefined;
@@ -28,7 +31,7 @@ export async function saveMachineEngine(client: VoiceEngineClient, pick: VoiceGo
   }
   // The pick itself never loosens, but a whole text saved over somebody's waiting change is held whole (docs/config-files.md rule 3):
   // the person's pick waits WITH it, and the page says what waits instead of showing a pick that is not in effect as chosen.
-  if (held !== undefined) throw new Error(heldSaveWords(held, true));
+  if (held !== undefined) throw new HeldPick(heldSaveWords(held, true));
 }
 
 export function MachineEngineChoice({
