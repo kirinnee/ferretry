@@ -119,7 +119,7 @@ export interface View {
 
 export const MIN_SCALE = 0.15;
 /** A tree opens no smaller than this, so a card is readable at once; a bigger tree is panned, and "Fit" shows it whole. */
-export const READ_SCALE = 0.7;
+export const READ_SCALE = 0.85;
 export const MAX_SCALE = 1.6;
 
 const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));

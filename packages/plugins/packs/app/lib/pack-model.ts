@@ -380,13 +380,13 @@ export function treeWithAbove(
 
 /** What one card or row says of a member's work, in plain words: each field is a sentence part, never a bare number. */
 export interface MemberFigures {
-  /** `12 turns`, or `not measured`. */
+  /** `12 turns`, `turns not measured`, or `turns not shown`. */
   readonly turns: string;
-  /** `1.2M in · 34k out`, or `tokens not measured`. */
+  /** `1.2M in · 34k out`, `tokens not measured`, or `tokens not shown`. */
   readonly tokens: string;
   /** `80% of input from cache`, or `undefined` when there is nothing to divide. */
   readonly cached: string | undefined;
-  /** `context 42% now`, `context 42% at the end`, or `context not measured`. */
+  /** `context 42% now`, `context 42% at the end`, `context not measured`, or `context not shown`. */
   readonly context: string;
   /** Why a figure is missing, in the daemon's own sentence; `undefined` when everything was measured. */
   readonly why: string | undefined;
@@ -403,16 +403,18 @@ export function figuresOf(member: Member): MemberFigures {
         : spend.partial;
   const context = member.context;
   const cachedShare = cachePercent(member);
+  // A figure this device may not read is "not shown", never "not measured": it exists, it is just not for this caller.
+  const absent = member.spendHidden === true ? 'not shown' : 'not measured';
   return {
-    turns: spend === undefined ? 'not measured' : `${floor}${spend.turns} ${spend.turns === 1 ? 'turn' : 'turns'}`,
+    turns: spend === undefined ? `turns ${absent}` : `${floor}${spend.turns} ${spend.turns === 1 ? 'turn' : 'turns'}`,
     tokens:
       spend === undefined
-        ? 'tokens not measured'
+        ? `tokens ${absent}`
         : `${floor}${formatTokens(spend.inputTokens)} in · ${formatTokens(spend.outputTokens)} out`,
     cached: cachedShare === undefined ? undefined : `${cachedShare}% of input from cache`,
     context:
       context === undefined
-        ? 'context not measured'
+        ? `context ${absent}`
         : `context ${Math.round(context.percent)}% ${context.basis === 'now' ? 'now' : 'at the end'}`,
     why: context === undefined && why === undefined ? member.contextWhy : why,
   };

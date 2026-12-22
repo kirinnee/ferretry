@@ -61,14 +61,16 @@ describe('what a card says of a ferret’s work', () => {
   });
   it('says "not measured" and why, never a zero', () => {
     const figures = figuresOf(usageOffPack().rows[0] as typeof TOBI);
-    expect(figures.turns).toBe('not measured');
+    expect(figures.turns).toBe('turns not measured');
     expect(figures.tokens).toBe('tokens not measured');
     expect(figures.why).toContain('Usage is off');
   });
   it('says the figures are not shown to this device when the caller may not read them', () => {
     const bea = ancestorsOf(abovePack())[1] as ReturnType<typeof ancestorsOf>[number];
     expect(figuresOf(bea).why).toBe('Not shown to this device.');
-    expect(figuresOf(bea).context).toBe('context not measured');
+    expect(figuresOf(bea).turns).toBe('turns not shown');
+    expect(figuresOf(bea).tokens).toBe('tokens not shown');
+    expect(figuresOf(bea).context).toBe('context not shown');
   });
   it('marks every figure of a partly read session as a floor', () => {
     const partial = {
@@ -104,7 +106,7 @@ describe('the canvas with ferrets above', () => {
     expect(mara).toContain('7.97M in · 70.2k out');
     expect(mara).toContain('context 81% now');
     expect(view.container.querySelector('[data-pack-node="f-ada"]')?.textContent).not.toContain('started by');
-    expect(view.container.querySelector('[data-pack-node="f-bea"]')?.textContent).toContain('not measured');
+    expect(view.container.querySelector('[data-pack-node="f-bea"]')?.textContent).toContain('not shown');
     expect(view.container.querySelector('[data-pack-node="f-mara"]')?.getAttribute('aria-label')).toContain(
       'you are here, started by bea',
     );
