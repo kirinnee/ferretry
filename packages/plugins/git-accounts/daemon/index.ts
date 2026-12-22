@@ -17,6 +17,7 @@ import { gitAccountsProvides } from './provides.ts';
 import { SigningAgents } from './adapters/signing-agent.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
+import { SignedOutNotices } from './features/signed-out/notices.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
@@ -185,6 +186,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ghLocator(locatorPorts),
         (id, work) => locks.run(id, work),
       );
+      const signedOut = new SignedOutNotices({
+        asks: () => asks.current(),
+        book,
+        now: () => kernel.clock.now(),
+        warn: message => kernel.log.warn(message),
+      });
+      service.watchSignIn((id, refused) => void signedOut.changed(id, refused));
       const tokens = new TokenConnect({
         http,
         book,
@@ -354,17 +362,28 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           },
           'projects.accounts-changed': projectsMoved,
           'projects.changed': projectsMoved,
-          'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
+          'git-accounts.removed': payload => {
+            void signedOut.reconcile();
+            void backup.accountGone((payload as { id: string }).id);
+          },
         },
         beforeListen: async () => {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
           // Always started; the test hook only watches it.
+          // What GitHub last refused is known before the accounts are listed: a recorded sign-out stands, and its notice
+          // matches the books. A failure here is said and never stops the keys coming back.
+          const signIn = service
+            .restore()
+            .then(() => signedOut.reconcile())
+            .catch(() => kernel.log.warn('git-accounts: the recorded sign-outs were not brought back at boot'));
           const booting = bootGitAccounts({
-            gpgAccounts: async () =>
-              (await service.list())
+            gpgAccounts: async () => {
+              await signIn;
+              return (await service.list())
                 .filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing))
-                .map(account => account.id),
+                .map(account => account.id);
+            },
             sweepLeftovers: () => agents.sweepLeftovers(),
             warmKeys: () => keyService.warm(),
             warmGpg: (ids, failed) => gpgService.warm(ids, failed),
