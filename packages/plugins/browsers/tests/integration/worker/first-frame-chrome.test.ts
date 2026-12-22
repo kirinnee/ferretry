@@ -189,7 +189,9 @@ describe('the live view’s first frame', () => {
         const path = new URL(request.url).pathname;
         if (path === '/icon-used.png') {
           iconRequests += 1;
-          return new Response(iconPng(32), { headers: { 'content-type': 'image/png', 'cache-control': 'no-store' } });
+          return new Response(new Uint8Array(iconPng(32)), {
+            headers: { 'content-type': 'image/png', 'cache-control': 'no-store' },
+          });
         }
         if (path === '/icon-used')
           return new Response('<!doctype html><title>used</title><link rel="icon" href="/icon-used.png">', {

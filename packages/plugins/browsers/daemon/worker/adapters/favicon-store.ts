@@ -49,27 +49,37 @@ export type OpenRows = (path: string) => Promise<Rows>;
 const SQL =
   'select b.image_data as data from favicons f join favicon_bitmaps b on b.icon_id = f.id where f.url = ?1 order by b.width desc limit 1';
 
-/** The runtime's own SQLite: `bun:sqlite` in the compiled worker, `node:sqlite` in the source worker (which runs under Node). Either missing is no store. */
-const openRows: OpenRows = async path => {
-  type Statement = { get(address: string): { data?: unknown } | undefined };
-  if (process.versions.bun !== undefined) {
-    const { Database } = (await import('bun:sqlite')) as unknown as {
-      Database: new (file: string, options: { readonly: boolean }) => { query(sql: string): Statement; close(): void };
-    };
-    const db = new Database(path, { readonly: true });
-    const query = db.query(SQL);
-    return { largest: address => bytesOf(query.get(address)?.data), close: () => db.close() };
-  }
-  const { DatabaseSync } = (await import('node:sqlite')) as unknown as {
-    DatabaseSync: new (
-      file: string,
-      options: { readOnly: boolean },
-    ) => { prepare(sql: string): Statement; close(): void };
-  };
-  const db = new DatabaseSync(path, { readOnly: true });
+type Statement = { get(address: string): { data?: unknown } | undefined };
+/** The part of `bun:sqlite` and of `node:sqlite` this uses (the two differ in how a database is opened and a statement made). */
+export interface BunSqlite {
+  Database: new (file: string, options: { readonly: boolean }) => { query(sql: string): Statement; close(): void };
+}
+export interface NodeSqlite {
+  DatabaseSync: new (
+    file: string,
+    options: { readOnly: boolean },
+  ) => { prepare(sql: string): Statement; close(): void };
+}
+
+/** Opens `path` read-only with Bun's SQLite. */
+export function rowsOfBun(sqlite: BunSqlite, path: string): Rows {
+  const db = new sqlite.Database(path, { readonly: true });
+  const query = db.query(SQL);
+  return { largest: address => bytesOf(query.get(address)?.data), close: () => db.close() };
+}
+
+/** Opens `path` read-only with Node's SQLite. */
+export function rowsOfNode(sqlite: NodeSqlite, path: string): Rows {
+  const db = new sqlite.DatabaseSync(path, { readOnly: true });
   const statement = db.prepare(SQL);
   return { largest: address => bytesOf(statement.get(address)?.data), close: () => db.close() };
-};
+}
+
+/** The runtime's own SQLite: `bun:sqlite` in the compiled worker, `node:sqlite` in the source worker (which runs under Node). Either missing is no store. */
+const openRows: OpenRows = async path =>
+  process.versions.bun !== undefined
+    ? rowsOfBun((await import('bun:sqlite')) as unknown as BunSqlite, path)
+    : rowsOfNode((await import('node:sqlite')) as unknown as NodeSqlite, path);
 
 const bytesOf = (value: unknown): Uint8Array | undefined => (value instanceof Uint8Array ? value : undefined);
 
