@@ -23,13 +23,17 @@ const SCREENS = [
   { name: 'dialog', widths: [390, 1280], path: '/d/ws/settings/device', ready: '[role="dialog"]', extra: '&dialog=1' },
 ] as const;
 
-const css = async (variant: string): Promise<string> =>
-  variant === 'today'
-    ? ''
-    : (await readFile(join(here, `zz-paint-trial-${variant}.css`), 'utf8')).replaceAll(
-        '__GRAIN__',
-        `url("data:image/png;base64,${(await readFile(join(here, `zz-paint-grain-${variant}.png`))).toString('base64')}")`,
-      );
+const dataUri = async (file: string): Promise<string> =>
+  `url("data:image/png;base64,${(await readFile(join(here, file))).toString('base64')}")`;
+const css = async (variant: string): Promise<string> => {
+  const text = await readFile(join(here, `zz-paint-trial-${variant}.css`), 'utf8');
+  if (variant === 'today') return text;
+  return text
+    .replaceAll('__TOOTH__', await dataUri(`zz-paint-tooth-${variant}.png`))
+    .replaceAll('__GRANULE__', await dataUri(`zz-paint-granule-${variant}.png`));
+};
+const only = (name: string, fallback: readonly string[]): readonly string[] =>
+  (process.env[`FY_PAINTSHEET_${name}`] ?? fallback.join(',')).split(',');
 
 /** Opens one screen in one look; the trial sheet is added after the page drew, then the page settles again. */
 const draw = async (
@@ -76,6 +80,11 @@ const OUTLINE = [
   '.kt-row',
   '.kt-label',
   '[data-avatar], .fy-avatar, [class*="avatar"]',
+  'pre',
+  '[class*="code"]',
+  '[data-sbar-session] [role="img"] > span',
+  '.fy-phone-title',
+  '.fy-sbar',
 ] as const;
 
 const outline = async (page: Page) => {
@@ -112,10 +121,15 @@ const outline = async (page: Page) => {
 };
 describe('paint sheet', () => {
   for (const variant of wanted)
-    for (const scheme of ['light', 'dark'] as const)
+    for (const scheme of only('SCHEMES', ['light', 'dark']) as readonly ('light' | 'dark')[])
       it(`${variant} ${scheme}`, async () => {
-        for (const s of SCREENS)
-          for (const width of s.widths)
+        for (const s of SCREENS.filter(x =>
+          only(
+            'SCREENS',
+            SCREENS.map(y => y.name),
+          ).includes(x.name),
+        ))
+          for (const width of s.widths.filter(w => only('WIDTHS', ['390', '1280']).includes(String(w))))
             await scene.open({ width, scheme }, async (page, run) => {
               await draw(page, run, variant, scheme, s);
               if (outDir !== '')
@@ -153,8 +167,9 @@ describe('paint sheet', () => {
                     },
                   });
                 };
-                await grab('composer', '.fy-composer');
-                await grab('row', '[data-sbar-session]');
+                await grab('composer', '.fy-composer-row');
+                await grab('row', '[data-sbar-session][aria-current]');
+                await grab('needs', '[data-sbar-needs-you]');
                 await grab('button', '.kt-btn[data-variant="primary"]');
                 await dpr2.close();
               }
