@@ -1,0 +1,2 @@
+packages/plugins/copilot/tests/unit/acp.test.ts	95
+packages/plugins/copilot/tests/unit/tail/pane-status-cut.test.ts	18

@@ -1,0 +1,10 @@
+packages/plugins/packs/tests/unit/app/pack-view/pack-polling.test.tsx	237
+packages/plugins/packs/tests/unit/daemon/routing.test.ts	170
+packages/plugins/packs/tests/unit/daemon/cleanup/prompt.test.ts	126
+packages/plugins/packs/tests/unit/cli/gateway.test.ts	98
+packages/plugins/packs/tests/unit/app/pack/pack-files.test.ts	96
+packages/plugins/packs/tests/unit/daemon/open-harness-sweep.test.ts	94
+packages/plugins/packs/tests/unit/daemon/result.test.ts	55
+packages/plugins/packs/tests/unit/app/pack-view/one-at-a-time.test.ts	42
+packages/plugins/packs/tests/unit/cli/verbs.test.ts	40
+packages/plugins/packs/tests/unit/daemon/in-flight.test.ts	31

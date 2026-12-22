@@ -1,0 +1,5 @@
+packages/plugins/lessons/tests/unit/lib/suggest.test.ts	240
+packages/plugins/lessons/tests/unit/app/api.test.ts	99
+packages/plugins/lessons/tests/unit/config-writer.test.ts	65
+packages/plugins/lessons/tests/unit/app/passive.test.tsx	46
+packages/plugins/lessons/tests/unit/parity/jobs.test.ts	27
