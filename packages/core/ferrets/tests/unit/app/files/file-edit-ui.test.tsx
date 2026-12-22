@@ -343,6 +343,55 @@ describe('what the review found', () => {
     }
   });
 
+  it('keeps a CRLF file CRLF when LF text is pasted into it too', async () => {
+    fixture.files = { 'a.ts': { path: 'a.ts', content: 'one\r\ntwo\r\n', version: V1 } };
+    const view = scope();
+    const mounted = await openA(view);
+    try {
+      await press(mounted.container, '[data-fs-edit]');
+      await typeFirst(mounted.container, 'a\nb\n');
+      await press(mounted.container, '[data-fs-save]');
+      expect(sent[0]?.content).toBe('a\r\nb\r\none\r\ntwo\r\n');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps Merge by hand and its Back across a remount of the pane', async () => {
+    fixture.save = input => {
+      sent.push(input);
+      return new DaemonCallError(409, 'changed', 'changed', { current: { content: 'ferret\n', version: V2 } });
+    };
+    const view = scope();
+    const first = await openA(view);
+    try {
+      await press(first.container, '[data-fs-edit]');
+      await keystroke(first.container, 'mine\n');
+      await press(first.container, '[data-fs-save]');
+      await press(first.container, '[data-conflict-merge]');
+      expect(first.container.querySelector('[data-conflict-back]')).not.toBeNull();
+      expect(draftsFor(view).get('a.ts')?.beforeMerge).toBe('mine\n');
+    } finally {
+      await first.unmount();
+    }
+    const second = await mount(<FilesTab scope={view} />);
+    await settle();
+    try {
+      await interact(() => byLabel(second.container, 'Show a.ts').click());
+      await settle();
+      // Still merging, and Back still returns the person's own words.
+      expect(second.container.querySelector('[data-conflict-back]')).not.toBeNull();
+      await interact(() => draftsFor(view).type('a.ts', 'half merged\n'));
+      await press(second.container, '[data-conflict-back]');
+      await interact(() => must(document.body.querySelector<HTMLElement>('[data-discard-confirm]'), 'Discard').click());
+      await settle();
+      expect(draftsFor(view).get('a.ts')?.text).toBe('mine\n');
+      expect(second.container.querySelector('[data-conflict-merge]')).not.toBeNull();
+    } finally {
+      await second.unmount();
+    }
+  });
+
   it('does not offer to edit a file whose line endings an editor could not give back exactly', async () => {
     fixture.files = { 'a.ts': { path: 'a.ts', content: 'one\r\ntwo\n', version: V1 } };
     const view = scope();
@@ -376,21 +425,37 @@ describe('what the review found', () => {
     }
   });
 
-  it('counts a file as unsaved when its save is in flight and the person typed back to the old text', async () => {
-    const view = scope();
-    const drafts = draftsFor(view);
+  it('counts a file as unsaved while its save is HELD OPEN and the person typed back to the old text, and closing waits for the answer', async () => {
+    let answer: ((value: { version: string }) => void) | undefined;
     fixture.save = input => {
       sent.push(input);
-      return { version: V2 };
+      return new Promise<{ version: string }>(resolve => {
+        answer = resolve;
+      });
     };
+    const view = scope();
+    const drafts = draftsFor(view);
     const mounted = await openA(view);
     try {
       await press(mounted.container, '[data-fs-edit]');
       await typeFirst(mounted.container, 'x');
-      void drafts.save('a.ts');
-      // Saving: typing back to the old text is still unsaved (the sent text may land).
-      await interact(() => drafts.type('a.ts', 'one\n'));
+      await press(mounted.container, '[data-fs-save]');
+      expect(drafts.get('a.ts')?.phase).toBe('saving');
+      await keystroke(mounted.container, 'one\n');
+      expect(drafts.get('a.ts')).toMatchObject({ phase: 'saving', text: 'one\n', base: 'one\n' });
       expect(drafts.unsavedPaths()).toEqual(['a.ts']);
+      // Discard is off while the request is on its way: it would say the changes are lost when they will land.
+      expect(mounted.container.querySelector<HTMLButtonElement>('[data-fs-discard]')?.disabled).toBe(true);
+      // Closing the tab does not ask about text that is mid-flight: it waits for the answer, then asks about what is really unsaved.
+      await interact(() =>
+        must(mounted.container.querySelector<HTMLElement>('[aria-label="Close a.ts"]'), 'close').click(),
+      );
+      expect(document.body.querySelector('[data-discard-words]')).toBeNull();
+      await interact(() => answer?.({ version: V2 }));
+      await settle();
+      expect(drafts.get('a.ts')).toMatchObject({ phase: 'dirty', text: 'one\n', base: 'xone\n' });
+      expect(document.body.querySelector('[data-discard-words]')).not.toBeNull();
+      await interact(() => must(document.body.querySelector<HTMLElement>('[data-discard-keep]'), 'keep').click());
     } finally {
       await mounted.unmount();
     }

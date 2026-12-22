@@ -228,6 +228,8 @@ export const FilesTab = ({
    */
   const requestClose = useCallback(
     async (path: string, asked = false): Promise<boolean> => {
+      // A save in flight lands whatever is answered: wait for its answer, then ask about what is really unsaved.
+      await drafts.whenSettled(path);
       const draft = drafts.get(path);
       if (draft !== undefined && hasUnsaved(draft) && !asked && !(await discardAsk.ask([path]))) return false;
       drafts.drop(path);

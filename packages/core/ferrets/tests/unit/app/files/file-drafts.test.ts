@@ -147,6 +147,53 @@ describe('saving a draft', () => {
   });
 });
 
+describe('Use theirs', () => {
+  it('drops the draft when their text has mixed line endings: an editor could not give it back as it is', async () => {
+    const { registry } = setup(
+      () => new DaemonCallError(409, 'changed', 'changed', { current: { content: 'a\r\nb\nc\r\n', version: V2 } }),
+    );
+    registry.type('a.ts', 'mine\n');
+    await registry.save('a.ts');
+    registry.keepTheirs('a.ts');
+    expect(registry.get('a.ts')).toBeUndefined();
+  });
+
+  it('keeps it, clean, when their text is plain', async () => {
+    const { registry } = setup(
+      () => new DaemonCallError(409, 'changed', 'changed', { current: { content: 'a\r\nb\r\n', version: V2 } }),
+    );
+    registry.type('a.ts', 'mine\n');
+    await registry.save('a.ts');
+    registry.keepTheirs('a.ts');
+    expect(registry.get('a.ts')).toMatchObject({ phase: 'clean', text: 'a\r\nb\r\n' });
+  });
+});
+
+describe('waiting for a save', () => {
+  it('settles when the answer comes, and at once when nothing is on its way', async () => {
+    let answer: ((value: { version: string }) => void) | undefined;
+    const { registry } = setup(
+      () =>
+        new Promise<{ version: string }>(resolve => {
+          answer = resolve;
+        }) as never,
+    );
+    await registry.whenSettled('a.ts');
+    registry.type('a.ts', 'two\n');
+    const saving = registry.save('a.ts');
+    let settled = false;
+    void registry.whenSettled('a.ts').then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    answer?.({ version: V2 });
+    await saving;
+    await Promise.resolve();
+    expect(settled).toBe(true);
+  });
+});
+
 describe('what a draft survives', () => {
   it('is the same registry for the same ferret on the same daemon (so a new workspace finds it), and a begun draft is never replaced by a second begin', () => {
     const scope = scopeOf(fsClient(() => ({})));

@@ -12,7 +12,7 @@
  * state per path, runs a save and feeds its answer back, and warns the browser while anything is unsaved.
  */
 import { fsApi } from './files-api.ts';
-import { type EditEvent, type EditState, hasUnsaved, reduceEdit, startEdit } from './file-edit-model.ts';
+import { type EditEvent, type EditState, hasUnsaved, lineEndings, reduceEdit, startEdit } from './file-edit-model.ts';
 import type { FilesScope } from './scope.ts';
 
 interface Draft {
@@ -172,7 +172,32 @@ export class DraftRegistry {
   }
 
   keepTheirs(path: string): void {
+    const theirs = this.#drafts.get(path)?.state.theirs;
     this.#apply(path, { type: 'use-theirs' });
+    // Their text with mixed line endings cannot be given back byte for byte by an editor: it is shown read-only, as such a file always is.
+    if (theirs != null && lineEndings(theirs.content) === 'mixed') this.drop(path);
+  }
+
+  /** Merge by hand begins: the person's own text is remembered in the draft, so Back can return it even after a remount. */
+  startMerge(path: string): void {
+    this.#apply(path, { type: 'merge-start' });
+  }
+
+  /** Back from merging by hand: the person's own text, as it was when the merge began. */
+  mergeBack(path: string): void {
+    this.#apply(path, { type: 'merge-back' });
+  }
+
+  /** Settles once no save of this path is on its way (at once when none is). */
+  whenSettled(path: string): Promise<void> {
+    if (this.#drafts.get(path)?.state.phase !== 'saving') return Promise.resolve();
+    return new Promise(resolve => {
+      const stop = this.subscribe(() => {
+        if (this.#drafts.get(path)?.state.phase === 'saving') return;
+        stop();
+        resolve();
+      });
+    });
   }
 
   /** Merge by hand: the merged text, saved against THEIR version. */

@@ -8,7 +8,8 @@
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
-import { editorKit, languageFor, separatorOf } from './file-editor-kit.ts';
+import { separatorOf } from './file-edit-model.ts';
+import { editorKit, languageFor } from './file-editor-kit.ts';
 
 export interface FileEditorProps {
   readonly path: string;
@@ -41,7 +42,7 @@ export default function FileEditor({ path, initial, onChange, onSave, autoFocus 
         extensions: [
           editorKit({
             label: `Editing ${file}`,
-            ...(separatorOf(text) === undefined ? {} : { lineSeparator: separatorOf(text) }),
+            ...(separatorOf(text) === undefined ? {} : { joinWith: separatorOf(text) }),
             onChange: next => change.current(next),
             onSave: () => save.current(),
           }),

@@ -7,6 +7,7 @@ import {
   lineEndings,
   phaseWords,
   reduceEdit,
+  separatorOf,
   startEdit,
   unsavedQuestion,
 } from '../../../../app/features/files/file-edit-model.ts';
@@ -137,6 +138,33 @@ describe('text typed back to the old text', () => {
   });
 });
 
+describe('a refusal after a save that may have landed', () => {
+  it('is unsaved like a lost connection: typing back to the old text does not make it clean', () => {
+    const refused = typed(reduceEdit(saving(), { type: 'refused', note: 'x' }), 'one\n');
+    expect(refused).toMatchObject({ phase: 'refused', text: 'one\n', base: 'one\n' });
+    expect(hasUnsaved(refused)).toBe(true);
+    expect(canSave(refused)).toBe(true);
+  });
+});
+
+describe('merging by hand', () => {
+  const conflict = (): EditState =>
+    reduceEdit(saving(), { type: 'changed', current: { content: 'ferret\n', version: V2 } });
+  it("remembers the person's own text in the draft, and Back returns it", () => {
+    const merging = reduceEdit(conflict(), { type: 'merge-start' });
+    expect(merging.beforeMerge).toBe('mine\n');
+    const half = typed(merging, 'half merged\n');
+    const back = reduceEdit(half, { type: 'merge-back' });
+    expect(back).toMatchObject({ phase: 'conflict', text: 'mine\n' });
+    expect(back.beforeMerge).toBeUndefined();
+  });
+  it('is over once a choice is made', () => {
+    const merging = reduceEdit(conflict(), { type: 'merge-start' });
+    for (const event of [{ type: 'use-mine' }, { type: 'use-theirs' }, { type: 'merged', text: 'm\n' }] as const)
+      expect(reduceEdit(merging, event).beforeMerge).toBeUndefined();
+  });
+});
+
 describe('line endings', () => {
   it('tells LF, CRLF and mixed (a lone CR included) apart', () => {
     expect(lineEndings('a\nb\n')).toBe('lf');
@@ -144,6 +172,8 @@ describe('line endings', () => {
     expect(lineEndings('a\r\nb\r\n')).toBe('crlf');
     expect(lineEndings('a\r\nb\n')).toBe('mixed');
     expect(lineEndings('a\rb')).toBe('mixed');
+    expect(separatorOf('a\r\nb\r\n')).toBe('\r\n');
+    expect(separatorOf('a\nb\n')).toBeUndefined();
   });
 });
 

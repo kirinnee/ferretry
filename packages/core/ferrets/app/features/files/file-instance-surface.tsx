@@ -107,8 +107,12 @@ export const useFileInstanceSurface = ({
   const diffActive = tab !== null && tab.view === 'diff' && tab.selection === undefined;
   const rawActive = tab?.view === 'raw';
   const diffPath = tab !== null && diffActive ? tab.path : null;
+  const diffGeneration = useSyncExternalStore(
+    drafts.subscribe,
+    () => drafts.snapshot().generations.get(diffPath ?? '') ?? 0,
+  );
   const diff = useFsResource<string>(
-    diffPath ? `diff:${key}:${diffPath}` : null,
+    diffPath ? `diff:${key}:${diffPath}:${String(diffGeneration)}` : null,
     useCallback((signal, press) => fsApi.diff(scope, diffPath ?? '', signal, press), [scope, diffPath]),
   );
   const filePath = tab === null || diffActive ? null : tab.path;

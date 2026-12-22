@@ -40,6 +40,8 @@ export interface EditState {
   readonly theirs?: Theirs | null;
   /** A sentence for `refused` and `offline`. */
   readonly note?: string;
+  /** While merging by hand: the person's own text as it was when they started, so Back can return it (kept here, not in a component, so a remount keeps it). */
+  readonly beforeMerge?: string;
 }
 
 export type EditEvent =
@@ -51,6 +53,8 @@ export type EditEvent =
   | { readonly type: 'gone' }
   | { readonly type: 'refused'; readonly note: string }
   | { readonly type: 'offline'; readonly note: string }
+  | { readonly type: 'merge-start' }
+  | { readonly type: 'merge-back' }
   | { readonly type: 'use-mine' }
   | { readonly type: 'use-theirs' }
   | { readonly type: 'merged'; readonly text: string };
@@ -74,7 +78,9 @@ export const hasUnsaved = (state: EditState): boolean =>
   state.phase === 'gone' ||
   state.phase === 'saving' ||
   state.phase === 'conflict' ||
-  state.phase === 'offline';
+  // "refused" can follow a save that landed (a lost reply, then a refusal): the disk may hold the sent text.
+  state.phase === 'offline' ||
+  state.phase === 'refused';
 
 /** Whether a save can be started now: something to save, and no save already on its way. */
 export const canSave = (state: EditState): boolean =>
@@ -84,7 +90,7 @@ export const canSave = (state: EditState): boolean =>
   state.phase !== 'conflict' &&
   // After a lost connection the file may already hold the sent text, so Save stays allowed even when the text is back to base:
   // the repeat is safe (the daemon answers a text it already holds with 200), and it is the only way to learn what is on disk.
-  (state.text !== state.base || state.phase === 'offline');
+  (state.text !== state.base || state.phase === 'offline' || state.phase === 'refused');
 
 const afterTyping = (state: EditState, text: string): EditState => {
   switch (state.phase) {
@@ -97,6 +103,7 @@ const afterTyping = (state: EditState, text: string): EditState => {
       return text === state.base ? { ...state, text } : { ...state, text, phase: 'dirty' };
     // The save may have landed: typing never makes this clean, only a save that is answered does.
     case 'offline':
+    case 'refused':
       return { ...state, text };
     default: {
       const { note: _note, ...rest } = state;
@@ -140,10 +147,19 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
       const { sent: _sent, theirs: _theirs, ...rest } = state;
       return { ...rest, phase: event.type, note: event.note };
     }
+    case 'merge-start':
+      return state.phase === 'conflict' && state.beforeMerge === undefined
+        ? { ...state, beforeMerge: state.text }
+        : state;
+    case 'merge-back': {
+      if (state.phase !== 'conflict' || state.beforeMerge === undefined) return state;
+      const { beforeMerge, ...rest } = state;
+      return { ...rest, text: beforeMerge };
+    }
     case 'use-mine': {
       // Mine goes against THEIR version, so another change made in between conflicts again instead of being overwritten.
       if (state.phase !== 'conflict' || !state.theirs) return state;
-      const { theirs, note: _note, ...rest } = state;
+      const { theirs, note: _note, beforeMerge: _merge, ...rest } = state;
       return {
         ...rest,
         base: theirs.content,
@@ -153,12 +169,12 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
     }
     case 'use-theirs': {
       if (state.phase !== 'conflict' || !state.theirs) return state;
-      const { theirs, note: _note, ...rest } = state;
+      const { theirs, note: _note, beforeMerge: _merge, ...rest } = state;
       return { ...rest, base: theirs.content, version: theirs.version, text: theirs.content, phase: 'clean' };
     }
     case 'merged': {
       if (state.phase !== 'conflict' || !state.theirs) return state;
-      const { theirs, note: _note, ...rest } = state;
+      const { theirs, note: _note, beforeMerge: _merge, ...rest } = state;
       return {
         ...rest,
         base: theirs.content,
@@ -183,6 +199,9 @@ export const lineEndings = (text: string): 'lf' | 'crlf' | 'mixed' => {
   if (crlf === 0) return 'lf';
   return crlf === lf ? 'crlf' : 'mixed';
 };
+
+/** The separator a text uses when it is not LF: CRLF only when every break is CRLF (a mixed text is never offered for editing). */
+export const separatorOf = (text: string): string | undefined => (lineEndings(text) === 'crlf' ? '\r\n' : undefined);
 
 /** Why a shown text file has no Edit button, in the words the button's tooltip uses. */
 const READ_ONLY_WORDS: Readonly<Record<string, string>> = {

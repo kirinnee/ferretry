@@ -18,7 +18,11 @@ export interface FsFixture {
   previews?: Record<string, (Omit<FsFile, 'size'> & { size?: number }) | Error>;
   diffs?: Record<string, string | Error>;
   /** A person's save (`PUT .../fs/file`): what it answers, or the refusal it throws. Absent: no such route. */
-  save?: (input: { path: string; content: string; version: string }) => { version: string } | Error;
+  save?: (input: {
+    path: string;
+    content: string;
+    version: string;
+  }) => { version: string } | Error | Promise<{ version: string } | Error>;
 }
 
 export interface FsCall {
@@ -53,7 +57,7 @@ export const fsClient = (fixture: () => FsFixture, calls: FsCall[] = []): Ferret
     const path = query.path ?? '';
     const current = fixture();
     if (route.startsWith('PUT ') && route.endsWith('/fs/file')) {
-      const answer = current.save?.({ path, ...(init?.body as { content: string; version: string }) });
+      const answer = await current.save?.({ path, ...(init?.body as { content: string; version: string }) });
       if (answer === undefined) throw new Error(`no route ${route}`);
       if (answer instanceof Error) throw answer;
       return answer as Answer;

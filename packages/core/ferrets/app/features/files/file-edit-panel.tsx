@@ -20,7 +20,7 @@ import {
 import { Button } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import type { DraftRegistry } from './file-drafts.ts';
-import { canSave, type EditState, hasUnsaved, phaseWords, unsavedQuestion } from './file-edit-model.ts';
+import { canSave, type EditState, hasUnsaved, phaseWords, separatorOf, unsavedQuestion } from './file-edit-model.ts';
 import { Loading, Note } from './files-views.tsx';
 
 // Each is its own chunk: the page's start bundle holds neither CodeMirror nor the merge view.
@@ -52,24 +52,32 @@ class ChunkBoundary extends Component<
   }
 }
 
+/** A text box's LF breaks, written back with the file's own separator. */
+const toSeparator = (value: string, separator: string | undefined): string =>
+  separator === undefined ? value : value.replace(/\r?\n/gu, separator);
+
 /** The editor's fallback: a plain text box on the same draft (no highlighting, no search), so nothing typed depends on a chunk. */
-const PlainEditor = ({ registry, path }: { readonly registry: DraftRegistry; readonly path: string }) => (
-  <>
-    <Note tone="warn" role="status">
-      The full editor could not be loaded, so this is a plain text box. Your text is kept and Save works as usual.
-    </Note>
-    <textarea
-      className="kt-fs-plain"
-      aria-label={`Editing ${path}`}
-      defaultValue={registry.get(path)?.text ?? ''}
-      onChange={event => registry.type(path, event.currentTarget.value)}
-      autoCorrect="off"
-      autoCapitalize="off"
-      spellCheck={false}
-      wrap="off"
-    />
-  </>
-);
+const PlainEditor = ({ registry, path }: { readonly registry: DraftRegistry; readonly path: string }) => {
+  const separator = separatorOf(registry.get(path)?.base ?? '');
+  return (
+    <>
+      <Note tone="warn" role="status">
+        The full editor could not be loaded, so this is a plain text box. Your text is kept and Save works as usual.
+      </Note>
+      <textarea
+        className="kt-fs-plain"
+        aria-label={`Editing ${path}`}
+        defaultValue={registry.get(path)?.text ?? ''}
+        // A text box's value always has LF: a CRLF file gets its CRLF back, so one keystroke never rewrites every ending.
+        onChange={event => registry.type(path, toSeparator(event.currentTarget.value, separator))}
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        wrap="off"
+      />
+    </>
+  );
+};
 
 /** The conflict view's fallback: both texts as read-only plain text; Use mine and Use theirs still work. */
 const PlainTexts = ({ mine, theirs }: { readonly mine: string; readonly theirs: string }) => (
@@ -337,17 +345,16 @@ const ConflictView = ({
   readonly state: EditState;
   readonly discardAsk: DiscardAsk;
 }) => {
-  const [merging, setMerging] = useState(false);
-  // The person's own text as it was when they chose to merge by hand: Back returns it, so pulling blocks in is never a one-way door.
-  const original = useRef(state.text);
-  const merged = useRef(state.text);
+  // Merging by hand is a fact of the draft (it remembers the person's own text), so it survives a remount of this pane.
+  const original = state.beforeMerge;
+  const merging = original !== undefined;
+  const merged = useRef(registry.get(path)?.text ?? state.text);
   const theirs = state.theirs ?? null;
   const back = async (): Promise<void> => {
-    const now = registry.get(path)?.text ?? original.current;
-    if (now !== original.current && !(await discardAsk.ask([path]))) return;
-    registry.type(path, original.current);
-    merged.current = original.current;
-    setMerging(false);
+    const now = registry.get(path)?.text ?? original ?? '';
+    if (now !== original && !(await discardAsk.ask([path]))) return;
+    registry.mergeBack(path);
+    merged.current = original ?? merged.current;
   };
   const mine = registry.get(path)?.text ?? state.text;
   return (
@@ -400,9 +407,8 @@ const ConflictView = ({
                   className="kt-btn kt-btn--sm"
                   data-conflict-merge=""
                   onClick={() => {
-                    original.current = registry.get(path)?.text ?? state.text;
-                    merged.current = original.current;
-                    setMerging(true);
+                    merged.current = registry.get(path)?.text ?? state.text;
+                    registry.startMerge(path);
                   }}
                 >
                   Merge by hand
