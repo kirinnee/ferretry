@@ -109,45 +109,46 @@ const seek = async (tab: Page, ms: number): Promise<void> => {
  * one change and the way back, and every movement is then held at its start so a frame is the same on every run.
  */
 const nudge = async (tab: Page): Promise<void> => {
-  // A change and then the way back: every choice ends on the value it started on, having played one movement.
-  const names = await tab.evaluate(() => [
-    ...new Set([...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map(input => input.name)),
-  ]);
-  for (const name of names) {
-    const radios = tab.locator(`input[type="radio"][name="${name}"]`);
-    const homeValue = await radios.evaluateAll(
-      nodes => (nodes as HTMLInputElement[]).find(n => n.checked)?.value ?? null,
-    );
-    const awayValue = await radios.evaluateAll(
-      nodes => (nodes as HTMLInputElement[]).find(n => !n.checked && !n.disabled)?.value ?? null,
-    );
-    if (homeValue === null || awayValue === null) continue;
-    await tab
-      .locator(`input[type="radio"][name="${name}"][value="${awayValue}"]`)
-      .first()
-      .locator('xpath=ancestor::label')
-      .click({ timeout: 2_000 })
-      .catch(() => undefined);
-    await tab
-      .locator(`input[type="radio"][name="${name}"][value="${homeValue}"]`)
-      .first()
-      .locator('xpath=ancestor::label')
-      .click({ timeout: 2_000 })
-      .catch(() => undefined);
-    await seek(tab, 0);
-  }
-  const switches = tab.locator('[role="switch"], button[aria-pressed]');
-  for (let index = 0; index < (await switches.count()); index += 1) {
-    await switches
-      .nth(index)
-      .click({ timeout: 2_000 })
-      .catch(() => undefined);
-    await switches
-      .nth(index)
-      .click({ timeout: 2_000 })
-      .catch(() => undefined);
-    await seek(tab, 0);
-  }
+  // One round trip, not a click per control: each choice is changed and changed back in the page itself, two frames apart so
+  // the preview sees both changes, then every movement is held at its start.
+  await tab.evaluate(async () => {
+    const frames = async (): Promise<void> => {
+      for (let pass = 0; pass < 2; pass += 1) await new Promise<void>(done => requestAnimationFrame(() => done()));
+    };
+    const hold = (): void => {
+      for (const animation of document.getAnimations()) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+    };
+    const press = (control: Element | undefined): void => {
+      (control?.closest('label') ?? (control as HTMLElement | undefined))?.click();
+    };
+    const names = [
+      ...new Set([...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map(input => input.name)),
+    ];
+    for (const name of names) {
+      const radios = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')].filter(
+        input => input.name === name,
+      );
+      const home = radios.find(input => input.checked);
+      const away = radios.find(input => !input.checked && !input.disabled);
+      if (home === undefined || away === undefined) continue;
+      press(away);
+      await frames();
+      press(home);
+      await frames();
+      hold();
+    }
+    const switches = [...document.querySelectorAll<HTMLElement>('[role="switch"], button[aria-pressed]')];
+    for (const control of switches) {
+      press(control);
+      await frames();
+      press(control);
+      await frames();
+      hold();
+    }
+  });
 };
 
 const previewOf = (tab: Page, row: string): Locator =>
@@ -235,7 +236,7 @@ describe('the layout previews', () => {
     });
 
     it(`${variant.name}: with motion reduced it shows the final frame only and runs nothing`, async () => {
-      const { tab, close } = await open(variant, '&motion=reduced');
+      const { tab, close } = await open(variant, '&motion=reduced', shotsDir !== '');
       try {
         expect(await tab.evaluate(() => document.getAnimations().length)).toBe(0);
         expect(await tab.locator('[data-setting-preview]').first().getAttribute('data-sp-state')).toBe('still');
@@ -346,7 +347,8 @@ describe('L281b: the Layout and Theme choosers', () => {
   for (const variant of SAMPLE) {
     for (const painted of [false, true]) {
       it(`${variant.name}${painted ? ' painted theme' : ''}: plain-words labels, and a preview beside each chooser`, async () => {
-        const { tab, problems, close } = await open(variant, painted ? '&painted=1' : '');
+        // These two judge the labels and the preview's box, not a movement: nudge only when a screenshot is kept.
+        const { tab, problems, close } = await open(variant, painted ? '&painted=1' : '', shotsDir !== '');
         try {
           for (const row of ['Layout', 'Theme'] as const) {
             const box = await previewOf(tab, row).first().boundingBox();

@@ -134,184 +134,222 @@ async function states(width: number, scheme: string, style: string): Promise<voi
     expect(misses.length, `${name(state)}: ${describeRoundMisses(misses)}`).toBe(0);
   };
   try {
-    const actions = await open('&actions=1');
-    expect(await actions.textContent('[data-actions-scene]')).toContain('Move to another machine…');
-    await settle(actions, 'actions-row');
-    const stub = await open('&moved=1');
-    expect(await stub.textContent('[data-stub-scene]')).toContain('Moved to another machine');
-    expect(await stub.textContent('[data-stub-scene]')).not.toContain('fy_daemon_');
-    expect(await stub.textContent('[data-stub-scene]')).toContain('Open there');
-    expect(await stub.getAttribute('[data-moved-to]', 'href')).toContain('/chat/g9');
-    await settle(stub, 'moved-stub');
-    const picker = await open('');
-    expect(await picker.textContent('[data-move-step="pick"]')).toContain('Laptop');
-    expect(await picker.textContent('[data-move-step="pick"]')).toContain('offline');
-    expect(await picker.locator('[data-move-release]').count()).toBe(0);
-    await settle(picker, 'pick');
-    await picker.click('text=Check what would move');
-    await picker.waitForSelector('[data-move-step="review"]');
-    expect(await picker.locator('[data-move-release]').count()).toBe(0);
-    const table = (await picker.textContent('[data-move-step="review"]')) ?? '';
-    expect(table).toContain('Moves with it');
-    expect(table).toContain('Stays on this machine');
-    expect(table).toContain('Left behind by name: .env, node_modules, deploy.pem');
-    await settle(picker, 'review');
-    await picker.click('text=Move to Laptop');
-    await picker.waitForSelector('[data-move-step="done"]');
-    expect(await picker.textContent('[data-move-step="done"]')).toContain('Open on Laptop');
-    expect(await picker.getAttribute('[data-move-step="done"] a', 'href')).toContain('/chat/g9');
-    await settle(picker, 'done');
+    // Each flow opens its own page in this context and shares nothing, so they run together, not one after another.
+    const flows: Array<() => Promise<void>> = [];
+    flows.push(async () => {
+      const actions = await open('&actions=1');
+      expect(await actions.textContent('[data-actions-scene]')).toContain('Move to another machine…');
+      await settle(actions, 'actions-row');
+    });
 
-    const recovery = await open('&recovery=1');
-    await recovery.click('text=Check what would move');
-    await recovery.click('text=Move to Laptop');
-    await recovery.waitForSelector('[data-move-step="done"]');
-    const receipt = (await recovery.textContent('[data-move-step="done"]')) ?? '';
-    expect(receipt).toContain('stopped');
-    expect(receipt).toContain('Turns and attachments could not be restored.');
-    expect(receipt).toContain('/work/project-feature-handoff-ab12');
-    expect(receipt).not.toContain('now running');
-    await settle(recovery, 'recovery');
+    flows.push(async () => {
+      const stub = await open('&moved=1');
+      expect(await stub.textContent('[data-stub-scene]')).toContain('Moved to another machine');
+      expect(await stub.textContent('[data-stub-scene]')).not.toContain('fy_daemon_');
+      expect(await stub.textContent('[data-stub-scene]')).toContain('Open there');
+      expect(await stub.getAttribute('[data-moved-to]', 'href')).toContain('/chat/g9');
+      await settle(stub, 'moved-stub');
+    });
 
-    const unconfirmed = await open('&unconfirmed=1');
-    await unconfirmed.click('text=Check what would move');
-    await unconfirmed.click('text=Move to Laptop');
-    await unconfirmed.waitForSelector('[data-move-recovery]');
-    expect(await unconfirmed.textContent('[data-move-step="done"]')).toContain('Moved, not started');
-    expect(await unconfirmed.textContent('[data-move-recovery]')).toContain('its current state is unknown');
-    await settle(unconfirmed, 'not-started');
-    await unconfirmed.click('text=Retry completion and start');
-    await unconfirmed.waitForFunction(() =>
-      document.querySelector('[data-move-step="done"]')?.textContent?.includes('now running'),
-    );
+    flows.push(async () => {
+      const picker = await open('');
+      expect(await picker.textContent('[data-move-step="pick"]')).toContain('Laptop');
+      expect(await picker.textContent('[data-move-step="pick"]')).toContain('offline');
+      expect(await picker.locator('[data-move-release]').count()).toBe(0);
+      await settle(picker, 'pick');
+      await picker.click('text=Check what would move');
+      await picker.waitForSelector('[data-move-step="review"]');
+      expect(await picker.locator('[data-move-release]').count()).toBe(0);
+      const table = (await picker.textContent('[data-move-step="review"]')) ?? '';
+      expect(table).toContain('Moves with it');
+      expect(table).toContain('Stays on this machine');
+      expect(table).toContain('Left behind by name: .env, node_modules, deploy.pem');
+      await settle(picker, 'review');
+      await picker.click('text=Move to Laptop');
+      await picker.waitForSelector('[data-move-step="done"]');
+      expect(await picker.textContent('[data-move-step="done"]')).toContain('Open on Laptop');
+      expect(await picker.getAttribute('[data-move-step="done"] a', 'href')).toContain('/chat/g9');
+      await settle(picker, 'done');
+    });
 
-    const released = await open('&unconfirmed=1');
-    await released.click('text=Check what would move');
-    await released.click('text=Move to Laptop');
-    await released.waitForSelector('[data-move-recovery]');
-    await released.click('text=Release this move on Desk');
-    await released.waitForFunction(() =>
-      document.querySelector('[data-move-release]')?.textContent?.includes('Its move slot is free'),
-    );
-    expect(await released.locator('text=Retry completion and start').count()).toBe(0);
-    expect(await released.textContent('[data-move-step="done"]')).toContain('stopped on Laptop');
-    expect(await released.getByRole('button', { name: 'Release this move on Desk' }).isDisabled()).toBe(true);
-    await settle(released, 'released');
+    flows.push(async () => {
+      const recovery = await open('&recovery=1');
+      await recovery.click('text=Check what would move');
+      await recovery.click('text=Move to Laptop');
+      await recovery.waitForSelector('[data-move-step="done"]');
+      const receipt = (await recovery.textContent('[data-move-step="done"]')) ?? '';
+      expect(receipt).toContain('stopped');
+      expect(receipt).toContain('Turns and attachments could not be restored.');
+      expect(receipt).toContain('/work/project-feature-handoff-ab12');
+      expect(receipt).not.toContain('now running');
+      await settle(recovery, 'recovery');
+    });
 
-    const repeat = await open('&unconfirmed=1');
-    expect(await repeat.locator('[data-move-release]').count()).toBe(0);
-    await repeat.click('text=Check what would move');
-    await repeat.click('text=Move to Laptop');
-    await repeat.waitForSelector('[data-move-recovery]');
-    await repeat.click('text=Release this move on Desk');
-    await repeat.waitForFunction(() =>
-      document.querySelector('[data-move-release]')?.textContent?.includes('Its move slot is free'),
-    );
-    expect(await repeat.getByRole('button', { name: 'Release this move on Desk' }).isDisabled()).toBe(true);
+    flows.push(async () => {
+      const unconfirmed = await open('&unconfirmed=1');
+      await unconfirmed.click('text=Check what would move');
+      await unconfirmed.click('text=Move to Laptop');
+      await unconfirmed.waitForSelector('[data-move-recovery]');
+      expect(await unconfirmed.textContent('[data-move-step="done"]')).toContain('Moved, not started');
+      expect(await unconfirmed.textContent('[data-move-recovery]')).toContain('its current state is unknown');
+      await settle(unconfirmed, 'not-started');
+      await unconfirmed.click('text=Retry completion and start');
+      await unconfirmed.waitForFunction(() =>
+        document.querySelector('[data-move-step="done"]')?.textContent?.includes('now running'),
+      );
+    });
 
-    for (const failure of ['look', 'export', 'chunk']) {
-      const failed = await open(`&fail=${failure}`);
-      await failed.click('text=Check what would move');
-      if (failure !== 'look') await failed.click('text=Move to Laptop');
-      await failed.waitForSelector('[data-move-step="failed"]');
-      expect(await failed.locator('[data-move-release]').count()).toBe(failure === 'chunk' ? 1 : 0);
-      await settle(failed, `failed-${failure}`);
-    }
-
-    for (const action of ['reopen', 'start-over']) {
-      const abandoned = await open('&fail=chunk');
-      await abandoned.click('text=Check what would move');
-      await abandoned.click('text=Move to Laptop');
-      await abandoned.waitForSelector('[data-move-step="failed"]');
-      if (action === 'reopen') {
-        await abandoned.getByRole('button', { name: 'Close', exact: true }).last().click();
-        await abandoned.getByRole('button', { name: 'Reopen move' }).click();
-      } else await abandoned.getByRole('button', { name: 'Start over' }).click();
-      await abandoned.waitForSelector('[data-move-step="pick"]');
-      await abandoned.getByRole('button', { name: 'Check for an interrupted move' }).click();
-      await abandoned.waitForSelector('[data-move-release]', { timeout: 3000 });
-      expect(await abandoned.textContent('[data-move-release]')).toContain('A previous move was interrupted');
-      await settle(abandoned, `held-${action}`);
-      await abandoned.getByRole('button', { name: 'Release this move on Desk' }).click();
-      await abandoned.waitForFunction(() =>
+    flows.push(async () => {
+      const released = await open('&unconfirmed=1');
+      await released.click('text=Check what would move');
+      await released.click('text=Move to Laptop');
+      await released.waitForSelector('[data-move-recovery]');
+      await released.click('text=Release this move on Desk');
+      await released.waitForFunction(() =>
         document.querySelector('[data-move-release]')?.textContent?.includes('Its move slot is free'),
       );
-      await abandoned.getByRole('button', { name: 'Close', exact: true }).last().click();
-      await abandoned.getByRole('button', { name: 'Reopen move' }).click();
-      // A release panel that wrongly came back would draw within this quiet window; settled() waits for the DOM to stop changing.
-      await settled(abandoned);
-      expect(await abandoned.locator('[data-move-release]').count()).toBe(0);
-    }
+      expect(await released.locator('text=Retry completion and start').count()).toBe(0);
+      expect(await released.textContent('[data-move-step="done"]')).toContain('stopped on Laptop');
+      expect(await released.getByRole('button', { name: 'Release this move on Desk' }).isDisabled()).toBe(true);
+      await settle(released, 'released');
+    });
 
-    const otherHeld = await open('&otherHold=1');
-    await otherHeld.getByRole('button', { name: 'Check for an interrupted move' }).click();
-    await otherHeld.getByRole('status').filter({ hasText: 'has no interrupted move' }).waitFor();
-    expect(await otherHeld.locator('[data-move-release]').count()).toBe(0);
+    flows.push(async () => {
+      const repeat = await open('&unconfirmed=1');
+      expect(await repeat.locator('[data-move-release]').count()).toBe(0);
+      await repeat.click('text=Check what would move');
+      await repeat.click('text=Move to Laptop');
+      await repeat.waitForSelector('[data-move-recovery]');
+      await repeat.click('text=Release this move on Desk');
+      await repeat.waitForFunction(() =>
+        document.querySelector('[data-move-release]')?.textContent?.includes('Its move slot is free'),
+      );
+      expect(await repeat.getByRole('button', { name: 'Release this move on Desk' }).isDisabled()).toBe(true);
+    });
 
-    const interrupted = await open('&interrupt=1&recovery=1');
-    await interrupted.click('text=Check what would move');
-    await interrupted.click('text=Move to Laptop');
-    await interrupted.waitForFunction(() =>
-      document.querySelector('[data-move-step="moving"]')?.textContent?.includes('(1 of 3)'),
-    );
-    await interrupted.keyboard.press('Escape');
-    expect(await interrupted.locator('[data-move-machine]').count()).toBe(1);
-    expect(await interrupted.textContent('[data-move-machine]')).toContain('Moving…');
-    expect(await interrupted.locator('button[aria-label="Close"]').first().isDisabled()).toBe(true);
-    await interrupted.locator('button[aria-label="Close"]').first().dispatchEvent('click');
-    expect(await interrupted.locator('[data-move-machine]').count()).toBe(1);
-    await interrupted.waitForFunction(() => (window as unknown as { finishMove: () => boolean }).finishMove());
-    await interrupted.waitForSelector('[data-move-recovery]');
-    expect(await interrupted.textContent('[data-move-recovery]')).toContain(
-      'Turns and attachments could not be restored.',
-    );
+    for (const failure of ['look', 'export', 'chunk'])
+      flows.push(async () => {
+        const failed = await open(`&fail=${failure}`);
+        await failed.click('text=Check what would move');
+        if (failure !== 'look') await failed.click('text=Move to Laptop');
+        await failed.waitForSelector('[data-move-step="failed"]');
+        expect(await failed.locator('[data-move-release]').count()).toBe(failure === 'chunk' ? 1 : 0);
+        await settle(failed, `failed-${failure}`);
+      });
 
-    // The carrier drops after chunk 0: the dialog says so, how many chunks are already across, and which try it is on.
-    const resuming = await open('&resume=1');
-    await resuming.click('text=Check what would move');
-    await resuming.click('text=Move to Laptop');
-    await resuming.waitForSelector('[data-move-resuming]');
-    const waiting = (await resuming.textContent('[data-move-resuming]')) ?? '';
-    expect(waiting).toContain('The connection dropped');
-    expect(waiting).toContain('1 of 3 chunks is already across and will not be sent again');
-    expect(waiting).toContain('Reconnecting…');
-    expect(waiting).not.toContain('Try 1 of 40');
-    expect(await resuming.textContent('[data-step="carrying"]')).toContain('(1 of 3)');
-    expect(
-      await resuming
-        .locator('[data-step="carrying"] .fy-spinner-ring')
-        .evaluate(node => getComputedStyle(node).display),
-    ).not.toBe('none');
-    expect(
-      await resuming.locator('[data-step="carrying"] .fy-spinner__p1').evaluate(node => getComputedStyle(node).display),
-    ).toBe('none');
-    expect(await resuming.locator('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('1');
-    await settle(resuming, 'resuming');
-    const back = await open('&resume=2');
-    await back.click('text=Check what would move');
-    await back.click('text=Move to Laptop');
-    await back.waitForSelector('[data-move-resuming]');
-    await back.waitForFunction(() => (window as unknown as { finishMove: () => boolean }).finishMove());
-    await back.waitForSelector('[data-move-step="done"]');
-    expect(await back.locator('[data-move-resuming]').count()).toBe(0);
+    for (const action of ['reopen', 'start-over'])
+      flows.push(async () => {
+        const abandoned = await open('&fail=chunk');
+        await abandoned.click('text=Check what would move');
+        await abandoned.click('text=Move to Laptop');
+        await abandoned.waitForSelector('[data-move-step="failed"]');
+        if (action === 'reopen') {
+          await abandoned.getByRole('button', { name: 'Close', exact: true }).last().click();
+          await abandoned.getByRole('button', { name: 'Reopen move' }).click();
+        } else await abandoned.getByRole('button', { name: 'Start over' }).click();
+        await abandoned.waitForSelector('[data-move-step="pick"]');
+        await abandoned.getByRole('button', { name: 'Check for an interrupted move' }).click();
+        await abandoned.waitForSelector('[data-move-release]', { timeout: 3000 });
+        expect(await abandoned.textContent('[data-move-release]')).toContain('A previous move was interrupted');
+        await settle(abandoned, `held-${action}`);
+        await abandoned.getByRole('button', { name: 'Release this move on Desk' }).click();
+        await abandoned.waitForFunction(() =>
+          document.querySelector('[data-move-release]')?.textContent?.includes('Its move slot is free'),
+        );
+        await abandoned.getByRole('button', { name: 'Close', exact: true }).last().click();
+        await abandoned.getByRole('button', { name: 'Reopen move' }).click();
+        // A release panel that wrongly came back would draw within this quiet window; settled() waits for the DOM to stop changing.
+        await settled(abandoned);
+        expect(await abandoned.locator('[data-move-release]').count()).toBe(0);
+      });
 
-    const refused = await open('&refuse=1');
-    await refused.click('text=Check what would move');
-    await refused.waitForSelector('[data-move-refusals]');
-    expect(await refused.textContent('[data-move-refusals]')).toContain(
-      'Laptop: this machine has no claude-code login',
-    );
-    expect(await refused.textContent('[data-move-secrets]')).toContain('ZAI_API_KEY');
-    await settle(refused, 'refused');
+    flows.push(async () => {
+      const otherHeld = await open('&otherHold=1');
+      await otherHeld.getByRole('button', { name: 'Check for an interrupted move' }).click();
+      await otherHeld.getByRole('status').filter({ hasText: 'has no interrupted move' }).waitFor();
+      expect(await otherHeld.locator('[data-move-release]').count()).toBe(0);
+    });
 
-    const moving = await open('&hold=1');
-    await moving.click('text=Check what would move');
-    await moving.click('text=Move to Laptop');
-    await moving.waitForFunction(() =>
-      document.querySelector('[data-move-step="moving"]')?.textContent?.includes('(1 of 3)'),
-    );
-    expect(await moving.textContent('[data-move-step="moving"]')).toContain('1 of 3');
-    await settle(moving, 'moving');
+    flows.push(async () => {
+      const interrupted = await open('&interrupt=1&recovery=1');
+      await interrupted.click('text=Check what would move');
+      await interrupted.click('text=Move to Laptop');
+      await interrupted.waitForFunction(() =>
+        document.querySelector('[data-move-step="moving"]')?.textContent?.includes('(1 of 3)'),
+      );
+      await interrupted.keyboard.press('Escape');
+      expect(await interrupted.locator('[data-move-machine]').count()).toBe(1);
+      expect(await interrupted.textContent('[data-move-machine]')).toContain('Moving…');
+      expect(await interrupted.locator('button[aria-label="Close"]').first().isDisabled()).toBe(true);
+      await interrupted.locator('button[aria-label="Close"]').first().dispatchEvent('click');
+      expect(await interrupted.locator('[data-move-machine]').count()).toBe(1);
+      await interrupted.waitForFunction(() => (window as unknown as { finishMove: () => boolean }).finishMove());
+      await interrupted.waitForSelector('[data-move-recovery]');
+      expect(await interrupted.textContent('[data-move-recovery]')).toContain(
+        'Turns and attachments could not be restored.',
+      );
+    });
+
+    flows.push(async () => {
+      // The carrier drops after chunk 0: the dialog says so, how many chunks are already across, and which try it is on.
+      const resuming = await open('&resume=1');
+      await resuming.click('text=Check what would move');
+      await resuming.click('text=Move to Laptop');
+      await resuming.waitForSelector('[data-move-resuming]');
+      const waiting = (await resuming.textContent('[data-move-resuming]')) ?? '';
+      expect(waiting).toContain('The connection dropped');
+      expect(waiting).toContain('1 of 3 chunks is already across and will not be sent again');
+      expect(waiting).toContain('Reconnecting…');
+      expect(waiting).not.toContain('Try 1 of 40');
+      expect(await resuming.textContent('[data-step="carrying"]')).toContain('(1 of 3)');
+      expect(
+        await resuming
+          .locator('[data-step="carrying"] .fy-spinner-ring')
+          .evaluate(node => getComputedStyle(node).display),
+      ).not.toBe('none');
+      expect(
+        await resuming
+          .locator('[data-step="carrying"] .fy-spinner__p1')
+          .evaluate(node => getComputedStyle(node).display),
+      ).toBe('none');
+      expect(await resuming.locator('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('1');
+      await settle(resuming, 'resuming');
+    });
+
+    flows.push(async () => {
+      const back = await open('&resume=2');
+      await back.click('text=Check what would move');
+      await back.click('text=Move to Laptop');
+      await back.waitForSelector('[data-move-resuming]');
+      await back.waitForFunction(() => (window as unknown as { finishMove: () => boolean }).finishMove());
+      await back.waitForSelector('[data-move-step="done"]');
+      expect(await back.locator('[data-move-resuming]').count()).toBe(0);
+    });
+
+    flows.push(async () => {
+      const refused = await open('&refuse=1');
+      await refused.click('text=Check what would move');
+      await refused.waitForSelector('[data-move-refusals]');
+      expect(await refused.textContent('[data-move-refusals]')).toContain(
+        'Laptop: this machine has no claude-code login',
+      );
+      expect(await refused.textContent('[data-move-secrets]')).toContain('ZAI_API_KEY');
+      await settle(refused, 'refused');
+    });
+
+    flows.push(async () => {
+      const moving = await open('&hold=1');
+      await moving.click('text=Check what would move');
+      await moving.click('text=Move to Laptop');
+      await moving.waitForFunction(() =>
+        document.querySelector('[data-move-step="moving"]')?.textContent?.includes('(1 of 3)'),
+      );
+      expect(await moving.textContent('[data-move-step="moving"]')).toContain('1 of 3');
+      await settle(moving, 'moving');
+    });
+
+    const outcomes = await Promise.allSettled(flows.map(async flow => await flow()));
+    for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
   } finally {
     await context.close();
   }
