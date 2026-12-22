@@ -11,7 +11,7 @@
  *   - One pass at a time, and at most one more waiting: a burst of pokes is one more read, never a queue.
  *   - A read that ends truncated (the poll's row cap) goes on at once from what was delivered.
  *   - WHERE THE READ GOES ON FROM is the tap's own saved state (`rows-state.ts`), apart from the translator's cursor: an exact
- *     `(time, key…)` position per table, the object (device and inode) and the session it was taken on, and an incident number.
+ *     `(time, key…)` position per table, the object (device and inode) and the session it was taken on.
  *     A database that is another object now, or another session than the saved one, is ONE gap row (`source-rotated`) that clears the
  *     cursor and the position together, and the new source is read from its first row. A `follow` to another session is the same
  *     start without a row when the old one was drained whole; when it was not, a gap row is committed first, or the old source is kept.
@@ -25,7 +25,15 @@ import type { TailRuntime } from '../../daemon/lib/tail/runtime.ts';
 import type { RowsHalf } from '../../contract/index.ts';
 import type { PollRead, PollRequest } from '../../daemon/lib/tail-rows/read.ts';
 import type { RowsFailure } from '../../daemon/lib/tail-rows/serve.ts';
-import { EMPTY_READER, decodeReader, encodeReader, opaque, savedSession } from './rows-state.ts';
+import {
+  EMPTY_READER,
+  type ReaderState,
+  decodeReader,
+  encodeReader,
+  fitReader,
+  opaque,
+  savedSession,
+} from './rows-state.ts';
 import type { Tap } from './taps.ts';
 
 /** One ferret's database, as the tap sees it. The worker behind it owns the connection, the deadline and the reopening. */
@@ -101,21 +109,29 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   let unreleased = false;
   /** A switch to another source is being made: nothing else reads, so no look overtakes the drain or the gap row. */
   let parked = false;
+  /**
+   * The skip whose gap row is already in the log (the position it started from and the one it goes to): the batch that follows it
+   * may be refused and come again, and the same skip is then NOT said a second time (a second row would be a second incident).
+   */
+  let skipSaid: string | undefined;
+
+  /** The state the checkpoint holds: empty for none, `unrecognised` for a string this reader did not write. */
+  const savedReader = (): ReaderState => decodeReader(deps.runtime.reader('protocol'));
 
   /**
-   * One gap row for a new incident, with the number of its own the id carries, saved with the marker: a second row and not the first
-   * one's id again. `open` keeps the incident open (a look that fails again says nothing more) until a read works.
+   * One gap row for a new incident, saved with the marker. Its id is anchored on the log's head, which the row moves up, so a second
+   * incident is a second row and never the first one's id again. `open` keeps the incident open (a look that fails again says nothing
+   * more) until a read works.
    */
   const sayLost = async (open: string | undefined): Promise<boolean> => {
-    const held = decodeReader(deps.runtime.reader('protocol'));
-    const incident = held.incident + 1;
+    const held = savedReader();
     const said = await deps.runtime.ingest({
       input: {
         source: 'protocol',
         events: [],
         lost: { why: 'source-unreadable' },
-        incident,
-        reader: encodeReader({ ...held, incident, open }),
+        incident: true,
+        reader: encodeReader({ ...held, open }),
       },
     });
     if (said.ok) deps.onIngest();
@@ -126,25 +142,27 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   const reportLost = async (): Promise<void> => {
     // The marker is the opaque id of the target: a path is never saved, and any length of target fits.
     const mine = opaque(target);
-    if (decodeReader(deps.runtime.reader('protocol')).open === mine) return;
-    await sayLost(mine);
+    const held = savedReader();
+    if (held.open === mine) return;
+    // A checkpoint this reader cannot read is rotated, never kept: the gap row is the rotation's, the translator's cursor is cleared
+    // with it, and the incident stays open, so the next good read starts from the source's first row and not from an old cursor.
+    if (held.unrecognised === true) await rotate(mine);
+    else await sayLost(mine);
   };
 
   /**
    * A database that is not the one the position was taken on (another object, or another session): ONE gap row, `source-rotated`,
-   * clears the translator's cursor and the position in the same step and gives the incident its number; the next read is the NEW
+   * clears the translator's cursor and the position in the same step; the next read is the NEW
    * source from its first row. Without the row being taken nothing is cleared, and the next look says it again.
    */
-  const rotate = async (): Promise<boolean> => {
-    const held = decodeReader(deps.runtime.reader('protocol'));
-    const incident = held.incident + 1;
+  const rotate = async (open?: string): Promise<boolean> => {
     const said = await deps.runtime.ingest({
       input: {
         source: 'protocol',
         events: [],
         lost: { why: 'source-unreadable' },
-        incident,
-        reader: encodeReader({ scan: {}, incident, session: savedSession(deps.session(target)) }),
+        incident: true,
+        reader: encodeReader({ scan: {}, open, session: savedSession(deps.session(target)) }),
       },
       cursor: '',
     });
@@ -165,9 +183,9 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     const cursor = deps.runtime.cursor('protocol');
     const plan = deps.half.plan(fresh ? undefined : cursor);
     // Where the forward read goes on from is the tap's own state, saved with the ingest and never inside the translator's cursor.
-    const held = decodeReader(deps.runtime.reader('protocol'));
-    // A fresh read starts from the first row, but the number of incidents only goes up.
-    const reader = fresh ? { ...EMPTY_READER, incident: held.incident } : held;
+    const held = savedReader();
+    // A fresh read starts from the first row.
+    const reader = fresh ? EMPTY_READER : held;
     const session = deps.session(target);
     // A saved state this reader cannot read is no empty one: it is a rotation (one gap row, a read from the source's first row), and a
     // position that belongs to another session is no position of this one.
@@ -193,6 +211,25 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       reader.db,
     );
     if (!polled.ok) return (await fail(polled.error)) ? 'rotated' : 'failed';
+    // Rows the poll had to step over (it stopped at the cap with no position it could save past them): said in the log BEFORE the
+    // position that skips them is saved, so a skip is never silent, and a gap that cannot be said leaves the position where it was.
+    // The SERIALIZED state is what the runtime bounds, so a pair of positions that each pass the per-key rules can still be too much
+    // together: the larger one then goes to the time of its row alone, which is a skip like any other and is said the same way.
+    const fitted = fitReader({
+      ...reader,
+      scan: polled.value.scan,
+      db: polled.value.identity,
+      session: savedSession(session),
+    });
+    const skipped = polled.value.skipped === true || fitted.shrunk;
+    const skipKey = JSON.stringify([reader.scan, polled.value.scan, fitted.state.scan]);
+    if (skipped && skipSaid !== skipKey) {
+      if (!(await sayLost(held.open))) {
+        state = 'waiting';
+        return 'failed';
+      }
+      skipSaid = skipKey;
+    }
     const events = deps.half.events(polled.value.rows);
     const ingested = await deps.runtime.ingest({
       // The position moves only with an ingest the tail took: a failed one leaves it where it was, and the same rows come again.
@@ -206,7 +243,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         ...(held.open === undefined ? {} : { durable: true as const }),
         reader: encodeReader({
           ...reader,
-          scan: polled.value.scan,
+          scan: fitted.state.scan,
           open: undefined,
           db: polled.value.identity,
           session: savedSession(session),
@@ -219,6 +256,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       return 'failed';
     }
     fresh = false;
+    skipSaid = undefined;
     readAt = version;
     readAtMs = deps.clock.nowMs();
     state = 'idle';
@@ -312,11 +350,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         // source already reported unreadable has said so): a log that does not answer keeps the old source, and the switch is refused.
         await running;
         const drained = await drain();
-        if (
-          !drained &&
-          decodeReader(deps.runtime.reader('protocol')).open !== opaque(target) &&
-          !(await sayLost(undefined))
-        ) {
+        if (!drained && savedReader().open !== opaque(target) && !(await sayLost(undefined))) {
           state = 'waiting';
           return false;
         }

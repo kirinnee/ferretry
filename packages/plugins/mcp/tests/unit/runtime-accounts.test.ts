@@ -245,7 +245,7 @@ async function launchSource(): Promise<LaunchPartSource> {
       hosted: NO_HOSTED_PORT,
       jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
-      config: { collection: () => new Map(Object.entries(ITEMS)) },
+      config: { collection: () => new Map(Object.entries(ITEMS)), file: () => undefined },
       clock: { nowMs: () => 0 },
       lifecycle: { onStop: () => undefined },
       state: { read: async () => ({ ok: true, value: undefined }), write: async () => undefined },

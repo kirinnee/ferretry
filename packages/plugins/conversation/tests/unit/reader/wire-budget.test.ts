@@ -21,6 +21,7 @@ const notAsked = async (): Promise<never> => {
 const deps: OlderDeps = {
   after: notAsked,
   around: notAsked,
+  search: notAsked,
   record: notAsked,
   page: async (_ferret, before, max) => {
     const seq =
