@@ -9,6 +9,15 @@ const scene = visualScene({ entry: './fixtures/mcp-screens-scene.tsx', from: imp
 const allow = 'Allow these 2 screens and turn on';
 let directory = '';
 let frame = '';
+/** The app's own answer for the sandboxed frame, as the daemon serves it. */
+const serveFrame = (page: import('playwright-core').Page) =>
+  page.route('**/mcp-app.html', route =>
+    route.fulfill({
+      body: frame,
+      contentType: 'text/html',
+      headers: { 'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts" },
+    }),
+  );
 /** The sandboxed frame's own document, built by the app's fixture builder and served at /mcp-app.html. */
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'fy-screen-review-'));
@@ -35,13 +44,7 @@ afterAll(async () => rm(directory, { force: true, recursive: true }));
 describe('MCP screens review (phone)', () => {
   it('shows the screen in a sandboxed frame, keeps Allow off until both are looked at, then turns the server on', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
-      await page.route('**/mcp-app.html', route =>
-        route.fulfill({
-          body: frame,
-          contentType: 'text/html',
-          headers: { 'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts" },
-        }),
-      );
+      await serveFrame(page);
       await run.goto('/?theme=studio-light&view=review');
       await page.getByRole('button', { name: 'Review screens', exact: true }).click();
       await page.locator('[data-mcp-screens-review]').waitFor();
@@ -68,5 +71,19 @@ describe('MCP screens review (phone)', () => {
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await asked('/switch'), 'the approval is not a switch call').toBe(false);
       expect(run.errors).toEqual([]);
+    }));
+
+  it('the shipped preview blocks computed HTTPS, data and blob imports and importScripts', () =>
+    scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await serveFrame(page);
+      await run.goto('/?theme=studio-light&view=imports');
+      await page.getByRole('button', { name: 'Review screens', exact: true }).click();
+      const inside = page.frameLocator('iframe');
+      const body = inside.locator('body[data-import-probes="blocked,blocked,blocked,blocked"]');
+      await body.waitFor();
+      // Named by the browser's own policy reports, so a network failure cannot pass for a block.
+      await inside.locator('body[data-blocked-imports="blob,data,https"]').waitFor();
+      expect(await body.getAttribute('data-import-ran')).toBeNull();
+      expect(await page.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts');
     }));
 });

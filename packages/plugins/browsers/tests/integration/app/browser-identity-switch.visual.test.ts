@@ -15,16 +15,38 @@ describe('a display handed from one identity’s page to another’s (phone)', (
       const held = new Promise<void>(resolve => {
         release = resolve;
       });
+      let asked: () => void = () => undefined;
+      const askedForB = new Promise<void>(resolve => {
+        asked = resolve;
+      });
+      // Every frame whose load event was handled: the viewer names its page to input from that event on.
+      await page.addInitScript(() => {
+        const loaded: string[] = [];
+        Object.assign(window, { __loaded: loaded });
+        document.addEventListener(
+          'load',
+          event => {
+            if (event.target instanceof HTMLImageElement) loaded.push(event.target.getAttribute('src') ?? '');
+          },
+          true,
+        );
+      });
+      const painted = (name: string) =>
+        page.waitForFunction(
+          src => (window as unknown as { __loaded: string[] }).__loaded.includes(src),
+          `/frames/${name}.svg`,
+        );
       await page.context().route('**/frames/*.svg', async route => {
-        if (route.request().url().endsWith('/frames/b.svg')) await held;
+        if (route.request().url().endsWith('/frames/b.svg')) {
+          asked();
+          await held;
+        }
         await route.fulfill({ body: FRAME, contentType: 'image/svg+xml' });
       });
       await run.goto('/');
       await page.waitForSelector('.fy-remote-browser-canvas', { state: 'attached' });
       await page.evaluate(() => (window as unknown as { fixture: Fixture }).fixture.frame('p1', 'a'));
-      await page.waitForFunction(
-        () => document.querySelector<HTMLImageElement>('img[alt="Live remote browser frame"]')?.naturalWidth,
-      );
+      await painted('a');
       const box = (await page.locator('.fy-remote-browser-canvas').boundingBox()) ?? { x: 0, y: 0 };
       await page.mouse.click(box.x + 40, box.y + 40);
       const whileA = await sentPages(page);
@@ -34,6 +56,7 @@ describe('a display handed from one identity’s page to another’s (phone)', (
       );
       await page.evaluate(() => (window as unknown as { fixture: Fixture }).fixture.frame('work-p1', 'b'));
       await page.waitForSelector('.fy-remote-browser-input', { state: 'attached' });
+      await askedForB;
       const before = (await sentPages(page)).length;
       await page.mouse.click(box.x + 40, box.y + 40);
       await page.locator('.fy-remote-browser-sink').focus();
@@ -41,14 +64,8 @@ describe('a display handed from one identity’s page to another’s (phone)', (
       // Nothing may be sent in the gap: the shortest window that still catches a viewer that sends before the frame is painted.
       await page.waitForTimeout(150);
       expect((await sentPages(page)).length).toBe(before);
-      await page.evaluate(() => {
-        const image = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement;
-        (window as unknown as { painted: Promise<void> }).painted = new Promise<void>(done =>
-          image.addEventListener('load', () => done(), { once: true }),
-        );
-      });
       release();
-      await page.evaluate(async () => await (window as unknown as { painted: Promise<void> }).painted);
+      await painted('b');
       await page.mouse.click(box.x + 40, box.y + 40);
       const after = await sentPages(page);
       expect(new Set(whileA)).toEqual(new Set(['p1']));

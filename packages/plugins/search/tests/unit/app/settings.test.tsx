@@ -103,6 +103,33 @@ describe('Settings › Web search', () => {
     }
   });
 
+  it('adds the first provider: its key goes to the Vault once, the setup names providers only, and the key is kept nowhere', async () => {
+    const { calls, client } = scripted(view([]));
+    const logged = [spyOn(console, 'log'), spyOn(console, 'warn'), spyOn(console, 'error'), spyOn(console, 'info')];
+    try {
+      mounted = await mount(<SearchSettings client={client} />);
+      await settle();
+      await press(mounted.container.querySelector('[role="combobox"][aria-label="Search provider"]'));
+      await press(
+        [...document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Serper')) ?? null,
+      );
+      await typeInto(mounted.container.querySelector('input[type=password]'), FAKE_KEY);
+      const add = must(mounted.container.querySelector('button[type=submit][data-variant=primary]'), 'the Add button');
+      expect(add.textContent).toContain('Add with this key');
+      await press(add);
+      expect(calls.filter(call => call.route !== 'GET /v1/web-search')).toEqual([
+        { route: 'POST /v1/secrets', body: { name: 'SERPER_API_KEY', value: FAKE_KEY } },
+        { route: 'PUT /v1/web-search/setup', body: { providers: ['serper'] } },
+      ]);
+      expect([...document.querySelectorAll('input')].some(input => input.value.includes(FAKE_KEY))).toBe(false);
+      expect(document.documentElement.outerHTML).not.toContain(FAKE_KEY);
+      expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(FAKE_KEY);
+      expect(JSON.stringify(logged.map(spy => spy.mock.calls))).not.toContain(FAKE_KEY);
+    } finally {
+      for (const spy of logged) spy.mockRestore();
+    }
+  });
+
   it('reorders and removes by sending the whole ordered list of names, never a value', async () => {
     const { calls, client } = scripted(view(['serper', 'brave', 'exa']));
     mounted = await mount(<SearchSettings client={client} />);
