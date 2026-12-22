@@ -31,3 +31,15 @@ describe('liveFerretsOn', () => {
     should(await liveFerretsOn(api([], true), 'cx')).equal(0);
   });
 });
+
+describe('renew-now reporter safety', () => {
+  it('never excludes a starting reporter from the live count', async () => {
+    should(await liveFerretsOn(api([ferret({ id: 'reporter', state: 'starting' })], true), 'cx', 'reporter')).equal(1);
+  });
+  it('excludes the working reporter but keeps other working ferrets', async () => {
+    should(
+      await liveFerretsOn(api([ferret({ id: 'reporter' }), ferret({ id: 'other' })], true), 'cx', 'reporter'),
+    ).equal(1);
+    should(await liveFerretsOn(api([ferret({ id: 'reporter' })], true), 'cx', 'reporter')).equal(0);
+  });
+});
