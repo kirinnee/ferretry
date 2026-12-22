@@ -56,7 +56,7 @@ const settle = async (ready?: () => boolean): Promise<void> => {
   await interact(async () => {
     for (let turn = 0; turn < 20_000; turn += 1) {
       await new Promise(resolve => setImmediate(resolve));
-      if (turn >= 2 && (ready === undefined || ready())) return;
+      if (turn >= (ready === undefined ? 40 : 2) && (ready === undefined || ready())) return;
     }
   });
 };

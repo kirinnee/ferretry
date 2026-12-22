@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'bun:test';
-import { mount } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installManualClock, type ManualClock, mount } from '@ferretry/app/testing';
 import { FormField } from '../../../app/lib/form-parts.tsx';
 import { ferretTitles } from '../../../app/lib/callsign.ts';
 import { wardenClientOf } from '../../../app/lib/warden-client.ts';
@@ -127,6 +127,18 @@ describe('daemonReach — a machine still connecting (m2)', () => {
   const other = { call: async () => 'other' } as unknown as PluginClient;
   const home = daemonConnection({ daemonId: 'd1', daemonName: 'laptop' });
   const d2 = daemonConnection({ daemonId: 'd2', daemonName: 'desk' });
+  // The reach polls on the page's timers and `Date.now`: both are a hand-moved clock here, so the wait costs no real time.
+  let clock: ManualClock;
+  beforeEach(() => {
+    clock = installManualClock();
+  });
+  afterEach(() => clock.restore());
+  const elapse = async (milliseconds: number): Promise<void> => {
+    for (let spent = 0; spent < milliseconds; spent += 10) {
+      clock.advance(10);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  };
 
   it('m2 waits for the row of a machine that is still connecting, then answers it', async () => {
     const rows = new Map<string, PluginClient>();
@@ -136,6 +148,7 @@ describe('daemonReach — a machine still connecting (m2)', () => {
     });
     const pending = reach(d2);
     setTimeout(() => rows.set('d2', other), 150);
+    await elapse(400);
     expect(await pending).toBe(other);
   });
 
@@ -152,6 +165,7 @@ describe('daemonReach — a machine still connecting (m2)', () => {
     const reach = daemonReach(home, own, { clients: () => rows, whyNone: () => undefined });
     const pending = reach(d2);
     setTimeout(() => rows.set('d2', other), 150);
+    await elapse(400);
     expect(await pending).toBe(other);
   });
 
@@ -161,7 +175,9 @@ describe('daemonReach — a machine still connecting (m2)', () => {
       whyNone: () => ({ waiting: true, line: 'Checking what this daemon offers…' }),
       waitMs: 150,
     });
-    await expect(reach(d2)).rejects.toThrow('Checking what this daemon offers…');
+    const refused = expect(reach(d2)).rejects.toThrow('Checking what this daemon offers…');
+    await elapse(400);
+    await refused;
   });
 });
 
