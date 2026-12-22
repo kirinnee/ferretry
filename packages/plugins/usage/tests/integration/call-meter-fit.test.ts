@@ -80,6 +80,16 @@ const claudeLines = [
       },
     },
   },
+  // Claude writes this once permission, hooks and queueing are done, a few ms before the command's own process begins: the meter
+  // finds the command by it (the record holds the whole input; only the id and the time leave the translator)
+  {
+    type: 'call-started',
+    sessionId: 's',
+    timestamp: instantFromEpochMs(T0 + 10_050),
+    toolUseId: 'fg',
+    name: 'Bash',
+    input: { command: 'bun test' },
+  },
   {
     type: 'user',
     uuid: 'u2',
