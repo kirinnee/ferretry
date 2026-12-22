@@ -60,6 +60,50 @@ describe('proven npm program lookup', () => {
   });
 });
 
+describe('native docker program lookup', () => {
+  const native = (found: string | undefined, over: Record<string, unknown> = {}, state = false) => ({
+    daemonPath: () => '/usr/bin:/state/shims',
+    which: async () => found,
+    stateHomeHolding: async (p: string) => (state && p.startsWith('/state') ? '/state' : undefined),
+    bindProgram: async (p: string, options: unknown) => {
+      expect(options).toBeUndefined();
+      return { program: p, verify: async () => true };
+    },
+    ...over,
+  });
+  test('binds the native executable by identity, with no search path and no arguments', async () => {
+    const p = await locateProgram('docker', native('/usr/bin/docker') as never);
+    expect(p).toMatchObject({ path: '/usr/bin/docker', args: [], searchPath: '' });
+    expect(await p?.verify()).toBe(true);
+  });
+  test('keeps the arguments the binding carries', async () => {
+    const p = await locateProgram(
+      'docker',
+      native('/usr/bin/docker', {
+        bindProgram: async (path: string) => ({ program: path, args: ['--x'], verify: async () => true }),
+      }) as never,
+    );
+    expect(p?.args).toEqual(['--x']);
+  });
+  test('refuses an unbound program and one whose canonical file is in the state home', async () => {
+    expect(
+      await locateProgram('docker', native('/usr/bin/docker', { bindProgram: async () => undefined }) as never),
+    ).toBeUndefined();
+    expect(
+      await locateProgram(
+        'docker',
+        native(
+          '/usr/bin/docker',
+          {
+            bindProgram: async () => ({ program: '/state/real/docker', verify: async () => true }),
+          },
+          true,
+        ) as never,
+      ),
+    ).toBeUndefined();
+  });
+});
+
 describe('fenced prepared-archive snapshot', () => {
   function roots(
     options: {

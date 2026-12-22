@@ -277,7 +277,14 @@ describe('constrained npm account use', () => {
     const p = world({
       folder: async () => {
         p.revoke();
-        return { path: '/scratch', makeDirectory: async () => {}, writeFile: async () => {}, close: async () => {} };
+        return {
+          path: '/scratch',
+          makeDirectory: async () => {},
+          writeFile: async () => {},
+          symlink: async () => {},
+          readFile: async () => new Uint8Array(),
+          close: async () => {},
+        };
       },
     });
     expect((await p.service.run('f1', run())).status).toBe('refused');
