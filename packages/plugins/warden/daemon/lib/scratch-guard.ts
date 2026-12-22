@@ -6,7 +6,15 @@ interface ScratchGuardNeeds {
   readonly enabledNow: () => boolean;
   /** Changes whenever Warden writes a different set of blessings, before and after the write. */
   readonly blessingRevision: () => number;
-  readonly ferrets: Pick<FerretsApi, 'recordScratch' | 'scratchTrashCandidates' | 'trashScratch' | 'purgeScratch'>;
+  readonly ferrets: Pick<
+    FerretsApi,
+    | 'recordScratch'
+    | 'scratchTrashCandidates'
+    | 'trashScratch'
+    | 'purgeScratch'
+    | 'listTrashedScratch'
+    | 'restoreScratch'
+  >;
   /** The owners with a blessing in force, read strictly: a list that cannot be read throws, it is never "none". */
   readonly kept: () => Promise<ReadonlySet<string>>;
   readonly record: (folder: string, result: { readonly trashed: boolean; readonly reason: string }) => void;
