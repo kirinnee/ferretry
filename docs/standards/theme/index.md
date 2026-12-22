@@ -15,6 +15,27 @@ per-component fix.
 The token layer is [`packages/app/src/styles/`](../../../packages/app/src/styles/themes.css): `tokens/base-style.css` holds
 every style-owned token's default, `theme/packs/style/<id>/style.css` one style's values (a style is a pack: its `style.ts` names it, its `style.css` draws it), `tokens/floors.css` the touch-target floors.
 
+## The look a person starts with
+
+Paint with Watercolour is the look of a device that never picked one (owner, 2026-12-22: "make paint the default
+theme"). It is data, not code: the style pack flagged `default: true` is `theme/packs/style/paint/style.ts` and the palette
+pack is `theme/packs/palette/watercolour/palette.ts`; `DEFAULT_STYLE` and `DEFAULT_PALETTE` (`theme/catalog.ts`) read them,
+and the generator checks there is exactly one of each. `public/pre-paint.js` says the same two ids so the first frame is the
+default look; `tests/unit/pre-paint.test.ts` fails if the two ever differ.
+
+- **Who chose.** A device with no `fy:app:theme` record, or a record with no style and no palette, never chose and
+  starts on Paint. A record that names a style or a palette is a choice and is never repainted, Studio included. Only a press on a
+  style, a palette or "keep my colours" writes the look; changing the mode or the text size alone writes those two keys and
+  leaves the look unwritten (`ThemePreferenceStore`).
+- **Studio is named, not inherited.** Anything that wants the plain look says `studio` by name (a palette no style brings,
+  `lookOfPalette`'s fallback; a test about something other than the default look). The accessibility look, High contrast, comes
+  with the Accessible style and is untouched.
+- **The bare stylesheet is Studio's, by its own flag.** What a page with no `data-palette` draws in dark mode is one more
+  fact, so it has its own flag: the palette pack marked `baseline: true` (Studio) supplies the unqualified dark block, and the
+  generator checks there is exactly one. Moving the default look moves none of the bare tokens.
+- **No flash.** The first frame is Paint already: `pre-paint.js` sets the attributes before the stylesheet paints, the
+  manifest's launch colour is Watercolour's night sky, and the page preloads the heading font so no heading jumps when it arrives.
+
 ## The rule
 
 Two halves, both in `tokens/base-style.css` under "ROUND-SAFE GEOMETRY", so every panel, banner, toast, dialog, input and
