@@ -232,8 +232,6 @@ process	packages/plugins/relocate/tests/unit/session-listing.test.ts
 process	packages/plugins/relocate/tests/unit/source-lease.test.ts
 process	packages/plugins/relocate/tests/unit/verification-failures.test.ts
 process	packages/plugins/relocate/tests/unit/working-tree.test.ts
-process	packages/plugins/remotes/tests/unit/apple-driver.test.ts
-process	packages/plugins/terminals/tests/unit/daemon/runtime/mounts/jobs.test.ts
 wait	packages/plugins/updates/tests/unit/app/install-offer.test.tsx
 process	packages/plugins/usage/tests/unit/rows-secrets.test.ts
 process,wait	packages/plugins/voice/tests/unit/aec-rig-load.test.ts
