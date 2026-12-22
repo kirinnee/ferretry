@@ -115,7 +115,7 @@ async function startDaemon(name: string): Promise<Daemon> {
   }
   if (token === '') throw new Error(`daemon ${name} minted no admin token`);
   await sleep(1500); // the warden token follows the admin token
-  const daemon: Daemon = { name, home, url: `http://${run.host}:${run.port}`, token, child, logs, daemonId: '' };
+  const daemon: Daemon = { name, home, url: `http://${run.host}:${run.port}`, token, child, logs, daemonId: '', alias: `http://${name.toLowerCase()}.test:${run.port}` };
   const identity = JSON.parse((await call(daemon, 'GET', '/v1/pair/identity')).text) as { daemonId: string };
   daemon.daemonId = identity.daemonId;
   const named = await call(daemon, 'PUT', '/v1/config/file', { path: 'host.yaml', text: `name: ${name}\n` });
