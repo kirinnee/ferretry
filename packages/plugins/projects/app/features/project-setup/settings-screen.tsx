@@ -198,6 +198,9 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   }, [choice, inForce, waitingMerge]);
   // The choice a held save was made with, for the words under the bar.
   const [heldChoice, setHeldChoice] = useState<MergeConsentSetting | null>(null);
+  // The round that was on screen when that save was held: the "no second save" guard counts only until a round READ AFTER the save is
+  // there; from then on `waitingMerge` decides (a held Always dropped elsewhere can be saved again).
+  const [heldAtRound, setHeldAtRound] = useState<typeof consent.round | null>(null);
   // The choice an APPLIED save sent: while what is in force is unknown (slow, or its read failed) it is the one thing known, so
   // saving it again is no change, and any other choice can still be saved.
   const [appliedChoice, setAppliedChoice] = useState<MergeConsentSetting | null>(null);
@@ -208,6 +211,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     mergeSave.run(async () => {
       const written = await saveMergeSetting(client, project.id, pick);
       setHeldChoice(written === 'held' ? pick : null);
+      setHeldAtRound(written === 'held' ? consent.round : null);
       setAppliedChoice(written === 'held' ? null : pick);
       // Held: not in force, so the radios go back to what is. Applied: the choice is what the PUT said, and "In force now" says
       // "Checking…" (never the old value) until the round has been read again.
@@ -407,7 +411,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 changed={
                   choice !== null &&
                   choice !== waitingMerge &&
-                  choice !== heldChoice &&
+                  !(heldChoice !== null && consent.round === heldAtRound && choice === heldChoice) &&
                   !(inForce === undefined && choice === appliedChoice) &&
                   (inForce === undefined || choice !== inForce || waitingMerge !== null)
                 }

@@ -1395,6 +1395,43 @@ describe('ProjectSettings: the home profile', () => {
       await mounted.unmount();
     });
 
+    it('a held Always dropped elsewhere, the round read again: Always clicked again turns Save on and sends ONE write', async () => {
+      const puts: string[] = [];
+      const { client, state } = daemon({
+        [CONSENT]: () => ({ setting: 'ask', repos: [] }),
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          puts.push(text);
+          state.text = text;
+          state.exists = true;
+          state.pending = text.includes('always') && puts.length === 1;
+          return { path, etag: 'e2', outcome: state.pending ? 'pending' : 'applied' };
+        },
+      });
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => radio(c, 0)?.checked === true, 'ask in force', interact);
+      await press(must(radio(c, 1), 'the always choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-save-held="merging"]') !== null, 'the held words', interact);
+      await settleUntil(
+        () => c.querySelector('[data-merging-waiting="always"]') !== null,
+        'the waiting words',
+        interact,
+      );
+      // Somebody drops the waiting Always elsewhere: the file goes back to Ask and nothing waits; the kernel says so.
+      state.text = '';
+      state.pending = false;
+      await interact(async () => emit(client, frame));
+      await settleUntil(() => c.querySelector('[data-merging-waiting]') === null, 'the waiting words gone', interact);
+      await press(must(radio(c, 1), 'the always choice again'));
+      expect(byLabel(c, 'Save merging').disabled).toBe(false);
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => puts.length === 2, 'the second write', interact);
+      expect(puts[1]).toContain('always');
+      await mounted.unmount();
+    });
+
     it('"Keep Ask me" saves by itself, ONE write', async () => {
       const puts: string[] = [];
       const { client, state } = daemon({
