@@ -272,3 +272,31 @@ export const unsavedQuestion = (paths: readonly string[]): { readonly title: str
         message: `${String(paths.length)} files have changes that are not saved: ${names}. If you leave now they are lost.`,
       };
 };
+
+/** What the machine says of a file a stored draft was made from: the file now, or that it is gone. */
+export type RestoreAnswer =
+  | { readonly kind: 'file'; readonly content: string; readonly version: string }
+  | { readonly kind: 'gone' }
+  /** The file can be read but no longer edited here (mixed line endings, too large, a hard link, not text): the text is kept, as a refusal. */
+  | { readonly kind: 'uneditable'; readonly note: string };
+
+/** The draft a device kept (`file-drafts.ts`): the version and text it was made from, and what was typed. */
+export interface StoredDraft {
+  readonly baseVersion: string;
+  readonly baseText: string;
+  readonly text: string;
+}
+
+/**
+ * The state a stored draft comes back as, once the machine has said what the file is now. The same version: the editor
+ * opens with the typed text, unsaved. Another version: the conflict view, with the file as it is now. Gone: the typed text and
+ * the deleted-file words. Pure: nothing is decided from the stored row alone.
+ */
+export const resumeEdit = (path: string, stored: StoredDraft, answer: RestoreAnswer): EditState => {
+  const made = { path, base: stored.baseText, version: stored.baseVersion, text: stored.text } as const;
+  if (answer.kind === 'gone') return { ...made, phase: 'gone' };
+  if (answer.kind === 'uneditable') return { ...made, phase: 'refused', note: answer.note };
+  if (answer.version === stored.baseVersion)
+    return { ...made, base: answer.content, phase: stored.text === answer.content ? 'clean' : 'dirty' };
+  return { ...made, phase: 'conflict', theirs: { content: answer.content, version: answer.version } };
+};

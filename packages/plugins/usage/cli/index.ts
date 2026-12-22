@@ -1,10 +1,21 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
-import { terminalLine } from '@ferretry/kernel/contract';
+import {
+  fileProblemInTerminal,
+  terminalLine,
+  heldSaveInTerminal,
+  replacedWaitingWords,
+  savedBesideWaitingInTerminal,
+  waitingInTerminal,
+} from '@ferretry/kernel/contract';
 import {
   type AnalyticsResponse,
+  type BudgetSaveAnswer,
+  BudgetSaveAnswerSchema,
   type BudgetsView,
   type LiveCost,
   isTimeZone,
+  LoginIdSchema,
+  loginLimits,
   PERFORMANCE_PROFILE_DEFAULT_SECONDS,
   PERFORMANCE_PROFILE_MAX_SECONDS,
   PERFORMANCE_PROFILE_MIN_SECONDS,
@@ -12,21 +23,19 @@ import {
   PerformanceProfileViewSchema,
   type PerformanceReport,
   renderPerformanceReport,
+  type Budget,
   BudgetSchema,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import {
-  BudgetEditError,
-  budgetInFile,
-  budgetWords,
-  editedBudget,
-  parseLevel,
-  sameBudget,
-  withLoginBudget,
-  withTimeZone,
-} from './lib/budget.ts';
+import { BudgetEditError, budgetWords, editedBudget, parseLevel, sameBudget } from './lib/budget.ts';
 import { liveCostSummary, renderLiveCost } from './lib/cost-render.ts';
 import { renderAnalytics } from './lib/render.ts';
+
+/** The daemon refused because the file moved since it was read (`409`, `config_conflict`). */
+const isConflict = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  ((error as { code?: unknown }).code === 'config_conflict' || (error as { status?: unknown }).status === 409);
 
 const OK = 0;
 const FAILED = 1;
@@ -39,18 +48,11 @@ const USAGE_FILE = 'usage.yaml';
 const POLL_MS = 1_000;
 const GRACE_MS = 60_000;
 
-interface ConfigFileView {
-  readonly path: string;
-  readonly exists: boolean;
-  readonly text: string;
-  readonly etag: string;
-  /** `pending` while an edit of the file waits for the owner: the text is then the waiting one, not what is in effect. */
-  readonly state?: string;
-}
-interface ConfigPutResult {
-  readonly outcome: 'applied' | 'pending';
-  readonly pending?: { readonly changes: readonly string[] };
-}
+/**
+ * GAP(app-shell): `CliContext` does not carry the binary name (single-sourced in `packages/cli/package.json`), as the other
+ * plugin halves say; every sentence below names the program through this one constant, never in its own text.
+ */
+const BINARY_NAME = 'fy';
 
 /** Said when `--out` is given: the shell hands a half no file facility to write the report with. */
 export const UNSUPPORTED_OUT =
@@ -76,10 +78,6 @@ export default implementCli(manifest, {
       return USAGE;
     };
 
-    /** What waits in the file, then the commands: look first (`fy config confirm`), confirming puts ALL of it into effect. */
-    const waitingInUsage = (sentences: readonly string[]): string =>
-      `Written, but not in effect yet${sentences.length === 0 ? ': something in it waits for the owner' : `: ${sentences.map(terminalLine).join('; ')}`}. See what waits: \`fy config confirm\`.`;
-
     /** What waits in `usage.yaml`, from the daemon's status; empty when it cannot say. */
     const waitingSentences = async (): Promise<readonly string[]> =>
       await client
@@ -89,10 +87,6 @@ export default implementCli(manifest, {
         )
         .then(status => status.pending.find(item => item.path === USAGE_FILE)?.changes ?? [])
         .catch(() => []);
-
-    /** What one write did, in words, and whether it waits for the owner. */
-    const writeWords = (result: ConfigPutResult, applied: string): string =>
-      result.outcome === 'applied' ? applied : waitingInUsage(result.pending?.changes ?? []);
 
     return {
       verbs: {
@@ -131,7 +125,7 @@ export default implementCli(manifest, {
           const [id, ...rest] = invocation.args;
           if (id === undefined || rest.length > 0)
             return usage(
-              'fy login budget <id> [--daily-trigger <usd>] [--daily-hard <usd>] [--weekly-trigger <usd>] [--weekly-hard <usd>] [--clear] [--time-zone <zone>] [--dry-run]',
+              `${BINARY_NAME} login budget <id> [--daily-trigger <usd>] [--daily-hard <usd>] [--weekly-trigger <usd>] [--weekly-hard <usd>] [--clear] [--time-zone <zone>] [--dry-run]`,
             );
           try {
             const flag = (name: string): number | 'off' | undefined => {
@@ -162,71 +156,198 @@ export default implementCli(manifest, {
             if (!known.logins.some(login => login.id === id))
               throw new BudgetEditError(`No login "${id}" on this machine.`);
 
-            const file = await client.call<ConfigFileView>('GET /v1/config/file', { query: { path: USAGE_FILE } });
-            const text = file.exists ? file.text : '';
-            const current = budgetInFile(text, id);
-            if (current === null)
-              throw new BudgetEditError(`${USAGE_FILE} does not check; fix it first (\`fy config check\`).`);
+            const loginId = LoginIdSchema.parse(id);
+            // IN EFFECT: the kernel's version of usage.yaml (`limits`, `timeZone`) with the etag of the text they were read with.
+            // Never the meter's standing (`budgets`): that is the last MEASUREMENT, and a limit just lowered is not in it yet.
+            let view = await client.call<BudgetsView>('GET /v1/usage/budgets');
+            const standing = view.budgets.find(entry => entry.login === id);
+            let current: Budget | undefined = loginLimits(view.limits, loginId);
 
             if (!setsLevel && !edit.clear && zone === undefined) {
-              const view = await client.call<BudgetsView>('GET /v1/usage/budgets');
-              const standing = view.budgets.find(entry => entry.login === id);
+              const waitingNow = await waitingSentences();
               io.out(
                 wantsJson(invocation)
-                  ? JSON.stringify({ login: id, budget: current ?? null, standing: standing ?? null }, null, 2)
-                  : `${id}: ${budgetWords(current)}.${standing?.pause === undefined ? '' : ` Paused: ${standing.pause.phrase}.`} What it spent: \`fy login check ${id}\`.`,
+                  ? JSON.stringify(
+                      { login: id, budget: current ?? null, standing: standing ?? null, waiting: waitingNow },
+                      null,
+                      2,
+                    )
+                  : `${id}: ${budgetWords(current)}.${standing?.pause === undefined ? '' : ` Paused: ${standing.pause.phrase}.`} What it spent: \`${BINARY_NAME} login check ${id}\`.${
+                      waitingNow.length === 0
+                        ? ''
+                        : `\n${waitingInTerminal({ file: USAGE_FILE, binary: BINARY_NAME, sentences: waitingNow })}`
+                    }`,
               );
               io.out('\n');
               return OK;
             }
 
-            const next = editedBudget(current, edit);
-            if (next !== undefined) {
-              const parsed = BudgetSchema.safeParse(next);
-              if (!parsed.success)
-                throw new BudgetEditError(`That budget is not valid: ${parsed.error.issues[0]?.message ?? ''}.`);
-            }
+            /** The person's edit applied to what is in effect NOW, checked; read again after a 409 so only the named fields are applied to the new values. */
+            const made = (from: Budget | undefined): Budget | undefined => {
+              const made = editedBudget(from, edit);
+              if (made !== undefined) {
+                const parsed = BudgetSchema.safeParse(made);
+                if (!parsed.success)
+                  throw new BudgetEditError(`That budget is not valid: ${parsed.error.issues[0]?.message ?? ''}.`);
+              }
+              return made;
+            };
+            let next = made(current);
+            let zoneNow = view.timeZone ?? "the host's own zone";
+            /** The zone the edit began with (`null`: none named): the zone call says so, and a zone changed since is a 409. */
+            let zoneFrom: string | null = view.timeZone ?? null;
+            let etag = view.etag;
             const dryRun = invocation.options['dry-run'] === true;
             const lines: string[] = [];
-            const result: Record<string, unknown> = { login: id, budget: next ?? null };
-            let etag = file.etag;
-            let body = text;
+            const result: Record<string, unknown> = { login: id, budget: current ?? null };
+            /** What the LAST answer said, whichever call it was: it is what the JSON always carries. */
+            const last = {
+              outcome: 'applied' as 'applied' | 'pending' | 'failed' | 'dry-run',
+              waiting: [] as readonly string[],
+              problem: false,
+            };
+            const replacedAll: string[] = [];
             let waits = false;
-            if (!sameBudget(current, next)) {
-              body = withLoginBudget(body, id, next);
-              if (dryRun) lines.push(`Would set ${id}'s budget to ${budgetWords(next)}.`);
-              else {
-                const written = await client.call<ConfigPutResult & { readonly etag: string }>('PUT /v1/config/file', {
-                  body: { path: USAGE_FILE, text: body, etag },
-                });
-                etag = written.etag;
-                lines.push(writeWords(written, `${id}'s budget is now ${budgetWords(next)}.`));
-                result.outcome = written.outcome;
-                waits ||= written.outcome === 'pending';
-              }
-            } else if (file.state === 'pending') {
-              waits = true;
-              lines.push(
-                `${id}'s budget is written as ${budgetWords(next)}. ${waitingInUsage(await waitingSentences())}`,
-              );
-            } else lines.push(`${id}'s budget is already ${budgetWords(next)}.`);
+            let failed = false;
+            let problemLine: string | undefined;
 
-            if (zone !== undefined) {
-              body = withTimeZone(body, zone);
-              if (dryRun) lines.push(`Would count budgets in ${zone}.`);
-              else {
-                const written = await client.call<ConfigPutResult>('PUT /v1/config/file', {
-                  body: { path: USAGE_FILE, text: body, etag },
-                });
-                lines.push(writeWords(written, `Budgets now count days in ${zone}.`));
-                result.timeZone = zone;
-                result.timeZoneOutcome = written.outcome;
-                waits ||= written.outcome === 'pending';
+            /**
+             * One call of the route, always with the etag read with what it is built on. A 409 (the file moved): read again ONCE
+             * and apply only what the person named to the new values (`again` makes the body); a second 409 is said, not retried.
+             */
+            const save = async (
+              body: () => Record<string, unknown>,
+              again: (fresh: BudgetsView) => void,
+              what: string,
+              isZone: boolean,
+            ): Promise<BudgetSaveAnswer | undefined> => {
+              for (let attempt = 0; ; attempt += 1) {
+                try {
+                  const answer = BudgetSaveAnswerSchema.parse(
+                    await client.call('PATCH /v1/usage/budget', { body: { ...body(), etag } }),
+                  );
+                  etag = answer.etag;
+                  return answer;
+                } catch (error) {
+                  if (error instanceof BudgetEditError) throw error;
+                  let reason = error;
+                  /** The read again failed: what is in effect now is NOT known, so no old value is ever called current. */
+                  let unread = false;
+                  if (isConflict(error) && attempt === 0) {
+                    let fresh: BudgetsView | undefined;
+                    try {
+                      fresh = await client.call<BudgetsView>('GET /v1/usage/budgets');
+                    } catch (readError) {
+                      // The call that moved is said, never thrown over what was already saved.
+                      reason = readError;
+                      unread = true;
+                    }
+                    if (fresh !== undefined) {
+                      view = fresh;
+                      etag = view.etag;
+                      zoneNow = view.timeZone ?? "the host's own zone";
+                      zoneFrom = view.timeZone ?? null;
+                      again(view);
+                      continue;
+                    }
+                  }
+                  lines.push(
+                    // The daemon's words are made safe for one line first: nothing a file or a ferret wrote may move the cursor.
+                    `${what} was NOT saved: ${isConflict(reason) ? `${USAGE_FILE} changed twice while it was being saved; ${isZone ? 'the zone was not saved' : 'nothing was saved'}. Run it again.` : terminalLine(reason instanceof Error ? reason.message : String(reason))}\n${unread ? 'Could not read what is in effect now.' : isZone ? `Budgets still count days in ${zoneNow}.` : `${id}'s budget is STILL ${budgetWords(current)}.`}`,
+                  );
+                  last.outcome = 'failed';
+                  if (isZone) result.timeZoneOutcome = 'failed';
+                  failed = true;
+                  return undefined;
+                }
+              }
+            };
+            /** What one answer says beyond "saved": what still waits, what it replaced, whether the file has a problem. */
+            const around = (answer: BudgetSaveAnswer): void => {
+              if (answer.outcome === 'applied' && answer.waiting.length > 0)
+                lines.push(
+                  savedBesideWaitingInTerminal({ file: USAGE_FILE, binary: BINARY_NAME, sentences: answer.waiting }),
+                );
+              const replaced = replacedWaitingWords(answer.replaced);
+              if (replaced !== '') lines.push(replaced);
+              for (const sentence of answer.replaced) if (!replacedAll.includes(sentence)) replacedAll.push(sentence);
+              if (answer.problem && problemLine === undefined)
+                problemLine = fileProblemInTerminal({ file: USAGE_FILE, binary: BINARY_NAME });
+              waits ||= answer.outcome === 'pending';
+              last.waiting = answer.waiting;
+              last.problem = answer.problem;
+              if (last.outcome !== 'failed') last.outcome = waits ? 'pending' : 'applied';
+            };
+
+            if (setsLevel || edit.clear) {
+              if (dryRun) {
+                lines.push(
+                  sameBudget(current, next)
+                    ? `${id}'s budget is already ${budgetWords(next)}.`
+                    : `Would set ${id}'s budget to ${budgetWords(next)}.`,
+                );
+                last.outcome = 'dry-run';
+              } else {
+                // ONE call, the login's whole entry made from what is in effect. Even when it equals what is in effect it is sent:
+                // the person's own word replaces whatever waits for this login.
+                const answer = await save(
+                  () => ({ login: id, budget: next ?? null, from: current ?? null }),
+                  fresh => {
+                    current = loginLimits(fresh.limits, loginId);
+                    next = made(current);
+                  },
+                  `${id}'s budget`,
+                  false,
+                );
+                if (answer !== undefined) {
+                  const effective = answer.budgets[id];
+                  result.budget = effective ?? null;
+                  lines.push(
+                    answer.outcome === 'applied'
+                      ? sameBudget(current, effective) && answer.replaced.length === 0
+                        ? `${id}'s budget is already ${budgetWords(effective)}.`
+                        : `${id}'s budget is now ${budgetWords(effective)}.`
+                      : `${id}'s budget is NOT in effect yet: it is still ${budgetWords(effective)}.\n${heldSaveInTerminal({ file: USAGE_FILE, binary: BINARY_NAME, sentences: answer.waiting })}`,
+                  );
+                  around(answer);
+                  result.budgetOutcome = answer.outcome;
+                }
               }
             }
+
+            if (zone !== undefined) {
+              if (dryRun) lines.push(`Would count budgets in ${zone}.`);
+              else {
+                // The zone is its OWN, second call: any change of it loosens, so riding with a lowered budget it would hold that budget too.
+                const answer = await save(
+                  () => ({ timeZone: zone, from: zoneFrom }),
+                  () => undefined,
+                  'The time zone',
+                  true,
+                );
+                if (answer !== undefined) {
+                  result.timeZone = answer.timeZone ?? null;
+                  result.timeZoneOutcome = answer.outcome;
+                  lines.push(
+                    answer.outcome === 'applied'
+                      ? `Budgets now count days in ${answer.timeZone ?? "the host's own zone"}.`
+                      : `The time zone is NOT in effect yet: budgets still count days in ${answer.timeZone ?? "the host's own zone"}.\n${heldSaveInTerminal({ file: USAGE_FILE, binary: BINARY_NAME, sentences: answer.waiting })}`,
+                  );
+                  around(answer);
+                }
+              }
+            }
+            // ALWAYS there, from the last answer (the zone's when it was asked), also when a call failed.
+            result.outcome = last.outcome;
+            result.waiting = last.waiting;
+            result.replaced = replacedAll;
+            result.problem = last.problem;
+            result.budget = result.budget ?? current ?? null;
+            if (problemLine !== undefined) lines.unshift(problemLine);
             io.out(`${wantsJson(invocation) ? JSON.stringify(result, null, 2) : lines.join('\n')}\n`);
-            // A budget that waits for the owner is not in effect: the exit code says so.
-            return waits ? FAILED : OK;
+            // What was asked is NOT in effect (held, or a call failed): the exit code says so. A file with a problem elsewhere
+            // is said first but does not fail a change that IS in effect (as in agent control).
+            return waits || failed ? FAILED : OK;
           } catch (error) {
             if (!(error instanceof BudgetEditError)) throw error;
             io.err(`${error.message}\n`);

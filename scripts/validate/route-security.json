@@ -6197,6 +6197,22 @@
     },
     {
       "table": "route",
+      "key": "PATCH /v1/usage/budget",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "PATCH /v1/usage/pricing",
       "minimum": "operator",
       "caller": "any",
