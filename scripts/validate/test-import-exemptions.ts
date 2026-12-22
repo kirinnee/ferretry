@@ -91,6 +91,16 @@ const ROWS: readonly Row[] = [
         toPkg.name === `@ferretry/plugin-${name}` &&
         resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
     ),
+  // A Codex send whose answer is lost is followed through Codex's real send part, the real Mailbox and Codex's real transcript reader to the
+  // words the chat shows: a stand-in for either Codex half would invent the very id that proves the message arrived. Only this one test may.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/integration/daemon/codex-lost-reply.test.ts' &&
+    toPkg.name === '@ferretry/plugin-codex' &&
+    ['daemon/harness/parts/inject.ts', 'daemon/lib/app-server/view.ts', 'tail/lib/translator.ts'].some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
+    ),
   // The ACP record file's proof reads what the real fold writes with the real Tail host and today's readers (dsh's and Ferretry's own
   // agent's) side by side: parity needs those exact files and no other part of any of them. Only this one test may; the route-switch test
   // adds the real supervisor for the one case it proves (a file switch waits for the runner's last write).

@@ -297,6 +297,31 @@ test('LOCAL launch read hiccup keeps B behind capacity-held A and an unanswered 
   }
 });
 
+test('a proof that comes after everything settled still turns the unconfirmed row to delivered, with no other work to wake it', async () => {
+  const w = world();
+  const c = w.create();
+  const fate = () => w.rows.map(row => row.fate);
+  try {
+    await c.offer(w.id, w.row('A'));
+    w.port.settle(w.requests[0]!, { result: 'unknown', reason: 'Invented lost answer.', key: 'invented-key' });
+    await tick(w, 5);
+    expect(fate()).toEqual(['unaccounted']);
+    w.receipt({
+      recordId: 'invented-record',
+      version: { epoch: 1, seq: 1 },
+      kind: 'user',
+      text: 'Invented words.',
+      at: w.clock.now(),
+      sent: { key: 'invented-key', via: 'transcript' },
+    });
+    await tick(w, 5);
+    expect(fate()).toEqual(['delivered']);
+    expect(w.requests).toHaveLength(1);
+  } finally {
+    c.dispose();
+  }
+});
+
 test('ordinary B waits for A preparation without a capacity warning or a one-second retry', async () => {
   const w = world();
   let release!: () => void;

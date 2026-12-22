@@ -434,6 +434,9 @@ export class NativeCoordinator implements TailRouting {
     this.remember(cell, rows);
     const needsTail = rows.some(row => row.owner === 'tail' && open(row));
     const graph = needsTail ? await this.graph(ferret, cell) : undefined;
+    // Nothing is open, but a late proof may have settled a send nobody could confirm: its public row is still owed. In a quiet
+    // chat no other work wakes that publication, and the message would stay "not sure" although its proof is committed.
+    if (!needsTail) (await cell.graph)?.session.changed();
     if (graph !== undefined) {
       graph.session.changed();
       await this.repairMissing(ferret, graph, rows);
