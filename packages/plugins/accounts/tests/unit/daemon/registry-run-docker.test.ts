@@ -313,7 +313,7 @@ describe('a docker run', () => {
     expect(w.links).toEqual({ 'bin/docker-credential-fy': PROGRAM });
     expect(w.files).toEqual({});
     expect(JSON.parse(new TextDecoder().decode(w.seals[0]?.files[0]?.bytes))).toEqual({ credHelpers: { [HUB]: 'fy' } });
-    expect(w.specs[0]).toMatchObject({ server: HUB, maxDeliveries: 4, deadlineMs: 125_000 });
+    expect(w.specs[0]).toMatchObject({ server: HUB, maxDeliveries: 4, deadlineMs: 245_000 });
     expect(w.specs[0]?.arguments).toEqual(['docker-credential-fy', 'get']);
     expect(w.specs[0]?.environment).toEqual([
       { name: 'PATH', value: `${ANCHOR}/bin` },
