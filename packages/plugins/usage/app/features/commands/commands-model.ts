@@ -179,10 +179,8 @@ export function commandSentence(cost: CommandCost): string {
       : '';
     const first = leaders[0]!;
     const amount = `${isFloor(cost, first.row) ? 'at least ' : ''}${estimatedUsd(top)}`;
-    const input =
-      cost.inputUsdMicros > 0
-        ? ` of ${inputIsFloor(cost) ? 'at least ' : ''}${usdText(cost.inputUsdMicros)} input`
-        : '';
+    // The input total is only said when it is exact; a floor is left to the table's "at least" row.
+    const input = cost.inputUsdMicros > 0 && !inputIsFloor(cost) ? ` of ${usdText(cost.inputUsdMicros)} input` : '';
     if (leaders.length > 1)
       return `${lead}${listed(leaders.map(entry => GROUP_LABELS[entry.row.group]))} tie for the most: ${amount} each${input}.`;
     const verb = SINGULAR.has(first.row.group) ? 'costs' : 'cost';

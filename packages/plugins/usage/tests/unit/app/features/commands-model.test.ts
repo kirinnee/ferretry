@@ -18,9 +18,7 @@ describe('usage#0 what the Commands section says', () => {
 
   it('says "at least" when a figure is a floor, and names what took longest when nothing is priced', () => {
     const floor = commandRow('test', { unpricedRequests: 2 });
-    expect(commandSentence(commandCost([floor]))).toStartWith(
-      'Tests cost the most: at least ~$3.00 of at least $7.00 input,',
-    );
+    expect(commandSentence(commandCost([floor]))).toStartWith('Tests cost the most: at least ~$3.00, over ');
     expect(commandSentence(commandCost([commandRow('git')], { partial: { why: 'a transcript was cut.' } }))).toContain(
       'at least ~$3.00',
     );
@@ -122,7 +120,10 @@ describe('usage#0 what the sentence will not claim', () => {
 
   it('puts "at least" on the input total when it is cut, and says unpriced rather than $0.00', () => {
     const cut = { partial: { why: 'A transcript was cut short.' } };
-    expect(commandSentence(commandCost([commandRow('git')], cut))).toContain('of at least $7.00 input');
+    // A floor total is left out of the sentence (the table's last row says "at least"); an exact one is kept.
+    expect(commandSentence(commandCost([commandRow('git')], cut))).not.toContain('input');
+    expect(commandSheet(commandCost([commandRow('git')], cut)).inputAtLeast).toBe(true);
+    expect(commandSentence(commandCost([commandRow('git')]))).toContain('of $7.00 input');
     const nothing = commandCost([commandRow('test', { usdFirst: null, usdCarried: null })], {
       other: 0,
       inputUsdMicros: 0,
