@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { kernelCheckout } from '../../daemon/lib/checkout.ts';
-import { kernelWorkingTree } from '../../daemon/lib/git-bundle.ts';
-import { FERRET } from '../support/fake-ferrets.ts';
-import { hostile } from '../support/hostile.ts';
-import { git, makeRepository, realKernel, snapshotOf } from '../support/real-git.ts';
-import { targetWorld } from '../support/target.ts';
-import { world } from '../support/world.ts';
+import { kernelCheckout } from '../../../daemon/lib/checkout.ts';
+import { kernelWorkingTree } from '../../../daemon/lib/git-bundle.ts';
+import { FERRET } from '../../support/fake-ferrets.ts';
+import { hostile } from '../../support/hostile.ts';
+import { git, makeRepository, realKernel, snapshotOf } from '../../support/real-git.ts';
+import { targetWorld } from '../../support/target.ts';
+import { world } from '../../support/world.ts';
 
 test('R2-1 original symlink components refuse a signed bundle before any launch or persistent write', async () => {
   const fixture = makeRepository();

@@ -3,11 +3,11 @@ import { mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SpawnBytesResult } from '@ferretry/kernel/contract';
-import { RELOCATE_MAX_FILE_BYTES } from '../../contract/index.ts';
-import { kernelWorkingTree, type WorkingTree } from '../../daemon/lib/git-bundle.ts';
-import { assertSnapshotSize, gather, plan } from '../../daemon/lib/snapshot.ts';
-import { fakeSource, summaryOf } from '../support/fake-ferrets.ts';
-import { git, makeRepository, realKernel } from '../support/real-git.ts';
+import { RELOCATE_MAX_FILE_BYTES } from '../../../contract/index.ts';
+import { kernelWorkingTree, type WorkingTree } from '../../../daemon/lib/git-bundle.ts';
+import { assertSnapshotSize, gather, plan } from '../../../daemon/lib/snapshot.ts';
+import { fakeSource, summaryOf } from '../../support/fake-ferrets.ts';
+import { git, makeRepository, realKernel } from '../../support/real-git.ts';
 
 const failed = (stderr: string): SpawnBytesResult => ({
   exitCode: 128,

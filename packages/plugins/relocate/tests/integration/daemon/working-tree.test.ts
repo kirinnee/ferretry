@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, linkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { kernelWorkingTree } from '../../daemon/lib/git-bundle.ts';
-import { git, makeRepository, realKernel } from '../support/real-git.ts';
+import { kernelWorkingTree } from '../../../daemon/lib/git-bundle.ts';
+import { git, makeRepository, realKernel } from '../../support/real-git.ts';
 
 describe('the working tree, through real git', () => {
   test('head names the commit and the branch; a detached HEAD has no branch; a folder that is no work tree has none', async () => {
@@ -53,11 +53,11 @@ describe('the working tree, through real git', () => {
     expect(await tree.read('new.txt', 1024)).toBeUndefined();
     expect(await tree.read('dir', 1024)).toBeUndefined();
     expect(await tree.read('big.txt', 10)).toBeUndefined();
-    expect(await tree.read('../outside.txt', 1024)).toBeUndefined();
+    expect(await tree.read('../../outside.txt', 1024)).toBeUndefined();
     expect(await tree.read('missing.txt', 1024)).toBeUndefined();
     expect(await tree.size('tracked.txt')).toBe('one\nchanged\n'.length);
     expect(await tree.size('big.txt')).toBe(100);
-    for (const path of ['link.txt', 'new.txt', 'dir', '../outside.txt', 'missing.txt'])
+    for (const path of ['link.txt', 'new.txt', 'dir', '../../outside.txt', 'missing.txt'])
       expect(await tree.size(path)).toBeUndefined();
   });
 });

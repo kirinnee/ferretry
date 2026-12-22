@@ -4,10 +4,11 @@
  * that lapses while the page is open cannot raise a prompt unasked or undo a cancelled one.
  */
 
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { installManualClock, interact, type ManualClock } from '@ferretry/app/testing';
 import { SignInRulesSurface } from '../../../app/features/secure-copy/sign-in-rules-surface.tsx';
 import { mount, must } from '../../support/app/dom.ts';
-import { click, settle, typeInto } from '../../support/app/dom-form.ts';
+import { click, typeInto } from '../../support/app/dom-form.ts';
 import { codeRule, handRule, ruleList } from '../../support/app/sign-in-rule-fixtures.ts';
 
 const POLL_MS = 20;
@@ -32,8 +33,22 @@ const daemon = (lapsed: { value: boolean }, rules: () => ReturnType<typeof ruleL
   return { client: client as never, reads };
 };
 
+let clock: ManualClock | undefined;
+afterEach(() => clock?.restore());
+
+/** A turn of the event loop, never a timer: the manual clock holds every timer the page armed. */
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    await new Promise(resolve => setImmediate(resolve));
+  });
+};
+
+/** Moves the page's clock, then lets what that ran settle. */
 const wait = async (ms: number): Promise<void> => {
-  await new Promise(resolve => setTimeout(resolve, ms));
+  await interact(async () => {
+    clock?.advance(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  });
   await settle();
 };
 
@@ -41,6 +56,7 @@ describe('Settings › Standing sign-in rules › who asks for the passkey', () 
   it('does not prompt on a poll after an edit once the step-up window has lapsed', async () => {
     const lapsed = { value: false };
     const { client, reads } = daemon(lapsed, () => ruleList({ rules: [handRule()] }));
+    clock = installManualClock();
     const mounted = await mount(<SignInRulesSurface client={client} pollMs={POLL_MS} />);
     try {
       await settle();
@@ -60,6 +76,7 @@ describe('Settings › Standing sign-in rules › who asks for the passkey', () 
   it('asks once for the owner’s press, then goes back to quiet polls', async () => {
     const lapsed = { value: true };
     const { client, reads } = daemon(lapsed, () => ruleList({ rules: [codeRule()] }));
+    clock = installManualClock();
     const mounted = await mount(<SignInRulesSurface client={client} pollMs={POLL_MS} />);
     try {
       await settle();

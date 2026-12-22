@@ -14,9 +14,10 @@ import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
-import { SigningAgents } from './adapters/signing-agent.ts';
+import { SigningAgents, type listenSigningAgent } from './adapters/signing-agent.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
+import type { GpgListen } from './adapters/gpg-socket.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
@@ -63,6 +64,9 @@ export interface GitAccountsOverrides {
   readonly agentProcesses?: AgentProcessTable;
   /** A test's hook on the boot that brings the project keys back (it is not awaited by the host): called once per build with that run's boot. */
   readonly booted?: (done: Promise<void>) => void;
+  /** A test's own listeners for the two Unix sockets (signing-only agent, GnuPG signer): a unit test binds no real socket. */
+  readonly listenSigning?: typeof listenSigningAgent;
+  readonly listenGpg?: GpgListen;
 }
 
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
@@ -112,10 +116,17 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           },
         );
       // GnuPG receives public packets only. Private packets stay in the daemon's memory signer.
-      const gnupg = new GpgSigners(kernel.spawn, runFolder, kernel.log, kernel.clock, {
-        gpg: programLocator({ name: 'gpg', trustedWith: 'an account key' }, locatorPorts),
-        curl: programLocator({ name: 'curl', trustedWith: 'a signing payload' }, locatorPorts),
-      });
+      const gnupg = new GpgSigners(
+        kernel.spawn,
+        runFolder,
+        kernel.log,
+        kernel.clock,
+        {
+          gpg: programLocator({ name: 'gpg', trustedWith: 'an account key' }, locatorPorts),
+          curl: programLocator({ name: 'curl', trustedWith: 'a signing payload' }, locatorPorts),
+        },
+        overrides.listenGpg,
+      );
       // A daemon that died uncleanly left its agents running: the first start (and the warm below) ends this daemon's own.
       const agents = new BorrowedAgents({
         lend: () => sshAgents.current(),
@@ -130,7 +141,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         self: process.pid,
       });
       kernel.lifecycle.onStop(() => agents.stopAll());
-      const signing = new SigningAgents(runFolder, stop => kernel.lifecycle.onStop(stop)); // the ferret's signing-only agent socket
+      const signing = new SigningAgents(runFolder, stop => kernel.lifecycle.onStop(stop), overrides.listenSigning); // the ferret's signing-only agent socket
       kernel.lifecycle.onStop(() => gnupg.stopAll());
       // Bind the canonical system-managed client, never a pane-writable executable found on PATH.
       const client = programLocator(

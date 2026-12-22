@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { targetWorld } from '../support/target.ts';
-import { git, makeRepository } from '../support/real-git.ts';
-import { bytes, hostile } from '../support/hostile.ts';
-import { world } from '../support/world.ts';
-import { FERRET } from '../support/fake-ferrets.ts';
-import { newIdentity } from '../support/identity.ts';
+import { targetWorld } from '../../support/target.ts';
+import { git, makeRepository } from '../../support/real-git.ts';
+import { bytes, hostile } from '../../support/hostile.ts';
+import { world } from '../../support/world.ts';
+import { FERRET } from '../../support/fake-ferrets.ts';
+import { newIdentity } from '../../support/identity.ts';
 
 /** Include .git objects, refs and metadata; compare booleans so no fixture content is printed on failure. */
 function disk(path: string): string {
@@ -56,7 +56,7 @@ describe('MUST 2: hostile remote, tree, mode, patch and repo-local programs', ()
   for (const remote of [
     'file:///tmp/hostile.git',
     '/tmp/hostile.git',
-    '../hostile.git',
+    '../../hostile.git',
     'ext::sh -c touch-marker',
     'git://127.0.0.1/repo',
     'http://127.0.0.1/repo',
@@ -69,7 +69,7 @@ describe('MUST 2: hostile remote, tree, mode, patch and repo-local programs', ()
       made.request.cloneInto = t.root;
       await refused(t, made);
     });
-  for (const path of ['../outside', '/tmp/escape', '.git/config', 'dir/.git/config'])
+  for (const path of ['../../outside', '/tmp/escape', '.git/config', 'dir/.git/config'])
     test(`refuses a patch to ${path}`, async () => {
       const fixture = makeRepository();
       const t = await targetWorld({}, fixture.remote);
@@ -95,7 +95,7 @@ describe('MUST 2: hostile remote, tree, mode, patch and repo-local programs', ()
         );
       else {
         const file = join(source, 'link-target');
-        writeFileSync(file, '../../outside');
+        writeFileSync(file, '../../../outside');
         const hash = git(source, 'hash-object', '-w', file).trim();
         git(source, 'update-index', '--add', '--cacheinfo', `120000,${hash},escape`);
       }

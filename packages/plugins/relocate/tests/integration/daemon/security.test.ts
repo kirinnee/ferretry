@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { existsSync, linkSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { kernelWorkingTree } from '../../daemon/lib/git-bundle.ts';
-import { assertSnapshotSize, plan } from '../../daemon/lib/snapshot.ts';
-import { FERRET, fakeSource, summaryOf } from '../support/fake-ferrets.ts';
-import { git, realKernel } from '../support/real-git.ts';
-import { crypto } from '../support/identity.ts';
-import { world } from '../support/world.ts';
+import { kernelWorkingTree } from '../../../daemon/lib/git-bundle.ts';
+import { assertSnapshotSize, plan } from '../../../daemon/lib/snapshot.ts';
+import { FERRET, fakeSource, summaryOf } from '../../support/fake-ferrets.ts';
+import { git, realKernel } from '../../support/real-git.ts';
+import { crypto } from '../../support/identity.ts';
+import { world } from '../../support/world.ts';
 
 for (const path of ['tokens.json', 'environment.json', '.claude/settings.json', 'nested/.codex/log']) {
   test(`MUST 1 refuses tracked credential path ${path} even in deleted history`, async () => {
