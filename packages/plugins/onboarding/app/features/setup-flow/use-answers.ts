@@ -24,7 +24,7 @@ export interface Unsaved {
   readonly state: Exclude<StepState, 'pending'>;
 }
 
-export type HowAnswered = 'done' | 'later' | 'skipped' | 'found';
+type HowAnswered = 'done' | 'later' | 'skipped' | 'found';
 
 /** One step's daemon answers: at most one in flight, and the newest intent waits as the only queued one. */
 interface AnswerLane {
