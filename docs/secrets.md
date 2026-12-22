@@ -1922,6 +1922,8 @@ Copy to another machine…** does the same from the other end. Either way a pers
 name — each row says where that machine's configuration uses it, and whether the receiving machine
 already holds one (it is **kept**: a copy only adds, never replaces) — and the sending machine asks for a
 **passkey for that copy**.
+
+**Today a copy to another machine works only through the API** (`POST /v1/secrets/imports`, `POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`): 5.0 has no "Copy to another machine…" panel and no `fy` verb for it yet. A panel and a verb are a named follow-up, not a promise; read the panel and "Copy secrets from…" wording in this section as the design.
 Secrets never travel as a side effect of copying configuration. The one exception is the keys of the **API-key
 logins** being cloned, which are named in the preview and follow in the same sealed copy — see
 [Sign-ins are not copied; API keys are](#sign-ins-are-not-copied-api-keys-are).
@@ -2026,18 +2028,26 @@ plan older than the update. A report that writes nothing answers `recorded: 0`.
 The browser holds a session to both machines, so it carries messages between them — and it is
 structurally unable to read what it carries.
 
-1. **The receiving machine opens an import** (`POST /v1/secrets/imports`): a one-time X25519 key pair,
-   an id and a five-minute expiry. It signs the public half with its own **daemon identity** — the
-   Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. The private half
+1. **The receiving machine opens an import** (`POST /v1/secrets/imports`, body `{ sourceDaemonId, names }`):
+   a one-time X25519 key pair, an id and a five-minute expiry. It signs the WHOLE offer — the public half, the
+   expiry, the **source machine's daemon id, the scope (`machine`) and the exact names, in order** — with its own **daemon
+   identity**, the Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. One live offer is
+   therefore good for one source and one selection and for nothing else. The private half
    stays in that daemon's memory and nowhere else; a restart forgets it.
 2. **The sending machine seals the chosen values** (`POST /v1/secrets/exports/:importId`). It checks the
-   offer's signature, that the key hashes to the daemon id the offer names, the expiry, and that it is
-   not being asked to copy to itself. Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
+   offer's signature, that the key hashes to the daemon id the offer names, the expiry, that it is not being
+   asked to copy to itself, that the offer names THIS machine as its source and that the names asked for are exactly
+   the offer's. An offer opened for another source or another selection is refused `offer_invalid`. **One offer seals
+   once**: before sealing, the source durably claims the import in a separate authenticated seal in its vault document,
+   so a second request is refused `import_spent` even after a source restart. It retains at most 64 claims through each
+   offer's acceptance window (expiry plus the source's 60-second clock allowance), prunes only expired claims and
+   refuses new ones when full. The claim rechecks expiry after waiting for the vault's write turn and before writing.
+   Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
    with the import id) → AES-256-GCM, with both daemon ids, the import id, the expiry and the names as
    authenticated data. It answers that bundle and nothing else.
 3. **The receiving machine opens it once** (`POST /v1/secrets/imports/:importId`) and files the values in
    its own store. The import is spent by the first attempt, success or not, so a replayed, tampered,
-   re-pointed or late bundle is refused and no bundle can be tried twice against the same key. It checks
+   re-pointed, re-selected or late bundle is refused and no bundle can be tried twice against the same key. It checks
    that every value fits before writing any: a half-copied set is worse than none. **A copy only adds**: a name it
    already holds is never written, and the answer says which names were `imported` (new here, filed at `filedAt`) and
    which were `kept`.

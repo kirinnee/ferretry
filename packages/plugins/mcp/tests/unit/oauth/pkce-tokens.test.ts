@@ -89,7 +89,13 @@ describe('token and registration answers', () => {
       kind: 'error',
       error: 'invalid_grant',
     });
-    should(tokenAnswer(500, '<html>')).deepEqual({ kind: 'error', error: 'unreadable' });
+    should(tokenAnswer(500, '<html>')).deepEqual({ kind: 'error', error: 'temporarily_unavailable' });
+    for (const status of [503, 429, 408])
+      should(tokenAnswer(status, '{"error":"invalid_grant"}')).deepEqual({
+        kind: 'error',
+        error: 'temporarily_unavailable',
+      });
+    should(tokenAnswer(302, '{"error":"invalid_grant"}')).deepEqual({ kind: 'error', error: 'unreadable' });
   });
 
   it('should word every refusal from a fixed table', () => {

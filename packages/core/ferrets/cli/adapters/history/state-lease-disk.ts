@@ -7,6 +7,7 @@ import {
   type ConversationLeaseDisk,
   type HistoryHarness,
   MAX_LEASE_BYTES,
+  type ProcessProbe,
 } from '../../../contract/conversation-lease.ts';
 import { ConversationLeaseFiles } from '../../../contract/state.ts';
 import { type FileLock, loadFileLock } from './file-lock.ts';
@@ -122,8 +123,22 @@ export class StateLeaseDisk implements ConversationLeaseDisk {
     return names.filter(name => name.endsWith(LEASE_SUFFIX)).map(name => name.slice(0, -LEASE_SUFFIX.length));
   }
 
+  async modifiedAt(harness: HistoryHarness, conversation: ConversationId): Promise<number | undefined> {
+    try {
+      const entry = await lstat(this.leasePath(harness, conversation));
+      return entry.isFile() ? entry.mtimeMs : undefined;
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+  }
+
   startOf(pid: number): Promise<number | undefined> {
     return this.processes.startOf(pid);
+  }
+
+  probe(pid: number): Promise<ProcessProbe> {
+    return this.processes.probe(pid);
   }
 
   private leasePath(harness: HistoryHarness, conversation: ConversationId): string {

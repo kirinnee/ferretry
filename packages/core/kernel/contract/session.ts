@@ -208,6 +208,12 @@ export interface SecretOfferSignRequest {
   /** The import's one-time X25519 public key, base64url. */
   readonly publicKey: string;
   readonly expiresAt: string;
+  /** The machine the secrets are copied FROM: the offer is good for no other source. */
+  readonly sourceDaemonId: string;
+  /** Whose secrets: today only `machine`. */
+  readonly scope: string;
+  /** The exact names, in order, the offer is for: the signature covers them. */
+  readonly names: readonly string[];
 }
 
 /** A move offer to sign (Relocate): the fields the target publishes; the kernel adds its own id and key. */
@@ -259,7 +265,7 @@ export interface IdentitySigner {
   signRegistry(request: RegistrySignRequest): Promise<SignedRegistrySignature>;
   /** `ferretry-link-store-{upload,delete,status}-v1` ‖ LP(protocol) ‖ LP(daemonId) ‖ LP(host) ‖ LP(nonce) ‖ the action's fields. */
   signLinkStoreRequest(request: LinkStoreSignRequest): Promise<SignedLinkStoreSignature>;
-  /** LP(`ferretry-secret-import-offer-v1`) ‖ LP(v) ‖ LP(importId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt). */
+  /** LP(`ferretry-secret-import-offer-v2`) ‖ LP(v) ‖ LP(importId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt) ‖ LP(sourceDaemonId) ‖ LP(scope) ‖ LP(count) ‖ LP(name)…. */
   signSecretOffer(request: SecretOfferSignRequest): Promise<SignedSecretOffer>;
   /** LP(`ferretry-relocate-offer-v1`) ‖ LP(v) ‖ LP(offerId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt). */
   signRelocateOffer(request: RelocateOfferSignRequest): Promise<SignedRelocateOffer>;

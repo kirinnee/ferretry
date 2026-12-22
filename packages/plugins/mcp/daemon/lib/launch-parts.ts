@@ -7,20 +7,9 @@ import {
   LaunchPartsRefusal,
   LaunchRefusal,
 } from '@ferretry/core-ferrets/contract';
-import {
-  optionalSecretReference,
-  optionalSecretReferenceOf,
-  type SecretName,
-  secretReferencesIn,
-} from '@ferretry/core-vault/contract';
+import { optionalSecretReference, type SecretName, secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { Log } from '@ferretry/kernel/contract';
-import {
-  MCP_TOKEN_VARIABLE_PATTERN,
-  McpEnvSchema,
-  type McpItem,
-  type McpOAuthSecretNames,
-  mcpOAuthSecretNames,
-} from '../../contract/index.ts';
+import { McpEnvSchema, type McpItem, type McpOAuthSecretNames, mcpOAuthSecretNames } from '../../contract/index.ts';
 import { isSseAddress } from './inventory/declarations.ts';
 import { FERRETRY_TOOLS_SERVER } from './inventory/service.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
@@ -28,6 +17,7 @@ import { withDeclaredHeaders } from './catalog/repo-config.ts';
 import { type NeutralMachine, repoEntry } from './catalog/neutral-entry.ts';
 import type { McpScreenBinding } from '../../contract/screens.ts';
 import { screenBindingsOf } from '../features/screens/launch.ts';
+import { tokenBindingsOf } from './token-bindings.ts';
 import {
   addressEntry,
   pinnedPart,
@@ -78,21 +68,31 @@ export function mcpParts(
  * server's token, which the wrapper holds and adds to each call.
  */
 export interface McpLaunchWrappers {
+  preparing?(subject: McpLaunchSubject): Promise<string>;
   /** `undefined` when the wrapper is parked or cannot start: the server is then left out, never written with a token. */
   endpoint(request: {
     readonly server: string;
     readonly url: string;
     readonly access: SecretName;
     readonly ferret: string;
+    readonly attempt?: string;
   }): Promise<string | undefined>;
+  /** Preparation finished; these grants remain pending until Ferrets confirms the replacement launch's durable commit. */
+  launched?(ferret: string, servers: ReadonlySet<string>, attempt?: string): void;
 }
 
 /** The launch's share of the sign-in service: make due tokens current. Never throws (`McpOAuthService.refreshForLaunch`). */
 interface McpLaunchRenewal {
-  refreshForLaunch(names: readonly SecretName[]): Promise<void>;
+  refreshForLaunch(names: readonly SecretName[]): Promise<ReadonlySet<SecretName> | void>;
 }
 
 export interface McpLaunchPartsDeps {
+  readonly tokenBindings?: {
+    preparing(
+      subject: McpLaunchSubject,
+    ): Promise<(bindings: ReadonlyMap<string, SecretName>, attempt?: string) => Promise<void>>;
+    committed(subject: McpLaunchSubject): Promise<ReadonlyMap<string, SecretName>>;
+  };
   /** Original identities for the servers actually handed to this launch, before their transport rewrite is forgotten. */
   bindScreens?(ferret: string, bindings: Readonly<Record<string, McpScreenBinding>>): Promise<void>;
   items(): ReadonlyMap<string, McpItem>;
@@ -124,6 +124,10 @@ export interface McpLaunchPartsDeps {
    * server with no wrapper here (an `/sse` address) keeps the token variable and header of {@link signedInConfig}.
    */
   readonly wrappers?: McpLaunchWrappers;
+  /** Whether the gateway is on (`enabled` in `config/mcp-wrappers.yaml`, default on). Off: a launch carries a sign-in the old way, and a harness that cannot read it gets the server left out. */
+  readonly wrappersEnabled?: () => boolean;
+  /** Told, from a real launch only, that a server was LEFT OUT because no token is held: the "Sign in again" request. Never awaited. */
+  readonly signIn?: { leftOut(server: string): void };
   /**
    * The host's own log. A launch refusal for an unexpected failure says only that the servers could not be checked (its
    * text can carry launch values), so this is where the host learns WHICH failure it was: the error's type and the
@@ -142,25 +146,12 @@ export type McpLaunchSubject = Pick<LaunchSpec, 'ferret' | 'harness' | 'runtime'
 };
 
 /**
- * MCP's `launch.parts` source: today's `FleetLaunchEnvironment` and `ProjectMcpLaunch` together, asked per launch.
- *
- * 1. RENEWAL ON USE (today's `launch-environment.ts`): every access token this launch names — a signed-in server's,
- *    and every `${secret:NAME}` an item's `env` names — is made current just before the launch, by the sign-in
- *    service, which never throws. A refresh that fails leaves the old token where it was (the server then says it
- *    needs a new sign-in) and the launch goes ahead.
- * 2. One `mcp` part per item the merged catalog keeps for this ferret ({@link mcpParts}; the runtime's profile stack and the
- *    `everywhere` items, after same-name clashes, duplicates and on/off switches); a signed-in one names its `bearer`
- *    VARIABLE (rendered by {@link signedInConfig}: Claude as an `Authorization` header, Codex as `bearer_token_env_var`).
- * 3. One `mcp` part per repository server the person approved, in the harness's own format (signed in when a token is held,
- *    and for Codex the repository's own servers it would start by itself written turned off).
- * 4. One `env` part binding each sign-in variable to its OPTIONAL `${secret?:NAME}` reference. The Vault opens the
- *    references into the child as it starts, so no part holds a value. Only a token the Vault HOLDS is bound: an
- *    unbound reference would refuse the whole launch over one server nobody signed in to. An item's own `env` keeps
- *    its plain `${secret:NAME}` references, which still refuse when missing.
- *
- * A SIGN-OUT RACING A LAUNCH never refuses it (today's launch read the value once into the environment). What is held
- * is sampled here, but the references are opened only once every `launch.parts` source has answered; a token signed
- * out in between is not held then, and the Vault leaves its variable unset — the server then reads as not signed in.
+ * MCP's launch source renews named sign-ins and renders the catalog's approved servers for this harness.
+ * Streamable HTTP uses wrapper addresses while the gateway is on. Direct-token paths emit optional secret
+ * references, opened by Vault only when the child starts; a racing sign-out leaves the variable unset.
+ * Missing access tokens omit the signed-in server, and retryable recovery never becomes a sign-in request.
+ * Preparation records the exact direct bindings and wrapper servers; neither replaces the running launch
+ * until Ferrets confirms its durable commit. The helper derives its evidence row and intersects current scope.
  */
 export class McpLaunchParts implements LaunchPartSource {
   /**
@@ -174,7 +165,9 @@ export class McpLaunchParts implements LaunchPartSource {
 
   async parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]> {
     try {
-      return await this.compose(spec, true);
+      const saveBindings = await this.deps.tokenBindings?.preparing(spec);
+      const attempt = await this.deps.wrappers?.preparing?.(spec);
+      return await this.compose(spec, true, undefined, attempt, false, this.gatewayOff(), saveBindings);
     } catch (error) {
       // A refusal carries its own plain sentence; any other error is the catalog's or a port's, whose text can carry launch
       // values, so the sentence names MCP and no error text.
@@ -189,29 +182,45 @@ export class McpLaunchParts implements LaunchPartSource {
     }
   }
 
-  /**
-   * Which sign-in variable each of this ferret's servers reads its token from, and the secret NAME behind it, as a
-   * launch would bind them NOW: never a value, and WITHOUT renewing anything (no machine, project or env sign-in is
-   * refreshed). What the token route reads first, so it can only ever answer for a server this ferret's own launch holds,
-   * and starts provider work only once the one binding it was asked for is known.
-   */
+  /** Committed direct-token bindings, intersected with current scope and sign-out. A live switch cannot grant new access. */
   async bindings(subject: McpLaunchSubject): Promise<ReadonlyMap<string, SecretName>> {
-    const bound = new Map<string, SecretName>();
-    for (const part of await this.compose(subject, false))
-      if (part.kind === 'env')
-        for (const [variable, reference] of Object.entries(part.env)) {
-          const name = optionalSecretReferenceOf(reference);
-          if (name !== undefined && MCP_TOKEN_VARIABLE_PATTERN.test(variable)) bound.set(variable, name);
-        }
-    return bound;
+    const received = await this.deps.tokenBindings?.committed(subject);
+    if (received === undefined) return new Map();
+    const eligible = tokenBindingsOf(await this.compose(subject, false, undefined, undefined, true));
+    return new Map([...received].filter(([variable, name]) => eligible.get(variable) === name));
   }
 
-  /** Whether a signed-in server at this address goes through a wrapper: it speaks streamable HTTP (a legacy `/sse` address does not). */
-  private wrapped(url: string): boolean {
-    return this.deps.wrappers !== undefined && !isSseAddress(url);
+  /**
+   * The wrapper servers (by wrapper name) a launch for this ferret would be given an address for NOW, as the launch would choose
+   * them and WITHOUT starting or renewing anything. What the sweep asks to see whether a grant still belongs to its launch.
+   */
+  async wrappedServers(subject: McpLaunchSubject): Promise<ReadonlySet<string> | undefined> {
+    // Gateway off: nothing says which grants still belong to a launch (the ones already handed out run until their ferrets end).
+    const gatewayOff = this.gatewayOff();
+    if (gatewayOff) return undefined;
+    const wrapped = new Set<string>();
+    await this.compose(subject, false, wrapped, undefined, false, gatewayOff);
+    return wrapped;
   }
 
-  private async compose(spec: McpLaunchSubject, renew: boolean): Promise<readonly LaunchPart[]> {
+  /** Whether the owner switched the gateway off (`enabled: false`). */
+  private gatewayOff(): boolean {
+    return this.deps.wrappersEnabled?.() === false;
+  }
+
+  private async compose(
+    spec: McpLaunchSubject,
+    renew: boolean,
+    wrapped?: Set<string>,
+    attempt?: string,
+    direct = false,
+    gatewayOff = this.gatewayOff(),
+    saveBindings?: (bindings: ReadonlyMap<string, SecretName>, attempt?: string) => Promise<void>,
+  ): Promise<readonly LaunchPart[]> {
+    const throughWrapper = (url: string): boolean =>
+      !direct && !gatewayOff && this.deps.wrappers !== undefined && !isSseAddress(url);
+    // A preparation cannot replace the running launch's grants or direct-token bindings until it commits.
+    const given = renew ? new Set<string>() : wrapped;
     const live = await this.deps.catalog?.live({
       id: spec.ferret,
       harness: spec.harness,
@@ -242,14 +251,21 @@ export class McpLaunchParts implements LaunchPartSource {
     // holds the token: one it cannot be wrapped (a legacy `/sse` address) is LEFT OUT, never written as an address that answers 401.
     const servers = (served ? mcpParts(items, spec.harness, format) : []).filter(part => {
       const item = items.get(part.name);
-      return !(item?.auth === 'oauth' && item.url !== undefined && !bindsSignIn && !acp && !this.wrapped(item.url));
+      return !(
+        item?.auth === 'oauth' &&
+        item.url !== undefined &&
+        !bindsSignIn &&
+        // An ACP harness is handed the plain server only while the gateway is on and the address is one it cannot wrap (a sign-in it cannot read is never written).
+        (!acp || gatewayOff) &&
+        !throughWrapper(item.url)
+      );
     });
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
     for (const part of servers) {
       const item = items.get(part.name);
       if (item === undefined) continue;
-      if (item.auth === 'oauth' && item.url !== undefined && (bindsSignIn || this.wrapped(item.url))) {
+      if (item.auth === 'oauth' && item.url !== undefined && (bindsSignIn || throughWrapper(item.url))) {
         const names = mcpOAuthSecretNames(part.name, item.url);
         signedIn.set(part.name, { names, url: item.url });
         named.add(names.access);
@@ -267,7 +283,7 @@ export class McpLaunchParts implements LaunchPartSource {
       repoSignedIn.set(entry.name, { names, url: declaration.url });
       named.add(names.access);
     }
-    if (renew && named.size > 0) await this.deps.renewal.refreshForLaunch([...named]);
+    const retryable = renew && named.size > 0 ? await this.deps.renewal.refreshForLaunch([...named]) : undefined;
     const held = signedIn.size + repoSignedIn.size === 0 ? new Set<SecretName>() : await this.deps.held();
     const env: Record<string, string> = {};
     const parts: LaunchPart[] = [];
@@ -281,8 +297,11 @@ export class McpLaunchParts implements LaunchPartSource {
       // A server that signs in through Ferretry and holds no token yet is LEFT OUT: written as a plain address the
       // harness would meet a 401 and start its own login (a localhost redirect a phone cannot finish). It reads as
       // "Needs sign-in" in the app until somebody signs in, and the next start carries it.
-      if (!held.has(server.names.access)) continue;
-      if (this.wrapped(server.url)) {
+      if (!held.has(server.names.access)) {
+        if (renew && !retryable?.has(server.names.access)) this.deps.signIn?.leftOut(part.name);
+        continue;
+      }
+      if (throughWrapper(server.url)) {
         // Through its wrapper: the entry is the plain address of the wrapper, whatever the harness reads, with no token,
         // header, helper or variable. The token-route read (`renew: false`) binds no variable for it, so it starts nothing.
         const address = renew
@@ -291,8 +310,10 @@ export class McpLaunchParts implements LaunchPartSource {
               url: server.url,
               access: server.names.access,
               ferret: spec.ferret,
+              ...(attempt === undefined ? {} : { attempt }),
             })
           : undefined;
+        if (address !== undefined || !renew) given?.add(part.name);
         if (address !== undefined) parts.push({ ...part, config: wrappedConfig(part.config, address) });
         continue;
       }
@@ -316,7 +337,8 @@ export class McpLaunchParts implements LaunchPartSource {
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
       const server = repoSignedIn.get(entry.name);
-      if (server !== undefined && held.has(server.names.access) && this.wrapped(server.url)) {
+      if (gatewayOff && !bindsSignIn && server !== undefined && held.has(server.names.access)) continue;
+      if (server !== undefined && held.has(server.names.access) && throughWrapper(server.url)) {
         // Through its wrapper, as a machine server is: the repository's own headers and bearer variable are not written,
         // for the wrapper adds the token and nothing the repository declared crosses to the server.
         const address = renew
@@ -326,8 +348,10 @@ export class McpLaunchParts implements LaunchPartSource {
               url: server.url,
               access: server.names.access,
               ferret: spec.ferret,
+              ...(attempt === undefined ? {} : { attempt }),
             })
           : undefined;
+        if (address !== undefined || !renew) given?.add(entry.subject ?? entry.name);
         if (address !== undefined)
           parts.push({
             kind: 'mcp',
@@ -368,6 +392,8 @@ export class McpLaunchParts implements LaunchPartSource {
         });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, repoServers));
+    if (renew) await saveBindings?.(tokenBindingsOf(parts), attempt);
+    if (renew) this.deps.wrappers?.launched?.(spec.ferret, given ?? new Set(), attempt);
     return parts;
   }
 }
