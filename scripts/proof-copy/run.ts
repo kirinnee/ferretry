@@ -511,7 +511,7 @@ async function main(): Promise<void> {
 }
 
 main()
-  .catch(error => {
+  .catch(async error => {
     log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
     process.exitCode = 1;
   })
