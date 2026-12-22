@@ -30,7 +30,7 @@ const stub = (served: unknown) =>
     page: async () => served as never,
     delta: async () => ({ v: 1, tasks: [], gone: [], reset: false, version: 3 }),
     counts: async () => ({
-      counts: { privateHidden: 0, closedHidden: 0, stale: 0, orphaned: 0, active: 0 },
+      counts: { closedHidden: 0, stale: 0, orphaned: 0, active: 0 },
       lanes: {},
       version: 3,
       quarantined: [],

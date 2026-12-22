@@ -522,7 +522,7 @@ const CARDS = [
     touchedBy: 'hadi',
   }),
 ];
-const BOARD_COUNTS = { privateHidden: 0, closedHidden: 1, stale: 1, orphaned: 0, active: 1 };
+const BOARD_COUNTS = { closedHidden: 1, stale: 1, orphaned: 0, active: 1 };
 
 // ─── the registry: folders this machine deliberately launches ───────────────────────────────────────────────────
 // The same ids the board's project list hands out, so the two pages cannot disagree about the machine's projects.
@@ -589,7 +589,7 @@ const boardAnswer = (request: TransportRequest): unknown => {
       projectId: 'unfiled',
       laneSet: UNFILED_LANE_SET,
       cards: [],
-      counts: { privateHidden: 0, closedHidden: 0, stale: 0, orphaned: 0, active: 0 },
+      counts: { closedHidden: 0, stale: 0, orphaned: 0, active: 0 },
       nextCursor: null,
       quarantined: [],
     };

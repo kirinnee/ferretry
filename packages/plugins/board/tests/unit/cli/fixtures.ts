@@ -123,7 +123,6 @@ export const boardTask = (overrides: Partial<TaskView> = {}): TaskView =>
   });
 
 export const counts = (overrides: Partial<BoardResponse['counts']> = {}): BoardResponse['counts'] => ({
-  privateHidden: 0,
   closedHidden: 0,
   stale: 0,
   orphaned: 0,

@@ -8,7 +8,7 @@
  * drawn is `BoardTask`, `BoardLane`, `BoardCountsBar` and `BoardFilterBar`, which the phone and the side pane reuse.
  */
 
-import type { BoardActivityFilter, BoardProjectId } from '../../contract/index.ts';
+import { type BoardActivityFilter, type BoardProjectId, WORK_LANES } from '../../contract/index.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loading } from '@ferretry/app/ui';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
@@ -21,6 +21,7 @@ import {
   DESKTOP_PAGE,
   NO_BOARD_FILTERS,
   PHONE_PAGE,
+  showsAgents,
 } from '../lib/board-model.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import {
@@ -224,6 +225,26 @@ export function BoardPage({
   );
 
   const model = board.model;
+  // Empty desktop projects keep their fixed headings; phone lane selection remains the board model's.
+  const kanbanModel = useMemo(() => {
+    if (phone || view !== 'kanban') return model;
+    const groups = [...model.groups];
+    for (const { connection, name } of machines) {
+      if (filters.machine !== null && filters.machine !== connection.daemonId) continue;
+      for (const project of projects.get(connection.daemonId)?.projects ?? []) {
+        if (filters.project !== null && filters.project !== project.id) continue;
+        if (groups.some(group => group.daemonId === connection.daemonId && group.projectId === project.id)) continue;
+        groups.push({
+          key: JSON.stringify([connection.daemonId, project.id]),
+          daemonId: connection.daemonId,
+          machine: name,
+          projectId: project.id,
+          lanes: WORK_LANES.map(lane => ({ ...lane, cards: [], total: 0, more: false })),
+        });
+      }
+    }
+    return { ...model, groups };
+  }, [phone, view, model, machines, filters.machine, filters.project, projects]);
   const places = useMemo(() => {
     if (!archive) return taskPlaces(model);
     return new Map([...taskPlaces(closed.model), ...taskPlaces(dropped.model)]);
@@ -239,6 +260,14 @@ export function BoardPage({
       now,
       showMachine: model.multiMachine || machines.length > 1,
       touch: phone,
+      emptyState: showsAgents(filters) ? undefined : (
+        <span data-private-empty="">
+          No public tasks here.{' '}
+          <button className="fy-board__retry" onClick={() => setFilters({ ...filters, agents: true })} type="button">
+            Show private tasks
+          </button>
+        </span>
+      ),
       loadMore: (group: BoardGroupOf, laneId: string) =>
         (group.lanes.find(lane => lane.id === laneId)?.category === 'closed' ? closed : board).loadMore(
           group.daemonId,
@@ -254,7 +283,20 @@ export function BoardPage({
       onNavigate,
       places,
     }),
-    [names, now, model.multiMachine, model.groups, machines.length, onNavigate, places, phone, board, closed],
+    [
+      names,
+      now,
+      model.multiMachine,
+      model.groups,
+      machines.length,
+      onNavigate,
+      places,
+      phone,
+      board,
+      closed,
+      filters,
+      setFilters,
+    ],
   );
 
   const [archiveQuery, setArchiveQuery] = useState('');
@@ -425,14 +467,6 @@ export function BoardPage({
           />
         </>
       )}
-      {model.counts.privateHidden > 0 ? (
-        <p className="fy-board__private" role="status">
-          {model.counts.privateHidden} private tasks hidden ·{' '}
-          <button className="fy-board__retry" onClick={() => setFilters({ ...filters, agents: true })} type="button">
-            Show
-          </button>
-        </p>
-      ) : null}
       {board.machines
         .filter(machine => machine.status === 'error')
         .map(machine => {
@@ -460,9 +494,9 @@ export function BoardPage({
           </button>
         </p>
       ) : view === 'kanban' ? (
-        model.groups.length === 0 ? (
+        kanbanModel.groups.length === 0 ? (
           filters.project === null ? (
-            <p className="fy-board__empty">No project has a board yet.</p>
+            <p className="fy-board__empty">{env.emptyState ?? 'No project has a board yet.'}</p>
           ) : (
             // Narrowed to a project whose last visible task has left: it is still named, with the way back.
             <div className="fy-board-rows">
@@ -474,7 +508,7 @@ export function BoardPage({
                 projectId={filters.project}
                 several={false}
               >
-                <p className="fy-board__empty">No task in this project right now.</p>
+                <p className="fy-board__empty">{env.emptyState ?? 'No task in this project right now.'}</p>
               </BoardProject>
             </div>
           )
@@ -489,7 +523,16 @@ export function BoardPage({
             focus={projectFocus}
           />
         ) : (
-          <KanbanView env={env} focus={projectFocus} hideClosed={hideClosed} model={model} projectName={projectName} />
+          <>
+            {model.cards.length === 0 ? <p className="fy-board__empty">{env.emptyState ?? 'No tasks match.'}</p> : null}
+            <KanbanView
+              env={env}
+              focus={projectFocus}
+              hideClosed={hideClosed}
+              model={kanbanModel}
+              projectName={projectName}
+            />
+          </>
         )
       ) : view === 'list' ? (
         <TableView closed={closed.model} env={env} model={model} onWindow={setWindow} window={window} />

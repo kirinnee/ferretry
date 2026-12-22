@@ -4,7 +4,7 @@ import { boardPrivate } from '../../../app/lib/board-private-preference.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import { COUNTS, fakeEnvironment, fakePort, PROJECT } from './board-support.ts';
+import { boardTask, fakeDaemon, fakeEnvironment, fakePort, PROJECT } from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -13,39 +13,51 @@ afterEach(async () => {
   boardPrivate.set(false);
 });
 
-it.each([false, true])(
-  'explains private-only projects and offers Show, with nine empty lane headings (phone=%s)',
-  async phone => {
-    const searches: string[] = [];
-    const store = new DaemonBoardStore(
-      fakePort({
-        projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }] as never,
-        counts: async () => ({
-          counts: { ...COUNTS, privateHidden: 20 },
-          lanes: { [PROJECT]: {} },
-          version: 1,
-          quarantined: [],
-        }),
-      }),
-      fakeEnvironment(),
-    );
-    view = await mount(
-      <BoardPage
-        callsigns={new Map()}
-        machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
-        now={0}
-        onNavigate={() => undefined}
-        onSearch={next => searches.push(next)}
-        phone={phone}
-        search={`project=${PROJECT}&agents=0`}
-        store={store}
-      />,
-    );
-    const root = view.container;
-    await settleUntil(() => root.querySelector('.fy-board__private') !== null, 'hidden private count', interact);
-    expect(root.querySelector('.fy-board__private')?.textContent).toContain('20 private tasks hidden');
-    expect(root.querySelectorAll(phone ? '.fy-board-phone__chip' : '.fy-board-lane')).toHaveLength(9);
-    await interact(() => must(root.querySelector<HTMLButtonElement>('.fy-board__private button'), 'Show').click());
-    expect(searches.at(-1)).toContain('agents=1');
-  },
-);
+it('offers private tasks only in an empty filtered view, including Archive, and restores the normal empty state after Show', async () => {
+  for (const phone of [false, true])
+    for (const kind of ['kanban', 'archive']) {
+      const searches: string[] = [];
+      const page = (search: string, tasks: ReturnType<typeof boardTask>[] = []) => (
+        <BoardPage
+          callsigns={new Map()}
+          machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
+          now={0}
+          onNavigate={() => undefined}
+          onSearch={next => searches.push(next)}
+          phone={phone}
+          search={search}
+          store={new DaemonBoardStore(fakePort(fakeDaemon(tasks).port), fakeEnvironment())}
+        />
+      );
+      const search = `project=${PROJECT}&view=${kind}&agents=0`;
+      view = await mount(page(search));
+      const root = view.container;
+      await settleUntil(() => root.querySelector('[data-private-empty]') !== null, 'public empty state', interact);
+      expect(root.querySelector('[data-private-empty]')?.textContent).toBe('No public tasks here. Show private tasks');
+      if (kind === 'kanban') expect(root.querySelectorAll('.fy-board-lane')).toHaveLength(phone ? 0 : 9);
+      await interact(() =>
+        must(root.querySelector<HTMLButtonElement>('[data-private-empty] button'), 'Show private tasks').click(),
+      );
+      expect(searches.at(-1)).toContain('agents=1');
+      await view.render(page(must(searches.at(-1), 'the changed filter')));
+      const normal =
+        kind === 'archive' ? 'Nothing closed yet.' : phone ? 'No task in this project right now.' : 'No tasks match.';
+      await settleUntil(() => root.textContent?.includes(normal) === true, 'normal empty state', interact);
+      expect(root.querySelector('[data-private-empty]')).toBeNull();
+      const lane = kind === 'archive' ? 'done' : 'new';
+      await view.render(
+        page(search, [
+          boardTask('F1', {
+            visibility: 'public',
+            lane,
+            laneId: lane,
+            work: { kind: 'make', stage: kind === 'archive' ? 'done' : 'triage' },
+          }),
+        ]),
+      );
+      await settleUntil(() => root.querySelector('[data-task="F1"]') !== null, 'visible public task', interact);
+      expect(root.querySelector('[data-private-empty]')).toBeNull();
+      await view.unmount();
+      view = null;
+    }
+});

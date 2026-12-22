@@ -28,6 +28,8 @@ import { archiveRowsOf, TableRows } from './board-table.tsx';
 
 /** What every view needs to draw and wire a task. */
 export interface BoardTaskEnv {
+  /** The page's empty-state action, when private tasks are filtered out. */
+  readonly emptyState?: ReactNode;
   readonly names: FerretNames;
   readonly now: number;
   readonly showMachine: boolean;
@@ -163,7 +165,7 @@ export interface TreeViewProps {
 /** A lead's task with its sub-ferrets' tasks indented under it. */
 export function TreeView({ model, env }: TreeViewProps) {
   const rows = useMemo(() => flattenTree(buildTree(model.cards)), [model.cards]);
-  if (rows.length === 0) return <Empty>No tasks match.</Empty>;
+  if (rows.length === 0) return <Empty>{env.emptyState ?? 'No tasks match.'}</Empty>;
   return (
     <ul className="fy-board-tree">
       {rows.map(row => (
@@ -197,7 +199,7 @@ export interface DependenciesViewProps {
  */
 export function DependenciesView({ model, env }: DependenciesViewProps) {
   const linked = model.cards.filter(task => task.task.blockedBy.length > 0 || task.task.blocks.length > 0);
-  if (linked.length === 0) return <Empty>No task depends on another.</Empty>;
+  if (linked.length === 0) return <Empty>{env.emptyState ?? 'No task depends on another.'}</Empty>;
   return (
     <ul className="fy-board-deps">
       {linked.map(task => (
@@ -252,7 +254,7 @@ export function ArchiveView({ shown, remaining, total, query, onQuery, onMore, l
       />
       {shown.length === 0 ? (
         loading ? null : (
-          <Empty>{query.trim() === '' ? 'Nothing closed yet.' : 'No archived task matches.'}</Empty>
+          <Empty>{env.emptyState ?? (query.trim() === '' ? 'Nothing closed yet.' : 'No archived task matches.')}</Empty>
         )
       ) : (
         <TableRows env={env} rows={archiveRowsOf(shown, env)} />

@@ -68,23 +68,6 @@ const query = (input: FindQueryInput) => FindQuerySchema.parse({ project: PROJEC
 const ids = (page: { readonly tasks: readonly { readonly id: string }[] }): string[] => page.tasks.map(task => task.id);
 
 describe('a lane page', () => {
-  it('counts private tasks beyond a page without returning them, scoped to the same project and filters', async () => {
-    const { rig, service, counts } = await open();
-    await seed(rig, 55, n => ({ visibility: n === 1 ? 'public' : 'private' }));
-    const read = await counts.counts({ project: PROJECT, state: 'open', visibility: 'public' });
-    should(read.counts.privateHidden).equal(54);
-    const page = await service.board({ state: 'open', limit: 1, visibility: 'public', project: PROJECT });
-    should(page.cards.map(task => task.id)).eql(['F1']);
-    should(page.counts.privateHidden).equal(54);
-    const visible = await service.board({ state: 'open', limit: 1, visibility: 'all', project: PROJECT });
-    should(visible.counts.privateHidden).equal(0);
-    const other = await counts.counts({
-      project: '00000000-0000-4000-8000-000000000099' as BoardProjectId,
-      state: 'open',
-      visibility: 'public',
-    });
-    should(other.counts.privateHidden).equal(0);
-  });
   it('should refuse a cursor made for another lane or another filter', async () => {
     // Arrange
     const { rig, find } = await open();

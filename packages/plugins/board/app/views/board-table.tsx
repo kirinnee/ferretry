@@ -278,7 +278,7 @@ export function TableView({ model, closed, env, window, onWindow }: TableViewPro
         </div>
       </div>
       {sections.length === 0 ? (
-        <p className="fy-board-empty">Nothing to show for this window.</p>
+        <p className="fy-board-empty">{env.emptyState ?? 'Nothing to show for this window.'}</p>
       ) : (
         sections.map(section => (
           <section

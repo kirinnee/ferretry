@@ -1544,11 +1544,6 @@
   align-items: stretch;
 }
 
-.fy-board__private {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
 /* Phone controls own their full hit area: no overlapping invisible pads between adjacent rows. */
 @media (max-width: 640px) {
   .fy-board .fy-board__view,

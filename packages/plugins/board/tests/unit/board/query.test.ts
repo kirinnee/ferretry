@@ -191,7 +191,7 @@ describe('the header counts', () => {
     const counts = countsOf(query(), board);
 
     // Assert
-    should(counts).eql({ privateHidden: 0, closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
+    should(counts).eql({ closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
   });
 
   it('should never count a step (a private card), unless the query asks for the private ones', () => {
@@ -204,8 +204,7 @@ describe('the header counts', () => {
     ];
 
     // Assert
-    should(countsOf(query(), withSteps)).eql({ privateHidden: 0, closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
-    should(countsOf(query({ visibility: 'public' }), withSteps).privateHidden).equal(40);
+    should(countsOf(query(), withSteps)).eql({ closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
     // A private view is scoped to steps first (`inScope`), and then counts them.
     should(countsOf(query({ visibility: 'private' }), withSteps.slice(board.length)).active).equal(40);
   });

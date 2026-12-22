@@ -533,7 +533,8 @@ fieldset.fy-board-detail__chiprow {
     height: 44px;
     margin: 0;
   }
-  .fy-board-detail__anchor {
+  .fy-board-detail__anchor,
+  .fy-board-detail__metalink {
     display: inline-flex;
     align-items: center;
     min-height: 44px;

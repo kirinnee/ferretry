@@ -71,16 +71,11 @@ const isOpen = (scoped: ScopedView): boolean => isOpenOnBoard(scoped.category, s
  * tasks) are never counted: the board is the work people asked for, unless the query asks for the private ones.
  */
 export const countsOf = (query: BoardQuery, every: readonly ScopedView[]): BoardCounts => {
-  const scoped = every.filter(
-    entry => taskVisibility(entry.view) === (query.visibility === 'private' ? 'private' : 'public'),
-  );
+  const scoped =
+    query.visibility === 'private' ? every : every.filter(entry => taskVisibility(entry.view) === 'public');
   const open = scoped.filter(isOpen);
   const hidesClosed = query.state === 'open' || query.state === 'dropped';
   return {
-    privateHidden:
-      query.visibility === 'public'
-        ? every.filter(entry => taskVisibility(entry.view) === 'private' && passesFilters(query, entry)).length
-        : 0,
     closedHidden: hidesClosed
       ? scoped.filter(entry => entry.view.dropped === null && entry.category === 'closed').length
       : 0,

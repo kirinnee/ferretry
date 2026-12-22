@@ -320,10 +320,10 @@ export class BoardService {
     const derivation = await gatherDerivation(snapshot.cards, index, this.ports);
     const scoped = snapshot.cards
       .map(task => ({ view: deriveView(task, derivation), category: taskCategory(task) }))
-      .filter(entry => inScope({ ...query, visibility: 'all' }, entry));
+      .filter(entry => inScope(query, entry));
     const page = pageOf(
       query,
-      scoped.filter(entry => inScope(query, entry) && passesFilters(query, entry)).map(entry => entry.view),
+      scoped.filter(entry => passesFilters(query, entry)).map(entry => entry.view),
     );
     const counts = countsOf(query, scoped);
     return {
