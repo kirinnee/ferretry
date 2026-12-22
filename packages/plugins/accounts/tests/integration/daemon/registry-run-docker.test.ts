@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 import { realHelperChannel, realScratch } from '@ferretry/kernel/testing';
 import type { HelperChannel } from '@ferretry/kernel/contract';
 import { AccountListSchema } from '../../../contract/routes/index.ts';
+import { DOCKER_SIGN_IN_WORDS } from '../../../contract/docker-sign-in.ts';
 import { RegistryRunRequestSchema } from '../../../contract/registry-run.ts';
 import { RegistryRunService, type RegistryRunDeps } from '../../../daemon/features/registry-run/lib/service.ts';
 
@@ -101,6 +102,8 @@ interface Hooks {
   readonly afterStart?: (socket: string) => Promise<void> | void;
   /** Runs before the child starts, with the run folder (a same-user writer swapping the helper link). */
   readonly beforeSpawn?: (folder: string) => void;
+  /** The docker program to run instead of the one on PATH (a wrapper that adds settings of its own). */
+  readonly docker?: string;
 }
 
 function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
@@ -117,7 +120,12 @@ function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
       }),
     },
     token: async () => TOKEN,
-    program: async () => ({ path: realpathSync(DOCKER as string), args: [], searchPath: '', verify: async () => true }),
+    program: async () => ({
+      path: hooks.docker ?? realpathSync(DOCKER as string),
+      args: [],
+      searchPath: '',
+      verify: async () => true,
+    }),
     archive: async () => undefined,
     transport: () => '',
     folder: async () => await realScratch('fy-dockerrun-').open(),
@@ -359,6 +367,24 @@ describe.skipIf(DOCKER === null)(
     );
   },
 );
+
+describe.skipIf(DOCKER === null)('a docker that adds settings of its own (as the Nix package does)', () => {
+  test('is given no login, and the answer says so in plain words', async () => {
+    const wrapper = join(work, 'docker-wrapper');
+    writeFileSync(
+      wrapper,
+      `#!/bin/sh\nexport DOCKER_CLI_PLUGIN_DIRS=/nonexistent/plugins\nexec ${realpathSync(DOCKER as string)} "$@"\n`,
+    );
+    chmodSync(wrapper, 0o755);
+    const f = fixture('fixture.invalid:5000', NO_ENGINE, { docker: wrapper });
+    const answer = await f.service.run('f1', pull('fixture.invalid:5000'));
+    if (answer.status !== 'ran') throw new Error('did not run');
+    expect(f.refusals).toContain('environment');
+    expect(f.audits[0]).toMatchObject({ deliveries: 0, outcome: 'failed' });
+    expect(answer.stderr).toContain(DOCKER_SIGN_IN_WORDS.refusedAddsSettings);
+    expect(JSON.stringify(answer)).not.toContain(TOKEN);
+  }, 60_000);
+});
 
 describe.skipIf(!engine)('the installed docker CLI against a reachable Engine and a local registry', () => {
   test('the registry is sent exactly the credential, and the run output is masked', async () => {
