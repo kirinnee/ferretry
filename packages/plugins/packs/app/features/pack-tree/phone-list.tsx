@@ -79,7 +79,7 @@ function ListRow({
           <PrChip member={member} none />
         </span>
         <span className="fy-pk-prow-f" data-pack-figures="" title={figures.cached ?? figures.why}>
-          {figures.turns} · {figures.tokens} · {figures.context}
+          <span>{figures.turns}</span> · <span>{figures.tokens}</span> · <span>{figures.context}</span>
         </span>
       </button>
       {needs && member.last !== undefined ? (

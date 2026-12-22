@@ -672,6 +672,12 @@
   text-decoration: underline;
   text-overflow: ellipsis;
 }
+/* The phone's short form keeps a width of its own (an arrow and about nine letters), so the parent is always named; the title beside
+   it is what gives way. */
+.fy-ferret-startedby[data-compact] {
+  flex-shrink: 0;
+  max-width: 12ch;
+}
 .fy-ferret-startedby[data-compact] .fy-ferret-startedby__link {
   max-width: 9ch;
 }

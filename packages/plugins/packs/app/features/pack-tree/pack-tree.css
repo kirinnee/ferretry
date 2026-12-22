@@ -769,3 +769,7 @@
   line-height: 1;
   padding: 2px 6px;
 }
+/* The figures line breaks between its three facts, never inside one ("context 81% / now"). */
+.fy-pk-prow-f > span {
+  white-space: nowrap;
+}
