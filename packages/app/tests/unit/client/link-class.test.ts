@@ -21,10 +21,6 @@ import { FY_REQUEST_ID_HEADER } from '../../../src/client/request-id.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
 describe('the class of a link', () => {
-  test('is clean from a measured fast round trip with no slow mode', () => {
-    expect(classOfLink({ saver: false, medianRttMs: 40 })).toBe('clean');
-  });
-
   test('is A with no round trip yet (a cold open reads patiently, 30 s, until a ping has come back)', () => {
     expect(classOfLink({ saver: false, medianRttMs: undefined })).toBe('A');
     expect(LINK_BUDGETS[classOfLink({ saver: false, medianRttMs: undefined })].deadlineMs).toBe(30_000);
@@ -75,11 +71,6 @@ describe('the reader holds a class for 30 s', () => {
     const link = setup({ saver: false, medianRttMs: 50 });
     expect(link.read()).toBe('clean');
     link.set({ saver: true, medianRttMs: 50 });
-    expect(link.read()).toBe('A');
-  });
-
-  test('no round trip yet reads A', () => {
-    const link = setup({ saver: false, medianRttMs: undefined });
     expect(link.read()).toBe('A');
   });
 

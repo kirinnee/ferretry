@@ -128,7 +128,6 @@ test('the files that bind the same fixed port run in one shard, so no two of the
   const sharing = [
     [
       'packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts',
-      'packages/plugins/access/tests/integration/app/pair-replaced.visual.test.ts',
       'packages/plugins/agenda/tests/integration/app/inbox-second-refusal.visual.test.ts',
       'packages/plugins/agenda/tests/integration/app/pending-answer-history.visual.test.ts',
       'packages/plugins/connector/tests/integration/real-daemon-app.test.ts',

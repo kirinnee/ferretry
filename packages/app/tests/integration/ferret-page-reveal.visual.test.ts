@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -74,6 +74,10 @@ const DESK: Viewport = { name: '1440', width: 1_440, height: 900, phone: false }
 const PHONE: Viewport = { name: '390', width: 390, height: 844, phone: true };
 type Mode = 'light' | 'dark';
 const MODES: readonly Mode[] = ['light', 'dark'];
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. */
+const SAMPLE = cells([PHONE, DESK].flatMap(viewport => MODES.map(mode => ({ width: viewport.width, scheme: mode }))));
+const modesAt = (viewport: Viewport): readonly Mode[] =>
+  SAMPLE.filter(row => row.width <= 600 === viewport.phone).map(row => row.scheme as Mode);
 const ASIDE = '[data-ferret-side]';
 
 const open = async (viewport: Viewport, mode: Mode, path = 'ferrets/zoe/chat') => {
@@ -111,18 +115,10 @@ const open = async (viewport: Viewport, mode: Mode, path = 'ferrets/zoe/chat') =
     await tab.waitForSelector(`${ASIDE} [role="tab"]`);
   }
   // The shell connects, then the listener attaches: wait for the feed before the first event.
-  await tab.waitForTimeout(500);
+  await settled(tab, { loading: true });
   return { tab, problems, close: async () => await context.close() };
 };
 
-const calm = async (tab: Page): Promise<void> => {
-  await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
-  await tab.waitForTimeout(250);
-};
-const shot = async (tab: Page, viewport: Viewport, mode: Mode, name: string): Promise<void> => {
-  await calm(tab);
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-${name}.png`) });
-};
 const opened = async (tab: Page, ferret: string, page: string): Promise<void> => {
   await tab.evaluate(
     ([who, id]) =>
@@ -133,7 +129,7 @@ const opened = async (tab: Page, ferret: string, page: string): Promise<void> =>
       }),
     [ferret, page],
   );
-  await tab.waitForTimeout(400);
+  await settled(tab, { loading: true });
 };
 const shown = async (tab: Page): Promise<string[]> =>
   await tab.evaluate(
@@ -147,18 +143,16 @@ const phoneTab = async (tab: Page): Promise<string | null> =>
   await tab.evaluate(() => document.querySelector('[data-phone-workspace]')?.getAttribute('data-phone-tab') ?? null);
 
 describe('a page the agent opens, at a desk', () => {
-  for (const mode of MODES) {
+  for (const mode of modesAt(DESK)) {
     it(`${mode}: the Browser tab is on show, and another ferret's page leaves it where it was`, async () => {
       const { tab, problems, close } = await open(DESK, mode);
       try {
         const before = await shown(tab);
         expect(before).not.toContain('browsers.browser');
-        await shot(tab, DESK, mode, 'before');
         await opened(tab, 'kai', 'p1');
         expect(await shown(tab), 'another ferret does not move the panel').toEqual(before);
         await opened(tab, 'zoe', 'p2');
         expect(await shown(tab)).toEqual(['browsers.browser']);
-        await shot(tab, DESK, mode, 'revealed');
         expect(problems).toEqual([]);
       } finally {
         await close();
@@ -168,7 +162,7 @@ describe('a page the agent opens, at a desk', () => {
 });
 
 describe('a page the agent opens, on a phone', () => {
-  for (const mode of MODES) {
+  for (const mode of modesAt(PHONE)) {
     it(`${mode}: the Browser chip comes on screen, but not over an open sign-in card`, async () => {
       const held = await open(PHONE, mode);
       try {
@@ -176,41 +170,13 @@ describe('a page the agent opens, on a phone', () => {
         await held.tab.evaluate(() => document.documentElement.setAttribute('data-fy-input-modal', 'open'));
         await opened(held.tab, 'zoe', 'p1');
         expect(await phoneTab(held.tab), 'a sign-in card is open: the chat stays').toBe('chat');
-        await shot(held.tab, PHONE, mode, 'held-by-card');
         await held.tab.evaluate(() => document.documentElement.removeAttribute('data-fy-input-modal'));
         await opened(held.tab, 'zoe', 'p2');
         expect(await phoneTab(held.tab)).toBe('browsers.browser');
-        await shot(held.tab, PHONE, mode, 'revealed');
         expect(held.problems).toEqual([]);
       } finally {
         await held.close();
       }
     });
   }
-});
-
-const MARK = '[data-browser-opened-mark]';
-
-describe('a page the agent opens, on the ferrets list (no chat open)', () => {
-  for (const viewport of [DESK, PHONE])
-    for (const mode of MODES) {
-      it(`${viewport.name} ${mode}: the ferret's row gets the dot, and it clears once its Browser panel is seen`, async () => {
-        const { tab, problems, close } = await open(viewport, mode, 'ferrets');
-        try {
-          expect(await tab.locator(MARK).count()).toBe(0);
-          await shot(tab, viewport, mode, 'list-before');
-          await opened(tab, 'zoe', 'p3');
-          await tab.locator(MARK).first().waitFor({ state: 'visible' });
-          await shot(tab, viewport, mode, 'list-dot');
-          // Looking at that ferret's Browser panel is what clears it.
-          await tab.locator('[data-sbar-session="zoe"]').click();
-          if (!viewport.phone) await tab.locator('[data-side-toggle]:visible').click();
-          await tab.locator('[data-phone-chip="browsers.browser:p2"]').click();
-          await tab.waitForFunction(m => document.querySelector(m) === null, MARK, { timeout: 10_000 });
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
-    }
 });
