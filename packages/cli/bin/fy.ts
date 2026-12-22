@@ -10,17 +10,20 @@
  * (`bin/version.ts`); every other invocation loads the full program, `bin/program.ts`, exactly as before. The rule and
  * why it is narrow: `src/lib/entry/route.ts`.
  */
+import pkg from '../package.json' with { type: 'json' };
 import { entrySlice } from '../src/lib/entry/route.ts';
 
 if (import.meta.main) {
-  const slice = entrySlice(process.argv.slice(2));
+  const slice = entrySlice(process.argv.slice(2), { as: process.argv0, client: Object.keys(pkg.bin)[0] ?? '' });
   const { execute } =
-    slice === 'mcp-serve'
-      ? await import('./mcp-serve.ts')
-      : slice === 'agent-stdio'
-        ? await import('./acp.ts')
-        : slice === 'version'
-          ? await import('./version.ts')
-          : await import('./program.ts');
+    slice === 'docker-credential'
+      ? await import('./docker-credential.ts')
+      : slice === 'mcp-serve'
+        ? await import('./mcp-serve.ts')
+        : slice === 'agent-stdio'
+          ? await import('./acp.ts')
+          : slice === 'version'
+            ? await import('./version.ts')
+            : await import('./program.ts');
   process.exitCode = await execute(process.argv);
 }

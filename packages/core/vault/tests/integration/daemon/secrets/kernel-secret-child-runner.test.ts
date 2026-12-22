@@ -185,6 +185,110 @@ describe('the secret child runner', () => {
   });
 });
 
+describe('a boundary run waits, for a short while, for a killed child to be gone', () => {
+  const boundary = { verify: async () => true, holds: () => true, secretVariables: [] };
+  const never = () => new Promise<number | null>(() => undefined);
+  function slowToDie(log: string[]) {
+    let gone!: () => void;
+    let failed!: () => void;
+    const exited = new Promise<number | null>((resolve, reject) => {
+      gone = () => resolve(null);
+      failed = () => reject(new Error('lost the child'));
+    });
+    const spawn = {
+      start: () =>
+        ({
+          pid: 1,
+          stdout: open('partial').stream,
+          stderr: open().stream,
+          write: () => undefined,
+          kill: () => undefined,
+          exited,
+          pipes: [],
+          closePipes: () => undefined,
+        }) as unknown as ChildHandle,
+    } as unknown as SpawnPort;
+    const clock = fixedClock();
+    return {
+      runner: new KernelSecretChildRunner(spawn, clock, undefined, false, { log: code => void log.push(code) }),
+      clock,
+      gone,
+      failed,
+    };
+  }
+  test('after the time limit it returns only once the child is seen to end (the caller closes its channel and folder after)', async () => {
+    const log: string[] = [];
+    const w = slowToDie(log);
+    let returned = false;
+    const running = w.runner.run({ ...SPEC, boundary }).then(outcome => {
+      returned = true;
+      return outcome;
+    });
+    await Bun.sleep(0);
+    await w.clock.advance(1000);
+    await Bun.sleep(0);
+    expect(returned).toBe(false);
+    w.gone();
+    expect((await running).outcome).toBe('timeout');
+    expect(log).toEqual([]);
+    expect(w.clock.pending()).toBe(0);
+  });
+  test('a child whose exit cannot be read after the kill counts as gone: the run still answers timeout, nothing is logged', async () => {
+    const log: string[] = [];
+    const w = slowToDie(log);
+    const running = w.runner.run({ ...SPEC, boundary });
+    await Bun.sleep(0);
+    await w.clock.advance(1000);
+    await Bun.sleep(0);
+    w.failed();
+    expect((await running).outcome).toBe('timeout');
+    expect(log).toEqual([]);
+  });
+  test('if 2 s pass and the child is still not seen to end, it returns anyway and logs a code, by code only', async () => {
+    const log: string[] = [];
+    const w = slowToDie(log);
+    const running = w.runner.run({ ...SPEC, boundary });
+    await Bun.sleep(0);
+    await w.clock.advance(1000);
+    await Bun.sleep(0);
+    await w.clock.advance(2000);
+    expect((await running).outcome).toBe('timeout');
+    expect(log).toEqual(['child_end_not_seen']);
+    expect(w.clock.pending()).toBe(0);
+  });
+  test('a started hook that throws also waits for the child to be gone', async () => {
+    const log: string[] = [];
+    const w = slowToDie(log);
+    let returned = false;
+    const running = w.runner
+      .run({
+        ...SPEC,
+        boundary: {
+          ...boundary,
+          started: () => {
+            throw new Error('no parent');
+          },
+        },
+      })
+      .then(outcome => {
+        returned = true;
+        return outcome;
+      });
+    await Bun.sleep(0);
+    expect(returned).toBe(false);
+    w.gone();
+    expect(await running).toEqual(SPAWN_FAILED);
+  });
+  test('a run with no boundary is unchanged: no wait after the kill', async () => {
+    const { runner, clock } = machine({ stdout: open('x').stream, stderr: open().stream, exited: never() });
+    const running = runner.run(SPEC);
+    await Bun.sleep(0);
+    await clock.advance(1000);
+    expect((await running).outcome).toBe('timeout');
+    expect(clock.pending()).toBe(0);
+  });
+});
+
 describe('a constrained use is rechecked after the final locator await', () => {
   test('revocation during the lookup refuses the spawn', async () => {
     let live = true;
@@ -228,5 +332,38 @@ describe('a constrained use is rechecked after the final locator await', () => {
         .outcome,
     ).toBe('exited');
     expect(started[0]?.options).toEqual({ cwd: '/work/app', env: ENV, sealed: true, inheritEnv: false, stdin: '' });
+  });
+  test('a started hook is told the child pid before anything is awaited; one that throws kills the child and the use is spawn_failed', async () => {
+    const told: number[] = [];
+    const first = machine({});
+    const boundary = { verify: async () => true, holds: () => true, secretVariables: [] };
+    const run = first.runner.run({ ...SPEC, boundary: { ...boundary, started: child => void told.push(child.pid) } });
+    expect(told).toEqual([]);
+    expect((await run).outcome).toBe('exited');
+    expect(told).toEqual([1]);
+    const second = machine({});
+    const refused = await second.runner.run({
+      ...SPEC,
+      boundary: {
+        ...boundary,
+        started: () => {
+          throw new Error('no parent');
+        },
+      },
+    });
+    expect(refused).toEqual(SPAWN_FAILED);
+    expect(second.killed).toEqual(['SIGKILL']);
+  });
+  test('the child of a use never gets a terminal: stdin is empty, stdout and stderr are read through pipes, and the spawn options name no terminal', async () => {
+    const { runner, started } = machine({ stdout: stream('out'), stderr: stream('err') });
+    const done = await runner.run({
+      ...SPEC,
+      boundary: { verify: async () => true, holds: () => true, secretVariables: [] },
+    });
+    expect(done).toMatchObject({ outcome: 'exited', stdout: 'out', stderr: 'err' });
+    const options = started[0]?.options as Record<string, unknown>;
+    expect(options.stdin).toBe('');
+    expect(Object.keys(options).sort()).toEqual(['cwd', 'env', 'inheritEnv', 'sealed', 'stdin']);
+    for (const word of ['tty', 'pty', 'terminal', 'stdout', 'stderr']) expect(options).not.toHaveProperty(word);
   });
 });

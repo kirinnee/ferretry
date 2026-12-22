@@ -9,8 +9,12 @@ const REPORT = 'POST /v1/ferrets/hook-event';
 const own = (name: string) => name as FerretId;
 
 /** The mount over a world of known ferrets, recording every report that reached the hook. */
-function world(options: { readonly known?: readonly string[]; readonly admit?: () => boolean } = {}) {
+function world(
+  options: { readonly known?: readonly string[]; readonly admit?: (conversationReport: boolean) => boolean } = {},
+) {
   const reports: Array<readonly [string, FerretSignalKind]> = [];
+  const conversations: Array<readonly [string, string]> = [];
+  const windows: boolean[] = [];
   const routes = hookSignalRoutes({
     // The credential decides: a call carries the ferret it was made by in `x-caller`, and a person carries none.
     ferretOf: call => {
@@ -18,14 +22,18 @@ function world(options: { readonly known?: readonly string[]; readonly admit?: (
       return typeof caller === 'string' ? own(caller) : undefined;
     },
     knows: ferret => (options.known ?? ['f1', 'f2']).includes(ferret),
-    admit: options.admit ?? (() => true),
+    admit: (_ferret, conversationReport) => {
+      windows.push(conversationReport);
+      return (options.admit ?? (() => true))(conversationReport);
+    },
     report: (ferret, kind) => reports.push([ferret, kind]),
+    conversation: (ferret, conversation) => conversations.push([ferret, conversation]),
   });
   const send = (body: unknown, caller?: string) =>
     routes[REPORT](
       requestOf({ method: 'POST', body, ...(caller === undefined ? {} : { headers: { 'x-caller': caller } }) }),
     );
-  return { reports, send };
+  return { reports, conversations, windows, send };
 }
 
 describe('a harness hook’s report about its own ferret', () => {
@@ -80,5 +88,49 @@ describe('a harness hook’s report about its own ferret', () => {
 
     should(await refusalOf(send({ kind: 'turn-done' }, 'f1'))).eql({ status: 429, code: 'hook_rate_limited' });
     should(reports).eql([]);
+  });
+
+  it('should take a conversation report as a conversation, never as a signal, in a rate window of its own', async () => {
+    const { reports, conversations, windows, send } = world();
+    const id = '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
+
+    const response = await send({ kind: 'conversation-seen', conversation: id }, 'f1');
+
+    should(response.status).equal(202);
+    should(conversations).eql([['f1', id]]);
+    should(reports).eql([]);
+    await send({ kind: 'turn-done' }, 'f1');
+    should(windows).eql([true, false]);
+  });
+
+  it('should refuse a conversation that is not an id, one without its kind and a kind that carries none', async () => {
+    const { reports, conversations, send } = world();
+
+    for (const body of [
+      { kind: 'conversation-seen' },
+      { kind: 'conversation-seen', conversation: '../escape' },
+      { kind: 'conversation-seen', conversation: 'a b' },
+      { kind: 'conversation-seen', conversation: 'x'.repeat(129) },
+      { kind: 'turn-done', conversation: '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+      { kind: 'conversation-seen', conversation: 'abc', prompt: 'what the person typed' },
+    ])
+      should(await refusalOf(send(body, 'f1'))).eql({ status: 400, code: 'invalid_request' });
+    should(conversations).eql([]);
+    should(reports).eql([]);
+  });
+
+  it('should refuse a conversation report that no ferret made, and one over its own window', async () => {
+    const { conversations, send } = world({ admit: conversationReport => !conversationReport });
+
+    should(await refusalOf(send({ kind: 'conversation-seen', conversation: 'abc' }))).eql({
+      status: 403,
+      code: 'not_a_ferret',
+    });
+    should(await refusalOf(send({ kind: 'conversation-seen', conversation: 'abc' }, 'f1'))).eql({
+      status: 429,
+      code: 'hook_rate_limited',
+    });
+    should((await send({ kind: 'turn-done' }, 'f1')).status).equal(202);
+    should(conversations).eql([]);
   });
 });

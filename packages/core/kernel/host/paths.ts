@@ -89,6 +89,7 @@ export async function bindProgram(
       const shell = (argv: readonly string[]) => argv.map(word => `'${word.replaceAll("'", "'\\''")}'`).join(' ');
       return {
         program: runtime.program,
+        identity: runtime.identity,
         args: [script.program],
         check: {
           argv: ['/bin/sh', '-c', `${shell(runtime.check.argv)} && printf '\\n' && ${shell(script.check.argv)}`],
@@ -121,6 +122,7 @@ if (!s.isFile()) process.exit(1);
 process.stdout.write([s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs, s.uid, s.mode & 4095n].join(':'));`;
     return {
       program: bound.real,
+      identity: { device: file.device, inode: file.inode },
       check: {
         argv: [
           '/bin/sh',

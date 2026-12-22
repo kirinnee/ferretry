@@ -1175,6 +1175,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/accounts/docker-sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/accounts/git-accounts",
       "minimum": "operator",
       "caller": "person",
@@ -11815,6 +11831,24 @@
     {
       "table": "route",
       "key": "PUT /v1/accounts/defaults",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure",
+        "narrowing": true
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure",
+        "narrowing": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/accounts/docker-sign-in",
       "minimum": "operator",
       "caller": "person",
       "capability": {

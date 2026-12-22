@@ -72,12 +72,14 @@ import type {
   FetchPort,
   FileEventsPort,
   HostFactsPort,
+  HelperChannelPort,
   SelfCountersPort,
   UpdateHostPort,
 } from '../contract/ports.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from '../host/adapters/file-events.ts';
 import { undeclaredHostFacts } from '../host/adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from '../host/adapters/self-counters.ts';
+import { NO_HELPER_CHANNEL, undeclaredHelperChannel } from '../host/helper-channel.ts';
 import { nodeFs } from '../host/adapters/node-fs.ts';
 import { bindProgram, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from '../host/paths.ts';
 import { handleReaders, locateCommand, whichCommand, whichForCommand } from '../host/which.ts';
@@ -374,6 +376,8 @@ export interface TestHostOptions {
   readonly hostFacts?: HostFactsPort;
   /** What `kernel.selfCounters` answers to a plugin that declared `permissions.selfCounters`. Absent: every read refuses. */
   readonly selfCounters?: SelfCountersPort;
+  /** What `kernel.helperChannel` opens for a plugin that declared `permissions.helperChannel`. Absent: every open refuses. */
+  readonly helperChannel?: HelperChannelPort;
   /** What `kernel.fileEvents` lists to a plugin that declared `permissions.fileEvents`. Absent: nothing is polled. */
   readonly fileEvents?: FileEventsPort;
   /**
@@ -2922,6 +2926,10 @@ async function start(world: World): Promise<TestHost> {
         manifest.permissions?.selfCounters === true && options.selfCounters !== undefined
           ? options.selfCounters
           : undeclaredSelfCounters(manifest.id, (options.selfCounters ?? NO_SELF_COUNTERS).platform),
+      helperChannel:
+        manifest.permissions?.helperChannel === true
+          ? (options.helperChannel ?? NO_HELPER_CHANNEL)
+          : undeclaredHelperChannel(manifest.id),
       fileEvents:
         manifest.permissions?.fileEvents === true
           ? polledOnly(options.fileEvents ?? NO_FILE_EVENTS)

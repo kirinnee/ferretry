@@ -1027,6 +1027,8 @@ const DefaultsMapSchema = z
  * is key → account handle, the key a login domain, a site's `match` host or a `tool@host`.
  */
 export const AccountDefaultsFileSchema = z.strictObject({
+  /** Docker sign-in (W3-3a2): see {@link AccountsConfigSchema}. Kept through every defaults edit. */
+  dockerSignIn: z.boolean().optional(),
   /** Each account's ferret switch (W1-10): see {@link AccountSwitchesSchema}. Kept through every defaults edit. */
   switches: AccountSwitchesSchema.optional(),
   /** Machine-wide: the starred account per key. */
