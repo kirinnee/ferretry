@@ -146,7 +146,7 @@ function SessionCostBody({
         <DataViewSwitch />
       </div>
       <div aria-live="polite" aria-busy={state.status === 'loading'} className="grid min-w-0 gap-md">
-        {state.status === 'loading' && <Loading compact kind="panel" label="Reading this session's cost…" />}
+        {state.status === 'loading' && <Loading kind="panel" label="Reading this session's cost…" />}
         {state.status === 'error' && (
           <p role="alert" className="m-0 text-meta text-err">
             Cost could not load: {state.error} Nothing was assumed to be zero.

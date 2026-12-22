@@ -78,6 +78,15 @@
   min-height: 0;
 }
 
+/* A process's output has its own ground (a dark one even in a light look, like Briefing): the loader's words take the output's own text
+   colour there, the colour the lines it will show are drawn in, instead of the page's muted words on a ground they were not made for. */
+.fy-proc-body .fy-loading--panel {
+  --fg: var(--code-fg);
+  --fg-soft: var(--code-fg);
+  --muted: var(--code-fg);
+  color: var(--code-fg);
+}
+
 /* The shell's own loader, drawn straight in the page area (nothing above it): it fills that area so the mark sits in its vertical
    middle. Border-box, so its padding is inside the area and adds no height of its own. */
 .fy-loading--fill {

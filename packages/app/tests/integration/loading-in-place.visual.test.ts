@@ -123,6 +123,8 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
       await page.waitForTimeout(700);
       await run.shot(page, `${look.name}-deep-loading`);
 
+      // page: this box is a COPY of the pull request and issue pages' layout (the two classes `min-h-full grid-rows-[auto_1fr]` they add while
+      // they wait), written out as inline styles: it stays green if the real page loses those classes, which only a probe of the real page sees.
       // page: a scrolling `main` with a header row and the loader's row under it, as the pull request and issue pages draw it.
       await run.goto(url('page'));
       await page.waitForSelector('[data-loading="panel"]');
