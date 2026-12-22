@@ -66,8 +66,12 @@ export const RenewalInstallSchema = z.strictObject({
   signedInAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   expiry: RenewalExpirySchema,
   selfMaintaining: z.boolean(),
-  /** The command that prints the seconds left (argv, no shell). */
-  timeLeft: z.array(oneLine(512)).min(1).max(32).optional(),
+  /**
+   * The command that prints the seconds left (argv, no shell), with the bounds Tools' own package gives it and no stricter: an
+   * argument may hold a newline or a tab (a multi-line filter), and one row refused here would refuse the WHOLE list. It is never
+   * shown or logged, and Tools compares it exactly with the selected package's own before it runs anything.
+   */
+  timeLeft: z.array(z.string().min(1).max(512)).min(1).max(32).optional(),
 });
 export type ToolRenewalInstall = z.infer<typeof RenewalInstallSchema>;
 
