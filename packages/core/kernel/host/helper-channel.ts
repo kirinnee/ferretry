@@ -19,7 +19,7 @@ const MAX_DEADLINE_MS = 10 * 60_000;
 const POLL_MS = 10;
 /** One connection, from accept to close: reading, the caller's answer and the write all live inside it. */
 const CONNECTION_MS = 5000;
-const MAX_CONNECTIONS = 8;
+const MAX_CONNECTIONS = 64; // MUTATION 10
 const MAX_REQUEST_BYTES = 4096;
 /** Longer than any kernel's coarse clock step (10 ms at the slowest tick), so a later change is stamped with a later time. */
 const TICK_MS = 20;
