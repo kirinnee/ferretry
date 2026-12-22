@@ -4,8 +4,6 @@
  * Chromium per test process (see `chromium.ts`): a copy per plugin would bring back the first-launch race.
  */
 export { sharedChromium } from './chromium.ts';
-export { gate } from './overlap.ts';
-export { describeRoundMisses, roundSafeMisses } from './round-safe.ts';
 export { type ReleaseKey, releaseKey, run, type SignedReleaseOptions, signedRelease } from './signed-release.ts';
 export { type WaitForOptions, waitFor } from './wait-for.ts';
 
@@ -26,12 +24,6 @@ export const sceneServerCommand = (entry?: string): string[] => [
   ...(entry === undefined ? [] : ['--entry', entry]),
 ];
 
-export { textContrast } from './colour.ts';
-
-export { type FocusStop, type FocusWalk, walkFocusRings } from './focus-ring.ts';
-export { onePrimary } from './one-primary.ts';
-export { actionsAttached, blockCentred } from './stepper-layout.ts';
-export { NEXT_SPINNER_LOG, type NextSpinnerRun } from './next-spinner-log.ts';
 export { sceneOrigin } from './scene-server.ts';
 export { type CellLike, cells, fullGrid } from './visual-cells.ts';
 export {
