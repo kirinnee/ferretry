@@ -189,12 +189,26 @@ that is not there). Three rules, in order:
    `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`,
    and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
 
+   **What agents may control is saved one switch at a time.** `PATCH /v1/ferrets/agent-control` (Ferrets owns it) takes
+   the switches the person changed and nothing else (no text, no file name, no other key), as the owner's patch of
+   `agentControl`, merged one level deep into BOTH versions of `limits.yaml`. So a ferret's waiting `files: true` is neither put
+   into effect nor discarded by turning `browsers` off (it keeps waiting, with a new etag: the one read before the save confirms nothing); the same switch waiting as ON
+   and turned OFF by the person is off at once and the waiting ON is gone (the answer lists it as `replaced`). The route is a
+   person's (a ferret and a warden are refused `owner_only`), asks `fleet.configure` and the same judge as `PUT /v1/config/file`,
+   and over a `limits.yaml` that does not check it behaves as the writer does (a ferret's text is never repaired into effect: the
+   person's switch is in effect at once, a text that is no YAML stays byte for byte, and otherwise the text takes the person's
+   switch too and whatever else loosens stays held); it refuses (422, with only a count sentence, never the file's
+   own words) a raise that must wait when there is no text to hold it in. The Agents tab starts from the switches IN EFFECT
+   (`GET /v1/runtimes/machine`), shows the waiting value beside them only while the file really waits, follows a change of the file made elsewhere, and sends one call per switch it changed (off first).
+   `fy machine set agent-control` sends the same call and says what is in effect from the answer. Budgets are the same idea and
+   a later change.
+
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.
    - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
    - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
-   - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
+   - After a reload, Agent permissions shows the WAITING state without a word that it is waiting.
    - **Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`): GAP.** A waiting Voice change can be confirmed only in Settings › Files or with `fy config confirm`; the Voice forms have no confirm of their own. The reply voice and the clean-up form say what waits (the shared words, and "Your change waits with it" when something else already waited), read the file's `pending` state also after a reload and on a `kernel.config-changed` frame, and judge a save by the PUT alone; the Speech model form shows what the machine RUNS (the engine answer), says "Your change waits with it" after a held pick, and reads the engine again on the frame; its held line goes only when voice.yaml was READ and no longer waits (its own save's frame, which can come before the save's answer, never wipes it, and no other error is cleared). What a Voice form shows while the file waits is what is SAVED, not what is in effect, and the page says so; the daemon's ElevenLabs status does not yet carry the provider that is in effect.
 
    The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only

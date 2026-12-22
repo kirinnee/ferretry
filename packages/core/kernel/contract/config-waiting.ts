@@ -66,3 +66,41 @@ export const waitingInTerminal = (input: {
   `config/${input.file} holds a change that is not in effect yet${
     input.sentences === undefined || input.sentences.length === 0 ? '' : `: ${plainList(input.sentences)}`
   }.\n  See what waits: ${input.binary} config confirm`;
+
+/**
+ * The person's OWN save IS in effect while somebody else's change still waits in the same file (a field save: only the
+ * named field was sent, so the waiting change was neither put into effect nor discarded). Said right after "saved", so the
+ * one thing left to do is not hidden. WHAT waits comes first; confirming puts ALL of it into effect.
+ */
+export const savedBesideWaitingWords = (sentences: readonly string[]): string =>
+  sentences.length === 0
+    ? 'Saved, and in effect.'
+    : `Saved, and in effect. A change is still waiting: ${plainList(sentences)}. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.`;
+
+/** What a field save took out of a waiting change because it named the same field: the person's newer word won. Never a value. */
+export const replacedWaitingWords = (sentences: readonly string[]): string =>
+  sentences.length === 0
+    ? ''
+    : `Taken out of what was waiting, it never took effect: ${sentences.map(sentence => `"${terminalLine(sentence)}"`).join('; ')}.`;
+
+/** A terminal's version of {@link savedBesideWaitingWords}: in effect, WHAT still waits, and only then the command that lists it. */
+export const savedBesideWaitingInTerminal = (input: {
+  readonly file: string;
+  readonly binary: string;
+  readonly sentences: readonly string[];
+}): string =>
+  `${input.file} also holds a change that is not in effect yet: ${plainList(input.sentences)}.\n  See what waits: ${input.binary} config confirm\n  or take it out of ${input.file}`;
+
+/** The line beside a switch whose waiting value differs from the one in effect: what it would turn into once confirmed. */
+export const waitingValueWords = (on: boolean): string => `Waiting for you: ${on ? 'on' : 'off'}`;
+
+/**
+ * The file does not check (a bad value, text that is no YAML): its last good version stays in effect and nothing newer is.
+ * Said whenever a save leaves it so, because a save that waits on nothing would otherwise read as "all is well". No text, no value.
+ */
+export const FILE_PROBLEM_WORDS =
+  'This file has a problem, so nothing newer than its last good version is in effect. Look at it in Settings › Files and fix it.';
+
+/** A terminal's version of {@link FILE_PROBLEM_WORDS}: what is wrong comes from `config show`, never from this line. */
+export const fileProblemInTerminal = (input: { readonly file: string; readonly binary: string }): string =>
+  `${input.file} has a problem, so nothing newer than its last good version is in effect.\n  See it: ${input.binary} config show ${input.file}`;
