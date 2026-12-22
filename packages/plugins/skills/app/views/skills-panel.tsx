@@ -27,9 +27,10 @@ import {
   contextEmptyCopy,
   loadFailureReason,
 } from '@ferretry/app/ui';
-import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type AppComponent, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import {
+  SkillsEndpoints,
   SKILLS_ADD_SLOT,
   SKILLS_ROW_SLOT,
   type FerretSkillsInventory,
@@ -37,7 +38,6 @@ import {
   type SkillsAddSlotProps,
   type SkillsRowSlotProps,
 } from '../../contract/index.ts';
-import { readFerretSkillsInventory, readSkillFile } from '../lib/client.ts';
 import {
   activeSkillsLine,
   appendSkillInvocation,
@@ -216,14 +216,15 @@ function FerretSkills({
   readonly client: Pick<PluginClient, 'call'>;
   readonly ferretId: string;
 }) {
+  const api = useMemo(() => endpointsClient(SkillsEndpoints, client), [client]);
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<SkillChip>('all');
   const [opened, setOpened] = useState<SkillEntry | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const read = useRead(call => readFerretSkillsInventory(client, ferretId, call), [client, ferretId]);
+  const read = useRead(call => api.ferretInventory({ ...call, params: { ferretId } }), [api, ferretId]);
   const loadFile = useCallback(
-    (path: string, call: ReadCall) => readSkillFile(client, path, ferretId, call),
-    [client, ferretId],
+    (path: string, call: ReadCall) => api.file({ ...call, query: { path, ferretId } }),
+    [api, ferretId],
   );
   const scope = useMemo(() => {
     const daemonId = daemonOfClient(client);

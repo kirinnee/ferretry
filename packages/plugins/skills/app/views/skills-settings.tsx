@@ -7,10 +7,9 @@
  */
 import { type ReadCall, SettingGroup, useRead } from '@ferretry/app';
 import { Button, ContextFailure, Loading, loadFailureReason } from '@ferretry/app/ui';
-import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
+import { endpointsClient, type AppComponent, type PluginClient, type SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useState } from 'react';
-import type { SkillEntry } from '../../contract/index.ts';
-import { readMachineSkills, readSkillFile } from '../lib/client.ts';
+import { SkillsEndpoints, type SkillEntry } from '../../contract/index.ts';
 import { SKILL_SCOPE_LABEL, skillOverride, sortedSkills } from '../lib/skills-model.ts';
 import './skills-settings.css';
 import { SkillFileSheet } from './skill-file-sheet.tsx';
@@ -71,10 +70,11 @@ function Group({
 
 /** One daemon's Skills settings tab: built once per client. */
 export function createSkillsSettings(client: Pick<PluginClient, 'call'>): AppComponent<SettingsProps> {
+  const api = endpointsClient(SkillsEndpoints, client);
   return function SkillsSettings(): ReactNode {
-    const { value: inventory, error, reload } = useRead(call => readMachineSkills(client, call), []);
+    const { value: inventory, error, reload } = useRead(call => api.inventory(call), []);
     const [opened, setOpened] = useState<SkillEntry | null>(null);
-    const loadFile = useCallback((path: string, call: ReadCall) => readSkillFile(client, path, undefined, call), []);
+    const loadFile = useCallback((path: string, call: ReadCall) => api.file({ ...call, query: { path } }), []);
     if (error !== undefined)
       return (
         <ContextFailure
