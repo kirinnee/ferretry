@@ -663,7 +663,7 @@ describe('the flame chart on its page, second look: smaller things', () => {
   });
 
   it('says under the chart, not only in the filter panel, that short stretches may still hold a command left out', async () => {
-    const { view, container } = await open(() => timeAnalysis());
+    const { view, container } = await open(withOther);
     await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
     await interact(() => (container.querySelector('[data-flame-command="test"]') as HTMLElement).click());
     await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
@@ -707,14 +707,10 @@ describe('the flame chart on its page, second look: smaller things', () => {
 describe('the flame chart on its page, second look: every way into a zoom', () => {
   const ways: Record<string, (container: HTMLElement) => Promise<void>> = {
     'a tap on a bar': async container => {
-      await tap(
-        container.querySelector('[data-frame]:not([data-folded]):not([data-turn])[data-frame*="/k:"]') as HTMLElement,
-      );
+      await tap(container.querySelector('[data-frame]:not([data-folded]):not([data-turn])') as HTMLElement);
     },
     'the Enter key on a bar': async container => {
-      const bar = container.querySelector(
-        '[data-frame]:not([data-folded]):not([data-turn])[data-frame*="/k:"]',
-      ) as HTMLElement;
+      const bar = container.querySelector('[data-frame]:not([data-folded]):not([data-turn])') as HTMLElement;
       await interact(() => bar.focus());
       await keyOn(bar, 'Enter');
     },
