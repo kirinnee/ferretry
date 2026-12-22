@@ -343,6 +343,21 @@ describe('browser worker lines', () => {
       should(parseWorkerLine(JSON.stringify({ type: 'page-closed', pageId }))).deepEqual({ kind: 'ignored' });
   });
 
+  it('should read a page-changed record as the page identity alone, never its title or address', () => {
+    should(
+      parseWorkerLine(
+        JSON.stringify({
+          type: 'page-changed',
+          pageId: 'work~p1',
+          title: 'secret',
+          url: 'https://secret.test/?token=1',
+        }),
+      ),
+    ).deepEqual({ kind: 'page-changed', pageId: 'work~p1' });
+    for (const pageId of [undefined, '', 7, 'x'.repeat(129)])
+      should(parseWorkerLine(JSON.stringify({ type: 'page-changed', pageId }))).deepEqual({ kind: 'ignored' });
+  });
+
   it('should recognize lifecycle records', () => {
     // Act & Assert
     should(parseWorkerLine('{"type":"ready"}')).deepEqual({ kind: 'ready' });
