@@ -584,6 +584,25 @@ describe('browser worker client — screencast', () => {
     should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast', 'stopScreencast']);
   });
 
+  it('should keep a viewer that left and came back while its first start was under way, when that start is refused', async () => {
+    // Arrange: A watches throughout.
+    const client = await connect();
+    await client.startScreencast('p1', VIEWPORT, () => undefined);
+    const frames: BrowserScreencastFrame[] = [];
+    const screen = (frame: BrowserScreencastFrame): void => void frames.push(frame);
+
+    // Act: B joins, goes to another page and is back before its first start is refused.
+    const refused = rejection(client.startScreencast('p1', { width: 0, height: 0 }, screen));
+    await client.stopScreencast('p1', screen);
+    const back = client.startScreencast('p1', VIEWPORT, screen);
+    should((await refused).code).equal('upstream_failed');
+    await back;
+
+    // Assert
+    await client.navigate('p1', 'emit-frames');
+    should(frames.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+  });
+
   it('should not send a queued start once every viewer has left', async () => {
     const client = await connect();
     const viewer = (): void => undefined;

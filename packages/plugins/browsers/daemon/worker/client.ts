@@ -173,7 +173,8 @@ export interface WorkerClientOptions {
 }
 
 interface PageCast {
-  readonly listeners: Set<(frame: BrowserScreencastFrame) => void>;
+  /** Every viewer by its listener, with a token of its own per JOIN: a screen can leave and come back while its first start is under way. */
+  readonly listeners: Map<(frame: BrowserScreencastFrame) => void, symbol>;
   readonly governor: BrowserFrameGovernor<BrowserScreencastFrame>;
   token: string;
   /** The last start asked for: a viewer joining queues its own behind it. */
@@ -609,7 +610,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
     listener: (frame: BrowserScreencastFrame) => void,
   ): Promise<void> {
     const cast = this.castOf(pageId);
-    cast.listeners.add(listener);
+    const join = Symbol(pageId);
+    cast.listeners.set(listener, join);
     const request = async (): Promise<void> => {
       // Everybody left while this start waited its turn, and the stop is already sent: it would start a picture for nobody.
       if (cast.listeners.size === 0) return;
@@ -629,7 +631,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
       // A failed start is this viewer's failure alone: a viewer already streaming keeps its stream (the worker asks for it again), and
       // a queued viewer tries its own start. With nobody left the worker is told so, or it would bring the picture back for no one: the
       // others may have left while this start was under way, when this viewer still counted.
-      cast.listeners.delete(listener);
+      // Only this join of the viewer's: if it left and came back meanwhile, its newer start is still to come.
+      if (cast.listeners.get(listener) === join) cast.listeners.delete(listener);
       void this.leave(pageId, cast).catch(() => undefined);
       throw error;
     }
@@ -802,7 +805,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private castOf(pageId: string): PageCast {
     const existing = this.casts.get(pageId);
     if (existing !== undefined) return existing;
-    const listeners = new Set<(frame: BrowserScreencastFrame) => void>();
+    const listeners: PageCast['listeners'] = new Map();
     const cast: PageCast = {
       listeners,
       token: '',
@@ -810,7 +813,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
         this.clock,
         {
           write: frame => {
-            for (const listener of [...listeners]) {
+            for (const listener of [...listeners.keys()]) {
               try {
                 listener(frame);
               } catch {
