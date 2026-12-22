@@ -33,6 +33,8 @@ export interface PeerEvidence {
   readonly helper: FileIdentity | undefined;
 }
 
+const same = (a: FileIdentity, b: FileIdentity): boolean => a.dev === b.dev && a.ino === b.ino;
+
 /** `undefined`: this peer is the helper. Otherwise the first reason it is not. */
 export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   // 1. The kernel says whose process this is; the peer cannot claim a uid.
@@ -46,5 +48,10 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   if (parentNow.startedAt !== evidence.parent.startedAt || parentNow.pid !== evidence.parent.pid) return 'reused';
   if (peerFirst.parent !== evidence.parent.pid || peerAgain.parent !== evidence.parent.pid) return 'parent';
   if (peerAgain.startedAt !== peerFirst.startedAt || peerFirst.startedAt < parentNow.startedAt) return 'reused';
+  // 4. The file the peer runs is the bound helper, read by the kernel after accept and again after the request.
+  const { helper } = evidence;
+  if (helper === undefined || peerFirst.executable === undefined || peerAgain.executable === undefined)
+    return 'unreadable';
+  if (!same(helper, peerFirst.executable) || !same(helper, peerAgain.executable)) return 'executable';
   return undefined;
 }
