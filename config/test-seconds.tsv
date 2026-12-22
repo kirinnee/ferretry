@@ -7019,6 +7019,7 @@ int	1.7	packages/plugins/mcp/tests/integration/wrapper-restart.test.ts
 int	4.6	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts
 int	0	packages/plugins/onboarding/tests/integration/onboarding-host.test.ts
 int	0.1	packages/plugins/opencode/tests/integration/session-store.test.ts
+int	15.0	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
 int	0.1	packages/plugins/packs/tests/integration/daemon/adapters.test.ts
 int	0	packages/plugins/packs/tests/integration/daemon/guide-config.test.ts
 int	0	packages/plugins/packs/tests/integration/daemon/guide-snapshot.test.ts

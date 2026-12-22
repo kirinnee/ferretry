@@ -186,7 +186,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.fy-pg-reply {
+.fy-pg .fy-pg-reply {
+  font-size: 12px;
   justify-self: start;
 }
 /* A ferret three levels down sits in a narrow card: it is indented less, never given smaller text. */
@@ -378,6 +379,7 @@
   .fy-pg-facts,
   .fy-pg-state,
   .fy-pg-model,
+  .fy-pg .fy-pg-reply,
   .fy-pg-said,
   .fy-pg-mini .fy-pg-said,
   .fy-pg-above,

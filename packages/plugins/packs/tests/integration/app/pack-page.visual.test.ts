@@ -56,37 +56,51 @@ const lineClearOfTitle = (page: Page) =>
     return true;
   });
 
-const SHOTS: readonly { name: string; width: number; query: string; scheme: 'light' | 'dark' }[] = [
+type Shot = { name: string; width: number; query: string; scheme: 'light' | 'dark'; open?: string };
+const SHOTS: readonly Shot[] = [
   { name: 'few-1280-light', width: 1280, query: 'n=4&deep=1', scheme: 'light' },
   { name: 'seven-1280-light', width: 1280, query: 'n=7&deep=1', scheme: 'light' },
+  { name: 'seven-1280-dark', width: 1280, query: 'n=7&deep=1&mode=dark', scheme: 'dark' },
   { name: 'twenty-1280-light', width: 1280, query: 'n=20', scheme: 'light' },
   { name: 'column-600-light', width: 600, query: 'n=4&deep=1&view=graph', scheme: 'light' },
   { name: 'column-700-light', width: 700, query: 'n=7&view=graph', scheme: 'light' },
   { name: 'phone-390-light', width: 390, query: 'n=4&deep=1', scheme: 'light' },
-  { name: 'few-1280-dark', width: 1280, query: 'n=4&deep=1&mode=dark', scheme: 'dark' },
+  { name: 'phone-390-dark', width: 390, query: 'n=4&deep=1&mode=dark', scheme: 'dark' },
+  { name: 'studio-1280-light', width: 1280, query: 'n=7&deep=1&style=studio&palette=studio', scheme: 'light' },
   { name: 'long-names-390-light', width: 390, query: 'n=4&deep=1&long=1', scheme: 'light' },
   { name: 'long-names-1280-light', width: 1280, query: 'n=4&deep=1&long=1', scheme: 'light' },
   { name: 'empty-1280-light', width: 1280, query: 'empty=1', scheme: 'light' },
   { name: 'empty-390-dark', width: 390, query: 'empty=1&mode=dark', scheme: 'dark' },
 ];
 
+// ONE test on ONE page: Chrome starts once and each case only changes the width, the colour scheme and the address.
 describe('the Pack page, built', () => {
-  for (const shot of SHOTS)
-    it(shot.name, () =>
-      scene.open({ width: shot.width, scheme: shot.scheme }, async (page, run) => {
-        await run.goto(`/?${shot.query}`);
-        await ready(page);
-        // Folded first; then every branch open, so the deepest level is on the picture too.
-        await run.shot(page, `${shot.name}-folded`, { fullPage: true });
-        const openAll = page.locator('[data-pack-open-all]');
-        if ((await openAll.count()) > 0) {
-          await openAll.click();
-          await page.waitForTimeout(200);
-          await run.shot(page, `${shot.name}-open`, { fullPage: true });
+  it(
+    'draws nothing cut and no line through a word, at every width and look, and takes the pictures',
+    () =>
+      scene.open({ width: 1280, scheme: 'light' }, async (page, run) => {
+        for (const shot of SHOTS) {
+          await page.setViewportSize({ width: shot.width, height: 900 });
+          await page.emulateMedia({ colorScheme: shot.scheme });
+          await run.goto(`/?${shot.query}`);
+          await ready(page);
+          // Folded first; then every branch open, so the deepest level is on the picture too.
+          await run.shot(page, `${shot.name}-folded`, { fullPage: true });
+          const openAll = page.locator('[data-pack-open-all]');
+          if ((await openAll.count()) > 0) {
+            await openAll.click();
+            await page.waitForTimeout(200);
+            await run.shot(page, `${shot.name}-open`, { fullPage: true });
+          }
+          const seen = { cut: await nothingCut(page), clear: await lineClearOfTitle(page) };
+          expect({ shot: shot.name, ...seen }).toEqual({
+            shot: shot.name,
+            cut: { wide: 0, clipped: 0, partial: [], small: [] },
+            clear: true,
+          });
         }
-        expect(await nothingCut(page)).toEqual({ wide: 0, clipped: 0, partial: [], small: [] });
-        expect(await lineClearOfTitle(page)).toBe(true);
         expect(run.errors).toEqual([]);
       }),
-    );
+    90_000,
+  );
 });

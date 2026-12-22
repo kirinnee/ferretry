@@ -7,6 +7,7 @@
  *   ?view=graph|list  ?open=all  ?theme=<family>-<mode>  ?style=<id>  ?palette=<id>  ?mode=light|dark
  */
 import { type DaemonReach, ScreenHrefProvider } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { Profiler } from 'react';
 import type { Instant } from '@ferretry/std';
 import { createRoot } from 'react-dom/client';
@@ -163,6 +164,8 @@ const client = {
   daemon: 'laptop',
   call: async (route: string) => (route.endsWith('/pack/events') ? events : table),
 };
+// The shell tells a half which machine its client is for: a helper's name is a link to that machine's page.
+noteClientDaemon(client, 'laptop');
 const Panel = createPanel(client as never) as unknown as React.ComponentType<{ subject?: string }>;
 const href = (daemon: string, _plugin: string, _screen: string, p?: Readonly<Record<string, string>>) =>
   `/d/${daemon}/ferrets/${p?.ferret ?? ''}/chat`;
