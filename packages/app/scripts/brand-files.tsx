@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { INK } from '../src/ui/ferret/palette.ts';
 import { Head64Art, HeadMark, type MarkSize, MonoMark } from '../src/ui/ferret/marks.tsx';
+import { LANDING_DIR, landingSvgFiles } from './ferret-pictures.tsx';
 
 const XMLNS = 'http://www.w3.org/2000/svg';
 
@@ -139,4 +140,7 @@ export const SVG_FILES: Readonly<Record<string, () => string>> = {
   'docs/brand/app-icon.svg': appIconSvg,
   'docs/brand/wordmark.svg': () => wordmarkSvg('light'),
   'docs/brand/wordmark-dark.svg': () => wordmarkSvg('dark'),
+  // The landing page: its brand mark and every ferret picture it shows (`ferret-pictures.tsx`).
+  [`${LANDING_DIR}/mark.svg`]: () => headMarkSvg(64),
+  ...landingSvgFiles(),
 };
