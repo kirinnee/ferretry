@@ -508,22 +508,24 @@ describe('POST /v1/config/discard', () => {
     expect(w.files.held().map(held => held.sentences)).toEqual([['raises the limit from 5 to 90']]);
   });
 
-  test('every held removal shares the absent etag, so a discard by it may meet a newer removal: it still only puts back the version in effect', async () => {
+  test('a held removal that ends the same version, with the same sentences, has the same etag: a discard by it puts that version back; the bare absent drops nothing', async () => {
     const w = world();
     await w.files.reload();
     await w.files.write('updates', updatesDef, undefined, 'limit: 5\n');
-    // A removal loosens (back to the default 10), so it is held at the fixed absent etag...
+    // A removal loosens (back to the default 10), so it is held, at an etag made of what it would end...
     expect((await w.files.remove('updates', updatesDef, undefined)).kind).toBe('held');
     const shown = w.files.held()[0];
-    expect(shown).toMatchObject({ etag: 'absent', removal: true });
-    // ...then the file comes back with another text and is removed again: a NEWER removal at the same etag.
+    expect(shown).toMatchObject({ removal: true });
+    expect(shown?.etag).toStartWith('absent:');
+    // ...then the file comes back with a text that only waits and is removed again: it would end the same version.
     w.fs.seed(UPDATES, 'limit: 50\n');
     await w.files.reload();
     expect((await w.files.remove('updates', updatesDef, undefined)).kind).toBe('held');
-    expect(w.files.held()[0]).toMatchObject({ etag: 'absent', removal: true, sentences: shown?.sentences });
-    const response = await w.handlers['POST /v1/config/discard'](
-      call(request('POST', [], { path: 'updates.yaml', etag: 'absent' })),
-    );
+    expect(w.files.held()[0]).toMatchObject({ etag: shown?.etag, removal: true, sentences: shown?.sentences });
+    const discard = async (etag: string | undefined) =>
+      await w.handlers['POST /v1/config/discard'](call(request('POST', [], { path: 'updates.yaml', etag })));
+    expect(json(await discard('absent'))).toEqual({ path: 'updates.yaml', discarded: false });
+    const response = await discard(shown?.etag);
     // The same act against the same version in effect: nothing the person did not see is lost.
     expect(json(response)).toEqual({ path: 'updates.yaml', discarded: true });
     expect(w.files.held()).toHaveLength(0);
