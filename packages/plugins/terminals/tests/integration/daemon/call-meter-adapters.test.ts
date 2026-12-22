@@ -73,7 +73,7 @@ function proc(
 const settle = async (ms = 30) => await new Promise(r => setTimeout(r, ms));
 
 describe('what the call meter reads', () => {
-  it('reads numbers only, stamps after reading, keeps the wall clock the main thread told, and refuses a reused pid or a capped tree', async () => {
+  it('reads numbers only, stamps after reading, stamps with the wall clock of its own thread, and refuses a reused pid or a capped tree', async () => {
     const root = tmp();
     writeFileSync(join(root, 'uptime'), '100.00 5.00');
     proc(root, 1, 0, 100, [2, 3], { sid: 1 });
@@ -83,9 +83,7 @@ describe('what the call meter reads', () => {
     proc(root, 60, 3, 9_300, [], { sid: 60 });
     rmSync(join(root, '60', 'task'), { recursive: true }); // a process whose threads cannot be listed has no children
     const reads = procReads(root);
-    reads.sync(5_000_000);
-    expect(reads.clock()).toBeGreaterThanOrEqual(5_000_000);
-    expect(reads.clock()).toBeLessThan(5_001_000);
+    const before = Date.now();
     const full = await reads.look({ pid: 1, start: 100 });
     expect(full?.procs.map(p => [p.pid, p.sid, p.pages])).toEqual([
       [1, 1, 50],
@@ -94,7 +92,8 @@ describe('what the call meter reads', () => {
       [4, 2, 50],
       [60, 60, 50],
     ]);
-    expect(full?.at).toBeGreaterThanOrEqual(5_000_000);
+    expect(full?.at).toBeGreaterThanOrEqual(before);
+    expect(full?.at).toBeLessThanOrEqual(Date.now());
     expect(JSON.stringify(full)).not.toContain(SECRET);
     expect(full?.procs[1]?.startMs).toBeCloseTo((full?.at ?? 0) - 100_000 + 90_000, -1);
     expect(await reads.look({ pid: 1, start: 101 })).toBeUndefined(); // another process now
@@ -114,7 +113,8 @@ describe('what the call meter reads', () => {
 describe('what the worker does with what it is told', () => {
   it('measures a command on a made-up /proc, keeps its row in a real file, and drops what it cannot write or answer', async () => {
     const root = tmp();
-    const reads = procReads(root);
+    const skew = { ms: 0 }; // the test moves the worker's clock; a look still stamps with the real one
+    const reads = { ...procReads(root), clock: () => Date.now() + skew.ms };
     const now = Date.now();
     // the uptime and the start ticks put the command's start 9.9 s ago; the agent is pid 1
     writeFileSync(join(root, 'uptime'), '1000.00 5.00');
@@ -133,12 +133,13 @@ describe('what the worker does with what it is told', () => {
     });
     handle({ t: 'root', ferret: 'f', pid: 1, start: 100 });
     handle({ t: 'root', ferret: 'g' }); // a pane that is unknown
-    handle({ t: 'start', ferret: 'f', id: SECRET, file: FILE, offset: 3, at: now - 10_000, mode: 'background' });
-    handle({ t: 'end', ferret: 'f', id: SECRET, at: now - 100 });
+    handle({ t: 'start', ferret: 'f', id: SECRET, file: FILE, offset: 3, at: now - 10_000, mode: 'stamped' });
+    handle({ t: 'end', ferret: 'f', id: SECRET, at: now - 100, startedAt: now - 9_920 });
     await settle(60);
     proc(root, 1, 0, 100, [], { sid: 1 }); // the command is over
     writeFileSync(join(root, '50', 'stat'), 'gone');
-    handle({ t: 'tick', shed: false, now: now + 1_000 });
+    skew.ms += 1_000; // a look is due
+    handle({ t: 'tick', shed: false });
     handle({ t: 'rows', req: 1, ferret: 'f', file: FILE });
     await settle(60);
     const answer = out.find(m => m.t === 'rows');
@@ -152,18 +153,21 @@ describe('what the worker does with what it is told', () => {
     store.write = () => {
       throw new Error('disk');
     };
-    handle({ t: 'start', ferret: 'f', id: 'x', file: FILE, offset: 4, at: now, mode: 'plain' });
+    handle({ t: 'start', ferret: 'f', id: 'x', file: FILE, offset: 4, at: now, mode: 'stamped' });
     handle({ t: 'end', ferret: 'f', id: 'x', at: now + 10 });
     handle({ t: 'ended', ferret: 'f', gone: false });
     blow = 1; // a post that throws is answered once more
-    handle({ t: 'tick', shed: false, now: now + 100_000 });
+    skew.ms += 100_000;
+    handle({ t: 'tick', shed: false });
     handle({ t: 'rows', req: 2, ferret: 'f', file: FILE });
     await settle(60);
     expect(out.filter(m => m.t === 'dropped').length).toBeGreaterThan(0);
     // a removed ferret's rows go, a step at a time; a store that cannot read answers nothing
     handle({ t: 'ended', ferret: 'f', gone: true });
-    handle({ t: 'tick', shed: false, now: now + 200_000 });
-    handle({ t: 'tick', shed: false, now: now + 300_000 });
+    skew.ms += 100_000;
+    handle({ t: 'tick', shed: false });
+    skew.ms += 100_000;
+    handle({ t: 'tick', shed: false });
     store.rows = () => {
       throw new Error('disk');
     };
@@ -186,9 +190,10 @@ const call = (id: string, name: string, text = `curl -H "Authorization: ${SECRET
     source: { via: 'transcript', identity: 'b'.repeat(16), offset: 10, length: 99 },
   } as never,
 });
-const result = (id: string, name: string): TailEvent => {
-  const e = call(id, name) as { record: { kind: string } };
+const result = (id: string, name: string, startedAt?: string): TailEvent => {
+  const e = call(id, name) as { record: { kind: string; startedAt?: string } };
   e.record.kind = 'tool-result';
+  if (startedAt !== undefined) e.record.startedAt = startedAt;
   return e as TailEvent;
 };
 
@@ -278,8 +283,8 @@ describe('what the daemon hands the worker', () => {
     } = ports({
       feed: feedOf(
         call('a', 'Bash', `{"command":"echo ${SECRET}","run_in_background":true}`),
-        result('a', 'Bash'),
-        call('b', 'Bash', '{"command":"echo \\"run_in_background\\":true"}'),
+        result('a', 'Bash', '2026-12-22T09:00:00.250Z'),
+        call('b', 'Bash'),
         call('r', 'Read'),
         result('r', 'Read'),
         call('x', 'exec_command'),
@@ -296,9 +301,12 @@ describe('what the daemon hands the worker', () => {
       .filter(m => m.t === 'start')
       .slice(0, 4)
       .map(m => (m.t === 'start' ? `${m.id}:${m.mode}` : ''));
-    expect(modes).toEqual(['a:background', 'b:plain', 'x:codex', 's:script']);
+    expect(modes).toEqual(['a:stamped', 'b:stamped', 'x:codex', 's:script']);
     expect(fake.posted.some(m => m.t === 'start' && m.id === 'old')).toBe(false);
-    expect(fake.posted.filter(m => m.t === 'end').map(m => m.t === 'end' && m.id)).toEqual(['a', 'm69']);
+    expect(fake.posted.filter(m => m.t === 'end').map(m => m.t === 'end' && [m.id, m.startedAt])).toEqual([
+      ['a', Date.parse('2026-12-22T09:00:00.250Z')],
+      ['m69', undefined],
+    ]);
     expect(fake.posted.find(m => m.t === 'root')).toMatchObject({ pid: 4242, start: 777 });
     expect(JSON.stringify(fake.posted)).not.toContain(SECRET);
     expect(warned.filter(w => w.includes('forgot its oldest'))).toHaveLength(1); // said once, not six times
@@ -342,7 +350,7 @@ describe('what the daemon hands the worker', () => {
     expect(await client.rows('f', FILE)).toEqual([]); // no worker yet
     await client.adopt();
     fake.every[0]?.(); // a tick the worker answers
-    expect(fake.posted.at(-1)).toMatchObject({ t: 'tick', shed: true, now: 1_000_000 });
+    expect(fake.posted.at(-1)).toEqual({ t: 'tick', shed: true });
     fake.every[0]?.(); // not answered yet: no second tick
     expect(fake.posted.filter(m => m.t === 'tick')).toHaveLength(1);
     fake.answer?.({ t: 'ticked' });

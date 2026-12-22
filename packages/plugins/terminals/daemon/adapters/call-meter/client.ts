@@ -24,17 +24,9 @@ const ADOPT_EVERY_MS = 30_000;
 /** A start heard later than this after its own time is a replay (a tail that started over): it is dropped. */
 const LATE_MS = 3_000;
 const CODEX_SHELLS = new Set(['exec_command', 'shell', 'shell_command', 'local_shell']);
-/** How a shell tool's command is found, by the tool's name (compared and dropped): Claude's Bash (a key of its input says background), Codex's tools that hand a long command back, Codex's `exec` (a script of commands). Anything else has no row. */
-const modeOf = (name: string, text: string | undefined): Mode | undefined =>
-  name === 'Bash'
-    ? text?.includes('"run_in_background":true') === true
-      ? 'background'
-      : 'plain'
-    : name === 'exec'
-      ? 'script'
-      : CODEX_SHELLS.has(name)
-        ? 'codex'
-        : undefined;
+/** How a shell tool's command is found, by the tool's name (compared and dropped): Claude's Bash (its own record says when the command began), Codex's tools that hand a long command back, Codex's `exec` (a script of commands). Anything else has no row. */
+const modeOf = (name: string): Mode | undefined =>
+  name === 'Bash' ? 'stamped' : name === 'exec' ? 'script' : CODEX_SHELLS.has(name) ? 'codex' : undefined;
 
 /** A pane's `processIdentity()` is `handle:pid:start`: the pid and the start are its last two parts. Anything else is no process. */
 export function parseProcessIdentity(text: string | undefined): { pid: number; start: number } | undefined {
@@ -134,7 +126,7 @@ export function callMeterClient(ports: CallMeterPorts): CallMeterClient {
     });
     handle.onExit(() => lost(handle));
   };
-  /** Hands over the pane's process when it changed; asked at most once a minute per ferret. */
+  /** Hands over the pane's process when it changed; asked at most every 30 s per ferret. */
   const rootOf = async (ferret: string, f: Followed): Promise<void> => {
     const now = ports.clock.nowMs();
     if (now - f.rootAt < ROOT_MS) return;
@@ -150,15 +142,22 @@ export function callMeterClient(ports: CallMeterPorts): CallMeterClient {
     try {
       for await (const event of feed.subscribe(ferret as FerretId, 'end', { signal: f.abort.signal })) {
         if (event.type !== 'record') continue;
-        const { kind, tool, source, text, at } = event.record;
+        const { kind, tool, source, at, startedAt } = event.record;
         if (tool === undefined || (kind !== 'tool-call' && kind !== 'tool-result')) continue;
         const { id, name } = tool;
         const when = at === undefined ? ports.clock.nowMs() : epochMs(at);
         if (kind === 'tool-result') {
-          if (f.shells.delete(id)) post({ t: 'end', ferret, id, at: when });
+          if (f.shells.delete(id))
+            post({
+              t: 'end',
+              ferret,
+              id,
+              at: when,
+              ...(startedAt === undefined ? {} : { startedAt: epochMs(startedAt) }),
+            });
           continue;
         }
-        const mode = modeOf(name, text);
+        const mode = modeOf(name);
         const now = ports.clock.nowMs();
         if (mode === undefined || source?.identity === undefined || now - when > LATE_MS) continue;
         await rootOf(ferret, f); // before the call is kept: a relaunch drops the old process's calls
@@ -197,7 +196,7 @@ export function callMeterClient(ports: CallMeterPorts): CallMeterClient {
       if (worker === undefined) return;
       if (ticking === 0) {
         ticking = now;
-        post({ t: 'tick', shed: ports.shed(), now });
+        post({ t: 'tick', shed: ports.shed() });
       } else if (now - ticking > HUNG_MS) {
         void worker.terminate();
         lost(worker);

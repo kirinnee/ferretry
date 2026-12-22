@@ -12,9 +12,8 @@ const MAX_PROCS = 500;
 const MAX_TASKS = 256;
 
 export function procReads(procRoot = '/proc'): MeterReads {
-  // Wall time is the main thread's, told with every tick; between ticks the monotonic clock adds on (a suspend is corrected by the next tick).
-  let anchor = { wall: performance.timeOrigin + performance.now(), mono: performance.now() };
-  const clock = (): number => anchor.wall + (performance.now() - anchor.mono);
+  // The wall clock of the same thread, read right beside the uptime: the same clock that stamps Claude's own records, and it corrects itself after a suspend.
+  const clock = (): number => Date.now();
   const read = (path: string): string | undefined => {
     try {
       return readFileSync(`${procRoot}/${path}`, 'utf8');
@@ -38,9 +37,6 @@ export function procReads(procRoot = '/proc'): MeterReads {
   };
   return {
     clock,
-    sync(wall: number): void {
-      anchor = { wall, mono: performance.now() };
-    },
     async look(root: Root): Promise<Look | undefined> {
       const raw: Omit<P, 'startMs'>[] = [];
       const seen = new Set([root.pid]);

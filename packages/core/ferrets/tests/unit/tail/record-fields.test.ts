@@ -28,4 +28,14 @@ describe('the row contract fields', () => {
     expect(RecordFieldsSchema.shape.images.safeParse(images).success).toBe(false);
     expect(RecordFieldsSchema.shape.images.safeParse(images.slice(1)).success).toBe(true);
   });
+
+  test('startedAt is optional both ways: a row with it reads in a reader that does not know it, and a row without it reads in one that does', () => {
+    const withIt = { failed: true, startedAt: '2026-12-22T09:00:00.250Z' };
+    expect(recordFieldsOf(withIt)).toEqual(withIt);
+    expect(recordFieldsOf({ failed: true })).toEqual({ failed: true });
+    expect(recordFieldsOf({ startedAt: 'yesterday' })).toEqual({}); // not a time: left out, the row stays
+    // an older reader is the same schema without the field: it ignores what it does not know
+    const older = RecordFieldsSchema.omit({ startedAt: true });
+    expect(older.safeParse(withIt)).toEqual({ success: true, data: { failed: true } });
+  });
 });

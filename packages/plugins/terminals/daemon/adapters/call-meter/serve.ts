@@ -51,15 +51,16 @@ export function serveMeter(reads: MeterReads, store: RowsStore, post: (message: 
       case 'start':
         return await meter.start(m.ferret, m.id, m.file, m.offset, m.at, m.mode);
       case 'end':
-        return await meter.end(m.ferret, m.id, m.at);
+        return await meter.end(m.ferret, m.id, m.at, m.startedAt);
       case 'tick':
-        reads.sync(m.now);
         await meter.tick(m.shed);
         maintain();
         return post({ t: 'ticked' });
       case 'ended':
-        meter.forget(m.ferret);
-        if (m.gone) removing.add(m.ferret);
+        if (m.gone) {
+          meter.discard(m.ferret); // removed: its rows go, and none is written after them
+          removing.add(m.ferret);
+        } else meter.forget(m.ferret);
         return;
       case 'rows':
         return post({ t: 'rows', req: m.req, rows: attempt(() => store.rows(m.ferret, m.file)) ?? [] });
