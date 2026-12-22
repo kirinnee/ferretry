@@ -233,6 +233,19 @@ async function measure(page: 'context' | 'pack'): Promise<void> {
         etag === undefined ? 'no tag' : `cpu ${med(held, 'cpu')} wall ${med(held, 'wall')} status ${held[0]?.status}`
       } | one-moved cpu ${med(moved, 'cpu')} wall ${med(moved, 'wall')}`,
     );
+    if (process.env.FY_PROFILE === '1') {
+      const { profile } = await import('bun:jsc');
+      const got = await profile(async () => {
+        for (let n = 0; n < 60; n += 1) await get();
+      }, 500);
+      console.log(
+        `PROF ${page} ` +
+          String((got as { functions: string }).functions)
+            .split('\n')
+            .slice(0, 30)
+            .join('\nPROF '),
+      );
+    }
   } finally {
     await h.stop();
     for (const pending of opened.values()) await (await pending).close();

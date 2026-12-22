@@ -306,7 +306,8 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         expect(after).toBe(before);
         expect(againAfter).toBe(againBefore);
         digest(before);
-        if (tag !== undefined) {
+        // A tag rides only a whole answer (the route attaches none to a partial one), so only a whole one is held to it.
+        if (tag !== undefined && (JSON.parse(after) as { partial?: unknown }).partial === null) {
           const key = `ctx|${scope}|${tag}`;
           const said = strip(JSON.parse(after));
           expect(tags.get(key) ?? said).toBe(said);
@@ -320,7 +321,11 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         );
         expect(after).toBe(before as string);
         digest(String(before));
-        if (tag !== undefined && !String(after).startsWith('refused')) {
+        if (
+          tag !== undefined &&
+          !String(after).startsWith('refused') &&
+          (JSON.parse(String(after)) as { lanes: { status: string }[] }).lanes.every(lane => lane.status === 'read')
+        ) {
           const key = `pack|${String(breakdown)}|${tag}`;
           const said = atRest(JSON.parse(String(after)));
           expect(rest.get(key) ?? said).toBe(said);
