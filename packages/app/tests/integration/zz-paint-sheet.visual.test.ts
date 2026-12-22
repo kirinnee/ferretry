@@ -167,50 +167,60 @@ describe('paint sheet', () => {
           ).includes(x.name),
         ))
           for (const width of s.widths.filter(w => only('WIDTHS', ['390', '1280']).includes(String(w))))
-            await scene.open({ width, scheme }, async (page, run) => {
-              await draw(page, run, variant, scheme, s);
-              if (outDir !== '')
-                await page.screenshot({
-                  path: join(outDir, `${variant}-${width}-${scheme}-${s.name}.jpg`),
-                  type: 'jpeg',
-                  quality: 90,
-                });
-              if (variant === 'today' && scheme === 'light' && width === 1280 && s.name === 'chat') await outline(page);
-              if (width === 1280 && s.name === 'chat' && process.env.FY_PAINTSHEET_ONLY !== 'outline') {
-                // the close-ups at 2x: composer, a row, a button, an avatar
-                const dpr2 = await page
-                  .context()
-                  .browser()!
-                  .newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: scheme });
-                await dpr2.route('**/*', async r =>
-                  new URL(r.request().url()).origin === run.origin ? await r.continue() : await r.abort(),
-                );
-                const p2 = await dpr2.newPage();
-                await draw(p2, { goto: async p => void (await p2.goto(`${run.origin}${p}`)) }, variant, scheme, s);
-                const grab = async (name: string, sel: string, pad = 14, maxW = 1280) => {
-                  const box = await p2
-                    .locator(sel)
-                    .first()
-                    .boundingBox({ timeout: 5_000 })
-                    .catch(() => null);
-                  if (box === null || outDir === '') return;
-                  await p2.screenshot({
-                    path: join(outDir, `${variant}-close-${scheme}-${name}.png`),
-                    clip: {
-                      x: Math.max(0, box.x - pad),
-                      y: Math.max(0, box.y - pad),
-                      width: Math.min(maxW, box.width + pad * 2),
-                      height: box.height + pad * 2,
-                    },
+            await scene.open(
+              { width, scheme },
+              async (page, run) => {
+                await draw(page, run, variant, scheme, s);
+                if (outDir !== '')
+                  await page.screenshot({
+                    path: join(outDir, `${variant}-${width}-${scheme}-${s.name}.jpg`),
+                    type: 'jpeg',
+                    quality: 90,
                   });
-                };
-                await grab('composer', '.fy-composer-row', 14, 470);
-                await grab('send', '.fy-composer-send', 30);
-                await grab('row', '[data-sbar-session][aria-current]');
-                await grab('needs', '[data-sbar-needs-you]');
-                await grab('button', '.kt-btn[data-variant="primary"]');
-                await dpr2.close();
-              }
-            });
+                if (variant === 'today' && scheme === 'light' && width === 1280 && s.name === 'chat')
+                  await outline(page);
+                if (width === 1280 && s.name === 'chat' && process.env.FY_PAINTSHEET_ONLY !== 'outline') {
+                  // the close-ups at 2x: composer, a row, a button, an avatar
+                  const dpr2 = await page
+                    .context()
+                    .browser()!
+                    .newContext({
+                      viewport: { width: 1280, height: 800 },
+                      deviceScaleFactor: 2,
+                      colorScheme: scheme,
+                      reducedMotion: 'reduce',
+                    });
+                  await dpr2.route('**/*', async r =>
+                    new URL(r.request().url()).origin === run.origin ? await r.continue() : await r.abort(),
+                  );
+                  const p2 = await dpr2.newPage();
+                  await draw(p2, { goto: async p => void (await p2.goto(`${run.origin}${p}`)) }, variant, scheme, s);
+                  const grab = async (name: string, sel: string, pad = 14, maxW = 1280) => {
+                    const box = await p2
+                      .locator(sel)
+                      .first()
+                      .boundingBox({ timeout: 5_000 })
+                      .catch(() => null);
+                    if (box === null || outDir === '') return;
+                    await p2.screenshot({
+                      path: join(outDir, `${variant}-close-${scheme}-${name}.png`),
+                      clip: {
+                        x: Math.max(0, box.x - pad),
+                        y: Math.max(0, box.y - pad),
+                        width: Math.min(maxW, box.width + pad * 2),
+                        height: box.height + pad * 2,
+                      },
+                    });
+                  };
+                  await grab('composer', '.fy-composer-row', 14, 470);
+                  await grab('send', '.fy-composer-send', 30);
+                  await grab('row', '[data-sbar-session][aria-current]');
+                  await grab('needs', '[data-sbar-needs-you]');
+                  await grab('button', '.kt-btn[data-variant="primary"]');
+                  await dpr2.close();
+                }
+              },
+              { context: { reducedMotion: 'reduce' } },
+            );
       });
 });
