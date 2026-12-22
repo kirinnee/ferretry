@@ -80,6 +80,8 @@
   font-size: var(--font-size-base);
   line-height: 1.4;
   margin: 0;
+  /* A machine name with no hyphen (the first page says it) must wrap, never run off a phone. */
+  overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 /* One label style in the body: bold, in the page's own ink, over its field (never small capitals). */

@@ -24,6 +24,8 @@ const page = (options: {
   readonly page: string;
   readonly covered?: boolean;
   readonly settle?: boolean;
+  readonly busy?: boolean;
+  readonly label?: string;
   readonly onNext: () => void;
   readonly title?: string;
 }) => (
@@ -32,7 +34,7 @@ const page = (options: {
     page={options.page}
     covered={options.covered === true}
     settle={options.settle !== false}
-    next={{ label: 'Connect', onClick: options.onNext }}
+    next={{ label: options.label ?? 'Connect', busy: options.busy === true, onClick: options.onNext }}
   >
     <p>body</p>
   </StepPageFrame>
@@ -41,9 +43,12 @@ const page = (options: {
 const main = (): HTMLButtonElement =>
   must(mounted?.container.querySelector<HTMLButtonElement>('[data-step-next]'), 'the main button');
 /** A real pointer press: a click with `detail` 1, as a mouse or a finger makes. */
-const tap = () =>
+const tap = (stamp?: number) =>
   interact(() => {
-    main().dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    const click = new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+    // The press's own time (what the finger did), which a handler that runs late does not move.
+    if (stamp !== undefined) Object.defineProperty(click, 'timeStamp', { value: stamp });
+    main().dispatchEvent(click);
   });
 /** A keyboard or screen-reader activation: `click()` has `detail` 0. */
 const activate = () => interact(() => main().click());
@@ -125,6 +130,80 @@ describe('the main button settles before a pointer press counts', () => {
     await tap();
     expect(taken).toEqual([]);
     await wait(PRESS_SETTLE_MS + 100);
+    await tap();
+    expect(taken).toEqual(['press']);
+  });
+
+  it('work ending starts the time again: a button that turns into another act in place (Add, then Test) is not pressed by the second tap', async () => {
+    const taken: string[] = [];
+    const onNext = () => taken.push('press');
+    mounted = await mount(page({ page: 'mcp', label: 'Add 1 server', onNext }));
+    await wait(PRESS_SETTLE_MS + 100);
+    await mounted.render(page({ page: 'mcp', label: 'Add 1 server', busy: true, onNext }));
+    // The work ends and the same button now says Test 1 server, on the same page.
+    await mounted.render(page({ page: 'mcp', label: 'Test 1 server', busy: false, onNext }));
+    await wait(150);
+    await tap();
+    expect(taken).toEqual([]);
+    await wait(PRESS_SETTLE_MS + 100);
+    await tap();
+    expect(taken).toEqual(['press']);
+  });
+
+  it('work that ends in an error leaves a button that counts again after the same time, and the focus does not move', async () => {
+    const taken: string[] = [];
+    const onNext = () => taken.push('press');
+    mounted = await mount(page({ page: 'mcp', label: 'Add 1 server', onNext }));
+    await wait(PRESS_SETTLE_MS + 100);
+    await interact(() => main().focus());
+    await mounted.render(page({ page: 'mcp', label: 'Add 1 server', busy: true, onNext }));
+    await mounted.render(page({ page: 'mcp', label: 'Add 1 server', busy: false, onNext }));
+    await tap();
+    expect(taken).toEqual([]);
+    await wait(PRESS_SETTLE_MS + 100);
+    await tap();
+    expect(taken).toEqual(['press']);
+    expect(document.activeElement).toBe(main());
+  });
+
+  it('a press made before the page was painted but handled after it is ignored (a blocked thread runs the handler late)', async () => {
+    const taken: string[] = [];
+    mounted = await mount(page({ page: 'confirm', onNext: () => taken.push('press') }));
+    await wait(PRESS_SETTLE_MS + 200);
+    // The finger came down at 1 ms on the page's clock, long before this page's paint; the handler only ran now.
+    await tap(1);
+    expect(taken).toEqual([]);
+    // A press made 500 ms after the paint counts.
+    await tap();
+    expect(taken).toEqual(['press']);
+  });
+
+  it('never dead: a time stamp that is 0, not a number, in the future or an epoch time falls back to now', async () => {
+    const taken: string[] = [];
+    mounted = await mount(page({ page: 'confirm', onNext: () => taken.push('press') }));
+    await wait(PRESS_SETTLE_MS + 200);
+    for (const stamp of [0, Number.NaN, Number.MAX_SAFE_INTEGER, Date.now()]) await tap(stamp);
+    expect(taken).toHaveLength(4);
+  });
+
+  it('5 s after the page was painted every press counts, whatever clock its time stamp is on (never dead)', async () => {
+    const taken: string[] = [];
+    mounted = await mount(page({ page: 'confirm', onNext: () => taken.push('press') }));
+    await wait(5200);
+    // A time stamp from before the page: on this page's clock it would be early for ever.
+    await tap(1);
+    expect(taken).toEqual(['press']);
+  }, 15_000);
+
+  it('a page never painted counts nothing, and works 500 ms after it is painted (no ceiling)', async () => {
+    const taken: string[] = [];
+    const onNext = () => taken.push('press');
+    mounted = await mount(page({ page: 'confirm', covered: true, onNext }));
+    await wait(2000);
+    await tap();
+    expect(taken).toEqual([]);
+    await mounted.render(page({ page: 'confirm', covered: false, onNext }));
+    await wait(PRESS_SETTLE_MS + 150);
     await tap();
     expect(taken).toEqual(['press']);
   });
