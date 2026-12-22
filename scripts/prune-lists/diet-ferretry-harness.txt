@@ -1,6 +1,0 @@
-packages/plugins/ferretry-harness/tests/unit/agent-core-resume.test.ts	231
-packages/plugins/ferretry-harness/tests/unit/strict/prune.test.ts	99
-packages/plugins/ferretry-harness/tests/unit/free/masker.test.ts	87
-packages/plugins/ferretry-harness/tests/unit/agent-tools/truncate.test.ts	78
-packages/plugins/ferretry-harness/tests/unit/offered.test.ts	75
-packages/plugins/ferretry-harness/tests/unit/call-result-chain.test.ts	55

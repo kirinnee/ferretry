@@ -1,17 +1,1 @@
-packages/plugins/codex/tests/unit/runtimes-kit-codex-runtime.test.ts	360
-packages/plugins/codex/tests/unit/harness-tail-send.test.ts	261
-packages/plugins/codex/tests/unit/picker-screen.test.ts	163
-packages/plugins/codex/tests/unit/harness-parts.test.ts	135
-packages/plugins/codex/tests/unit/runtimes-kit-fixed-layer.test.ts	122
-packages/plugins/codex/tests/unit/compact-prompt.test.ts	101
-packages/plugins/codex/tests/unit/runtimes-kit-mcp.test.ts	95
-packages/plugins/codex/tests/unit/tail/parity.test.ts	91
-packages/plugins/codex/tests/unit/reply-draft-part.test.ts	90
-packages/plugins/codex/tests/unit/pre-answered-dialogs.test.ts	65
-packages/plugins/codex/tests/unit/runtimes-kit-wrapper.test.ts	53
 packages/plugins/codex/tests/unit/pending.test.ts	38
-packages/plugins/codex/tests/unit/tail/pane-status-cut.test.ts	31
-packages/plugins/codex/tests/unit/runtimes-kit-partial-support.test.ts	28
-packages/plugins/codex/tests/unit/tail/source-ids.test.ts	24
-packages/plugins/codex/tests/unit/dialog-rules.test.ts	22
-packages/plugins/codex/tests/unit/fast-fallback-argv.test.ts	14

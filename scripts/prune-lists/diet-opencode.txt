@@ -1,3 +1,0 @@
-packages/plugins/opencode/tests/unit/environment.test.ts	173
-packages/plugins/opencode/tests/unit/tail/overlap.test.ts	91
-packages/plugins/opencode/tests/unit/channel.test.ts	39
