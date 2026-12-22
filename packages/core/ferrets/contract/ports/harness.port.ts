@@ -70,13 +70,6 @@ export interface HarnessQueueOptions {
 /** How an interrupt is asked: `refuseOverPrompt` presses nothing at a pane showing a blocking prompt (see `RunnerStop`). */
 export interface HarnessInterruptOptions {
   readonly refuseOverPrompt?: true;
-  /**
-   * A SYNCHRONOUS last look, run by the runner after EVERY read it makes (the pane binding, its metadata) and immediately before it
-   * sends the key, with nothing awaited in between: `false` sends nothing. Where `confirm` is the bounded last read before the runner
-   * prepares, this is the very last word before the write, for a caller that must send nothing once it has been disarmed. A runner
-   * that cannot run it must refuse the key rather than ignore it.
-   */
-  readonly last?: () => boolean;
 }
 
 /**

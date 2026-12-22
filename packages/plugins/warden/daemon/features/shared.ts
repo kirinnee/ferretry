@@ -109,9 +109,10 @@ export interface WardenBindings {
   /**
    * A NEW dialog clearer over the same rules and reads (`080-prompts.feature.ts`), remembering its attempts under its own `ref`.
    * Each feature that leaves screens takes its own, so no two share an attempt memory. `armed`, when given, is asked right before
-   * EVERY key (inside the guarded key), so a clear under way presses nothing once its feature disarms.
+   * EVERY key (inside the guarded key), so a clear under way presses nothing once its feature disarms. `inheritedRef`, when given, names
+   * another clearer's attempt memory whose receipts this one also honours, read only (a screen that one keyed is never keyed again).
    */
-  newDialogClear: (ref: string, armed?: () => boolean) => WardenDialogClear;
+  newDialogClear: (ref: string, armed?: () => boolean, inheritedRef?: string) => WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {
