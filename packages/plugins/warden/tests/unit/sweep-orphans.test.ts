@@ -209,6 +209,21 @@ describe('an orphaned card', () => {
     should(journalTypes(subject)).containEql('fleet.warden_board_blind');
   });
 
+  it('should tell nobody and remember nothing when the message was refused at the call because the internet went, then tell the lead online', async () => {
+    const refusing = harness({
+      config: enabled(),
+      fleet: [worker, lead],
+      board: boardPort(boardOf(orphanView())),
+      remedyRefusedOffline: 'nudge',
+    });
+    await refusing.service.run({ force: false });
+    should(refusing.orphanItem.opened).equal(0);
+    should(refusing.state().orphans).be.undefined();
+    const online = harness({ config: enabled(), fleet: [worker, lead], board: boardPort(boardOf(orphanView())) });
+    await online.service.run({ force: false });
+    should(online.state().orphans?.F1).containEql({ via: 'owner', to: 'lead' });
+  });
+
   it('should put a message it could not type on the list instead, and not type it again', async () => {
     // Arrange — the message was refused by a composer the reader could not place. Not remembered, it was
     // typed again every sweep: nine messages every two minutes, crowding out the owner's own message.
