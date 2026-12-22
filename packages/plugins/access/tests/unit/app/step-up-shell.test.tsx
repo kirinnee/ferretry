@@ -11,7 +11,6 @@ import { CODE_PUBLICATION_REFUSAL } from '../../../../registry/contract/wire/sha
 import { currentInlineUnlock } from '../../../app/lib/inline-passkey-offer.ts';
 import { StepUpGate } from '../../../app/lib/step-up-gate.ts';
 import { daemonConnection, toBase64Url } from '../../../app/shell-grants.ts';
-import { PROMPT_SHOWS_THIS } from '../../../../../core/vault/app/features/copy/copy-words.ts';
 import { accessPasskey, PASSKEY_UNREACHABLE, passkeyNeed } from '../../../app/step-up-shell.tsx';
 import { interact, mount, must } from '../../support/app/dom.ts';
 import { DaemonClient } from '../../../../../app/src/client/daemon-client.ts';
@@ -735,10 +734,15 @@ describe('the second passkey prompt of a machine copy keeps the copy panel’s p
   };
 
   it('draws the id the copy panel tells the person to compare, through the shell’s own wiring', async () => {
-    // Press 2 of the panel says: "The passkey prompt on <machine> shows this fingerprint for this machine: <id>".
-    const promise = PROMPT_SHOWS_THIS('studio');
-    expect(promise).toContain('shows this fingerprint');
+    // The copy panel (vault, copy-words.ts PROMPT_SHOWS_THIS) tells the person, at press 2:
+    //   "The passkey prompt on studio shows this fingerprint for this machine: <id of the machine the copy is from>"
+    // and the vault test copy-panel-review2.test.tsx pins that exact sentence on the panel's side. This is its other side:
+    // the id the panel names is in the line this sheet draws. (Access may not import the vault's app half, so the sentence is
+    // kept here as a literal.)
+    const promise = `The passkey prompt on studio shows this fingerprint for this machine: ${SOURCE}`;
     const sheet = await sheetFor([paired(SOURCE, 'Alpha', 'https://alpha.example'), STUDIO], SOURCE);
+    // The id the panel names is in the line the sheet draws.
+    expect(sheet).toContain(promise.split(': ').pop() ?? 'no id');
     expect(sheet).toContain(`copied from Alpha (${SOURCE})`);
   });
 
