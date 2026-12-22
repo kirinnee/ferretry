@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { PUSH_TAP_SCREENS, ScreenHrefProvider, routeTable } from '@ferretry/app';
-import { RouterProvider } from '@ferretry/app/testing';
-import { act, type ComponentType, type ReactNode } from 'react';
+import { act, type ComponentType } from 'react';
 import { type Mounted, mount } from '../support/dom.ts';
+import { ChatShell as Shell, chatRoutes as routes } from '../support/chat-shell.tsx';
 import { mockupPack, PACK_NOW } from '../support/pack-fixtures.ts';
 import { steeredClock } from '../support/timers.ts';
 import { mockUi, testClock } from '../support/ui-doubles.tsx';
@@ -16,18 +15,6 @@ const { createPanel } = await import('../../../app/views/helpers-panel.tsx');
  * shell's REAL router and route table; a value kept in memory must survive the press, and the address must be a page the
  * route table itself parses.
  */
-const routes = routeTable(PUSH_TAP_SCREENS);
-const hrefOf = (daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) => {
-  const ref = PUSH_TAP_SCREENS.find(candidate => candidate.plugin === plugin && candidate.id === screen);
-  return ref === undefined ? undefined : routes.href(ref, params, daemon);
-};
-
-const Shell = ({ children, screens = true }: { readonly children: ReactNode; readonly screens?: boolean }) => (
-  <RouterProvider screens={PUSH_TAP_SCREENS}>
-    <ScreenHrefProvider href={screens ? hrefOf : () => undefined}>{children}</ScreenHrefProvider>
-  </RouterProvider>
-);
-
 const draw = (screens = true) => {
   const client = { daemon: 'laptop', call: async () => mockupPack() };
   const Panel = createPanel(client as never) as unknown as ComponentType<{ subject?: string }>;
