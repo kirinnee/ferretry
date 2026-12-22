@@ -179,7 +179,7 @@ export function packTree(
   }
   const needs = needsUnder(nodes);
   for (const [id, node] of [...nodes]) {
-    if (node.children.length <= MORE_FROM || unfolded.has(id) || id === base.here) continue;
+    if (node.children.length <= MORE_FROM || unfolded.has(id)) continue;
     // The waiting ferrets, but never one that needs you or has a ferret below it that does, fold into one chip.
     const folded = node.children.filter(child => {
       const member = (nodes.get(child) as PackNode).member;

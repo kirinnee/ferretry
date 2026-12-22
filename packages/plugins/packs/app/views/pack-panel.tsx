@@ -8,7 +8,7 @@ import { PackGraph } from '../features/pack-graph/pack-graph.tsx';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { CostNote, costLegend, PackLedger } from '../features/pack-tree/pack-ledger.tsx';
 import { HideEndedButton, OpenAllButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
-import { ReportSheet } from '../features/pack-tree/report-sheet.tsx';
+import { DetailsBody, DetailsSheet } from '../features/pack-graph/pack-details.tsx';
 import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
 import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
@@ -30,7 +30,7 @@ import {
 } from '../lib/pack-model.ts';
 import { useFerretLink } from '../lib/ferret-link.ts';
 import { oneAtATime } from '../lib/one-at-a-time.ts';
-import { daemonOfClient, Loading, requestSidePanel, useDocumentVisible, useShellClock } from '../ui.ts';
+import { Button, daemonOfClient, Loading, requestSidePanel, useDocumentVisible, useShellClock } from '../ui.ts';
 
 /** How long after one read finishes the next starts, while the panel is on screen, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -333,6 +333,17 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 </section>
               </div>
               <aside className="fy-pk-side">
+                {wide && reported !== undefined ? (
+                  <section aria-label="Details" className="fy-pk-sec fy-pk-sec-details" data-pack-details-panel="">
+                    <h2 className="fy-pk-h">
+                      Details
+                      <Button onClick={() => setReport(undefined)} size="sm" variant="quiet">
+                        Close
+                      </Button>
+                    </h2>
+                    <DetailsBody member={reported} nowMs={nowMs} onOpenChat={openChat} />
+                  </section>
+                ) : null}
                 <section className="fy-pk-sec fy-pk-sec-feed">
                   <h2 className="fy-pk-h">
                     Last reported <span>newest first</span>
@@ -347,7 +358,9 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
             </div>
           </>
         )}
-        <ReportSheet member={reported} nowMs={nowMs} onClose={() => setReport(undefined)} onOpenChat={openChat} />
+        {wide ? null : (
+          <DetailsSheet member={reported} nowMs={nowMs} onClose={() => setReport(undefined)} onOpenChat={openChat} />
+        )}
       </section>
     );
   };

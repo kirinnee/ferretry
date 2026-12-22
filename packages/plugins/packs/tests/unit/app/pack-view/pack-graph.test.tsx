@@ -136,10 +136,10 @@ describe('the cards of the ferrets it started', () => {
     expect(wren.textContent).toContain('Needs you');
     expect([...wren.querySelectorAll('button')].some(button => button.textContent === 'Reply')).toBe(true);
   });
-  it('the quoted last words are a button for the whole report', async () => {
+  it('the quoted last words are a button for the details of that ferret', async () => {
     await page();
     await click(view?.container.querySelector('[data-pack-said="f-tobi"]'));
-    expect(view?.container.querySelector('[data-pack-sheet="f-tobi"]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-pack-details="f-tobi"]')).not.toBeNull();
   });
 });
 
@@ -374,7 +374,13 @@ describe('the tree and the List', () => {
     expect(card.querySelector('button a, a button, a a')).toBeNull();
     expect(details?.contains(link)).toBe(false);
     await click(details);
-    expect(view?.container.querySelector('[data-pack-sheet="f-tobi"]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-pack-details-panel] [data-pack-details="f-tobi"]')).not.toBeNull();
+    await click(
+      [...(view?.container.querySelectorAll('[data-pack-details-panel] button') ?? [])].find(
+        b => b.textContent === 'Close',
+      ),
+    );
+    expect(view?.container.querySelector('[data-pack-details]')).toBeNull();
   });
   it('leaves out a figure that is not known, never writing "not measured" on the card', async () => {
     state.table = usageOffPack();

@@ -614,33 +614,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* ── the last-report sheet ── */
-.fy-pk-sheet {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 16px 16px;
-}
-.fy-pk-sheet-h {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-}
-.fy-pk-sheet-when {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  margin: 0;
-}
-.fy-pk-sheet-text {
-  line-height: 1.5;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.fy-pk-sheet-actions {
-  display: flex;
-  gap: 8px;
-}
 /* "Right now" over the dated changes: a small heading, not a box. */
 .fy-pk-log-h {
   color: var(--muted);

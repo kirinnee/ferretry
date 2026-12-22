@@ -27,7 +27,7 @@ const { membersOf, depthsOf, totalsOf } = await import('../../../../app/lib/pack
 const { PackLedger, missingReasons } = await import('../../../../app/features/pack-tree/pack-ledger.tsx');
 const { LastReported } = await import('../../../../app/features/pack-tree/last-reported.tsx');
 const { StateLog } = await import('../../../../app/features/pack-tree/state-log.tsx');
-const { ReportSheet } = await import('../../../../app/features/pack-tree/report-sheet.tsx');
+const { DetailsBody } = await import('../../../../app/features/pack-graph/pack-details.tsx');
 const { createPanel } = await import('../../../../app/views/pack-panel.tsx');
 const { createPanel: createRowPanel } = await import('../../../../app/views/pack-row-panel.tsx');
 
@@ -256,28 +256,21 @@ describe('last reported and state changes', () => {
   });
 });
 
-describe('the last-report sheet', () => {
-  it('shows the line with Open chat, and Reply only for a ferret waiting on you', async () => {
+describe('the details of a ferret', () => {
+  it('shows the last words in full, the figures, Open chat, and Reply only for a ferret waiting on you', async () => {
     const opened: string[] = [];
-    view = await mount(
-      <ReportSheet member={WREN} nowMs={PACK_NOW} onClose={() => {}} onOpenChat={id => opened.push(id)} />,
-    );
+    view = await mount(<DetailsBody member={WREN} nowMs={PACK_NOW} onOpenChat={id => opened.push(id)} />);
     const shown = view;
-    const buttons = () =>
-      [...shown.container.querySelectorAll('.fy-pk-sheet-actions button')].map(node => node.textContent);
+    const buttons = () => [...shown.container.querySelectorAll('.fy-pd-actions button')].map(node => node.textContent);
     expect(buttons()).toEqual(['Open chat', 'Reply']);
     expect(view.container.textContent).toContain('I need your call');
-    expect(view.container.textContent).toContain('first 100 characters');
-    await click(view.container.querySelectorAll('.fy-pk-sheet-actions button')[1] ?? null);
+    expect(view.container.querySelector('.fy-pd-facts')?.textContent).toContain('turns');
+    await click(view.container.querySelectorAll('.fy-pd-actions button')[1] ?? null);
     expect(opened).toEqual(['f-wren']);
-    await view.render(<ReportSheet member={ODO} nowMs={PACK_NOW} onClose={() => {}} onOpenChat={() => {}} />);
+    await view.render(<DetailsBody member={ODO} nowMs={PACK_NOW} onOpenChat={() => {}} />);
     expect(buttons()).toEqual(['Open chat']);
-    await view.render(
-      <ReportSheet member={{ ...ODO, last: undefined }} nowMs={PACK_NOW} onClose={() => {}} onOpenChat={() => {}} />,
-    );
+    await view.render(<DetailsBody member={{ ...ODO, last: undefined }} nowMs={PACK_NOW} onOpenChat={() => {}} />);
     expect(view.container.textContent).toContain('has not reported yet');
-    await view.render(<ReportSheet member={undefined} nowMs={PACK_NOW} onClose={() => {}} onOpenChat={() => {}} />);
-    expect(view.container.querySelector('[data-pack-sheet]')).toBeNull();
   });
 });
 
@@ -431,7 +424,7 @@ describe('the Pack panel', () => {
       expect(view.container.querySelectorAll('[data-pack-ledger] thead th')).toHaveLength(4);
       await click(root.container.querySelector('[data-pack-said="f-tobi"]'));
       expect(view.container.querySelector('[data-pack-sheet="f-tobi"]')).not.toBeNull();
-      await click(view.container.querySelector('[aria-label="Close last report"]'));
+      await click(view.container.querySelector('[aria-label="Close details"]'));
       expect(view.container.querySelector('[data-pack-sheet]')).toBeNull();
     });
   });
