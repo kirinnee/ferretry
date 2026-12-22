@@ -30,8 +30,10 @@ beforeAll(async () => {
     hostname: '127.0.0.1',
     fetch: async request => {
       const url = new URL(request.url);
-      if (url.pathname !== '/') addresses.push(`${request.method} ${url.pathname}${url.search}`);
-      if (url.pathname !== '/') requests.push(`${request.method} ${url.pathname}${url.search} ${await request.text()}`);
+      if (url.pathname !== '/' && url.pathname !== '/favicon.ico')
+        addresses.push(`${request.method} ${url.pathname}${url.search}`);
+      if (url.pathname !== '/' && url.pathname !== '/favicon.ico')
+        requests.push(`${request.method} ${url.pathname}${url.search} ${await request.text()}`);
       return new Response(fixture, { headers: { 'content-type': 'text/html' } });
     },
   });
