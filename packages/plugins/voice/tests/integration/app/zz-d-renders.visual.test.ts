@@ -43,13 +43,13 @@ it('draws the three d-* subjects', async () => {
         const page = await context.newPage();
         page.setDefaultTimeout(8000);
         await page.goto(`${server?.url.origin}/?scene=${scene}&theme=studio-${mode}`);
-        if (scene === 'ask') await page.getByRole('radio', { name: 'ElevenLabs' }).click();
+        if (scene === 'ask') await page.locator('label', { hasText: /^ElevenLabs$/ }).click();
         await page.waitForTimeout(400);
         const file = `${OUT}/d-${vw}-${mode}-${scene}.png`;
         await page.screenshot({ path: file, fullPage: true });
         const small = await page.evaluate(() => {
           const bad: string[] = [];
-          for (const el of document.querySelectorAll('button, [role=radio], input')) {
+          for (const el of document.querySelectorAll('button, label, a')) {
             const r = (el as HTMLElement).getBoundingClientRect();
             if (r.width > 0 && r.height > 0 && r.height < 44) bad.push(`${(el as HTMLElement).textContent?.trim().slice(0, 24) ?? el.tagName}:${Math.round(r.height)}`);
           }
