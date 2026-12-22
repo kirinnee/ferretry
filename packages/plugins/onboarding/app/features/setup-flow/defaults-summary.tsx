@@ -12,6 +12,7 @@ import { daemonSettingsHref } from '@ferretry/app';
 import { Check, Minus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { RouterLink, type SummaryStep } from '../../views/steps-screen.tsx';
+import type { StandingRow } from '../permissions/permissions-model.ts';
 import './end-page.css';
 
 interface Words {
@@ -27,7 +28,8 @@ interface Words {
 const WORDS: Readonly<Record<string, Words>> = {
   'onboarding.permissions': {
     name: 'Permissions',
-    words: "Your ferrets work on their own, inside Ferretry's autonomous defaults.",
+    // Never a fixed sentence: the row's words are what the files say now (`standing`), read when the page is drawn.
+    words: '',
     href: daemon => daemonSettingsHref(daemon, 'runtimes', 'agents'),
   },
   'onboarding.name': {
@@ -76,20 +78,33 @@ const WORDS: Readonly<Record<string, Words>> = {
 /** The one default with real authority is listed first. */
 const FIRST = 'onboarding.permissions';
 
+/** The question was never answered (the setup was left before it): the files still decide, so the row says what they say. */
+const unanswered = (step: SummaryStep): boolean =>
+  keyOf(step) === FIRST && (step.state === 'later' || step.state === 'pending');
+
 const keyOf = (step: SummaryStep): string => `${step.plugin}.${step.id}`;
 
 /** A step the machine passed over (not needed here) is not a thing that was set for anyone. */
 const listed = (step: SummaryStep): boolean => step.asked === false && step.state !== 'skipped' && keyOf(step) in WORDS;
 
 /** The rows of the list, in order: permissions, then the rest as the table has them. */
-const defaultedRows = (steps: readonly SummaryStep[]): readonly SummaryStep[] => {
+const defaultedRows = (steps: readonly SummaryStep[], standing?: StandingRow): readonly SummaryStep[] => {
   const order = Object.keys(WORDS);
-  return steps
-    .filter(listed)
-    .sort(
-      (a, b) =>
-        Number(keyOf(b) === FIRST) - Number(keyOf(a) === FIRST) || order.indexOf(keyOf(a)) - order.indexOf(keyOf(b)),
-    );
+  return (
+    steps
+      // The unanswered Permissions question is a row of its own, only when the files say what stands (it is read, never assumed).
+      .map(step =>
+        standing !== undefined && unanswered(step)
+          ? { ...step, asked: false as const, state: standing.inEffect ? ('done' as const) : ('later' as const) }
+          : step,
+      )
+      .filter(listed)
+      .filter(step => keyOf(step) !== FIRST || standing !== undefined)
+      .sort(
+        (a, b) =>
+          Number(keyOf(b) === FIRST) - Number(keyOf(a) === FIRST) || order.indexOf(keyOf(a)) - order.indexOf(keyOf(b)),
+      )
+  );
 };
 
 /** The names of the defaults that could not be applied (left for later), for the page's heading. */
@@ -98,7 +113,16 @@ export const defaultsLeft = (steps: readonly SummaryStep[]): readonly string[] =
     .filter(step => step.state !== 'done' && step.state !== 'found' && step.state !== 'pending')
     .map(step => WORDS[keyOf(step)]?.name ?? step.title);
 
-function Row({ daemon, step }: { readonly daemon: string; readonly step: SummaryStep }): ReactNode {
+function Row({
+  daemon,
+  step,
+  note,
+}: {
+  readonly daemon: string;
+  readonly step: SummaryStep;
+  /** What is really so, read now, in place of the row's fixed words. */
+  readonly note?: string | undefined;
+}): ReactNode {
   const key = keyOf(step);
   const words = WORDS[key];
   if (words === undefined) return null;
@@ -121,11 +145,11 @@ function Row({ daemon, step }: { readonly daemon: string; readonly step: Summary
         <span className="fy-end__name">
           <span id={ids.name}>{words.name}</span>
           <span className="fy-end__note" id={ids.note}>
-            {set ? words.words : 'Left for later'}
+            {note ?? (set ? words.words : 'Left for later')}
           </span>
         </span>
         <span className="fy-end__go" id={ids.go}>
-          {set ? 'Change' : 'Set up'}
+          {set || note !== undefined ? 'Change' : 'Set up'}
           <span aria-hidden="true"> ›</span>
         </span>
       </RouterLink>
@@ -136,11 +160,14 @@ function Row({ daemon, step }: { readonly daemon: string; readonly step: Summary
 export function DefaultsSummary({
   daemon,
   steps,
+  standing,
 }: {
   readonly daemon: string;
   readonly steps: readonly SummaryStep[];
+  /** What the permission files say now (the Permissions row's words), when it was read; the row is not listed without it. */
+  readonly standing?: StandingRow | undefined;
 }): ReactNode {
-  const rows = defaultedRows(steps);
+  const rows = defaultedRows(steps, standing);
   if (rows.length === 0) return null;
   // Still being set (a default is on its way): say so rather than list a tick that may not come.
   if (steps.some(step => step.asked === false && step.state === 'pending'))
@@ -154,7 +181,12 @@ export function DefaultsSummary({
       <h2 className="fy-end__heading">Set for you</h2>
       <ul className="fy-end__rows">
         {rows.map(step => (
-          <Row key={keyOf(step)} daemon={daemon} step={step} />
+          <Row
+            key={keyOf(step)}
+            daemon={daemon}
+            step={step}
+            note={keyOf(step) === FIRST ? standing?.words : undefined}
+          />
         ))}
       </ul>
     </section>
