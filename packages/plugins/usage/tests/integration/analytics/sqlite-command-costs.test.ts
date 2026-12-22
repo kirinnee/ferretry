@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
 import { storedSession } from '../../support/analytics-fixtures.ts';
-import { COMMAND_COST_RULES_VERSION } from '../../../daemon/lib/analytics/command-costs.ts';
+import { COMMAND_COST_RULES_VERSION, CommandCostFiller } from '../../../daemon/lib/analytics/command-costs.ts';
 import { costOf, groupRow } from '../../support/command-cost-fixtures.ts';
 
 /**
@@ -55,6 +55,7 @@ const entry = (session: string, finishedAt = '2026-08-01T01:00:00.000Z') => ({
   finishedAt,
   readAt: READ_AT,
   rulesVersion: COMMAND_COST_RULES_VERSION,
+  pricedWith: 'prices-1',
   cost,
 });
 
@@ -70,6 +71,7 @@ describe('the command tables of the analytics index', () => {
         finishedAt: '2026-08-01T01:00:00.000Z',
         readAt: READ_AT,
         rulesVersion: COMMAND_COST_RULES_VERSION,
+        pricedWith: 'prices-1',
         cost: undefined,
       },
     ]);
@@ -77,8 +79,26 @@ describe('the command tables of the analytics index', () => {
     expect(commands.commandCosts(['a', 'b', 'nobody'], COMMAND_COST_RULES_VERSION).get('a')).toEqual(cost);
     expect([...commands.commandCosts(['a', 'b', 'nobody'], COMMAND_COST_RULES_VERSION).keys()]).toEqual(['a']);
     expect([...commands.commandMarkers()]).toEqual([
-      ['a', { state: 'counted', readAt: READ_AT, rulesVersion: COMMAND_COST_RULES_VERSION }],
-      ['b', { state: 'unread', readAt: READ_AT, rulesVersion: COMMAND_COST_RULES_VERSION }],
+      [
+        'a',
+        {
+          state: 'counted',
+          readAt: READ_AT,
+          rulesVersion: COMMAND_COST_RULES_VERSION,
+          pricedWith: 'prices-1',
+          unpriced: true,
+        },
+      ],
+      [
+        'b',
+        {
+          state: 'unread',
+          readAt: READ_AT,
+          rulesVersion: COMMAND_COST_RULES_VERSION,
+          pricedWith: 'prices-1',
+          unpriced: false,
+        },
+      ],
     ]);
     expect(
       commands
@@ -157,6 +177,39 @@ describe('the command tables of the analytics index', () => {
     expect(again.rebuildRequired).toBe(false);
     expect([...again.commands.commandMarkers().values()].map(marker => marker.rulesVersion)).toEqual([0, 0]);
     expect(again.commands.commandCosts(['a', 'b'], COMMAND_COST_RULES_VERSION).size).toBe(0);
+  });
+
+  test('the filler goes on after a restart: what the first run stored is not read again, what it left is', async () => {
+    const first = await open();
+    const finished = new Date(Date.now() - 3_600_000).toISOString();
+    const ids = Array.from({ length: 12 }, (_, index) => `s${index}`);
+    first.store.upsert(ids.map(id => sessionOf(id, finished)));
+    const asked: string[] = [];
+    const source = {
+      read: async (id: string) => {
+        asked.push(id);
+        return { kind: 'whole' as const, cost };
+      },
+    };
+    const parts = (commands: typeof first.commands) => ({
+      store: commands,
+      source,
+      clock: { nowMs: () => Date.now() },
+      yieldToLoop: async () => {},
+    });
+
+    await new CommandCostFiller(parts(first.commands)).pass({ idle: true });
+    expect(asked).toHaveLength(8);
+    first.database.close();
+    databases.delete(first.database);
+
+    const again = await open(first.path);
+    const summary = await new CommandCostFiller(parts(again.commands)).pass({ idle: true });
+
+    expect(summary).toMatchObject({ counted: 4, due: 0 });
+    expect(asked).toHaveLength(12);
+    expect(new Set(asked).size).toBe(12);
+    expect(again.commands.commandCosts(ids, COMMAND_COST_RULES_VERSION).size).toBe(12);
   });
 
   test('lists and answers many sessions, past the size of one page and of one statement', async () => {

@@ -1,5 +1,6 @@
 import {
   type CommandCost,
+  CommandCostSchema,
   type CommandInsights,
   CommandInsightsSchema,
   mergeCommandCosts,
@@ -33,6 +34,10 @@ export interface CommandCostMarker {
   readonly state: 'counted' | 'unread';
   /** When the session was read (or given up on). */
   readonly readAt: string;
+  /** Whether a request of it had no price when it was read. */
+  readonly unpriced: boolean;
+  /** The price list it was read under (a fingerprint); a session with an unpriced request is read again when that moves. */
+  readonly pricedWith: string;
 }
 
 /** A session the index holds, as the filler needs to know it. */
@@ -49,6 +54,8 @@ export interface CommandCostEntry {
   readonly finishedAt: string;
   readonly readAt: string;
   readonly rulesVersion: number;
+  /** The price list the read was made under. */
+  readonly pricedWith: string;
   /** `undefined`: the transcript could not be read. */
   readonly cost: CommandCost | undefined;
 }
@@ -80,6 +87,11 @@ export type CommandCostRead =
   | { readonly kind: 'unreadable' };
 
 export interface CommandCostSource {
+  /**
+   * Once at the start of a pass: what the pass reads under. `undefined` says it cannot (the price list could not be read): the
+   * pass then reads nothing and marks nothing, instead of calling every session unreadable.
+   */
+  prepare?(): Promise<{ readonly pricing: string } | undefined>;
   read(session: string): Promise<CommandCostRead>;
 }
 
@@ -150,26 +162,57 @@ export class CommandCostFiller {
 
   constructor(private readonly parts: CommandCostFillParts) {}
 
+  /** One transaction for the batch; when the store refuses it, each session on its own, so one bad row holds back none of the rest. */
+  #write(entries: readonly CommandCostEntry[]): readonly CommandCostEntry[] {
+    try {
+      this.parts.store.writeCommandCosts(entries);
+      return entries;
+    } catch {
+      const written: CommandCostEntry[] = [];
+      for (const entry of entries) {
+        try {
+          this.parts.store.writeCommandCosts([entry]);
+          written.push(entry);
+        } catch {
+          // This one stays unwritten and is read again; the others are kept.
+        }
+      }
+      return written;
+    }
+  }
+
   async pass(options: { readonly idle: boolean }): Promise<CommandCostFillSummary> {
     const { store, source, clock } = this.parts;
     const limits = this.parts.limits ?? COMMAND_FILL_LIMITS;
     const started = clock.nowMs();
     const rulesVersion = this.parts.rulesVersion ?? COMMAND_COST_RULES_VERSION;
+    const prepared = source.prepare === undefined ? { pricing: '' } : await source.prepare();
+    if (prepared === undefined) return { counted: 0, cut: 0, unread: 0, due: 0, gaveWay: true };
     const markers = store.commandMarkers();
+    const stale = (session: CommandCostSession): boolean => {
+      const marker = markers.get(session.id);
+      return marker !== undefined && marker.rulesVersion < rulesVersion;
+    };
     const due = store.commandSessions().filter(session => {
       const marker = markers.get(session.id);
       if (marker === undefined || marker.rulesVersion < rulesVersion) return true;
-      return marker.state === 'unread' && started - Date.parse(marker.readAt) >= COMMAND_UNREAD_RETRY_MS;
+      // A price that was missing may have been added: the figure is read again when the price list moved.
+      if (marker.state === 'counted') return marker.unpriced && marker.pricedWith !== prepared.pricing;
+      return started - Date.parse(marker.readAt) >= COMMAND_UNREAD_RETRY_MS;
     });
     const isFresh = (session: CommandCostSession): boolean =>
       started - Date.parse(session.finishedAt) < COMMAND_FRESH_MS;
     const fresh = due.filter(isFresh);
     const backfillSince = started - COMMAND_BACKFILL_DAYS * 24 * 60 * 60_000;
     const old = due
+      // Newly seen sessions of the last 30 days, and any session stored under older rules, whatever its age: a figure made by a
+      // rule that was since fixed must not stay for the months the window no longer reaches.
       .filter(
-        session => !isFresh(session) && session.createdAt !== null && Date.parse(session.createdAt) >= backfillSince,
+        session =>
+          !isFresh(session) &&
+          (stale(session) || (session.createdAt !== null && Date.parse(session.createdAt) >= backfillSince)),
       )
-      .sort((left, right) => Date.parse(right.createdAt!) - Date.parse(left.createdAt!));
+      .sort((left, right) => Date.parse(right.createdAt ?? '') - Date.parse(left.createdAt ?? ''));
     const take = [
       ...fresh.slice(0, limits.fresh),
       ...(fresh.length === 0 && options.idle ? old.slice(0, limits.backfill) : []),
@@ -189,6 +232,7 @@ export class CommandCostFiller {
         finishedAt: session.finishedAt,
         readAt: new Date(clock.nowMs()).toISOString(),
         rulesVersion,
+        pricedWith: prepared.pricing,
       };
       if (read.kind === 'cut') {
         // Time and bytes are limits, never an answer: read on next pass. But not for ever.
@@ -209,9 +253,15 @@ export class CommandCostFiller {
       if (read.kind === 'unreadable') entries.push({ ...base, cost: undefined });
       else entries.push({ ...base, cost: read.kind === 'stuck' ? withFloor(read.cost) : read.cost });
     }
-    if (entries.length > 0) store.writeCommandCosts(entries);
-    const counted = entries.filter(entry => entry.cost !== undefined).length;
-    const unread = entries.length - counted;
+    // A cost the contract does not accept is not stored as one: it is remembered as not counted, so it cannot fail a batch.
+    const checked = entries.map(entry =>
+      entry.cost === undefined || CommandCostSchema.safeParse(entry.cost).success
+        ? entry
+        : { ...entry, cost: undefined },
+    );
+    const written = checked.length > 0 ? this.#write(checked) : [];
+    const counted = written.filter(entry => entry.cost !== undefined).length;
+    const unread = written.length - counted;
     const left = fresh.length + (fresh.length === 0 && options.idle ? old.length : 0) - counted - unread;
     return { counted, cut, unread, due: Math.max(0, left), gaveWay };
   }

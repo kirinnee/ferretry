@@ -376,13 +376,21 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore, CommandCostStore {
         state: 'counted' | 'unread';
         read_at: string;
         rules_version: number;
+        priced_with: string;
+        unpriced: number;
       }>(
-        `SELECT session_id, state, read_at, rules_version FROM analytics_command_sessions
+        `SELECT session_id, state, read_at, rules_version, priced_with, unpriced FROM analytics_command_sessions
            WHERE session_id > ? ORDER BY session_id LIMIT ${COMMAND_READ_PAGE}`,
         [after],
       );
       for (const row of page)
-        markers.set(row.session_id, { state: row.state, readAt: row.read_at, rulesVersion: row.rules_version });
+        markers.set(row.session_id, {
+          state: row.state,
+          readAt: row.read_at,
+          rulesVersion: row.rules_version,
+          pricedWith: row.priced_with,
+          unpriced: row.unpriced !== 0,
+        });
       if (page.length < COMMAND_READ_PAGE) return markers;
       after = page[page.length - 1]!.session_id;
     }
@@ -612,16 +620,23 @@ function configure(database: SqliteHandle): void {
         input_usd_micros INTEGER NOT NULL,
         other_input_usd_micros INTEGER NOT NULL,
         partial_why TEXT,
-        rules_version INTEGER NOT NULL DEFAULT 0
+        rules_version INTEGER NOT NULL DEFAULT 0,
+        priced_with TEXT NOT NULL DEFAULT '',
+        unpriced INTEGER NOT NULL DEFAULT 0
       )
   `);
   // A table made before the counting rules had a version gains it in place: its answers read as version 0 and are made again.
-  if (!columnNames(database, 'analytics_command_sessions').includes('rules_version'))
+  const present = columnNames(database, 'analytics_command_sessions');
+  if (!present.includes('rules_version'))
     database.run('ALTER TABLE analytics_command_sessions ADD COLUMN rules_version INTEGER NOT NULL DEFAULT 0');
+  if (!present.includes('priced_with'))
+    database.run("ALTER TABLE analytics_command_sessions ADD COLUMN priced_with TEXT NOT NULL DEFAULT ''");
+  if (!present.includes('unpriced'))
+    database.run('ALTER TABLE analytics_command_sessions ADD COLUMN unpriced INTEGER NOT NULL DEFAULT 0');
   database.run(`
       CREATE TABLE IF NOT EXISTS analytics_command_groups (
         session_id TEXT NOT NULL,
-        grp TEXT NOT NULL CHECK (grp IN (${COMMAND_GROUPS.map(group => `'${group}'`).join(', ')})),
+        grp TEXT NOT NULL,
         runs INTEGER NOT NULL,
         failed INTEGER NOT NULL,
         total_ms INTEGER NOT NULL,

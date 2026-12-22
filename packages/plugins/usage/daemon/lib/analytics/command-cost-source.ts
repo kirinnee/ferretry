@@ -4,6 +4,7 @@ import { commandCostOf } from '../context/command-cost.ts';
 import type { FoldReads } from '../context/fold-reads.ts';
 import { SPEND_LIMITS } from '../context/session-spend.ts';
 import type { CommandCostRead, CommandCostSource } from './command-costs.ts';
+import { analyticsPricingCatalogFingerprint } from './store.ts';
 
 /**
  * The reader of one session for the filler: the SAME {@link FoldReads} the Context page uses, with its cache and the bite the
@@ -16,9 +17,18 @@ export function foldCommandSource(
   rates: () => Promise<readonly AnalyticsPricingRate[]>,
   nowMs: () => number,
 ): CommandCostSource {
+  let held: readonly AnalyticsPricingRate[] | undefined;
   return {
+    prepare: async () => {
+      try {
+        held = await rates();
+        return { pricing: analyticsPricingCatalogFingerprint(held) };
+      } catch {
+        return undefined;
+      }
+    },
     read: async (session): Promise<CommandCostRead> => {
-      const catalog = await rates();
+      const catalog = held ?? (await rates());
       const budget = { bytes: SPEND_LIMITS.passBytes, deadline: nowMs() + SPEND_LIMITS.passMs };
       const read = await reads.read(session as FerretId, catalog, false, budget);
       if (read.status === 'unreadable') return { kind: 'unreadable' };

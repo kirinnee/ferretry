@@ -99,3 +99,33 @@ describe('what the reader is told afterwards', () => {
     expect(forgotten).toEqual(['lead']);
   });
 });
+
+describe('what a pass reads under', () => {
+  test('the price list is read once for the pass and fingerprinted, and one that cannot be read says so instead of failing every session', async () => {
+    let calls = 0;
+    const reads = { read: async () => readOf({}), forget: () => undefined };
+    const ok = foldCommandSource(
+      reads,
+      async () => {
+        calls += 1;
+        return [];
+      },
+      () => 0,
+    );
+    const broken = foldCommandSource(
+      reads,
+      async () => {
+        throw new Error('config');
+      },
+      () => 0,
+    );
+
+    const prepared = await ok.prepare?.();
+    await ok.read('a');
+    await ok.read('b');
+
+    expect(prepared).toEqual({ pricing: expect.any(String) });
+    expect(calls).toBe(1);
+    expect(await broken.prepare?.()).toBeUndefined();
+  });
+});

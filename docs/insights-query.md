@@ -399,21 +399,28 @@ page's `commands` figure added up over a period; the contract's comments own wha
   `analytics_command_groups`, one per session and group) hold counts, milliseconds, micro-dollars and the contract's fixed
   words, never a command, path or tool name. They were added **without moving the index version**, so no session was read
   again for them. A session's answer goes with its row (forgotten, rebuilt) and is dropped when the session ends again.
-- **Filled by the Context reader.** The `usage-command-costs` job (every minute, then every 20 s while sessions are due) reads
-  a session through `FoldReads`, the reader and cache Context uses, so a transcript is folded once for both. A session that
-  ended in the last day is read first, eight a pass; sessions that started in the last 30 days are filled in newest first, eight
-  a pass, only when nothing fresh is due and ingestion is idle. A pass stops starting reads once it has held a second, and gives
-  way while a Context or Time page is being read. It reads through a fold store of its own (three folds), never Context's shared
-  cache, so a walk of old sessions cannot push out a page somebody is looking at.
-  A read the reader stopped at a limit is not stored: the reader's cache continues it next pass. A read that cannot go on is
-  stored as a floor that says so; a transcript that cannot be read is remembered as not counted and left alone for six hours.
-- **The counting rules have a version** (`COMMAND_COST_RULES_VERSION`), stored with each session. An answer made under an older
-  version is not served (it is `notCounted`) and is read again, newest first, so a figure made by a rule that was since fixed
-  never stays. Bump it whenever `commandCostOf` or the fold it rides on counts differently.
+- **Filled by the Context reader's code, through a fold store of its own.** The `usage-command-costs` job (worker lane; a pass
+  looks for work every five minutes, and while sessions are still due the next one follows 20 s later: one such wait at a time)
+  reads a session through `FoldReads`, the reader Context uses, with the same limits and the same events and launch history, but
+  over a store of its own (three folds). It never touches Context's shared cache, so a walk of old sessions cannot push out a page
+  somebody is looking at, and a fold is dropped once its session was read to the end. A session that ended in the last day is read
+  first, eight a pass; sessions that started in the last 30 days are filled in newest first, eight a pass, only when nothing fresh
+  is due and ingestion is idle. A pass stops starting reads once it has held a second, and gives way while a Context or Time page
+  is being read. The price list is read once per pass; when it cannot be, the pass reads nothing and marks nothing.
+- **A limit is never an answer.** A read the reader stopped at a limit (bytes, or time that ran out, also before the first page) is
+  not stored: the next pass continues it. A session that moves nothing five passes in a row is remembered as not counted and left
+  alone for six hours; one that keeps moving through 200 bites is stored as the floor of what was read, saying so. A read that cannot
+  go on (a record too large, the memory share) is stored as a floor that says so; a transcript that cannot be read is remembered as
+  not counted and left alone for six hours. A cost the contract does not accept is stored as not counted, and one row the table
+  refuses holds back none of the others.
+- **Two things read a session again.** The counting rules have a version (`COMMAND_COST_RULES_VERSION`, kept beside the rules),
+  stored with each session: an answer made under an older version is not served (it is `notCounted`) and the session is read again,
+  newest first, whatever its age. And a session that had an unpriced request is read again when the price list changes.
 - **`notCounted` is never silent.** It is the sessions of the period without a stored answer: older than 30 days when this
   was added, not read yet, or unreadable.
 - **Dollars keep the price they were read at.** An edit to the rate catalog re-prices the overview's rows at the next ingestion
-  pass but does not re-read a session's commands, so a share of the input is of what the Context page showed when it was read.
+  pass but re-reads only sessions that had an unpriced request, so for the others a share of the input is of what the Context page
+  showed when it was read.
 
 ## Declared gaps
 

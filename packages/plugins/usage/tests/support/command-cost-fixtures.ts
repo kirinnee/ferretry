@@ -49,6 +49,8 @@ export class MemoryCommandStore implements CommandCostStore {
           state: entry.cost === undefined ? 'unread' : 'counted',
           readAt: entry.readAt,
           rulesVersion: entry.rulesVersion,
+          pricedWith: entry.pricedWith,
+          unpriced: entry.cost?.rows.some(row => row.unpricedRequests > 0) ?? false,
         },
       ]),
     );
