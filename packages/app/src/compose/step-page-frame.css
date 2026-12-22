@@ -290,6 +290,10 @@
   gap: 12px;
   min-height: 0;
 }
+/* No empty room kept under Next: the dialog's body keeps every pixel it can for the list (4 of 5 folder rows at 390x844, as on train 20). */
+.fy-spf--plain .fy-spf__footer {
+  min-height: 0;
+}
 .fy-spf--plain .fy-spf__stage {
   padding-block-start: 8px;
 }
@@ -394,14 +398,13 @@
   border-color: var(--border-strong);
 }
 
-/* A FOCUSED FIELD IS NEVER UNDER THE STUCK ACTIONS: whatever scrolls the page keeps the actions' height clear at the bottom. */
-:root:has([data-step-page]),
-:has(> .fy-spf) {
+/* A FOCUSED FIELD IS NEVER UNDER THE STUCK ACTIONS: the box that really scrolls (the shell's main column; create-project's dialog body sets its own
+   in create-sheet.tsx) keeps the actions' height clear at the bottom. */
+.fy-main:has([data-step-page]) {
   scroll-padding-block-end: 120px;
 }
 @media (max-width: 599.98px) {
-  :root:has([data-step-page]),
-  :has(> .fy-spf) {
-    scroll-padding-block-end: 176px;
+  .fy-main:has([data-step-page]) {
+    scroll-padding-block-end: 200px;
   }
 }

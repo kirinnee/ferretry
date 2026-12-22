@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { hiddenFocusStops, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -121,6 +121,8 @@ describe('create a project', () => {
         '/home/sam/.ferretry-worktrees/11111111-1111-4111-8111-111111111111/',
       );
       expect(await tab.locator('[data-stray]').count()).toBe(3);
+      // Tabbing through Defaults never lands a control fully under the stuck footer (the dialog's body keeps room for it).
+      expect(await hiddenFocusStops(tab), 'no focused control is hidden under the footer').toEqual([]);
       // The runtime dropdown: the machine's default first, what cannot start greyed with the daemon's reason.
       await tab.locator('[data-defaults-runtime] button').first().click();
       await tab.waitForSelector('[role="option"]');

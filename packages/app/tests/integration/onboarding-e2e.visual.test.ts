@@ -28,7 +28,7 @@ import { cpus, loadavg } from 'node:os';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { fullGrid, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
-import { footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
+import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
 setDefaultTimeout(280_000);
@@ -229,6 +229,8 @@ const countersOf = (variant: Variant): { key: string; n: number; of: number; bar
 
 /** The ending: ONE primary 44px button (the footer's "Open this machine"), the rest real secondary buttons, a summary, nothing under the footer. */
 const endPage = async (tab: Page, variant: Variant, key: string): Promise<void> => {
+  // Tabbing through the ending never lands a control fully under the stuck actions (the scroll box keeps room for them).
+  expect(await hiddenFocusStops(tab), `${key}: no focused control is hidden under the actions`).toEqual([]);
   const row = await footerButtons(tab);
   expect(
     row.map(button => button.label),
@@ -342,24 +344,31 @@ describe('the first run, end to end', () => {
         // ── the setup flow opens on the machine that answered ───────────────────────────────────────────────────────
         await tab.waitForURL(/\/onboarding\/setup\?phase=daemon&journey=add-daemon/u);
         // ── "Which AI do you want to use?" is the first page, over the machine's REAL provider catalog ─────────────────
+        // "Connected to <machine>" is NOT drawn over a step page (it lay over the question, the ferret and the bar): it is in the page, as a one-pixel
+        // status line for a screen reader. It must be THERE (a missing toast fails this), measured while a step page is up.
+        const toastDrawn = await tab.evaluate(async () => {
+          const until = Date.now() + 8_000;
+          while (Date.now() < until) {
+            const toast = document.querySelector('[data-paired-toast]');
+            if (toast !== null && document.querySelector('[data-step-page]') !== null) {
+              const box = toast.getBoundingClientRect();
+              return {
+                w: box.width,
+                h: box.height,
+                close: document.querySelector('.fy-pair-toast__close')?.getBoundingClientRect().width ?? 0,
+              };
+            }
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          return null;
+        });
+        expect(toastDrawn, 'the Connected toast is in the page on a step page (as a status line)').not.toBeNull();
+        expect(
+          Math.max(toastDrawn?.w ?? 99, toastDrawn?.h ?? 99, toastDrawn?.close ?? 99),
+          'the toast draws nothing over a step page',
+        ).toBeLessThanOrEqual(1);
         await reach(tab, 'onboarding.agents');
         walked.push('onboarding.agents');
-        // "Connected to <machine>" is NOT drawn over a step page (it lay over the question, the ferret and the bar): it stays as a one-pixel status line for a screen reader.
-        const toastDrawn = await tab.evaluate(() => {
-          const toast = document.querySelector('[data-paired-toast]');
-          if (toast === null) return null;
-          const box = toast.getBoundingClientRect();
-          return {
-            w: box.width,
-            h: box.height,
-            close: document.querySelector('.fy-pair-toast__close')?.getBoundingClientRect().width ?? 0,
-          };
-        });
-        if (toastDrawn !== null)
-          expect(
-            Math.max(toastDrawn.w, toastDrawn.h, toastDrawn.close),
-            'the toast draws nothing over a step page',
-          ).toBeLessThanOrEqual(1);
         const agentRow = (row: string) => tab.locator(`[data-choice="${row}"]`);
         const agentBox = (row: string) => agentRow(row).locator('input');
         expect(await agentBox('claude-code').isChecked(), 'Which AI: Claude is installed here, so it is ticked').toBe(
@@ -679,6 +688,15 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-only-on]').textContent(), 'the chip names the machine').toBe(
           `Only on ${MACHINE_B.name}`,
         );
+        // One line about leaving it for later, the page's own and the precise one: the frame's general sentence under Skip for now is not drawn here.
+        expect(
+          await tab.locator('[data-passkey-step]').innerText(),
+          'the passkey page says where it can be added later',
+        ).toContain('Settings › Security');
+        expect(
+          await tab.locator('[data-step-later-means]:visible').count(),
+          'the frame\'s "You can do this later in Settings." is not drawn on the passkey page',
+        ).toBe(0);
         // The page's act is the footer primary ("Add a passkey"); the way past is the frame's own *Skip for now* (the page has no quiet
         // "Not now" of its own: that one recorded the page DONE, and the end page then ticked a passkey nobody added).
         expect(await tab.locator('[data-step-quiet]').count(), 'the passkey page has no quiet action of its own').toBe(
