@@ -16,13 +16,14 @@
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
  * It copies no rule: the checks, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
- * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the whole-repo ledgers, SIT, the browser tier.
+ * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers,
+ * SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
  *
  * Which groups: a file reaches 100% in ONE group, so the groups run are the owners (config/test-groups.json, the CI owner rule) of every
  * test of that tier that lives in the file's package or imports it by name. A file only a test in another package reaches is the one gap
  * this heuristic can miss, and the report names the groups it ran so the author can add the group.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
 export type Kind = 'adapter' | 'lib';
@@ -41,12 +42,24 @@ export interface Plan {
   readonly extraUnit: ReadonlyMap<string, readonly string[]>;
   /** int group -> the visual tests it owns, when the app kit changed. */
   readonly visualGroups: ReadonlyMap<string, readonly string[]>;
+  /** tier -> group -> the changed or deleted tests it owns: that group runs, so a red changed test is a gap. */
+  readonly testGroups: ReadonlyMap<Tier, ReadonlyMap<string, readonly string[]>>;
+  /** What this diff touches that the preflight does not judge, said out loud. */
+  readonly notes: readonly string[];
   readonly gaps: readonly string[];
 }
 
 /** `packages/core/<id>`, `packages/plugins/<id>` or `packages/<x>`: the package a file belongs to. */
 export const packageRoot = (file: string): string | undefined =>
   /^(packages\/(?:core|plugins)\/[^/]+|packages\/[^/]+)\//u.exec(file)?.[1];
+
+/** The tier a test file belongs to, by its folder; undefined for any other file. */
+export const testTier = (file: string): Tier | undefined => {
+  if (!file.startsWith('packages/') || !/\.test\.tsx?$/u.test(file)) return undefined;
+  if (/\/tests\/unit\//u.test(file)) return 'unit';
+  if (/\/tests\/integration\//u.test(file)) return 'int';
+  return undefined;
+};
 
 const isTest = (file: string): boolean => /\/tests\//u.test(file) || /\.test\.tsx?$/u.test(file);
 const isSource = (file: string): boolean => /\.(?:ts|tsx|mts|cts)$/u.test(file) && !file.endsWith('.d.ts');
@@ -89,6 +102,7 @@ export const pickGroups = (file: string, tier: Tier, finder: Finder, groups: rea
 
 export const plan = (
   changed: readonly string[],
+  deleted: readonly string[],
   finder: Finder,
   groups: { unit: TestGroup[]; int: TestGroup[] },
 ): Plan => {
@@ -105,22 +119,40 @@ export const plan = (
       );
     picks.push(pick);
   }
-  const manifests = changed.filter(isManifest);
+  // A deleted file still decides what the full check runs: a deleted manifest, kit file or package file moves the checks, the kit and the manifests.
+  const touched = [...changed, ...deleted];
+  const manifests = touched.filter(isManifest);
   const extraUnit = new Map<string, readonly string[]>();
   if (manifests.length > 0)
     for (const probe of ['packages/app/tests/unit/x.test.ts', 'packages/plugins/usage/tests/unit/x.test.ts'])
       for (const owner of ownersOf('unit', probe, groups.unit).slice(0, 1))
         extraUnit.set(owner, [...(extraUnit.get(owner) ?? []), `manifest changed (${probe.split('/tests/')[0]})`]);
   const visualGroups = new Map<string, string[]>();
-  if (changed.some(isKit))
+  if (touched.some(isKit))
     for (const test of finder.visual()) {
       const owner = ownersOf('int', test, groups.int)[0];
       if (owner !== undefined) visualGroups.set(owner, [...(visualGroups.get(owner) ?? []), test]);
     }
-  const checks = changed.some(f =>
+  const checks = touched.some(f =>
     /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
   );
-  return { checks, manifests, picks, extraUnit, visualGroups, gaps };
+  // A changed test runs in its owner group (a red changed test fails there); a deleted one runs its group too (the rest of it must still pass).
+  // What those tests covered is the ledger of the package's lib/adapters files: not judged here, and it says so.
+  const testGroups = new Map<Tier, Map<string, string[]>>();
+  const notes: string[] = [];
+  for (const file of touched.filter(f => testTier(f) !== undefined)) {
+    const tier = testTier(file) as Tier;
+    const owner = ownersOf(tier, file, tier === 'int' ? groups.int : groups.unit)[0];
+    if (owner === undefined) continue;
+    const forTier = testGroups.get(tier) ?? new Map<string, string[]>();
+    forTier.set(owner, [...(forTier.get(owner) ?? []), file]);
+    testGroups.set(tier, forTier);
+    const root = packageRoot(file);
+    notes.push(
+      `${deleted.includes(file) ? 'deleted' : 'changed'} test ${file}: its group ${owner} runs, but the ${tier} ledger of ${root ?? 'its package'}'s source files is not judged for a test change`,
+    );
+  }
+  return { checks, manifests, picks, extraUnit, visualGroups, testGroups, notes, gaps };
 };
 
 /** Every group of one tier the plan runs, in one list. */
@@ -128,6 +160,7 @@ export const groupsOf = (p: Plan, tier: Tier): string[] => {
   const out = new Set<string>();
   for (const pick of p.picks) if (pick.tier === tier) for (const g of pick.groups.keys()) out.add(g);
   if (tier === 'int') for (const g of p.visualGroups.keys()) out.add(g);
+  for (const g of p.testGroups.get(tier)?.keys() ?? []) out.add(g);
   if (tier === 'unit') for (const g of p.extraUnit.keys()) out.add(g);
   return [...out].sort();
 };
@@ -140,6 +173,7 @@ export const render = (p: Plan): string => {
     lines.push(
       `app kit changed: every visual test, ${String([...p.visualGroups.values()].flat().length)} file(s), int groups ${[...p.visualGroups.keys()].join(', ')}`,
     );
+  for (const note of p.notes) lines.push(`note: ${note}`);
   if (p.manifests.length > 0)
     lines.push(
       `manifest changed (${p.manifests.join(', ')}): scripts/gen tests + unit groups ${[...p.extraUnit.keys()].join(', ')}`,
@@ -149,11 +183,42 @@ export const render = (p: Plan): string => {
 
 // ---------------------------------------------------------------- the runner (the only part that touches git and processes)
 
-const sh = (args: readonly string[], env: Record<string, string> = {}, log?: string) => {
+/** One command run. `out` is stdout ALONE (the data); `text` is stdout then stderr (what a person reads). Never read an error as data: check `ok`. */
+export interface Ran {
+  readonly ok: boolean;
+  readonly out: string;
+  readonly text: string;
+}
+
+const sh = (args: readonly string[], env: Record<string, string> = {}, log?: string): Ran => {
   const run = Bun.spawnSync([...args], { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
-  const text = `${run.stdout.toString()}${run.stderr.toString()}`;
+  const out = run.stdout.toString();
+  const text = `${out}${run.stderr.toString()}`;
   if (log !== undefined) writeFileSync(log, text);
-  return { ok: run.exitCode === 0, text };
+  return { ok: run.exitCode === 0, out, text };
+};
+
+export type Diff =
+  | { readonly ok: true; readonly mergeBase: string; readonly changed: string[]; readonly deleted: string[] }
+  | { readonly ok: false; readonly error: string };
+
+/** What `base...HEAD` changed and deleted. Every git failure is an error here, never a file name. */
+export const readDiff = (base: string, run: (args: readonly string[]) => Ran = args => sh(args)): Diff => {
+  const mergeBase = run(['git', 'merge-base', base, 'HEAD']);
+  if (!mergeBase.ok || mergeBase.out.trim() === '')
+    return {
+      ok: false,
+      error: `no merge-base of ${base} and HEAD here; fetch the base (git fetch origin rebuild/5.0-after)`,
+    };
+  const point = mergeBase.out.trim();
+  const names = (filter: string): { ok: true; files: string[] } | { ok: false } => {
+    const diff = run(['git', 'diff', '--name-only', '--no-renames', `--diff-filter=${filter}`, `${point}...HEAD`]);
+    return diff.ok ? { ok: true, files: diff.out.split('\n').filter(Boolean) } : { ok: false };
+  };
+  const changed = names('d');
+  const deleted = names('D');
+  if (!changed.ok || !deleted.ok) return { ok: false, error: `git diff ${point}...HEAD failed` };
+  return { ok: true, mergeBase: point, changed: changed.files, deleted: deleted.files };
 };
 
 const tail = (text: string, n = 12): string => text.trim().split('\n').slice(-n).join('\n');
@@ -170,10 +235,13 @@ const trouble = (text: string): string => {
 const gitFinder = (): Finder => {
   const spec = (tier: Tier): string =>
     tier === 'int' ? 'packages/**/tests/integration/**' : 'packages/**/tests/unit/**';
-  const list = (args: readonly string[]): string[] =>
-    sh(['git', ...args])
-      .text.split('\n')
-      .filter(f => /\.test\.tsx?$/u.test(f));
+  const list = (args: readonly string[]): string[] => {
+    const run = sh(['git', ...args]);
+    // `git grep -l` exits 1 when nothing matches: that is an empty answer, not a failure. Any other failure is.
+    if (!run.ok && !(args[0] === 'grep' && run.out === ''))
+      throw new Error(`git ${args[0] ?? ''} failed: ${tail(run.text, 2)}`);
+    return run.out.split('\n').filter(f => /\.test\.tsx?$/u.test(f));
+  };
   return {
     visual: () => list(['ls-files', '*.visual.test.ts', '*.visual.test.tsx']),
     inPackage: (root, tier) => list(['ls-files', `${root}/tests/${tier === 'int' ? 'integration' : 'unit'}`]),
@@ -198,19 +266,17 @@ const main = async (): Promise<number> => {
       console.error(`⚠️  could not fetch rebuild/5.0-after; using the local ${base}: ${tail(fetched.text, 2)}`);
   } else if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
     sh(['git', 'fetch', '--quiet', 'origin']);
-  const mergeBase = sh(['git', 'merge-base', base, 'HEAD']).text.trim();
-  if (mergeBase === '') {
-    console.error(
-      `❌ NOT READY: no merge-base of ${base} and HEAD here; fetch the base (git fetch origin rebuild/5.0-after)`,
-    );
+  const diff = readDiff(base);
+  if (!diff.ok) {
+    console.error(`❌ NOT READY: ${diff.error}`);
     return 1;
   }
-  const changed = sh(['git', 'diff', '--name-only', '--no-renames', '--diff-filter=d', `${mergeBase}...HEAD`])
-    .text.split('\n')
-    .filter(Boolean);
+  const { mergeBase, changed, deleted } = diff;
   const groups = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as { unit: TestGroup[]; int: TestGroup[] };
-  const p = plan(changed, gitFinder(), groups);
-  console.log(`🛫 preflight: ${String(changed.length)} changed file(s) since ${mergeBase.slice(0, 10)}\n${render(p)}`);
+  const p = plan(changed, deleted, gitFinder(), groups);
+  console.log(
+    `🛫 preflight: ${String(changed.length)} changed and ${String(deleted.length)} deleted file(s) since ${mergeBase.slice(0, 10)}\n${render(p)}`,
+  );
   if (process.argv.includes('--plan')) return 0;
 
   mkdirSync('coverage/preflight', { recursive: true });
@@ -228,31 +294,43 @@ const main = async (): Promise<number> => {
     const r = sh(['bun', 'test', 'scripts/gen'], {}, 'coverage/preflight/gen-tests.log');
     if (!r.ok) gaps.push(`scripts/gen tests failed (a manifest changed):\n${tail(r.text)}`);
   }
-  const width = Number(process.env.FY_PREFLIGHT_PARALLEL ?? '3');
+  const asked = Number.parseInt(process.env.FY_PREFLIGHT_PARALLEL ?? '3', 10);
+  const width = Number.isInteger(asked) && asked >= 1 ? asked : 3;
+  if (width !== asked)
+    console.error(
+      `⚠️  FY_PREFLIGHT_PARALLEL=${process.env.FY_PREFLIGHT_PARALLEL ?? ''} is not a count of at least 1; running ${String(width)} groups at once`,
+    );
   const ran = new Map<Tier, string[]>();
   for (const tier of ['int', 'unit'] as const) {
     const names = groupsOf(p, tier);
     const failed: string[] = [];
+    const finished = new Set<string>();
     const queue = [...names];
     console.log(`▶️  ${tier} groups: ${names.join(', ') || '(none)'}`);
     await Promise.all(
       Array.from({ length: Math.max(1, Math.min(width, names.length)) }, async () => {
         for (let g = queue.shift(); g !== undefined; g = queue.shift()) {
           const log = `coverage/preflight/${tier}-${g}.log`;
-          const child = Bun.spawn(['./scripts/ci/test.sh', tier, g], { stdout: Bun.file(log), stderr: Bun.file(log) });
+          // ONE descriptor for both streams: two files opened on the same path each write from offset 0 and overwrite one another.
+          const fd = openSync(log, 'w');
+          const child = Bun.spawn(['./scripts/ci/test.sh', tier, g], { stdout: fd, stderr: fd });
           const code = await child.exited;
+          closeSync(fd);
+          finished.add(g);
           if (code !== 0) failed.push(g);
           console.log(`${code === 0 ? '✅' : '❌'} ${tier} group ${g} (${log})`);
         }
       }),
     );
+    // A group counts as run only when it ran to its end: none that never started can pass for green.
+    for (const g of names.filter(name => !finished.has(name))) gaps.push(`${tier} group ${g} never ran`);
     for (const g of failed)
       gaps.push(
         `${tier} group ${g} FAILED (see coverage/preflight/${tier}-${g}.log):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
       );
     ran.set(
       tier,
-      names.filter(g => !failed.includes(g)),
+      names.filter(g => finished.has(g) && !failed.includes(g)),
     );
     const files = p.picks.filter(pick => pick.tier === tier).map(pick => pick.file);
     if (files.length === 0) continue;
@@ -266,14 +344,14 @@ const main = async (): Promise<number> => {
     const r = sh(['./scripts/ci/coverage-ledger.sh', tier, ...lcovs], { FY_LEDGER_ONLY: only });
     if (!r.ok)
       gaps.push(
-        `${tier} ledger (groups run: ${(ran.get(tier) ?? []).join(', ')}):\n${tail(r.text, 20)}\n   fix: test the missed lines in the group that owns the file; if another group's test reaches it, run that group too (FY_PREFLIGHT_BASE / add the test to the same package)`,
+        `${tier} ledger (groups run: ${(ran.get(tier) ?? []).join(', ')}):\n${tail(r.text, 20)}\n   fix: test the missed lines in the group that owns the file; if only a test in another package reaches it, the group choice here missed it: add that test to the file's own package, or judge the file with the full check`,
       );
     else console.log(tail(r.text, 1));
   }
 
   if (gaps.length === 0) {
     console.log(
-      `\n✅ READY: every gate this diff touches passed (${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)). Not judged here: Static's tsc/knip, the whole-repo ledgers, SIT.`,
+      `\n✅ READY: every gate this diff touches passed (${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)). Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers, SIT, the browser tier.`,
     );
     return 0;
   }

@@ -84,3 +84,17 @@ test('an empty only-list is an error, never a pass', () => {
   });
   expect(result.status).toBe(1);
 });
+
+test('a named file that only declares types is in no ledger: it is left out, and a diff of nothing else passes instead of failing', () => {
+  const root = setup();
+  const types = 'packages/plugins/x/daemon/adapters/types-only.ts';
+  writeFileSync(join(root, types), 'export interface Shape {\n  readonly id: string;\n}\n');
+  const alone = run(root, [types]);
+  expect(alone.status).toBe(0);
+  expect(alone.text).toContain('nothing to judge');
+  expect(alone.text).not.toContain('matches the complete');
+  // Beside a real source it is simply not judged, and the real one still is.
+  const both = run(root, [types, B]);
+  expect(both.status).toBe(1);
+  expect(both.text).toContain(`${B} reaches 100% in no single test group`);
+});

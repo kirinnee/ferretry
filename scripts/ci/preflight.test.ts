@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { type Finder, groupsOf, isManifest, kindOf, packageRoot, plan, render } from './preflight.ts';
+import { type Finder, groupsOf, isManifest, kindOf, packageRoot, plan, readDiff, render } from './preflight.ts';
 
 const groups = {
   unit: [
@@ -46,6 +46,7 @@ test('plan: a changed adapter picks the int groups of its package tests and of t
   ];
   const p = plan(
     ['packages/plugins/x/daemon/adapters/a.ts', 'packages/plugins/x/daemon/lib/l.ts', 'docs/x.md'],
+    [],
     finder(tests),
     groups,
   );
@@ -57,16 +58,16 @@ test('plan: a changed adapter picks the int groups of its package tests and of t
 });
 
 test('plan: a changed file with no test that can reach it is a gap, named', () => {
-  const p = plan(['packages/plugins/x/daemon/adapters/a.ts'], finder([]), groups);
+  const p = plan(['packages/plugins/x/daemon/adapters/a.ts'], [], finder([]), groups);
   expect(p.gaps).toHaveLength(1);
   expect(p.gaps[0]).toContain('packages/plugins/x/daemon/adapters/a.ts: no int test');
 });
 
 test('plan: a manifest adds the app and usage unit groups; a docs-only diff runs nothing', () => {
-  const p = plan(['packages/plugins/x/manifest.ts'], finder([]), groups);
+  const p = plan(['packages/plugins/x/manifest.ts'], [], finder([]), groups);
   expect(groupsOf(p, 'unit')).toEqual(['u-app', 'u-usage']);
   expect(p.manifests).toEqual(['packages/plugins/x/manifest.ts']);
-  const docs = plan(['docs/standards/ci-cd/index.md'], finder([]), groups);
+  const docs = plan(['docs/standards/ci-cd/index.md'], [], finder([]), groups);
   expect(docs.checks).toBe(false);
   expect(docs.picks).toEqual([]);
 });
@@ -76,10 +77,64 @@ test('plan: a change under the app kit runs every visual test through the int gr
     'packages/plugins/x/tests/integration/a.visual.test.ts',
     'packages/plugins/y/tests/integration/b.visual.test.ts',
   ];
-  const kit = plan(['packages/app/src/ui/barrel.ts'], finder([], visual), groups);
+  const kit = plan(['packages/app/src/ui/barrel.ts'], [], finder([], visual), groups);
   expect([...kit.visualGroups.keys()].sort()).toEqual(['i-x', 'i-y']);
   expect(groupsOf(kit, 'int')).toEqual(['i-x', 'i-y']);
   expect(render(kit)).toContain('app kit changed: every visual test, 2 file(s)');
-  const other = plan(['packages/app/src/pages/home.ts'], finder([], visual), groups);
+  const other = plan(['packages/app/src/pages/home.ts'], [], finder([], visual), groups);
   expect(other.visualGroups.size).toBe(0);
+});
+
+test('plan: a deleted file still moves the checks, the manifests and the app kit; a changed or deleted test runs its owner group and says its ledger is not judged', () => {
+  const visual = ['packages/plugins/x/tests/integration/a.visual.test.ts'];
+  const gone = plan(
+    [],
+    ['packages/plugins/x/daemon/lib/old.ts', 'packages/plugins/x/manifest.ts', 'packages/app/src/ui/old.tsx'],
+    finder([], visual),
+    groups,
+  );
+  expect(gone.checks).toBe(true);
+  expect(gone.manifests).toEqual(['packages/plugins/x/manifest.ts']);
+  expect([...gone.visualGroups.keys()]).toEqual(['i-x']);
+  const tests = plan(
+    ['packages/plugins/x/tests/unit/two.test.ts'],
+    ['packages/plugins/y/tests/integration/old.test.ts'],
+    finder([]),
+    groups,
+  );
+  expect(groupsOf(tests, 'unit')).toEqual(['u-x']);
+  expect(groupsOf(tests, 'int')).toEqual(['i-y']);
+  expect(render(tests)).toContain('note: changed test packages/plugins/x/tests/unit/two.test.ts');
+  expect(render(tests)).toContain('note: deleted test packages/plugins/y/tests/integration/old.test.ts');
+});
+
+const git = (cwd: string, ...args: string[]) => {
+  const run = Bun.spawnSync(['git', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
+  if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+};
+
+test('readDiff: an unresolvable base is an error, never a "changed file"; a diff of only deletions lists them as deleted', async () => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'preflight-diff-'));
+  const original = process.cwd();
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    mkdirSync(join(dir, 'packages/p/lib'), { recursive: true });
+    writeFileSync(join(dir, 'packages/p/lib/old.ts'), 'export const a = 1;\n');
+    writeFileSync(join(dir, 'keep.txt'), 'k\n');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'one');
+    git(dir, 'checkout', '-q', '-b', 'work');
+    git(dir, 'rm', '-q', 'packages/p/lib/old.ts');
+    git(dir, 'commit', '-q', '-m', 'delete');
+    process.chdir(dir);
+    expect(readDiff('nope-not-a-ref')).toMatchObject({ ok: false });
+    const diff = readDiff('main');
+    expect(diff).toMatchObject({ ok: true, changed: [], deleted: ['packages/p/lib/old.ts'] });
+  } finally {
+    process.chdir(original);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

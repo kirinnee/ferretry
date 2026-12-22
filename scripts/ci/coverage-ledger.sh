@@ -70,12 +70,26 @@ if [[ ${mode} == "unit" && -n ${FY_CI_SCOPE_FILE:-} ]]; then
 fi
 # One alternation of the skipped plugins' folders (empty when nothing is skipped), for awk's path tests.
 skipped_alternation="$(IFS='|' && echo "${skipped_rels[*]:-}")"
+# What counts as a source file with something to cover: a declaration at the top level or an indented const/let/var. One pattern for the ledger's
+# source list and for the preflight's named files, so a types-only file (interfaces, type aliases) is judged by neither.
+source_pattern='^(export )?(async )?(function|class|const|let|var|enum)\b|^[[:space:]]*(const|let|var)\b'
 only_file="${FY_LEDGER_ONLY:-}"
 only_sorted=""
 if [[ -n ${only_file} ]]; then
   [[ -s ${only_file} ]] || { echo "❌ FY_LEDGER_ONLY (${only_file}) is missing or empty" >&2 && exit 1; }
   only_sorted="$(mktemp)"
   sort -u "${only_file}" >"${only_sorted}"
+  # A named file with no declaration (types only) is in no ledger, exactly as without FY_LEDGER_ONLY: leave it out, and pass when none is left.
+  declared="$(mktemp)"
+  while IFS= read -r named; do
+    [[ -f ${named} ]] && grep -qE "${source_pattern}" "${named}" && echo "${named}"
+  done <"${only_sorted}" >"${declared}" || true
+  if [[ ! -s ${declared} ]]; then
+    rm -f "${declared}"
+    echo "✅ PREFLIGHT ledger: none of the $(wc -l <"${only_sorted}" | tr -d ' ') named file(s) declares anything the ${mode} ledger counts (types only); nothing to judge. This is NOT the complete ${mode} production ledger."
+    exit 0
+  fi
+  mv "${declared}" "${only_sorted}"
 fi
 # A SCOPED run judges a PLATFORM file (not under packages/plugins/) only when a test that ran names it: its own tests are
 # then in the run. A platform file nothing that ran imports is exercised only by the skipped plugins' tests, so under 100%
@@ -212,7 +226,7 @@ awk '
 # GNU grep rather than rg, for the POSIX-only promise above; on these directories the two list the
 # same files.
 grep -rlE --include='*.ts' --include='*.tsx' --include='*.mts' --include='*.cts' \
-  '^(export )?(async )?(function|class|const|let|var|enum)\b|^[[:space:]]*(const|let|var)\b' "${scope_dirs[@]}" |
+  "${source_pattern}" "${scope_dirs[@]}" |
   sort -u >"${source_list}"
 [[ -n ${only_sorted} ]] && { comm -12 "${source_list}" "${only_sorted}" >"${source_list}.only" && mv "${source_list}.only" "${source_list}"; }
 awk '
