@@ -214,7 +214,6 @@ export function layoutTree(
     for (const child of children)
       links.push({ from: parent.id, to: child.id, d: `M${railX} ${child.y + child.h / 2}H${child.x - 1}` });
   }
-  const last = laid[laid.length - 1];
   const right = Math.max(...laid.map(node => node.x + node.w));
   return {
     nodes: laid,
