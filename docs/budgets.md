@@ -52,7 +52,16 @@ It sends only the login's entry (and, as its own second call, the `timeZone`) to
 budget IN EFFECT, so every other key, every comment and every other login's waiting change are left as they are. It
 follows the file's rules below exactly, and says when an edit is held, what still waits and what it replaced. The Budgets
 form in the app does the same: its fields are what is in effect, and a waiting value stands beside the field.
-`--dry-run` and `--json` work as usual; `--json` always carries `outcome`, `waiting`, `replaced` and `problem`.
+`--dry-run` and `--json` work as usual; `--json` always carries `outcome`, `waiting`, `replaced` and `problem`, also
+when a call failed. Exit 0 when what was asked IS in effect (a problem elsewhere in the file is said first and does not fail
+it); 1 when it is held or a call failed.
+
+**"In effect" is what the kernel says, never the meter.** `GET /v1/usage/budgets` answers `limits` (and `timeZone`, `publicFeed`)
+from the version of `usage.yaml` in effect, with the `etag` of the text on disk they were read with, and `budgets`, the METER
+(spend, level, pause: the last measurement, which lags a save). A save is built on `limits`, never on the meter, and always
+sends that `etag`: a stale one is a 409 and nothing is written, so a limit someone just lowered can never go back up through
+a stale copy. After a 409 `fy` reads again once and applies only the fields the person named to the new values (a second
+409 is said, nothing saved); the form keeps what was typed, shows the new values and waits for Save again.
 
 ### Who may change it
 
