@@ -89,9 +89,7 @@ wait	packages/plugins/agenda/tests/unit/app/ferret-store.test.ts
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
 wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
 wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
-wait	packages/plugins/browsers/tests/unit/app/browser/browser-panel-instance-tabs.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/unified-browser-surface.test.tsx
-wait	packages/plugins/browsers/tests/unit/app/browser/use-settled-busy.test.tsx
 wait	packages/plugins/browsers/tests/unit/target/worker-seam.test.ts
 wait	packages/plugins/browsers/tests/unit/tools/pairing-screen-evidence.test.ts
 wait	packages/plugins/browsers/tests/unit/tools/pairing-screen.test.ts
@@ -103,9 +101,6 @@ wait	packages/plugins/claude-code/tests/unit/harness/token-fd-tmux.test.ts
 server	packages/plugins/codex/tests/unit/app-server-launch.test.ts
 wait	packages/plugins/codex/tests/unit/onboarding-pages.test.tsx
 wait	packages/plugins/connections/tests/unit/app/carrier-drops-card.test.ts
-wait	packages/plugins/connections/tests/unit/app/carrier-router-guess-retry.test.ts
-wait	packages/plugins/connections/tests/unit/app/carrier-router-refusal-retry.test.ts
-wait	packages/plugins/connections/tests/unit/app/tunnel-held-card.test.ts
 server	packages/plugins/connections/tests/unit/runtime/compose-b.test.ts
 server	packages/plugins/connections/tests/unit/runtime/tunnel-door.test.ts
 server,wait	packages/plugins/connections/tests/unit/tunnel/kernel-boundary.test.ts
