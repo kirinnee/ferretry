@@ -182,7 +182,7 @@ const privateThemePacks: readonly Bun.BunPlugin[] =
  * every build, which is every cache miss: a source file the bundle reads that no pattern covers fails the build, naming it, so the
  * list can never silently fall behind the code. A file under `node_modules` is covered by `bun.lock` (a pattern).
  */
-const assertInputsCovered = (label: string, metafile: unknown): void => {
+const assertInputsCovered = (label: string, metafile: unknown, entry?: string): void => {
   const parsed = (typeof metafile === 'string' ? JSON.parse(metafile) : metafile) as
     | { inputs?: Record<string, unknown> }
     | undefined;
@@ -193,7 +193,11 @@ const assertInputsCovered = (label: string, metafile: unknown): void => {
   const uncovered = keys
     .map(key => key.replace(/\?.*$/u, ''))
     .filter(key => !key.includes(':') || key.startsWith('/'))
-    .map(key => relative(workspace, isAbsolute(key) ? key : resolve(process.cwd(), key)))
+    .map(key => (isAbsolute(key) ? key : resolve(process.cwd(), key)))
+    // A scene entry a test writes outside the repository (a temporary directory with a name of its own) is never the same path twice, so its
+    // cache entry is its own: it needs no pattern.
+    .filter(key => key !== entry || key.startsWith(`${workspace}/`))
+    .map(key => relative(workspace, key))
     .filter(path => !path.split('/').includes('node_modules') && !globs.some(glob => glob.match(path)));
   if (uncovered.length > 0)
     throw new Error(
@@ -220,7 +224,7 @@ const bundleOf = async (
     metafile: true,
   });
   if (!result.success) throw new Error(`❌ ${label} did not build:\n${result.logs.join('\n')}`);
-  assertInputsCovered(label, result.metafile);
+  assertInputsCovered(label, result.metafile, entry);
   const sheets = result.outputs.filter(output => output.path.endsWith('.css'));
   const script = result.outputs.find(output => output.path.endsWith('.js'));
   if (script === undefined) throw new Error(`❌ ${label} made no script`);
