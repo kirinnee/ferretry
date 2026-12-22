@@ -1,8 +1,8 @@
 /** A real `asks.sqlite` on a real worker thread, wired the way the daemon wires it: the state grant, then the worker. */
-import { milliseconds } from '@ferretry/std';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
+import { inThreadDatabases } from '@ferretry/kernel/testing';
 import type { WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
 import { type SnapshotWorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
@@ -47,17 +47,24 @@ export interface RigOptions {
   /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
   readonly secrets?: readonly string[];
   readonly reach?: AsksServiceDeps['reach'];
+  /** The service's timers (the apply deadline). Default: {@link inLoopTurns}; a test that needs others passes its own. */
+  readonly after?: (ms: number, fn: () => void) => () => void;
 }
 
-/** A timer that fires after a few turns of the event loop; the returned function cancels it. */
-const turns = (fn: () => void, count = 25): (() => void) => {
+/**
+ * The service's timers (an apply deadline) count turns of the event loop, ~5 per millisecond of the deadline, instead of waiting real time: a raiser
+ * that never answers is given up on after a few hundred turns and one that answers is heard long before. No test waits for a real deadline.
+ */
+const inLoopTurns = (ms: number, run: () => void): (() => void) => {
+  let turns = Math.max(1, Math.floor(ms * 5));
   let live = true;
-  const step = (left: number): void => {
+  const turn = (): void => {
     if (!live) return;
-    if (left === 0) fn();
-    else setImmediate(() => step(left - 1));
+    turns -= 1;
+    if (turns <= 0) run();
+    else setImmediate(turn);
   };
-  setImmediate(() => step(count));
+  setImmediate(turn);
   return () => {
     live = false;
   };
@@ -67,9 +74,11 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   const home = options.home ?? (await mkdtemp(`${tmpdir()}/fy-asks-db-`));
   const port = state.createStatePort({ home, pluginId: 'asks', fs: state.createMemoryHostFs(), files: [AsksDbFile] });
   const handles: WorkerHandle[] = [];
+  // The database code runs in this thread (as the test host's does): a thread costs ~100 ms to start, and what a thread alone shows is proven in the kernel's integration tier.
+  const threads = inThreadDatabases(bunWorkers());
   const recording: WorkersPort = {
     start: (url, startOptions) => {
-      const handle = bunWorkers().start(url, startOptions);
+      const handle = threads.start(url, startOptions);
       handles.push(handle);
       return handle;
     },
@@ -102,10 +111,8 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
       clock: {
         now,
         nowMs: () => clock.nowMs(),
-        // A rig that names a short apply deadline wants it to RUN OUT: a few turns of the loop stand for it (a raiser that
-        // answers settles in microtasks, so only a raiser that is held ever reaches it). Nothing waits on a real clock.
-        after: (ms, fn) => (options.applyDeadlineMs === undefined ? clock.after(milliseconds(ms), fn) : turns(fn)),
-        yieldToLoop: () => clock.sleep(milliseconds(0)),
+        after: (ms, fn) => (options.after ?? inLoopTurns)(ms, fn),
+        yieldToLoop: () => new Promise<void>(resolve => setImmediate(resolve)),
       },
       publish: {
         answered: payload => void published.answered.push(payload),

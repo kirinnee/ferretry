@@ -5,10 +5,8 @@ import { daemonConnection, daemonId } from '../../../app/lib/machine.ts';
 import { askWorld } from '../../support/app/ask-world.ts';
 
 const D = daemonId('daemon-a');
-/** The store's clock: a test moves it, so "a second later" costs no real second. */
-const time = { at: Date.now() };
 const immediate = {
-  now: () => time.at,
+  now: () => Date.now(),
   schedule: (run: () => void) => {
     setImmediate(run);
     return () => undefined;
@@ -106,6 +104,7 @@ describe('the store the notification watch reads', () => {
 
   it('keeps the last good list and says a read failed, never "no ferrets"', async () => {
     let fail = false;
+    let later = Date.now();
     const client = {
       ...askWorld().client(),
       conditional: async () => {
@@ -113,10 +112,11 @@ describe('the store the notification watch reads', () => {
         return { status: 200, etag: '"x"', body: [{ id: 'f1' }] };
       },
     } as never;
-    const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), immediate);
+    const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), { ...immediate, now: () => later });
     await store.refresh();
     fail = true;
-    time.at += 1100;
+    // The store reads the failure only after its throttle; the clock it is given moves past it, no time is spent.
+    later += 1_100;
     await store.refresh();
     expect(store.getSnapshot().daemons.get(D)).toMatchObject({ listFailed: true });
     expect(store.getSnapshot().daemons.get(D)?.sessions).toHaveLength(1);

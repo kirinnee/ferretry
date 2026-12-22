@@ -124,36 +124,10 @@ function Machine({ daemon, kind }: { readonly daemon: string; readonly kind: Req
   return <RequestsHost {...props} />;
 }
 
-/** A turn of the event loop (queued work runs), never a timer. */
-const turn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 const settle = async (): Promise<void> => {
-  await interact(turn);
-};
-/**
- * The page's timers (and `Date.now`) as a manual clock for every test of the suite that calls it: `wait(ms)` moves it in
- * short steps with a turn between them, so a card's slow read and a tap's deadline run out without real time passing.
- */
-const pageClock = (): { readonly wait: (ms: number) => Promise<void> } => {
-  let clock: ManualClock | null = null;
-  beforeEach(() => {
-    clock = installManualClock();
+  await interact(async () => {
+    await new Promise(resolve => setImmediate(resolve));
   });
-  afterEach(() => {
-    clock?.restore();
-    clock = null;
-  });
-  return {
-    wait: async ms => {
-      const current = clock;
-      if (current === null) throw new Error('pageClock().wait ran outside a test');
-      await interact(async () => {
-        for (let left = ms; left > 0; left -= 20) {
-          current.advance(Math.min(20, left));
-          await turn();
-        }
-      });
-    },
-  };
 };
 const click = async (element: Element | null): Promise<void> => {
   const target = must(element, 'a clickable') as HTMLElement;
@@ -164,8 +138,16 @@ const shown = (): string | null =>
 const notNow = (): Element | null => document.body.querySelector('[aria-label="Not now"]');
 const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').length;
 
+// The slow reads and the waits for them run on a clock the test moves: no real time is spent.
+let clock: ManualClock;
+beforeEach(() => {
+  const date = Date.now;
+  clock = installManualClock();
+  Date.now = date; // the suite sets the system time itself (`setSystemTime`), which a card's freshness reads
+});
 afterEach(() => {
   setSystemTime();
+  clock.restore();
   tappedAsks.take('m');
   window.history.replaceState(null, '', '/');
   forgetColdAsk();
@@ -660,7 +642,6 @@ describe('a card that settles late', () => {
 });
 
 describe('a kind that registers after the modal has mounted', () => {
-  const page = pageClock();
   it('keeps a cold tap pending until its kind has registered and listed, and opens that card, not the first in line', async () => {
     window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A1');
     forgetColdAsk();
@@ -702,7 +683,9 @@ describe('a kind that registers after the modal has mounted', () => {
       await settle();
       // The code stays on screen (never swapped for another card) while the tapped card's own kind is still slow.
       expect(shown()).toBe('c');
-      await page.wait(200);
+      await interact(async () => {
+        clock.advance(200);
+      });
       expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
@@ -746,7 +729,9 @@ describe('a kind that registers after the modal has mounted', () => {
       await interact(() => tappedAsks.want('m', 'A99'));
       await settle();
       expect(shown()).toBeNull();
-      await page.wait(120);
+      await interact(async () => {
+        clock.advance(120);
+      });
       await interact(() => ready.raise(code('d')));
       await settle();
       expect(shown()).toBe('d');
@@ -760,7 +745,6 @@ describe('a kind that registers after the modal has mounted', () => {
 });
 
 describe('each kind on its own', () => {
-  pageClock();
   it('shows a ready kind’s card while a sibling kind never answers', async () => {
     const vault = rig([code('c')]);
     const stalled = rig([card('a')]);
@@ -807,7 +791,14 @@ describe('each kind on its own', () => {
 });
 
 describe('the read model, kind by kind (round 2)', () => {
-  const { wait } = pageClock();
+  const wait = (ms: number): Promise<void> =>
+    interact(async () => {
+      // A read that finishes starts the next one a turn later: the clock moves again after each.
+      for (let round = 0; round < 4; round += 1) {
+        clock.advance(ms);
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    });
 
   it('keeps a cold tap pinned while unrelated kinds register and list other cards, then opens the tapped one', async () => {
     window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A1');
