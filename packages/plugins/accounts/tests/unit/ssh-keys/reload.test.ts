@@ -15,6 +15,93 @@ afterEach(async () => {
 });
 const need = { ferret: 'new-ferret', account: 'DEPLOY', server: 'ss_00000000', target: 'deploy@box' };
 
+test.each([
+  ['same account', 'exit'],
+  ['same account', 'socket'],
+  ['different accounts', 'exit'],
+  ['different accounts', 'socket'],
+] as const)('a failed %s %s retirement waits for the other agent before publishing Never', async (scope, failure) => {
+  const w = await world();
+  const entered = Promise.withResolvers<void>();
+  const exits = [Promise.withResolvers<number>(), Promise.withResolvers<number>()];
+  const signals: string[][] = [[], []];
+  const accounts = ['DEPLOY', scope === 'same account' ? 'DEPLOY' : 'OTHER'];
+  let next = 0;
+  const agents = new GrantAgents({
+    spawn: {
+      start: () => {
+        const index = next++;
+        return {
+          pid: 70 + index,
+          exited: exits[index]!.promise,
+          kill: (signal: string) => {
+            signals[index]!.push(signal);
+            if (index === 0) {
+              if (failure === 'exit') exits[0]!.reject(new Error('exit observation failed'));
+              else exits[0]!.resolve(0);
+            }
+          },
+          stdout: new ReadableStream({ start: c => c.close() }),
+          stderr: new ReadableStream({ start: c => c.close() }),
+        } as never;
+      },
+    },
+    clock: w.clock,
+    program: async () => '/usr/bin/ssh-agent',
+    load: async () => undefined,
+    createFolder: async () => {
+      const index = next;
+      return {
+        path: `/run/grant-${String(index)}`,
+        publish: async () => undefined,
+        destroy: async () => undefined,
+        disconnect: async () => {
+          if (index === 0 && failure === 'socket') throw new Error('socket removal failed');
+        },
+      };
+    },
+    audit: async () => undefined,
+  });
+  undo.push(async () => {
+    exits[1]!.resolve(0);
+    await agents.stopAll();
+  });
+  for (const [index, account] of accounts.entries())
+    await agents.forGrant(
+      {
+        id: `grant-${String(index)}`,
+        ferret: `ferret-${String(index)}`,
+        account,
+        server: need.server,
+        expiresAt: w.clock.nowMs() + 10_000,
+      },
+      { id: need.server, host: 'box', user: 'deploy', hostKeys: [aHostKey()] },
+      'public',
+      async () => 'private',
+    );
+  const prepare = GrantAgents.prototype.prepareAccountEnd;
+  const stop = spyOn(GrantAgents.prototype, 'prepareAccountEnd').mockImplementation(account => {
+    const pending = prepare.call(agents, account);
+    entered.resolve();
+    return pending;
+  });
+  undo.push(() => stop.mockRestore());
+  w.fs.seed('/home/fy/config/accounts.yaml', 'switches:\n  DEPLOY: never\n  OTHER: never\n');
+  const reload = w.files.reload();
+  await entered.promise;
+  try {
+    await w.clock.advance(100);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(signals[1]).toEqual(['SIGTERM']);
+    expect(w.effective()).toMatchObject({ switches: { DEPLOY: 'ask-first' } });
+    expect(await w.grants.need(need)).toMatchObject({ kind: 'unavailable' });
+  } finally {
+    exits[1]!.resolve(0);
+    await reload;
+  }
+  expect(w.effective()).toMatchObject({ switches: { DEPLOY: 'never', OTHER: 'never' } });
+});
+
 async function world() {
   const fs = state.createMemoryHostFs();
   const clock = fixedClock();
