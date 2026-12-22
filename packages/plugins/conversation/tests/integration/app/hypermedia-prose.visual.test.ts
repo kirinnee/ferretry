@@ -152,8 +152,6 @@ const measure = async (tab: Page): Promise<Measured> =>
     };
   });
 
-const seen = new Map<string, Measured>();
-
 describe('an assistant message as Durian Hypermedia', () => {
   for (const { name, scheme } of cells(
     VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
@@ -162,7 +160,6 @@ describe('an assistant message as Durian Hypermedia', () => {
       const { tab, close } = await open(name, scheme, scheme);
       try {
         const m = await measure(tab);
-        seen.set(`${name}-${scheme}`, m);
         expect(m.termBorder).toBe('1px');
         expect(m.termRadius).toBeGreaterThan(0);
         expect(m.termWidth).toBeGreaterThan(200);
@@ -244,20 +241,22 @@ describe('an assistant message as Durian Hypermedia', () => {
   });
 
   it('follows the app, not the system: a dark system in a light app paints light, and the reverse', async () => {
-    for (const [system, app] of [
-      ['dark', 'light'],
-      ['light', 'dark'],
-    ] as const) {
+    // The reference looks (a light app and a dark app on their own system) are measured here, not read from the grid loop above:
+    // the default run draws only one scheme per width there.
+    const measuredAs = async (system: 'light' | 'dark', app: 'light' | 'dark'): Promise<Measured> => {
       const { tab, close } = await open('desktop', system, app);
       try {
-        expect((await measure(tab)).docTheme).toBe(app);
-        seen.set(`system-${system}-app-${app}`, await measure(tab));
+        const m = await measure(tab);
+        expect(m.docTheme).toBe(app);
+        return m;
       } finally {
         await close();
       }
-    }
-    expect(seen.get('system-dark-app-light')?.termBackground).toBe(seen.get('desktop-light')?.termBackground as string);
-    expect(seen.get('system-light-app-dark')?.termBackground).toBe(seen.get('desktop-dark')?.termBackground as string);
-    expect(seen.get('desktop-light')?.termBackground).not.toBe(seen.get('desktop-dark')?.termBackground as string);
+    };
+    const light = await measuredAs('light', 'light');
+    const dark = await measuredAs('dark', 'dark');
+    expect((await measuredAs('dark', 'light')).termBackground).toBe(light.termBackground);
+    expect((await measuredAs('light', 'dark')).termBackground).toBe(dark.termBackground);
+    expect(light.termBackground).not.toBe(dark.termBackground);
   });
 });

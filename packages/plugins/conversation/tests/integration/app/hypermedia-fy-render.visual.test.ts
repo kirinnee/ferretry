@@ -319,50 +319,58 @@ describe('nothing at or after an unclosed opener draws while the message streams
 
   for (const { name, scheme } of CELLS)
     it(`keeps the iframe count at 0 until the closer (${name}, ${scheme})`, async () => {
-      const { tab, close, foreign } = await open(name, scheme);
-      try {
-        const show = async (text: string) => {
-          await tab.evaluate(text => (window as unknown as { fyStream: (text: string) => void }).fyStream(text), text);
-          await tab.waitForTimeout(400);
-          return await tab.evaluate(() => {
-            const doc = document.querySelector('.dh-doc') as HTMLElement;
-            return {
-              frames: doc.querySelectorAll('iframe').length,
-              blocks: doc.querySelectorAll('[data-fy-render-type]').length,
-              images: doc.querySelectorAll('[data-fy-render-type] img').length,
-              errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
-              code: doc.querySelectorAll('.code-block').length,
-            };
-          });
-        };
-        const measured: Record<string, unknown> = {};
-        for (const variant of VARIANTS) {
-          const eol = variant.eol ?? '\n';
-          const before = await show(['Here is the plan:', '', ...variant.lines].join(eol));
-          measured[variant.name] = before;
-          expect({ variant: variant.name, ...before }).toMatchObject({
-            variant: variant.name,
-            frames: 0,
-            blocks: 0,
-            images: 0,
-            errors: 0,
-          });
-          expect(before.code).toBeGreaterThan(0);
-          if (variant.closer === null) continue;
-          // The closer arrives: it is a block now.
-          const after = await show(['Here is the plan:', '', ...variant.lines, variant.closer].join(eol));
-          expect({ variant: variant.name, blocks: after.blocks, errors: after.errors }).toEqual({
-            variant: variant.name,
-            blocks: 1,
-            errors: 0,
-          });
-          expect(after.frames + after.images).toBe(1);
+      // Four pages take the variants in turn (each page keeps the 400 ms window per step); the variants never share a page's result.
+      const queue = [...VARIANTS];
+      const lane = async (): Promise<void> => {
+        const { tab, close, foreign } = await open(name, scheme);
+        try {
+          const show = async (text: string) => {
+            await tab.evaluate(
+              text => (window as unknown as { fyStream: (text: string) => void }).fyStream(text),
+              text,
+            );
+            await tab.waitForTimeout(400);
+            return await tab.evaluate(() => {
+              const doc = document.querySelector('.dh-doc') as HTMLElement;
+              return {
+                frames: doc.querySelectorAll('iframe').length,
+                blocks: doc.querySelectorAll('[data-fy-render-type]').length,
+                images: doc.querySelectorAll('[data-fy-render-type] img').length,
+                errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
+                code: doc.querySelectorAll('.code-block').length,
+              };
+            });
+          };
+          const measured: Record<string, unknown> = {};
+          for (let variant = queue.shift(); variant !== undefined; variant = queue.shift()) {
+            const eol = variant.eol ?? '\n';
+            const before = await show(['Here is the plan:', '', ...variant.lines].join(eol));
+            measured[variant.name] = before;
+            expect({ variant: variant.name, ...before }).toMatchObject({
+              variant: variant.name,
+              frames: 0,
+              blocks: 0,
+              images: 0,
+              errors: 0,
+            });
+            expect(before.code).toBeGreaterThan(0);
+            if (variant.closer === null) continue;
+            // The closer arrives: it is a block now.
+            const after = await show(['Here is the plan:', '', ...variant.lines, variant.closer].join(eol));
+            expect({ variant: variant.name, blocks: after.blocks, errors: after.errors }).toEqual({
+              variant: variant.name,
+              blocks: 1,
+              errors: 0,
+            });
+            expect(after.frames + after.images).toBe(1);
+          }
+          if (process.env.FY_MEASURE !== undefined) console.log(JSON.stringify(measured));
+          expect(foreign).toEqual([]);
+        } finally {
+          await close();
         }
-        if (process.env.FY_MEASURE !== undefined) console.log(JSON.stringify(measured));
-        expect(foreign).toEqual([]);
-      } finally {
-        await close();
-      }
+      };
+      await Promise.all([lane(), lane(), lane(), lane()]);
     }, 60_000);
 });
 
@@ -384,63 +392,67 @@ describe('a closing delimiter that is the last line of a message still arriving 
 
   for (const { name, scheme } of CELLS)
     it(`keeps the iframe count at 0 while the closer is the last line, then draws it (${name}, ${scheme})`, async () => {
-      const { tab, close, foreign } = await open(name, scheme);
-      try {
-        const show = async (text: string, busy: boolean) => {
-          await tab.evaluate(
-            ([text, busy]) =>
-              (window as unknown as { fyStream: (text: string, busy: boolean) => void }).fyStream(
-                text as string,
-                busy as boolean,
-              ),
-            [text, busy] as const,
-          );
-          await tab.waitForTimeout(400);
-          return await tab.evaluate(() => {
-            const doc = document.querySelector('.dh-doc') as HTMLElement;
-            return {
-              frames: doc.querySelectorAll('iframe').length,
-              blocks: doc.querySelectorAll('[data-fy-render-type]').length,
-              errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
-              code: [...doc.querySelectorAll('.code-block code')].some(code =>
-                (code.textContent ?? '').includes('<script>1</script>'),
-              ),
-            };
-          });
-        };
-        for (const cut of CUTS) {
-          const head = ['Here is the plan:', '', ...cut.lines];
-          const at = await show([...head, cut.closer].join('\n'), true);
-          // The next token turns the line into content: still nothing runs.
-          const next = await show([...head, `${cut.closer}js`].join('\n'), true);
-          // The line ends: it was a closer, and the block draws.
-          const ended = await show([...head, `${cut.closer}\n`].join('\n'), true);
-          // The same text as a FINAL message (not arriving) is drawn as it always was.
-          const final = await show([...head, cut.closer].join('\n'), false);
-          if (process.env.FY_MEASURE !== undefined)
-            console.log(JSON.stringify({ cut: cut.name, at, next, ended, final }));
-          expect({ cut: cut.name, ...at }).toMatchObject({
-            cut: cut.name,
-            frames: 0,
-            blocks: 0,
-            errors: 0,
-            code: true,
-          });
-          expect({ cut: cut.name, ...next }).toMatchObject({ cut: cut.name, frames: 0, blocks: 0, errors: 0 });
-          expect({ cut: cut.name, frames: ended.frames, errors: ended.errors }).toEqual({
-            cut: cut.name,
-            frames: 1,
-            errors: 0,
-          });
-          expect({ cut: cut.name, frames: final.frames, errors: final.errors }).toEqual({
-            cut: cut.name,
-            frames: 1,
-            errors: 0,
-          });
+      const queue = [...CUTS];
+      const lane = async (): Promise<void> => {
+        const { tab, close, foreign } = await open(name, scheme);
+        try {
+          const show = async (text: string, busy: boolean) => {
+            await tab.evaluate(
+              ([text, busy]) =>
+                (window as unknown as { fyStream: (text: string, busy: boolean) => void }).fyStream(
+                  text as string,
+                  busy as boolean,
+                ),
+              [text, busy] as const,
+            );
+            await tab.waitForTimeout(400);
+            return await tab.evaluate(() => {
+              const doc = document.querySelector('.dh-doc') as HTMLElement;
+              return {
+                frames: doc.querySelectorAll('iframe').length,
+                blocks: doc.querySelectorAll('[data-fy-render-type]').length,
+                errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
+                code: [...doc.querySelectorAll('.code-block code')].some(code =>
+                  (code.textContent ?? '').includes('<script>1</script>'),
+                ),
+              };
+            });
+          };
+          for (let cut = queue.shift(); cut !== undefined; cut = queue.shift()) {
+            const head = ['Here is the plan:', '', ...cut.lines];
+            const at = await show([...head, cut.closer].join('\n'), true);
+            // The next token turns the line into content: still nothing runs.
+            const next = await show([...head, `${cut.closer}js`].join('\n'), true);
+            // The line ends: it was a closer, and the block draws.
+            const ended = await show([...head, `${cut.closer}\n`].join('\n'), true);
+            // The same text as a FINAL message (not arriving) is drawn as it always was.
+            const final = await show([...head, cut.closer].join('\n'), false);
+            if (process.env.FY_MEASURE !== undefined)
+              console.log(JSON.stringify({ cut: cut.name, at, next, ended, final }));
+            expect({ cut: cut.name, ...at }).toMatchObject({
+              cut: cut.name,
+              frames: 0,
+              blocks: 0,
+              errors: 0,
+              code: true,
+            });
+            expect({ cut: cut.name, ...next }).toMatchObject({ cut: cut.name, frames: 0, blocks: 0, errors: 0 });
+            expect({ cut: cut.name, frames: ended.frames, errors: ended.errors }).toEqual({
+              cut: cut.name,
+              frames: 1,
+              errors: 0,
+            });
+            expect({ cut: cut.name, frames: final.frames, errors: final.errors }).toEqual({
+              cut: cut.name,
+              frames: 1,
+              errors: 0,
+            });
+          }
+          expect(foreign).toEqual([]);
+        } finally {
+          await close();
         }
-        expect(foreign).toEqual([]);
-      } finally {
-        await close();
-      }
+      };
+      await Promise.all([lane(), lane(), lane()]);
     }, 90_000);
 });
