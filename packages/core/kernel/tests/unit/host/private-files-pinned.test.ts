@@ -41,7 +41,8 @@ afterEach(async () => {
   // five other groups on one 16 GB runner; three Quick runs on 2026-11-19 saw the group killed silently in this file
   // (no crash report, no JUnit report), as the OOM killer does. Collecting here keeps every case and its 65,536
   // sessions, and drops only the previous case's garbage.
-  Bun.gc(true);
+  // Only a case that built a fence of its own leaves garbage worth collecting: the read-only cases share one world.
+  if (parents.length > 0) Bun.gc(true);
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
@@ -278,21 +279,13 @@ describe.each(DISKS)('PF-budget a closed tree is closed against every root of an
   };
 
   // The cases that only READ (the table and the name verdict) share one world per disk: its 65,536 sessions are listed and
-  // fenced once, not once per case. A case that changes the disk (the remove) builds its own.
+  // fenced once, not once per case. The one case that changes the disk (the remove) runs last on that same world.
   let world: ReturnType<typeof setup> | undefined;
   const readOnly = () => (world ??= setup(true));
 
-  // The fence over 65,536 sessions is built once per disk here, where each case below used to build it a second time
-  // beside the root's own: this is the table's control (which devices the fence closes), and every case's refusals rest on it.
-  test('PF-budget the fence closes the sessions’ devices and not the work folder’s own', async () => {
-    const { l, here, split, fs } = await setup();
-    const fence = await fenceOf(fs, l.home, LIST);
-    expect(fence.closed.has(split.folder)).toBe(true);
-    expect(fence.closed.has(split.file)).toBe(true);
-    // The work folder is on the real disk, so it is not refused whole: the control for the table.
-    expect(fence.closed.has(here)).toBe(false);
-  }, 120_000);
-
+  // The table is the control for which devices the fence closes: `mounted.txt` (the file device) and `mountdir` (the folder
+  // device) are refused, `plain.txt` (the work folder's own device) is allowed, so one fence over 65,536 sessions per disk
+  // proves all three, and no case builds a second one beside the root's own.
   test.each(CASES)(
     'PF-budget the unpinned root and the pinned root answer alike, and as the closed device demands: $op $rel is $answer',
     async ({ rel, op, answer }) => {
@@ -330,8 +323,9 @@ describe.each(DISKS)('PF-budget a closed tree is closed against every root of an
     }
   }, 120_000);
 
+  // Last of the describe: it removes `plain.txt` from the world the cases above share.
   test('PF-budget remove on an owner’s root refuses an entry on the closed device and removes the others', async () => {
-    const { l, root } = await setup();
+    const { l, root } = await readOnly();
     for (const rel of ['mounted.txt', 'mountdir/in.txt'])
       expect(await outcome(() => root.remove(named(root, rel))), rel).toBe('refused:fenced');
     expect(await outcome(() => root.remove(named(root, 'plain.txt')))).toBe('allowed');
