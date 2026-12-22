@@ -9,8 +9,6 @@ import {
   AgendaRestingSchema,
   AgendaStageEntrySchema,
   AgendaStageSchema,
-  type AgendaStateSource,
-  agendaState,
   MAX_AGENDA_REST_WHY_LENGTH,
   MAX_AGENDA_STAGES,
 } from './agenda-state.ts';
@@ -671,30 +669,6 @@ export type AgendaBrief = {
   readonly [K in keyof typeof AgendaBriefShape]?: z.infer<(typeof AgendaBriefShape)[K]>;
 };
 
-/** Just the structured fields an item or a request carries, with the absent ones left out. */
-export const agendaBriefOf = (value: AgendaBrief): AgendaBrief => ({
-  ...(value.premise === undefined ? {} : { premise: value.premise }),
-  ...(value.decided === undefined ? {} : { decided: value.decided }),
-  ...(value.stillOpen === undefined ? {} : { stillOpen: value.stillOpen }),
-  ...(value.terms === undefined ? {} : { terms: value.terms }),
-  ...(value.questions === undefined ? {} : { questions: value.questions }),
-  ...(value.recommendation === undefined ? {} : { recommendation: value.recommendation }),
-  ...(value.optionDetails === undefined ? {} : { optionDetails: value.optionDetails }),
-  ...(value.fields === undefined ? {} : { fields: value.fields }),
-  ...(value.impact === undefined ? {} : { impact: value.impact }),
-  ...(value.urgency === undefined ? {} : { urgency: value.urgency }),
-  ...(value.blockingNow === undefined ? {} : { blockingNow: value.blockingNow }),
-  ...(value.willBlock === undefined ? {} : { willBlock: value.willBlock }),
-  ...(value.neededBy === undefined ? {} : { neededBy: value.neededBy }),
-  ...(value.links === undefined ? {} : { links: value.links }),
-  ...(value.steps === undefined ? {} : { steps: value.steps }),
-  ...(value.body === undefined ? {} : { body: value.body }),
-  ...(value.questionAnswer === undefined ? {} : { questionAnswer: value.questionAnswer }),
-  ...(value.whereWeAre === undefined ? {} : { whereWeAre: value.whereWeAre }),
-  ...(value.tabs === undefined ? {} : { tabs: value.tabs }),
-  ...(value.detail === undefined ? {} : { detail: value.detail }),
-});
-
 /** Every option label an item offers: its ask's options, each question's options and its `choose` answers. */
 const agendaOptionLabels = (item: {
   readonly ask?: AgendaAsk | undefined;
@@ -808,7 +782,6 @@ export const AgendaClearableFieldSchema = z.enum([
   'body',
   'detail',
 ]);
-export type AgendaClearableField = z.infer<typeof AgendaClearableFieldSchema>;
 
 /**
  * The one question an item asks, when it asks exactly one — the only case where its options are
@@ -853,7 +826,6 @@ export const AgendaHistoryEntrySchema = z.strictObject({
   /** What the owner picked or typed, on a `replied` entry from an ANSWER: `ownerAnswer` keeps only the latest. */
   response: AgendaResponseSchema.optional(),
 });
-export type AgendaHistoryEntry = z.infer<typeof AgendaHistoryEntrySchema>;
 
 /**
  * One thing SAID on an item (docs/agenda.md § The conversation): the owner's words or the ferret's, in the order they
@@ -869,13 +841,6 @@ export const AgendaConversationEntrySchema = z.strictObject({
   via: z.enum(['reply', 'answer', 'needs-info', 'discuss', 'question-answer', 'rest', 'surface', 'close', 'chat-log']),
   fromChat: z.strictObject({ messageId: z.string().trim().min(1).max(128), at: InstantSchema }).optional(),
 });
-export type AgendaConversationEntry = z.infer<typeof AgendaConversationEntrySchema>;
-
-/** The `gate:` references of the task gates the owner answered on this item, as its history records them. */
-export const gatesAnsweredOn = (item: { readonly history?: readonly AgendaHistoryEntry[] | undefined }): string[] =>
-  (item.history ?? []).flatMap(entry =>
-    entry.kind === 'gate-answered' && entry.note !== undefined ? [entry.note] : [],
-  );
 
 /**
  * WHY AN OPEN ITEM IS PARKED — off the owner's queue for now, with its way back (docs/agenda.md § Parked items):
@@ -908,14 +873,6 @@ export const agendaWakeAt = (item: {
   const { until } = item.parked;
   return item.neededBy !== undefined && Date.parse(item.neededBy) < Date.parse(until) ? item.neededBy : until;
 };
-
-/**
- * The number a badge shows for a board: its Needs-you items (`agendaState`), the length of its Needs-you queue
- * (`needsYouQueue`) — never a resting, snoozed or done item, nor a notice. A snapshot's `count` stays every open
- * item — the wire checks `count === items.length`.
- */
-export const agendaBadgeCount = (snapshot: { readonly items: readonly AgendaStateSource[] }): number =>
-  snapshot.items.filter(item => agendaState(item).state === 'needs-you').length;
 
 /** How often a ferret may wake an item the owner snoozed (`now`): once an hour per item. */
 export const AGENDA_URGENT_WAKE_MS = 60 * 60_000;
@@ -954,7 +911,6 @@ const AgendaRevisableFieldSchema = z.enum([
   'tabs',
   'detail',
 ]);
-export type AgendaRevisableField = z.infer<typeof AgendaRevisableFieldSchema>;
 
 /**
  * ONE EDIT OF AN ITEM, kept so a task that is a living summary of its discussion can show what changed and what
@@ -982,7 +938,6 @@ export type AgendaRevision = z.infer<typeof AgendaRevisionSchema>;
  * about RESTS open (`parked: replied`); it never closes as a reply.
  */
 const AgendaDispositionSchema = z.enum(['done', 'dismissed']);
-export type AgendaDisposition = z.infer<typeof AgendaDispositionSchema>;
 
 export const AgendaIdSchema = z.string().regex(/^A[1-9][0-9]*$/u);
 export type AgendaId = z.infer<typeof AgendaIdSchema>;
@@ -1027,26 +982,11 @@ const AgendaUndeliveredSchema = z.strictObject({
   /** Why it did not arrive, in words a person reads. */
   reason: z.string().trim().min(1).max(MAX_AGENDA_DETAIL_LENGTH),
 });
-export type AgendaUndelivered = z.infer<typeof AgendaUndeliveredSchema>;
 
 /** The longest configuration file path a confirmation names: a file under the config directory. */
 const MAX_AGENDA_CONFIRMS_PATH_LENGTH = 256;
 /** The most loosenings one confirmation lists, each the daemon's own words for it. */
 const MAX_AGENDA_CONFIRMS_CHANGES = 12;
-
-/**
- * The answers of an item that confirms a held configuration change (docs/agenda.md § Confirming a
- * configuration change): the option labels ARE the decision, so a task that knows nothing about
- * confirmations still answers it correctly by choosing one.
- */
-export const AGENDA_CONFIRMS_ANSWERS = {
-  /** Put the held change into effect, if it is still the one the task shows. */
-  allow: 'Allow',
-  /** Leave it held: nothing is discarded, the tighter version stays in effect. */
-  deny: 'Deny',
-  /** Put the file back to the version in effect, dropping the held change. */
-  discard: 'Discard change',
-} as const;
 
 /**
  * THE HELD CONFIGURATION CHANGE an item asks the owner to confirm (`fy agenda add --confirms <file>`):
@@ -1067,7 +1007,6 @@ export type AgendaConfirms = z.infer<typeof AgendaConfirmsSchema>;
  * deadline live in `input-request.ts`; the id here is the same 128-bit hex.
  */
 const AgendaInputRefSchema = z.strictObject({ requestId: z.string().regex(/^[0-9a-f]{32}$/u) });
-export type AgendaInputRef = z.infer<typeof AgendaInputRefSchema>;
 
 /** The ref an ask source registered (`AgendaItem.askRef`): its kind and whatever its own schema reads. */
 export const AgendaAskRefSchema = z.looseObject({ kind: z.string() });
@@ -1080,7 +1019,6 @@ export const AgendaAskRefSchema = z.looseObject({ kind: z.string() });
 const AgendaPhoneApprovalRefSchema = z.strictObject({
   id: z.string().regex(/^pa_[0-9a-f]{24}$/u, 'a phone approval id is pa_ and 24 hex digits'),
 });
-export type AgendaPhoneApprovalRef = z.infer<typeof AgendaPhoneApprovalRefSchema>;
 
 /** The most tasks one machine notice lists, each with its own buttons. */
 export const MAX_AGENDA_TASKS = 12;
@@ -1112,7 +1050,6 @@ const AgendaTwoFactorSeedRefSchema = z.strictObject({
    */
   account: AccountIdSchema.optional(),
 });
-export type AgendaTwoFactorSeedRef = z.infer<typeof AgendaTwoFactorSeedRefSchema>;
 
 /**
  * A FERRET'S SUGGESTION of a standing sign-in rule (sign-in-rules.ts, `account.propose` with `preapprove`): the task's
@@ -1120,7 +1057,6 @@ export type AgendaTwoFactorSeedRef = z.infer<typeof AgendaTwoFactorSeedRefSchema
  * generic agenda answer creates nothing. Only the daemon raises one.
  */
 const AgendaSignInRuleSuggestionRefSchema = z.strictObject({ suggestion: SignInRuleSuggestionIdSchema });
-export type AgendaSignInRuleSuggestionRef = z.infer<typeof AgendaSignInRuleSuggestionRefSchema>;
 
 /**
  * A standing sign-in rule a fill in this session SUSPENDED (sign-in-rules.ts): an `info` task that sends the owner to
@@ -1154,9 +1090,6 @@ export const agendaInputProblems = (value: {
   ];
 };
 
-/** The `409` code of an Allow or Discard that found the held change moved on: the task shows the new one. */
-export const AGENDA_CONFIG_CHANGED_CODE = 'config_changed';
-
 /** The longest gate option label, as the lane's own gate options are written (`board-lanes.ts`). */
 const MAX_AGENDA_GATE_OPTION_LENGTH = 24;
 
@@ -1173,7 +1106,6 @@ const AgendaGateOptionSchema = z.strictObject({
   label: singleLine(MAX_AGENDA_GATE_OPTION_LENGTH),
   outcome: AgendaGateOutcomeSchema,
 });
-export type AgendaGateOption = z.infer<typeof AgendaGateOptionSchema>;
 
 /**
  * THE GATE AN ITEM ASKS ABOUT: the daemon raised it because an owner-asked task entered a lane whose stage is a
@@ -1192,7 +1124,6 @@ const AgendaGateSchema = z.strictObject({
   cardTitle: z.string().min(1).max(MAX_AGENDA_TITLE_LENGTH).optional(),
   options: z.array(AgendaGateOptionSchema).min(1).max(MAX_AGENDA_TASK_ANSWERS),
 });
-export type AgendaGate = z.infer<typeof AgendaGateSchema>;
 
 // ---------------------------------------------------------------------------------------------------
 // TASK ASKS (docs/agenda.md § Task asks). A task never asks the owner itself: when it reaches a stage that waits on
@@ -1215,7 +1146,6 @@ const AgendaTaskAskAnswerSchema = z.object({
   receipt: z.string().regex(/^[0-9a-f]{64}$/u),
   askVersion: PositiveIntegerSchema.optional(),
 });
-export type AgendaTaskAskAnswer = z.infer<typeof AgendaTaskAskAnswerSchema>;
 
 /**
  * WHAT A TASK ASK WOKE: the turn a ferret's thread was in when the ask was put on it (since when it waited on the owner,
@@ -1590,42 +1520,6 @@ export function agendaContentLength(item: object): number {
   return JSON.stringify(content).length;
 }
 
-/**
- * An item that fits the transport bound: when it weighs more than `MAX_AGENDA_ITEM_LENGTH`, its oldest revisions go
- * first, then its oldest history (a task gate's `gate-answered` entry never goes: it keeps that gate asked for good).
- * The daemon must archive owner records removed here in the same ledger write. The history count is bounded too;
- * an item already within both bounds is returned as it is.
- */
-export function fitAgendaItem<
-  T extends {
-    readonly revisions?: readonly unknown[] | undefined;
-    readonly history?: readonly { readonly kind: string }[] | undefined;
-  },
->(item: T): T {
-  const weighs = (candidate: T) => JSON.stringify(candidate).length;
-  let fitted = item;
-  while ((fitted.history?.length ?? 0) > MAX_AGENDA_HISTORY) {
-    const history = fitted.history ?? [];
-    const oldest = history.findIndex(entry => entry.kind !== 'gate-answered');
-    if (oldest < 0) break;
-    fitted = { ...fitted, history: history.filter((_, index) => index !== oldest) } as T;
-  }
-  while (weighs(fitted) > MAX_AGENDA_ITEM_LENGTH && (fitted.revisions?.length ?? 0) > 0) {
-    const { revisions, ...rest } = fitted;
-    const kept = (revisions ?? []).slice(1);
-    fitted = (kept.length === 0 ? rest : { ...rest, revisions: kept }) as T;
-  }
-  while (weighs(fitted) > MAX_AGENDA_ITEM_LENGTH) {
-    const history = fitted.history ?? [];
-    const oldest = history.findIndex(entry => entry.kind !== 'gate-answered');
-    if (oldest < 0) break;
-    const kept = history.filter((_, index) => index !== oldest);
-    const { history: _history, ...rest } = fitted;
-    fitted = (kept.length === 0 ? rest : { ...rest, history: kept }) as T;
-  }
-  return fitted;
-}
-
 export const StoredResolvedAgendaItemSchema = z
   .intersection(StoredAgendaItemSchema, AgendaResolutionSchema)
   .superRefine((value, context) => {
@@ -1674,7 +1568,6 @@ const AgendaRepliesSchema = z.strictObject({
    */
   heldForTurn: z.literal(true).optional(),
 });
-export type AgendaReplies = z.infer<typeof AgendaRepliesSchema>;
 
 /**
  * Where the owner's answers to one ferret stand past the settle window (docs/agenda.md § Delivery). A
@@ -1690,7 +1583,6 @@ const AgendaDeliverySchema = z.strictObject({
    */
   heldForComposer: z.literal(true).optional(),
 });
-export type AgendaDelivery = z.infer<typeof AgendaDeliverySchema>;
 
 const AgendaSnapshotObjectSchema = z.object({
   v: z.literal(AGENDA_SCHEMA_VERSION),
@@ -2130,13 +2022,5 @@ export { MACHINE_AGENDA_ID };
 export const isMachineAgendaId = (sessionId: string): boolean => sessionId === MACHINE_AGENDA_ID;
 
 export type AgendaTerm = z.infer<typeof AgendaTermSchema>;
-export type AgendaRecommendation = z.infer<typeof AgendaRecommendationSchema>;
-export type AgendaUndeliveredReply = z.infer<typeof AgendaUndeliveredReplySchema>;
-export type AgendaReadItem = z.infer<typeof AgendaReadItemSchema>;
 
-/** `GET …/agenda/count`: how many items a ferret's board holds open. */
-export const AgendaCountResponseSchema = z.object({
-  sessionId: z.string().min(1),
-  count: NonNegativeIntegerSchema,
-});
-export type AgendaCountResponse = z.infer<typeof AgendaCountResponseSchema>;
+export type AgendaReadItem = z.infer<typeof AgendaReadItemSchema>;

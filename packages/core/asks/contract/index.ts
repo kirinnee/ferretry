@@ -14,7 +14,6 @@ export * from './snapshot/agenda-task-asks.ts';
 export * from './snapshot/agenda-task.ts';
 export * from './snapshot/agenda-form.ts';
 export * from './snapshot/agenda-gate-wording.ts';
-export * from './snapshot/agenda-gate.ts';
 export * from './snapshot/agenda-list.ts';
 export * from './snapshot/agenda-message.ts';
 export * from './snapshot/agenda-shape.ts';
