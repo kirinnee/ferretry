@@ -10,6 +10,8 @@ import { openAllSections, startClosed } from './support/folds.ts';
 import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { richPack } from './support/time-rich.ts';
+import { timeCalls } from './support/time-calls.ts';
+import { richAnalysis } from './support/time-rich.ts';
 
 /**
  * THE FLAME CHART THROUGH ITS PAGE: the Time panel with a client that answers like the daemon (the exact sum only when asked for,
@@ -704,28 +706,38 @@ describe('the flame chart on its page, second look: smaller things', () => {
 
 // Every way INTO a zoom, then a refresh, the filter off, another style: "All" is there, Escape works, the focus is on a bar or where it was,
 // and the chart is never blank without a sentence.
-describe('the flame chart on its page, second look: every way into a zoom', () => {
+describe('the flame chart on its page: every way into a zoom, and every thing that can happen after', () => {
+  const FIRST_BAR = '[data-frame]:not([data-folded]):not([data-turn])';
   const ways: Record<string, (container: HTMLElement) => Promise<void>> = {
     'a tap on a bar': async container => {
-      await tap(container.querySelector('[data-frame]:not([data-folded]):not([data-turn])') as HTMLElement);
+      await tap(container.querySelector(FIRST_BAR) as HTMLElement);
     },
     'the Enter key on a bar': async container => {
-      const bar = container.querySelector('[data-frame]:not([data-folded]):not([data-turn])') as HTMLElement;
+      const bar = container.querySelector(FIRST_BAR) as HTMLElement;
       await interact(() => bar.focus());
       await keyOn(bar, 'Enter');
     },
     'a tap on a +N': async container => {
       const group = container.querySelector('[data-folded]:not([data-turn])') as HTMLElement | null;
-      if (group !== null) await tap(group);
+      expect(group).not.toBeNull();
+      await tap(group as HTMLElement);
     },
     'a jump from Longest waits': async container => {
       await tap(container.querySelector('[data-time-waits] button') as HTMLElement);
     },
+    'a crumb': async container => {
+      await tap(container.querySelector(FIRST_BAR) as HTMLElement);
+      const crumbs = [...container.querySelectorAll<HTMLElement>('[data-flame-crumbs] button')].filter(
+        button => button.textContent !== 'All',
+      );
+      const one = crumbs.at(-2) ?? crumbs.at(-1);
+      expect(one).toBeDefined();
+      await tap(one as HTMLElement);
+    },
+    // opens its own page (the call is made in Calls); see below
+    'a jump from Calls': async () => undefined,
   };
-  const makeBase = () => {
-    const base = timeAnalysis();
-    return { ...base, breakdown: [...(base.breakdown ?? []), row('AAA', 2_600), row('BBB', 2_400), row('CCC', 2_300)] };
-  };
+  const makeBase = () => crowdedBase();
   const aftermath: Record<string, (container: HTMLElement) => Promise<void>> = {
     'nothing more': async () => undefined,
     'a refresh': async () => {
@@ -734,27 +746,253 @@ describe('the flame chart on its page, second look: every way into a zoom', () =
     'the filter turned on a kind': async container => {
       await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
       const kind = container.querySelector('[data-flame-kind]') as HTMLElement | null;
-      if (kind !== null) await interact(() => kind.click());
+      expect(kind).not.toBeNull();
+      await interact(() => (kind as HTMLElement).click());
+    },
+    'another style': async container => {
+      const cool = [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+        each => each.textContent === 'Cool',
+      );
+      expect(cool).toBeDefined();
+      await interact(() => (cool as HTMLElement).click());
+      await clock.wait(300);
     },
   };
   for (const [wayName, way] of Object.entries(ways)) {
     for (const [afterName, after] of Object.entries(aftermath)) {
-      it(`${wayName}, then ${afterName}: a way back is there, Escape works and the chart is never blank without a sentence`, async () => {
-        const { view, container } = await open(() => live(makeBase()));
-        await way(container);
+      it(`${wayName}, then ${afterName}: a way back is there, Escape moves, the focus stays on a bar and the chart is never blank without a sentence`, async () => {
+        const { view, container } =
+          wayName === 'a jump from Calls' ? await openCallsWith(callOnTheBar()) : await open(() => makeBase());
+        if (wayName !== 'a jump from Calls') await way(container);
+        // it is a zoom: said in the range, with a way back, before anything else happens
+        expect(axisOf(container)).toMatch(/^Zoomed in/);
+        expect(crumbsOf(container)[0]).toBe('All');
+        if (wayName === 'a jump from Calls') expect(container.querySelector('[data-revealed]')).not.toBeNull();
         await after(container);
-        const state = stateOf(container);
-        const zoomedNow = container.querySelector('[data-flame-axis]')?.textContent?.startsWith('Zoomed in') === true;
-        if (zoomedNow) expect(crumbsOf(container)[0]).toBe('All');
-        expect(state.bars > 0 || (state.empty ?? '') !== '').toBe(true);
-        const bar = container.querySelector('[data-frame]');
-        if (bar !== null && zoomedNow) {
-          await keyOn(bar, 'Escape');
-          const next = stateOf(container);
-          expect(next.bars > 0 || (next.empty ?? '') !== '').toBe(true);
+        const blankOk = (state: ReturnType<typeof stateOf>) => state.bars > 0 || (state.empty ?? '') !== '';
+        expect(blankOk(stateOf(container))).toBe(true);
+        const zoomedNow = axisOf(container)?.startsWith('Zoomed in') === true;
+        if (zoomedNow) {
+          expect(crumbsOf(container)[0]).toBe('All');
+          const bar = container.querySelector('[data-frame]') as HTMLElement | null;
+          if (bar !== null) {
+            const before = JSON.stringify(stateOf(container));
+            await interact(() => bar.focus());
+            await keyOn(bar, 'Escape');
+            expect(JSON.stringify(stateOf(container))).not.toBe(before);
+            expect(blankOk(stateOf(container))).toBe(true);
+            expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+          }
         }
         await view.unmount();
       });
     }
   }
+});
+
+// ----------------------------------------------------------------------------------------------------------- the third look
+
+const crowdedBase = (extra: ReturnType<typeof row>[] = []) => {
+  const base = timeAnalysis();
+  return live({
+    ...base,
+    breakdown: [...(base.breakdown ?? []), row('AAA', 2_600), row('BBB', 2_400), row('CCC', 2_300), ...extra],
+  });
+};
+
+// the call at offset 9000 is a real call of the ferret's timeline (the 'bun test' of turn 3): a tap on it lands on its bar
+const callOnTheBar = () => {
+  const calls = JSON.parse(JSON.stringify(timeCalls())) as { slowest: { offset: number; from: number; to: number }[] };
+  const first = calls.slowest[0] as { offset: number; from: number; to: number };
+  first.offset = 9_000;
+  first.from = 54 * 60_000;
+  first.to = 57.4 * 60_000;
+  return calls;
+};
+const openCallsWith = async (calls: unknown, before?: (container: HTMLElement) => Promise<void>) => {
+  const client = fakeClient({
+    [TIME]: (call: never) => answerOf(live(timeAnalysis()), call),
+    'GET /v1/ferrets/:ferretId/time/calls': () => calls,
+  });
+  const view = await mount(<TimePanel client={client} subject={FERRET} />);
+  await clock.wait(50);
+  const word = (text: string) =>
+    [...view.container.querySelectorAll('[role="radio"], button')].find(
+      each => each.textContent === text,
+    ) as HTMLElement;
+  await interact(() => word('Calls').click());
+  await clock.wait(50);
+  await openAllSections(view.container);
+  await clock.wait(50);
+  await before?.(view.container);
+  await interact(() => (view.container.querySelector('[data-calls-list="slowest"] button') as HTMLElement).click());
+  await clock.wait(1_000);
+  await openAllSections(view.container);
+  return { view, container: view.container };
+};
+
+describe('the flame chart on its page, third look: the way back and what a jump leaves behind', () => {
+  it('Escape with no steps above goes to all of it, and the range says so', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await tap(container.querySelector('[data-time-waits] button') as HTMLElement);
+    expect(crumbsOf(container)).toEqual(['All']);
+    expect(axisOf(container)).toMatch(/^Zoomed in/);
+    await keyOn(container.querySelector('[data-frame]') as Element, 'Escape');
+    expect(axisOf(container)).toMatch(/^All of it/);
+    await view.unmount();
+  });
+
+  it('a jump is not handed over again when the Timeline is closed and opened, or Token cost is looked at and left', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await tap(container.querySelector('[data-time-waits] button') as HTMLElement);
+    expect(container.querySelector('[data-revealed]')).not.toBeNull();
+    const toggle = container.querySelector('[data-fold="timeline"] [data-fold-toggle]') as HTMLElement;
+    await interact(() => toggle.click());
+    await clock.wait(300);
+    await interact(() => (container.querySelector('[data-fold="timeline"] [data-fold-toggle]') as HTMLElement).click());
+    await clock.wait(600);
+    expect(container.querySelector('[data-revealed]')).toBeNull();
+    await interact(() => (container.querySelector('[data-segment="cost"]') as HTMLElement).click());
+    await clock.wait(300);
+    await interact(() => (container.querySelector('[data-segment="time"]') as HTMLElement).click());
+    await clock.wait(600);
+    expect(container.querySelector('[data-revealed]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('the note about a jump goes when the filter changes', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-command="test"]') as HTMLElement).click());
+    const wait = container.querySelector('[data-time-waits] button') as HTMLElement;
+    // a wait the filter hides is not on the list; the note is for a command that is ticked off and has a wait: CI
+    await interact(() => (container.querySelector('[data-flame-command="ci"]') as HTMLElement).click());
+    const ci = [...container.querySelectorAll<HTMLElement>('[data-time-waits] button')].find(b =>
+      /CI/.test(b.textContent ?? ''),
+    );
+    expect(wait).toBeDefined();
+    expect(ci).toBeDefined();
+    await tap(ci as HTMLElement);
+    expect(container.querySelector('[data-time-jump-left-out]')).not.toBeNull();
+    await interact(() => (container.querySelector('[data-flame-command="ci"]') as HTMLElement).click());
+    expect(container.querySelector('[data-time-jump-left-out]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('a jump from Calls to a command that is ticked off says so over the chart and zooms nowhere', async () => {
+    const { view, container } = await openCallsWith(callOnTheBar(), async root => {
+      // go to This ferret once to tick the command off, then back to Calls
+      const word = (text: string) =>
+        [...root.querySelectorAll('[role="radio"], button')].find(each => each.textContent === text) as HTMLElement;
+      await interact(() => word('This ferret').click());
+      await clock.wait(100);
+      await openAllSections(root);
+      await interact(() => (root.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+      await interact(() => (root.querySelector('[data-flame-command="test"]') as HTMLElement).click());
+      await interact(() => word('Calls').click());
+      await clock.wait(100);
+      await openAllSections(root);
+    });
+    expect(container.querySelector('[data-time-jump-left-out]')?.textContent).toBe(
+      'This one is left out by the filter.',
+    );
+    expect(container.querySelector('[data-revealed]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('a jump from Calls lands on its bar, and the next visit starts as the reader left it', async () => {
+    timeHow.write('added');
+    const first = await openCallsWith(callOnTheBar());
+    expect(first.container.querySelector('[data-revealed]')).not.toBeNull();
+    await first.view.unmount();
+    const next = await open(() => timeAnalysis());
+    expect(next.container.querySelector('[data-segment="added"]')?.getAttribute('aria-checked')).toBe('true');
+    await next.view.unmount();
+  });
+
+  it('a zoom to a group that a read broke up stays the parent when the bars come back together', async () => {
+    let between = false;
+    const client = fakeClient({
+      [TIME]: (call: never) => answerOf(crowdedBase(between ? [row('XXX', 2_450)] : []), call),
+    });
+    const view = await mount(<TimePanel client={client} pollMs={2000} subject={FERRET} />);
+    const container = view.container;
+    await clock.wait(50);
+    await openAllSections(container);
+    await clock.wait(50);
+    await tap(container.querySelector('[data-folded]:not([data-turn])') as HTMLElement);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(true);
+    between = true;
+    await clock.wait(5_000);
+    between = false;
+    await clock.wait(5_000);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(false);
+    await view.unmount();
+  });
+
+  it('the focus goes to a bar, never the page body, after All', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    const bar = container.querySelector('[data-frame]:not([data-folded]):not([data-turn])') as HTMLElement;
+    await interact(() => bar.focus());
+    await keyOn(bar, 'Enter');
+    const all = [...container.querySelectorAll<HTMLElement>('[data-flame-crumbs] button')].find(
+      b => b.textContent === 'All',
+    );
+    expect(all).toBeDefined();
+    await interact(() => {
+      all?.focus();
+      all?.click();
+    });
+    await clock.wait(600);
+    expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+    await view.unmount();
+  });
+
+  it('a search lights the bars that hold git, also under a thin bar and inside a group', async () => {
+    const { view, container } = await open(() => richAnalysis());
+    const input = container.querySelector('input[type="search"]') as HTMLInputElement;
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'git');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('[data-frame][data-lit]').length).toBeGreaterThan(0);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on a Pack page, third look: the note under the chart', () => {
+  it('says short or unnamed stretches may still hold a command that is left out, also for the pack', async () => {
+    // the daemon poured short build commands of the first ferret into "other": the kind is a floor in the pack too
+    const withOther = () => {
+      const pack = richPack();
+      const [first, ...rest] = pack.lanes;
+      const lane = first as (typeof pack.lanes)[number];
+      return {
+        ...pack,
+        lanes: [
+          {
+            ...lane,
+            breakdown: [
+              ...(lane.breakdown ?? []),
+              { kind: 'build' as const, waiting: false, other: true as const, ms: 600_000, count: 50 },
+            ],
+          },
+          ...rest,
+        ],
+      };
+    };
+    const { view, container } = await open(
+      () => ({ ...timeAnalysis(), helpers: 5 }),
+      () => withOther(),
+    );
+    await interact(() => (container.querySelector('[data-segment="pack"]') as HTMLElement).click());
+    await clock.wait(300);
+    await openAllSections(container);
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    const command = container.querySelector('[data-flame-command="test"]') as HTMLElement | null;
+    expect(command).not.toBeNull();
+    await interact(() => (command as HTMLElement).click());
+    expect(container.querySelector('[data-flame-chart-note]')).not.toBeNull();
+    await view.unmount();
+  });
 });

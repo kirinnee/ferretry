@@ -1,5 +1,5 @@
 import { clampWindow, isWhole, SegmentedChoice, TimelineChart, type TimelineWindow } from '@ferretry/app/ui';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TimeAnalysis, TimeKind } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { FlameChart, type FlameView } from './flame-chart.tsx';
@@ -16,6 +16,7 @@ import {
   markClipped,
   crumbsOfWindow,
   crumbsOfZoom,
+  effectiveZoom,
   zoomView,
   type ZoomTarget,
 } from './flame-model.ts';
@@ -129,6 +130,14 @@ export function TimeTimeline({
   const addedView: FlameView | undefined =
     added === undefined ? undefined : (addedZoomView ?? { lo: added.from, hi: added.to });
   const addedCrumbs = useMemo(() => (added === undefined ? [] : crumbsOfZoom(added, zoom)), [added, zoom]);
+  // When a read has broken a group up (another bar came between its bars), the zoom is its parent's FROM NOW ON: a later read that puts the
+  // bars side by side again must not zoom in by itself.
+  useEffect(() => {
+    if (added === undefined || zoom === undefined) return;
+    const now = effectiveZoom(added, zoom);
+    if (now !== undefined && (now.ids.length !== zoom.ids.length || now.ids.some((id, at) => id !== zoom.ids[at])))
+      setZoom(now);
+  }, [added, zoom]);
   // In order, the way back is made of the frames of the WHOLE picture: the ones drawn are cut to the window, so every parent has its range.
   const whole = useMemo(() => ({ from: 0, to: analysis.wallMs }), [analysis.wallMs]);
   const wholeOrder = useMemo(

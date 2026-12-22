@@ -5,6 +5,7 @@ import {
   buildInOrder,
   buildPackAddedUp,
   frameIdsOfRow,
+  groupIsFloor,
   keepLaneNames,
   keepNames,
   chainOf,
@@ -226,9 +227,61 @@ describe('a thumb needs wider bars', () => {
     const axis = makeAxis(0, 100, [], 100);
     const kinds = (px?: number) => layoutFrames(tree, { lo: 0, hi: 100 }, axis, px).filter(rect => rect.depth === 2);
     expect(kinds().length).toBe(20);
+    // a group closes once it is wide enough to be told from its neighbours (here 48 px): twenty bars of 5 px are two groups of ten
     const folded = kinds(12);
-    expect(folded).toHaveLength(1);
-    expect(folded[0]?.folded?.ids).toHaveLength(20);
+    expect(folded).toHaveLength(2);
+    expect(folded.map(rect => rect.folded?.ids.length)).toEqual([10, 10]);
+  });
+});
+
+describe('a tap on a "+N" always shows more', () => {
+  // The rule, not five examples: a drawn bar that says "zoom in" must change what is drawn when it is zoomed to. Every group of thin bars,
+  // opened, is drawn as several bars (or groups that are each smaller), whatever the number of steps and the width of the chart.
+  const opensToMore = (tree: FlameTree, width: number, minPx: number | undefined, wall: number): number => {
+    const axis = makeAxis(0, wall, [], width);
+    const drawn = layoutFrames(tree, { lo: 0, hi: wall }, axis, minPx);
+    let groups = 0;
+    for (const rect of drawn) {
+      if (rect.folded === undefined) continue;
+      groups += 1;
+      const view = { lo: rect.folded.from, hi: rect.folded.to };
+      const zoomed = layoutFrames(tree, view, makeAxis(view.lo, view.hi, [], width), minPx).filter(
+        each => each.depth === rect.depth,
+      );
+      expect(zoomed.length).toBeGreaterThan(1);
+      for (const each of zoomed)
+        if (each.folded !== undefined) expect(each.folded.ids.length).toBeLessThan(rect.folded.ids.length);
+    }
+    return groups;
+  };
+  const steps = (count: number) =>
+    Array.from({ length: count }, (_, n) =>
+      span('command', n * 20_000, n * 20_000 + 20_000, { turn: 1, tool: 'Read', target: `f${String(n)}.ts` }),
+    );
+
+  it.each([
+    [100, 370, 12],
+    [200, 370, 12],
+    [300, 370, 12],
+    [700, 1036, undefined],
+  ])('in order: %i short steps in one turn at %i px', (count, width, minPx) => {
+    const wall = count * 20_000;
+    const tree = buildInOrder(steps(count), none, whole(wall));
+    expect(opensToMore(tree, width, minPx, wall)).toBeGreaterThan(1);
+  });
+
+  it('added up: sixty names of one kind at 370 px', () => {
+    const rows = Array.from({ length: 60 }, (_, n) => ({
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'test' as const,
+      target: `prog${String(n)}`,
+      ms: 1_000 + n,
+      count: 1,
+    }));
+    const tree = buildAddedUp(rows, none);
+    expect(opensToMore(tree, 370, 12, tree.to)).toBeGreaterThan(0);
   });
 });
 
@@ -690,5 +743,37 @@ describe('keeping a zoomed name when the daemon pours it into "other"', () => {
     // a lane the zoom is not in is the same object; a lane with no earlier read has nothing to keep
     expect(keepLaneNames(after, before, 'f:a/k:command')[1]).toBe((after as never as unknown[])[1] as never);
     expect(keepLaneNames(after, [{ ferret: 'z' }] as never, 'f:a/k:command')[0]).toEqual((after as never)[0]);
+  });
+});
+
+describe('at least, in a name that has its own time and in a group', () => {
+  const rows = [
+    {
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'test' as const,
+      target: 'bun',
+      ms: 600_000,
+      count: 3,
+    },
+    { kind: 'build' as const, waiting: false, tool: 'Bash', command: 'test' as const, ms: 100_000, count: 1 },
+    { kind: 'build' as const, waiting: false, other: true as const, ms: 900_000, count: 40 },
+  ];
+  it('says own at least in the readout of a name that is a floor and has time of its own', () => {
+    const tree = buildAddedUp(rows, none);
+    const tests = tree.frames.find(frame => frame.name === 'Tests');
+    expect(tests?.atLeast).toBe(true);
+    expect(tests?.self).toBeGreaterThan(0);
+    expect(frameReadout(tree, tests as never, 'the whole time')).toMatch(/own at least /);
+  });
+  it('a group is a floor only while the "Other names" cell is not in it', () => {
+    const tree = buildAddedUp(rows, none);
+    const named = tree.frames.filter(frame => frame.role === 'what' && frame.atLeast === true).map(frame => frame.id);
+    const other = tree.frames.filter(frame => frame.role === 'other').map(frame => frame.id);
+    expect(named.length).toBeGreaterThan(0);
+    expect(other.length).toBeGreaterThan(0);
+    expect(groupIsFloor(tree, named)).toBe(true);
+    expect(groupIsFloor(tree, [...named, ...other])).toBe(false);
   });
 });

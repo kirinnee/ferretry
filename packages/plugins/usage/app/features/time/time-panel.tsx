@@ -104,7 +104,10 @@ export function TimePanel({
     setVisit(undefined);
     timeHow.write(next);
   };
-  const [jumpNote, setJumpNote] = useState<string | undefined>(undefined);
+  const [jumpNote, setJumpNote] = useState<{ readonly text: string; readonly where: 'waits' | 'chart' } | undefined>(
+    undefined,
+  );
+  const LEFT_OUT = 'This one is left out by the filter.';
   // The last jump the chart has acted on: a jump is made once, and a chart drawn again later (Token cost and back, a closed section
   // opened) never pulls the focus to it again.
   const [lit, setLit] = useState(0);
@@ -191,7 +194,7 @@ export function TimePanel({
   }, [reveal]);
   const showSpan = (span: TimeSpan): void => {
     if (isLeftOut(left, span)) {
-      setJumpNote('This one is left out by the filter.');
+      setJumpNote({ text: LEFT_OUT, where: 'waits' });
       return;
     }
     show(spanKey(span), span.from, span.to, 1_000);
@@ -213,6 +216,13 @@ export function TimePanel({
     if (tapped === undefined || read.kind !== 'ready') return;
     const fresh = read.analysis;
     if (fresh.ferret !== tapped.ferret || fresh.computedAt === tapped.seen) return;
+    // a call whose command is ticked off has no bar to land on: say so over the chart and go nowhere
+    const callSpan = fresh.main.find(span => span.offset === tapped.row.offset);
+    if (callSpan !== undefined && isLeftOut(left, callSpan)) {
+      setJumpNote({ text: LEFT_OUT, where: 'chart' });
+      setTapped(undefined);
+      return;
+    }
     const next = windowOnBar({ from: tapped.row.from, to: tapped.row.to }, fresh.wallMs, 1_000);
     setWindows(previous => ({ ...previous, time: isWhole(next, fresh.wallMs) ? null : next }));
     revealFold(TIME_FOLD_PAGE, 'timeline');
@@ -220,7 +230,11 @@ export function TimePanel({
     setJumpNote(undefined);
     setReveal(previous => ({ key: `call:${String(tapped.row.offset)}`, n: (previous?.n ?? 0) + 1 }));
     setTapped(undefined);
-  }, [tapped, read]);
+  }, [tapped, read, left]);
+  // the note is about the filter as it was: a change of the filter takes it away
+  useEffect(() => {
+    setJumpNote(undefined);
+  }, [left]);
   const workspace = useFerretWorkspace();
   const openContext = workspace?.shows('context') === true ? () => workspace.showPanel('context') : undefined;
   const showTurn = (turn: TimeTurn): void => {
@@ -409,6 +423,11 @@ export function TimePanel({
             title="Timeline"
           >
             <div ref={chart}>
+              {jumpNote?.where !== 'chart' ? null : (
+                <p className="tm-cap" data-time-jump-left-out="" role="status">
+                  {jumpNote.text}
+                </p>
+              )}
               <TimeTimeline
                 analysis={analysis}
                 dimGroup={dimGroup}
@@ -450,9 +469,9 @@ export function TimePanel({
                   {leftOutWaits}
                 </p>
               )}
-              {jumpNote === undefined ? null : (
+              {jumpNote?.where !== 'waits' ? null : (
                 <p className="tm-cap" data-time-jump-left-out="" role="status">
-                  {jumpNote}
+                  {jumpNote.text}
                 </p>
               )}
             </Fold>

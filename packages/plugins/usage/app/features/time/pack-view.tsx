@@ -15,7 +15,7 @@ import {
   useDataView,
   useFoldDrawn,
 } from '@ferretry/app/ui';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TimeKind, TimePack } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import { usdText } from '../context/format.ts';
@@ -26,6 +26,7 @@ import {
   buildPackAddedUp,
   commandsPresent,
   crumbsOfZoom,
+  effectiveZoom,
   type Filters,
   keepLaneNames,
   kindsWithOther,
@@ -225,6 +226,14 @@ export function PackView({
   const addedView: FlameView | undefined =
     added === undefined ? undefined : (addedZoomView ?? { lo: added.from, hi: added.to });
   const addedCrumbs = useMemo(() => (added === undefined ? [] : crumbsOfZoom(added, zoom)), [added, zoom]);
+  // When a read has broken a group up (another bar came between its bars), the zoom is its parent's FROM NOW ON: a later read that puts the
+  // bars side by side again must not zoom in by itself.
+  useEffect(() => {
+    if (added === undefined || zoom === undefined) return;
+    const now = effectiveZoom(added, zoom);
+    if (now !== undefined && (now.ids.length !== zoom.ids.length || now.ids.some((id, at) => id !== zoom.ids[at])))
+      setZoom(now);
+  }, [added, zoom]);
   const cells = useMemo(() => lanes?.flatMap(lane => lane.breakdown ?? []) ?? [], [lanes]);
   const kindMs = useMemo(() => {
     const out = new Map<TimeKind, number>();
