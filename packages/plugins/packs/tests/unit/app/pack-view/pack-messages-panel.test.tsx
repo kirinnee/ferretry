@@ -19,12 +19,12 @@ beforeEach(() => {
   clock = steeredClock(PACK_NOW);
   testClock.impl = clock;
   resetOnScreen();
-  globalThis.localStorage?.removeItem(messagesOpenPreference.key);
+  messagesOpenPreference.write('closed');
 });
 afterEach(async () => {
   await view?.unmount();
   view = null;
-  globalThis.localStorage?.removeItem(messagesOpenPreference.key);
+  messagesOpenPreference.write('closed');
 });
 
 const settle = async (): Promise<void> => {

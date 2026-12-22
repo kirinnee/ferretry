@@ -6,7 +6,7 @@
  */
 import { devicePreference, localKey } from '@ferretry/app';
 import { useMemo, useState } from 'react';
-import type { PackMessages } from '../../../contract/index.ts';
+import type { PackMessage, PackMessages } from '../../../contract/index.ts';
 import { SelectBox } from '../../ui.ts';
 import {
   type Arrow,
@@ -208,7 +208,7 @@ function Sequence({
 }
 
 /** The phone's list: newest first, one line each, the outcome in words. */
-function MessageList({ messages, nowMs }: { readonly messages: PackMessages['messages']; readonly nowMs: number }) {
+function MessageList({ messages, nowMs }: { readonly messages: readonly PackMessage[]; readonly nowMs: number }) {
   return (
     <ul className="fy-pk-msg-list" data-pack-messages-list="">
       {messages.map(message => (

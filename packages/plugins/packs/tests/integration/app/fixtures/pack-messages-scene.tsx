@@ -10,6 +10,7 @@
  *   window.__calls                  every route the panel asked for, with its query
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../../../app/styles.css';
 import { messagesOpenPreference } from '../../../../app/features/pack-tree/message-diagram.tsx';
@@ -68,7 +69,7 @@ const client = {
   subscribe: () => () => undefined,
 } as unknown as PluginClient;
 
-const Panel = createPanel(client as never);
+const Panel = createPanel(client as never) as unknown as ComponentType<{ subject?: string }>;
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div style={{ margin: '0 auto', maxWidth: params.get('width') ?? '100%' }}>
     <Panel subject="f-mara" />

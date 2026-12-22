@@ -33,12 +33,14 @@ const sent = (sendId: string, minutesAgo: number, extra: Partial<SendRecord> = {
     ...extra,
   }) as SendRecord;
 
-const mail = (id: string, queue?: readonly QueuedMessage[], sends?: readonly SendRecord[]): MemberMail => ({
+const mail = (id: string, queue: readonly QueuedMessage[] = [], sends: readonly SendRecord[] = []): MemberMail => ({
   id,
   name: id,
   queue,
   sends,
 });
+/** A member whose stores would not open. */
+const unread = (id: string): MemberMail => ({ id, name: id, queue: undefined, sends: undefined });
 const build = (members: readonly MemberMail[], over: Partial<Parameters<typeof buildPackMessages>[2]> = {}) =>
   buildPackMessages(ROOT, members, { limit: 50, includeFerretry: false, notRead: 0, nowMs: NOW, ...over });
 
@@ -98,6 +100,7 @@ describe('buildPackMessages', () => {
           'lead',
           states.map((state, i) => queued(state, i + 1, { state, from: 'tobi' })),
         ),
+        mail('tobi'),
       ],
       {
         limit: 20,
@@ -113,13 +116,17 @@ describe('buildPackMessages', () => {
       ['cancelled', 'not-delivered'],
       ['failed', 'not-delivered'],
     ]);
-    const fates = ['accepted', 'queued', 'unaccounted', 'timed_out', 'withdrawn', 'cancelled'] as const;
+    const fates = ['accepted', 'queued', 'unaccounted', 'timed_out', 'cancelled'] as const;
     const ledger = build([
       mail(
         'lead',
         [],
-        fates.map((fate, i) => sent(fate, i + 1, { fate, from: 'tobi', senderKind: 'agent' })),
+        [
+          ...fates.map((fate, i) => sent(fate, i + 1, { fate, from: 'tobi', senderKind: 'agent' })),
+          sent('withdrawn', 6, { fate: 'accepted', withdrawn: true, from: 'tobi', senderKind: 'agent' }),
+        ],
       ),
+      mail('tobi'),
     ]);
     should(ledger.messages.map(m => m.outcome)).eql([
       'waiting',
@@ -137,6 +144,8 @@ describe('buildPackMessages', () => {
         [queued('a', 5, { from: 'tobi' }), queued('b', 4, { from: 'odo', deliveredAs: 'a' })],
         [sent('a', 4, { from: 'tobi', senderKind: 'agent' })],
       ),
+      mail('tobi'),
+      mail('odo'),
     ]);
     should(out.messages.map(m => (m.from.kind === 'ferret' ? m.from.id : m.from.kind))).eql(['odo', 'tobi']);
   });
@@ -151,7 +160,7 @@ describe('buildPackMessages', () => {
           'lead',
           [1, 2, 3].map(n => queued(`m${n}`, n, { from: 'tobi' })),
         ),
-        mail('tobi', undefined, undefined),
+        unread('tobi'),
       ],
       { limit: 2, notRead: 4 },
     );

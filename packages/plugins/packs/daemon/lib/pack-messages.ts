@@ -45,13 +45,13 @@ const QUEUE_OUTCOME: Readonly<Record<QueuedMessage['state'], PackMessageOutcome>
   failed: 'not-delivered',
 };
 
+/** A withdrawn send (nothing was ever typed) keeps its own flag on the wire row and is `not-delivered`. */
 const LEDGER_OUTCOME: Readonly<Record<SendRecord['fate'], PackMessageOutcome>> = {
   accepted: 'waiting',
   queued: 'waiting',
   delivered: 'delivered',
   unaccounted: 'unsure',
   timed_out: 'not-delivered',
-  withdrawn: 'not-delivered',
   cancelled: 'not-delivered',
 };
 
@@ -118,7 +118,7 @@ export function buildPackMessages(
           send.sendId,
           send.acceptedAt,
           senderOf(send.senderKind, send.from, send.by?.feature, names),
-          LEDGER_OUTCOME[send.fate],
+          send.withdrawn === true ? 'not-delivered' : LEDGER_OUTCOME[send.fate],
         );
   }
   found.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

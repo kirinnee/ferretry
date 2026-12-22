@@ -41,7 +41,7 @@ const queued = (id: string, minutesAgo: number, extra: Partial<QueuedMessage>): 
 class LedgerMailbox extends FakeMailbox {
   readonly ledgers = new Map<string, SendRecord[]>();
   reads = 0;
-  override async sends(ferret: FerretId) {
+  override async sends(ferret = '' as FerretId) {
     this.reads += 1;
     if (this.failure !== undefined) throw this.failure;
     return { sends: [...(this.ledgers.get(ferret) ?? [])] } as never;
