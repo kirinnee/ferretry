@@ -328,6 +328,7 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
           ...(stealth === undefined ? {} : { stealth: true }),
           // Two Chromes number their pages alike: another identity's ids carry its name, so they never meet.
           ...(identity === DEFAULT_BROWSER_IDENTITY ? {} : { pagePrefix: `${identity}-` }),
+          profile: lease.profile,
           readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
           ...iconsOf(this.modes, identity),
           ...(this.modes.stageDirectory === undefined ? {} : { stageDirectory: this.modes.stageDirectory }),
