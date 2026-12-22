@@ -67,6 +67,14 @@ describe('serveEndpoints', () => {
     await expect(handlers['GET /v1/notes/one'](call({}))).rejects.toThrow(z.ZodError);
   });
 
+  test('judges what JSON would send: an undeclared field that holds undefined refuses nothing, a missing answer is refused', async () => {
+    const strict = endpoint('GET /v1/notes/one', { response: z.strictObject(Note.shape) });
+    const answering = (answer: unknown) =>
+      serveEndpoints({ strict }, { strict: async () => answer as z.infer<typeof Note> })['GET /v1/notes/one'](call({}));
+    expect((await answering({ id: '1', text: 'one', token: undefined })).body).toBe('{"id":"1","text":"one"}');
+    await expect(answering(undefined)).rejects.toThrow(z.ZodError);
+  });
+
   test('a handler’s own answer leaves as it was built', async () => {
     const answer = await write(call(at, '{"text":"raw"}'));
     expect([answer.status, answer.body]).toEqual([403, '{"code":"confirm"}']);

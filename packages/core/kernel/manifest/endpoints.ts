@@ -71,10 +71,19 @@ export function serveEndpoints<const Table extends EndpointTable>(
       const answer = await handle({ call, params, body }).catch((error: unknown) => {
         throw restate(error, row.key);
       });
-      return isRaw(answer) ? answer[RAW] : jsonResponse(row.response.parse(answer), row.status);
+      return isRaw(answer) ? answer[RAW] : jsonResponse(checkedAnswer(row.response, answer), row.status);
     };
   }
   return served as ServedEndpoints<Table>;
+}
+
+/**
+ * The answer as its row names it. JSON leaves out a field that holds `undefined`, so such a field never refuses an answer: one
+ * the schema does not take as it stands is judged once more as the JSON that would be sent.
+ */
+function checkedAnswer(schema: z.ZodType, answer: unknown): unknown {
+  const asIs = schema.safeParse(answer);
+  return asIs.success ? asIs.data : schema.parse(JSON.parse(JSON.stringify(answer) ?? 'null'));
 }
 
 const isRaw = (answer: unknown): answer is RawAnswer => typeof answer === 'object' && answer !== null && RAW in answer;
