@@ -54,3 +54,12 @@ export {
   previewFit,
 } from './stepper-layout.ts';
 export { NEXT_SPINNER_LOG, type NextSpinnerRun } from './next-spinner-log.ts';
+export { type CellLike, cells, fullGrid } from './visual-cells.ts';
+export {
+  type LivePage,
+  settled,
+  type VisualRun,
+  type VisualScene,
+  type VisualSceneOptions,
+  visualScene,
+} from './visual-scene.ts';

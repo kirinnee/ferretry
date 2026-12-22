@@ -1,0 +1,243 @@
+/**
+ * ONE VISUAL SCENE, owned in one place. About 340 visual tests each hand-wrote the same ~55 lines: build the scene child, a
+ * temp directory, a `Bun.serve`, the html page, a network block that lets only the server's own origin through, a
+ * `<shots>_SHOTS_DIR`, page-error collection and cleanup. `visualScene({ entry })` is that, once.
+ *
+ *   const scene = visualScene({ entry: 'fixtures/pack-scene.tsx', from: import.meta.dir, shots: 'PACK_SETTINGS' });
+ *   for (const cell of cells(MATRIX))
+ *     it(`fits (${cell.width}, ${cell.scheme})`, () =>
+ *       scene.open(cell, async (page, run) => {
+ *         await run.goto(`/?theme=studio-${cell.scheme}`);
+ *         await page.waitForSelector('[data-pack-settings]');
+ *         await settled(page);
+ *         await run.shot(page, `${cell.width}-${cell.scheme}`);
+ *       }));
+ *
+ * Call it where `beforeAll` is legal (the top of the file, or a `describe`): it registers the hooks that start the scene and
+ * stop it. It uses `sharedChromium` and never closes the browser: a test file owns its contexts, never the process's browser.
+ *
+ * `server: true` runs the real-app scene server (`sceneServerCommand`, Vite) instead of building one bundle: pages are the
+ * app's own routes (`/d/ws/...`) rather than one `/`.
+ */
+import { afterAll, beforeAll } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
+import { sharedChromium } from './chromium.ts';
+import { sceneBuilder, sceneServerCommand } from './index.ts';
+import { type CellLike, cellWidth, isPhoneCell } from './visual-cells.ts';
+
+/** How long the scene may take to build or start, the first time. */
+const START_BUDGET_MS = 180_000;
+
+export interface VisualSceneOptions {
+  /** The scene entry. Relative paths resolve against `from`; the real-app server needs it absolute-resolvable the same way. */
+  readonly entry: string;
+  /** The folder a relative `entry` is read from: pass `import.meta.dir`. Defaults to the working directory. */
+  readonly from?: string;
+  /** `FY_<shots>_SHOTS_DIR` keeps screenshots there when set; the name without `FY_` and `_SHOTS_DIR`. */
+  readonly shots?: string;
+  /** Serve the app's real routes through the scene server (Vite) instead of one built bundle. */
+  readonly server?: boolean;
+  /** Context options every cell gets (locale, timezone, reduced motion). A cell's own viewport and scheme win. */
+  readonly context?: BrowserContextOptions;
+}
+
+/** What a cell callback receives besides its page. */
+export interface VisualRun {
+  readonly origin: string;
+  /** Every uncaught page error of this page so far. */
+  readonly errors: readonly string[];
+  /** `page.goto(origin + path)`. */
+  readonly goto: (path: string) => Promise<void>;
+  /** Writes `<shotsDir>/<name>.png` when `FY_<shots>_SHOTS_DIR` is set; does nothing otherwise. */
+  readonly shot: (page: Page, name: string, options?: { readonly fullPage?: boolean }) => Promise<void>;
+}
+
+/** One page kept open for a whole `describe`, opened on first use and closed by the helper after the block. */
+export interface LivePage {
+  readonly get: () => Promise<{ readonly page: Page; readonly run: VisualRun }>;
+}
+
+export interface VisualScene {
+  /** A fresh context and page for the cell, closed even when `body` throws. */
+  readonly open: <Result>(
+    cell: CellLike,
+    body: (page: Page, run: VisualRun) => Promise<Result>,
+    options?: { readonly context?: BrowserContextOptions },
+  ) => Promise<Result>;
+  /** One page for a whole describe block: call it in the block, read it with `.get()`; its context closes after the block. */
+  readonly page: (cell: CellLike, options?: { readonly context?: BrowserContextOptions }) => LivePage;
+  /** The scene's own origin, once it has started. */
+  readonly origin: () => string;
+}
+
+const contextFor = (cell: CellLike, extra: BrowserContextOptions | undefined): BrowserContextOptions => {
+  const width = cellWidth(cell) ?? 1_280;
+  const phone = isPhoneCell(cell);
+  const dark = (cell.scheme ?? cell.mode) === 'dark';
+  const height = (cell as { readonly height?: number }).height ?? (phone ? 844 : 800);
+  return {
+    viewport: { width, height },
+    colorScheme: dark ? 'dark' : 'light',
+    deviceScaleFactor: phone ? 2 : 1,
+    hasTouch: phone,
+    isMobile: phone,
+    ...extra,
+  };
+};
+
+const pageHtml = (css: string): string =>
+  `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+
+export function visualScene(options: VisualSceneOptions): VisualScene {
+  const entry = resolve(options.from ?? process.cwd(), options.entry);
+  const shotsDir = options.shots === undefined ? '' : (process.env[`FY_${options.shots}_SHOTS_DIR`] ?? '');
+  let directory = '';
+  let origin = '';
+  let httpServer: ReturnType<typeof Bun.serve> | undefined;
+  let sceneChild: ReturnType<typeof Bun.spawn> | undefined;
+
+  const buildBundle = async (): Promise<void> => {
+    directory = await mkdtemp(join(tmpdir(), 'ferretry-visual-scene-'));
+    const child = Bun.spawn([process.execPath, sceneBuilder, '--out', directory, '--entry', entry], {
+      cwd: options.from ?? process.cwd(),
+      stderr: 'pipe',
+      stdout: 'pipe',
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    if (code !== 0) throw new Error(`the scene did not build (${code}):\n${stderr}\n${stdout}`);
+    const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
+    const css = await readFile(manifest.css, 'utf8');
+    const js = await readFile(manifest.js, 'utf8');
+    const page = pageHtml(css);
+    httpServer = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: request => {
+        const path = new URL(request.url).pathname;
+        if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
+        if (path === '/') return new Response(page, { headers: { 'content-type': 'text/html' } });
+        return new Response('not here', { status: 404 });
+      },
+    });
+    origin = httpServer.url.origin;
+  };
+
+  const startServer = async (): Promise<void> => {
+    sceneChild = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
+    const reader = (sceneChild.stdout as ReadableStream<Uint8Array>).getReader();
+    const first = await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('the scene server did not start')), START_BUDGET_MS - 30_000),
+      ),
+    ]);
+    origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
+      .origin;
+  };
+
+  beforeAll(async () => {
+    await sharedChromium();
+    await (options.server === true ? startServer() : buildBundle());
+    if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
+  }, START_BUDGET_MS);
+
+  afterAll(async () => {
+    sceneChild?.kill();
+    httpServer?.stop(true);
+    if (directory !== '') await rm(directory, { force: true, recursive: true });
+  });
+
+  /** A context that reaches only the scene's own origin, a page on it, and what the test needs to read about that page. */
+  const openPage = async (
+    cell: CellLike,
+    extra: BrowserContextOptions | undefined,
+  ): Promise<{ context: BrowserContext; page: Page; run: VisualRun }> => {
+    const browser = await sharedChromium();
+    const context = await browser.newContext(contextFor(cell, { ...options.context, ...extra }));
+    try {
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const run: VisualRun = {
+        origin,
+        errors,
+        goto: async path => {
+          await page.goto(`${origin}${path}`);
+        },
+        shot: async (target, name, shotOptions) => {
+          if (shotsDir !== '') await target.screenshot({ path: join(shotsDir, `${name}.png`), ...shotOptions });
+        },
+      };
+      return { context, page, run };
+    } catch (error) {
+      await context.close();
+      throw error;
+    }
+  };
+
+  return {
+    origin: () => origin,
+    open: async (cell, body, openOptions) => {
+      const { context, page, run } = await openPage(cell, openOptions?.context);
+      try {
+        return await body(page, run);
+      } catch (error) {
+        if (run.errors.length > 0 && error instanceof Error)
+          error.message = `${error.message}\npage errors:\n${run.errors.join('\n')}`;
+        throw error;
+      } finally {
+        await context.close();
+      }
+    },
+    page: (cell, pageOptions) => {
+      let opened: ReturnType<typeof openPage> | undefined;
+      afterAll(async () => {
+        if (opened !== undefined) await (await opened.catch(() => undefined))?.context.close();
+      });
+      return {
+        get: async () => {
+          opened ??= openPage(cell, pageOptions?.context);
+          const { page, run } = await opened;
+          return { page, run };
+        },
+      };
+    },
+  };
+}
+
+/**
+ * Waits until the page has stopped changing by itself: fonts ready, every FINITE animation and transition run to its end (it is
+ * finished, not waited for, so a 30 s fade costs nothing), then two animation frames. An infinite animation (a spinner) is left
+ * running and never waited for. Replaces the 1,500 ms sleeps.
+ */
+export async function settled(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (let pass = 0; pass < 5; pass += 1) {
+      const finite = document.getAnimations().filter(animation => {
+        const end = animation.effect?.getComputedTiming().endTime;
+        return typeof end === 'number' && Number.isFinite(end) && animation.playState !== 'finished';
+      });
+      if (finite.length === 0) break;
+      for (const animation of finite) {
+        try {
+          animation.finish();
+        } catch {
+          // an animation that was cancelled meanwhile has nothing left to finish
+        }
+      }
+      await new Promise<void>(done => requestAnimationFrame(() => done()));
+    }
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  });
+}

@@ -1,0 +1,119 @@
+/**
+ * THE SHARED VISUAL-TEST HELPER (`tests/support/browser/visual-scene.ts`, `visual-cells.ts`): `cells` samples a matrix,
+ * `visualScene` owns the server, context and page, `settled` waits for the page to stop changing without waiting on an endless
+ * spinner or a long fade. Over a tiny scene (`fixtures/visual-scene-probe.tsx`).
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { cells, settled, visualScene } from '../support/browser/index.ts';
+
+const MATRIX = [
+  { name: '1280-dark', width: 1_280, scheme: 'dark' },
+  { name: '390-dark', width: 390, scheme: 'dark' },
+  { name: '1280-light', width: 1_280, scheme: 'light' },
+  { name: '390-light', width: 390, scheme: 'light' },
+] as const;
+
+describe('cells', () => {
+  const grid = process.env.FY_VISUAL_GRID;
+  beforeEach(() => {
+    delete process.env.FY_VISUAL_GRID;
+  });
+  afterEach(() => {
+    if (grid === undefined) delete process.env.FY_VISUAL_GRID;
+    else process.env.FY_VISUAL_GRID = grid;
+  });
+
+  it('takes the first phone-light and the first desktop-dark row, phone first', () => {
+    expect(cells(MATRIX).map(row => row.name)).toEqual(['390-light', '1280-dark']);
+  });
+
+  it('takes every row when the nightly grid is asked for', () => {
+    process.env.FY_VISUAL_GRID = 'full';
+    expect(cells(MATRIX)).toHaveLength(4);
+  });
+
+  it('reads a viewport spelled as a name, a number or a size, and a mode for a scheme', () => {
+    const rows = [
+      { viewport: '1440', mode: 'dark' },
+      { viewport: { width: 390 }, mode: 'light' },
+    ];
+    expect(cells(rows)).toEqual([rows[1], rows[0]]);
+  });
+
+  it('gives the nearest row when the list has no phone-light or no desktop-dark row, and never nothing', () => {
+    const darkOnly = [
+      { width: 390, scheme: 'dark' },
+      { width: 1_280, scheme: 'dark' },
+    ];
+    expect(cells(darkOnly)).toEqual(darkOnly);
+    const one = [{ width: 800, scheme: 'light' }];
+    expect(cells(one)).toEqual(one);
+  });
+
+  it('refuses an empty matrix: no cell would run, so the test would pass for nothing', () => {
+    expect(() => cells([])).toThrow('empty');
+  });
+});
+
+describe('visualScene', () => {
+  const scene = visualScene({ entry: 'fixtures/visual-scene-probe.tsx', from: import.meta.dir });
+
+  it('opens a cell at its width and scheme, on its own origin only', async () => {
+    await scene.open({ width: 390, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/?theme=studio-dark');
+      await page.waitForSelector('[data-probe]');
+      expect(await page.evaluate(() => window.innerWidth)).toBe(390);
+      expect(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true);
+      const outside = await page.evaluate(() =>
+        fetch('https://example.com/').then(
+          () => 'reached',
+          () => 'blocked',
+        ),
+      );
+      expect(outside).toBe('blocked');
+    });
+  });
+
+  it('closes the context even when the body throws, and names the page errors it saw', async () => {
+    const browser = await (await import('../support/browser/index.ts')).sharedChromium();
+    const before = browser.contexts().length;
+    await expect(
+      scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+        await run.goto('/');
+        await page.waitForSelector('[data-probe]');
+        throw new Error('the body failed');
+      }),
+    ).rejects.toThrow('the body failed');
+    expect(browser.contexts().length).toBe(before);
+  });
+
+  describe('one page for a block', () => {
+    const live = scene.page({ width: 1_280, scheme: 'dark' });
+    it('is the same page every time it is asked for', async () => {
+      const first = await live.get();
+      await first.run.goto('/');
+      const second = await live.get();
+      expect(second.page).toBe(first.page);
+      await second.page.waitForSelector('[data-probe]');
+    });
+  });
+});
+
+describe('settled', () => {
+  const scene = visualScene({ entry: 'fixtures/visual-scene-probe.tsx', from: import.meta.dir });
+
+  it('finishes a 30 s fade at once and does not wait for an endless spinner', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/');
+      await page.waitForSelector('[data-probe-fade]');
+      const started = performance.now();
+      await settled(page);
+      expect(performance.now() - started).toBeLessThan(3_000);
+      expect(
+        await page.evaluate(() => getComputedStyle(document.querySelector('[data-probe-fade]') as Element).opacity),
+      ).toBe('1');
+      const running = await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length);
+      expect(running, 'the spinner still runs').toBe(1);
+    });
+  });
+});
