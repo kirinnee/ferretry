@@ -1,0 +1,3 @@
+packages/plugins/runtimes/tests/unit/lib/launch-compact-at.test.ts	99
+packages/plugins/runtimes/tests/unit/app/model-readout.test.ts	55
+packages/plugins/runtimes/tests/unit/app/model-readout-settles-once.test.ts	53
