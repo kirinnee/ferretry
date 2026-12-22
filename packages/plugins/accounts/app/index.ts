@@ -3,6 +3,8 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { ruleLinkView, RULE_FRAGMENT_KEY } from './features/secure-copy/rule-link-view.tsx';
 import { SignInRequestSource } from './features/sign-in-approval/request-kind.tsx';
+import { readAccounts, readGitAccounts } from './features/accounts/accounts-api.ts';
+import { COPY_ACCOUNTS_HOOK, copyAccountRows } from './lib/copy-rows.ts';
 import { RuleLinkHold } from './lib/rule-link.ts';
 import {
   accountsTab,
@@ -43,6 +45,16 @@ export default provideToShell(
     }),
   }),
   {
+    // The Vault's "Copy to another machine" panel lists this machine's accounts through its `vault.copy-accounts` hook.
+    hooks: {
+      [COPY_ACCOUNTS_HOOK]: ({ client }) => ({
+        list: async (read?: { readonly pressed?: boolean }) =>
+          copyAccountRows(
+            await readAccounts(client, read?.pressed === true ? { quiet: false } : { quiet: true }),
+            await readGitAccounts(client, read?.pressed === true ? { quiet: false } : { quiet: true }),
+          ),
+      }),
+    },
     fragments: [{ form: 'keyed', key: RULE_FRAGMENT_KEY }],
     device: { 'rule-link': ruleLinkView(ruleLinks) },
     // The Requests modal Asks owns draws this machine's approve-on-phone, recipe and 2FA-key cards (a view that draws nothing).

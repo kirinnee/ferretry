@@ -11,6 +11,12 @@ export interface GithubRequest {
   /** Sent as `application/x-www-form-urlencoded` when `form`, as JSON when `json`. */
   readonly form?: Readonly<Record<string, string>>;
   readonly json?: unknown;
+  /**
+   * Called once, with the status `api.github.com` answered, THE MOMENT the response headers arrive and before the body is
+   * read: the sign-in's verdict is known then, so a body that breaks, stalls or finishes late can neither hide a 401 nor
+   * let an older good answer close a newer one. Said in the order the answers ARRIVE, never the order their bodies end.
+   */
+  readonly onApiStatus?: (status: number) => void;
 }
 export interface GithubResponse {
   readonly status: number;
@@ -23,9 +29,16 @@ export interface GithubLogRequest {
   readonly url: string;
   readonly bearer: string;
   readonly maxBytes: number;
+  /**
+   * Called once, with what `api.github.com` itself answered to the token-carrying request, THE MOMENT it arrives and before
+   * any redirected download starts: the only status that says anything about the sign-in. A download that then fails,
+   * stalls or times out can neither hide nor outlive it.
+   */
+  readonly onApiStatus: (status: number) => void;
 }
 /** `log` is set only on a 200 (the tail of the text, cut when it was longer than `maxBytes`); another status is GitHub's own answer. */
 export interface GithubLogResponse {
+  /** What the log reader ends on: the blob host's answer after a redirect, or GitHub's own when there was none. */
   readonly status: number;
   readonly log?: {
     readonly text: string;

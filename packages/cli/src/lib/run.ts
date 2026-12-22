@@ -43,6 +43,7 @@ const SHELL_HANDLERS: Readonly<Record<string, () => Promise<ShellVerb>>> = {
   'config show': async () => (await import('./commands/config.ts')).configShowVerb,
   'config write': async () => (await import('./commands/config.ts')).configWriteVerb,
   'config confirm': async () => (await import('./commands/config.ts')).configConfirmVerb,
+  'config discard': async () => (await import('./commands/config.ts')).configDiscardVerb,
   'config guide': async () => (await import('./commands/config.ts')).configGuideVerb,
   'daemon status': async () => (await import('./commands/daemon.ts')).daemonStatus,
   'daemon start': async () => (await import('./commands/daemon.ts')).daemonStart,

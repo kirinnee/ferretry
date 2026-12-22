@@ -12,6 +12,10 @@ const fresh = async (options: Parameters<typeof asksRig>[0] = {}) => {
   rigs.push(rig);
   return rig;
 };
+/** Turns of the event loop: the database answers on them, so waiting for the work of an act is waiting for turns, never for a clock. */
+const turns = async (count: number): Promise<void> => {
+  for (let turn = 0; turn < count; turn += 1) await new Promise(resolve => setImmediate(resolve));
+};
 const PAST = '2026-12-08T12:00:00.500Z' as never;
 
 test('M5: wake() waits for an answer in flight on the same ask, so apply runs once', async () => {
@@ -19,17 +23,20 @@ test('M5: wake() waits for an answer in flight on the same ask, so apply runs on
   const plugin = rig.service().view('plugin-a');
   const owner = rig.service().view('agenda');
   let applied = 0;
+  let release = (): void => undefined;
+  const gate = new Promise<void>(resolve => (release = resolve));
   plugin.registerSource({
     apply: async () => {
       applied += 1;
-      await Bun.sleep(80);
+      await gate;
       return 'applied';
     },
   });
   const ref = await plugin.raise({ kind: 'yesno', title: 't', why: 'w', raisedBy: 'daemon' }, { requestId: 'r1' });
   await owner.snooze(ref, { until: PAST }, { requestId: 's1', by: 'host' });
   const answering = failure(owner.answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' }));
-  await Bun.sleep(10);
+  await turns(30);
+  void turns(60).then(release);
   await rig.service().wake();
   expect(await answering).toBeUndefined();
   expect(applied).toBe(1);
@@ -41,17 +48,20 @@ test('M5: a standing re-raise waits for an answer in flight on the same ask, so 
   const plugin = rig.service().view('plugin-a');
   const owner = rig.service().view('agenda');
   let applied = 0;
+  let release = (): void => undefined;
+  const gate = new Promise<void>(resolve => (release = resolve));
   plugin.registerSource({
     apply: async () => {
       applied += 1;
-      await Bun.sleep(80);
+      await gate;
       return 'applied';
     },
   });
   const notice = { kind: 'notice', title: 'n', why: 'first words', raisedBy: 'daemon' } as const;
   const ref = await plugin.raise(notice, { requestId: 'r1', raiseKey: 'plugin-a.n', mode: 'standing' });
   const answering = failure(owner.answer(ref, { effect: 'done' }, { requestId: 'a1', by: 'host' }));
-  await Bun.sleep(10);
+  await turns(30);
+  void turns(60).then(release);
   const again = await plugin.raise(
     { ...notice, why: 'second words' },
     { requestId: 'r2', raiseKey: 'plugin-a.n', mode: 'standing' },
@@ -140,7 +150,7 @@ test('M3: after the deadline a DIFFERENT answer never overlaps the stuck apply; 
   expect((await plugin.show(ref))?.state).toBe('open');
   // 4. The raiser settles: the ask is free, and the owed different answer is now applied.
   release?.();
-  await Bun.sleep(20);
+  await turns(60);
   expect(await failure(owner.answer(ref, { effect: 'reject' }, { requestId: 'a2', by: 'host' }))).toBeUndefined();
   expect(entered).toEqual(['approve', 'reject']);
   expect((await plugin.show(ref))?.state).toBe('answered');

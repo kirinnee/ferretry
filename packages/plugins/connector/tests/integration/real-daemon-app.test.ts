@@ -57,8 +57,15 @@ const client: ConnectorClient = {
 beforeAll(async () => {
   daemon = await bootRealDaemon({ 'config/connector.yaml': FILE(false) });
   // The file on disk at first boot is an edit nobody confirmed (a new address loosens), so the owner confirms it once.
-  const put = await daemon.call('PUT', '/v1/config/file', { path: 'connector.yaml', text: FILE(false) });
-  expect(put.status, put.text).toBe(200);
+  // Saving the held text again no longer confirms it (docs/config-files.md rule 3): it is confirmed by the etag that was reviewed.
+  const read = await daemon.call('GET', '/v1/config/file?path=connector.yaml');
+  expect(read.status, read.text).toBe(200);
+  const confirmed = await daemon.call('POST', '/v1/config/confirm', {
+    path: 'connector.yaml',
+    etag: (JSON.parse(read.text) as { etag: string }).etag,
+  });
+  expect(confirmed.status, confirmed.text).toBe(200);
+  expect(JSON.parse(confirmed.text)).toMatchObject({ confirmed: true });
 }, 180_000);
 afterAll(async () => {
   await daemon?.dispose();

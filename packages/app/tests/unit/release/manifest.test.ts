@@ -211,6 +211,14 @@ describe('isDeferredReleaseFile', () => {
   });
 });
 
+describe('isDeferredReleaseFile for the landing page', () => {
+  it('defers its pictures, and never the page itself or a look-alike path', () => {
+    should(isDeferredReleaseFile('landing/shots/list-phone-dark.webp')).be.true();
+    for (const path of ['index.html', 'landing.css', 'assets/landing/a.js'])
+      should(isDeferredReleaseFile(path)).be.false();
+  });
+});
+
 describe('isDeferredReleaseFile for the MediaPipe runtime', () => {
   it('defers the Google transcriber’s runtime binary, and nothing else of MediaPipe’s', () => {
     should(isDeferredReleaseFile('assets/audio_wasm_module_internal-DLjbsNtP.wasm')).be.true();

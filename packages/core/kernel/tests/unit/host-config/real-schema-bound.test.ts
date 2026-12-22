@@ -9,21 +9,22 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { countProblems, MAX_CONFIG_ISSUES } from '../../../host/config/check.ts';
-import { CONFIG_FILE_MAX_BYTES, configTextTooLarge } from '@ferretry/std/yaml';
+import { configTextTooLarge } from '@ferretry/std/yaml';
 import { type DeclaredKind, mcpReviewShapes, sweepTextOf } from './real-schemas.ts';
 import { call, everyDoor, ferretStanding, KINDS, UNTIMED, world } from './real-schema-doors.ts';
 
 /** Small enough that the sweep is instant; the mcp shapes below still list more than the cap. */
-const SMALL_BYTES = 16 * 1024;
+const SMALL_BYTES = 4 * 1024;
 
 describe('the kinds swept', () => {
-  test('every declared kind is swept, an agent-reachable one among them, and each text is at the cap', () => {
+  test('every declared kind is swept, an agent-reachable one among them, and each text is at the size asked for', () => {
     expect(KINDS.length).toBeGreaterThanOrEqual(30);
     expect(KINDS.some(kind => kind.path === 'mcp/sweep.yaml' && kind.agentMayName)).toBe(true);
     for (const kind of KINDS) {
-      const [, text] = sweepTextOf(kind, CONFIG_FILE_MAX_BYTES);
+      // The text is built to whatever size is asked for; at the real cap it is the perf tier's check (every kind, each test).
+      const [, text] = sweepTextOf(kind, SMALL_BYTES);
       expect(configTextTooLarge(text)).toBe(false);
-      expect(text.length).toBeGreaterThan(CONFIG_FILE_MAX_BYTES - 1024);
+      expect(text.length).toBeGreaterThan(SMALL_BYTES - 1024);
     }
   });
 });
@@ -48,7 +49,7 @@ describe('review round 7: the real mcp/<name>.yaml', () => {
 
   test('T-0033 an env of many wrong values: the first problems are located, the rest are one counted sentence', async () => {
     const mcp = KINDS.find(kind => kind.path === 'mcp/sweep.yaml') as DeclaredKind;
-    const [, text] = mcpReviewShapes(CONFIG_FILE_MAX_BYTES)[0] as readonly [string, string];
+    const [, text] = mcpReviewShapes(SMALL_BYTES)[0] as readonly [string, string];
     const { agent } = world(mcp);
     const answer = await agent.run(call({ tool: 'config.validate', path: mcp.path, text }), ferretStanding);
     const issues = answer.issues ?? [];

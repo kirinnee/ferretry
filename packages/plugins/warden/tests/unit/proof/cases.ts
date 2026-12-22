@@ -181,8 +181,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'Could not be moved',
     test: 'a move fails once. Retried on another login; no card.',
-    status: 'pending',
-    slice: 'slice 12 (revive backoff and move)',
+    status: 'scenario',
   },
   {
     id: 'limits-6',
@@ -221,8 +220,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'MCP token breaks starts',
     test: 'an MCP server with no token. The ferret starts; one request.',
-    status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    status: 'scenario',
   },
   {
     id: 'limits-11',
@@ -230,7 +228,7 @@ export const CASES: readonly ProofCase[] = [
     title: 'MCP token expires',
     test: 'a token expires mid-session. Calls keep working.',
     status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    slice: 'integration tier: tests/integration/mcp-token-expiry-real.test.ts (a real wrapper child and real servers)',
   },
   {
     id: 'limits-12',
@@ -238,7 +236,7 @@ export const CASES: readonly ProofCase[] = [
     title: 'Older ferrets miss sign-in',
     test: 'sign in while a ferret runs. It can call the server within one quiet moment.',
     status: 'pending',
-    slice: 'slice 36 (MCP switch-over)',
+    slice: 'MCP catch-up restart (later piece)',
   },
   {
     id: 'limits-13',
@@ -269,8 +267,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'Refresher missed one',
     test: 'a tool login expires with no declared expiry. Renewed or one request; the ferret carries on.',
-    status: 'pending',
-    slice: 'the Secrets site refresher (not started)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-1',

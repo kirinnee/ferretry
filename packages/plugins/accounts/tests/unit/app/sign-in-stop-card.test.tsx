@@ -3,6 +3,7 @@
  * per stop names which ferret, which account, site and profile; says where the machine stopped and why; shows the machine's
  * picture of its window; and offers exactly two choices. The answer carries the choice and nothing else.
  */
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'bun:test';
 import { type RequestCard, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -11,6 +12,7 @@ import { signInStopKind } from '../../../app/features/sign-in-approval/sign-in-s
 import { STEP_WORDS } from '../../../app/lib/sign-in-stop-card.ts';
 import { SIGN_IN_STOP_STEPS, SignInStopCardSchema } from '../../../contract/routes/index.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
+import { ACCOUNT_REQUEST_KINDS } from '../../support/app/request-kinds.ts';
 import { DAEMON, installShellAsk } from '../../support/app/shell-ask.ts';
 import { mount, must } from '../../support/app/dom.ts';
 
@@ -74,14 +76,12 @@ async function open(world: ReturnType<typeof rig>) {
   const [card] = await signInStopKind(world.client).list();
   const done = { done: 0 };
   const mounted = await mount(
-    <>
-      {must(card, 'a card').render({
-        onDone: () => {
-          done.done += 1;
-        },
-        onRefresh: () => undefined,
-      })}
-    </>,
+    must(card, 'a card').render({
+      onDone: () => {
+        done.done += 1;
+      },
+      onRefresh: () => undefined,
+    }) as ReactElement,
   );
   await settle();
   return { mounted, done, card: must(card, 'a card') as RequestCard };
@@ -116,7 +116,7 @@ describe('the stopped sign-in kind', () => {
     expect(world.calls.map(each => each.route)).toEqual(['GET /v1/sign-in-stops']);
   });
 
-  it('joins the modal as a third kind of the same machine', async () => {
+  it('joins the modal as a further kind of the same machine', async () => {
     const seen: (readonly unknown[])[] = [];
     const Probe = () => {
       seen.push(useRequestKinds(DAEMON));
@@ -131,7 +131,7 @@ describe('the stopped sign-in kind', () => {
     );
     try {
       await settle();
-      expect(seen.at(-1) ?? []).toHaveLength(3);
+      expect(seen.at(-1) ?? []).toHaveLength(ACCOUNT_REQUEST_KINDS.length);
     } finally {
       await mounted.unmount();
     }

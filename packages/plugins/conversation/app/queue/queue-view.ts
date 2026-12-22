@@ -37,6 +37,8 @@ export interface QueueRow {
   readonly sender?: string;
   /** Still changeable: on this device, or queued and not typed yet. */
   readonly editable: boolean;
+  /** Nothing proves it arrived, and it has a send of its own to repeat (not a member of a combined turn): "Send again" is offered. */
+  readonly resendable?: true;
   readonly refused?: true;
   /** Why it waits, when the daemon says (`QueuedMessage.waitReason`). */
   readonly waitReason?: NonNullable<QueuedMessage['waitReason']>;
@@ -59,7 +61,7 @@ const WHY: Readonly<Record<Exclude<QueuedMessage['state'], 'queued'>, string>> =
   typing: 'being typed into the ferret now',
   delivered: 'typed into the ferret',
   read: 'the ferret read it',
-  unconfirmed: 'typed, but nothing yet proves it arrived',
+  unconfirmed: 'the agent has not shown it',
   cancelled: 'cancelled',
   failed: 'could not be sent',
 };
@@ -82,6 +84,8 @@ export const queueRowOf = (daemonId: string, ferretId: string, ferret: string, m
     origin: originOf(message),
     ...(message.holdUntil === undefined ? {} : { holdUntil: message.holdUntil }),
     editable: message.state === 'queued',
+    // Every member of a combined turn names it, the first one too: its send is the whole turn, so repeating it repeats them all.
+    ...(message.state === 'unconfirmed' && message.deliveredAs === undefined ? { resendable: true as const } : {}),
     ...(message.waitReason === undefined ? {} : { waitReason: message.waitReason }),
     ...(sender === undefined ? {} : { sender }),
   };

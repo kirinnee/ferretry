@@ -20,6 +20,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import type { Page } from 'playwright-core';
 import { type World, startWorld } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
 
 setDefaultTimeout(30 * 60_000);
 
@@ -130,6 +131,7 @@ for (const carrier of ['direct', 'relayed'] as const) {
       await page.evaluate(fragment => {
         window.location.hash = fragment;
       }, target.fragment);
+      await pageSettled(page);
       await page.getByRole('button', { name: 'Connect' }).click();
       await page.waitForFunction(
         () => !location.pathname.startsWith('/pair') || document.querySelector('[data-first-passkey-offer]') !== null,

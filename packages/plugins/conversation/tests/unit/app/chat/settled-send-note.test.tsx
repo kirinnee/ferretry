@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { LedgerActionsHost } from '../../../../app/chat/ledger-message.tsx';
 import { SettledSendNote } from '../../../../app/chat/settled-send-note.tsx';
@@ -45,6 +46,8 @@ const Actions = (props: Omit<Parameters<typeof LedgerActionsHost>[0], 'children'
     )}
   </LedgerActionsHost>
 );
+
+const clock = pageClock();
 
 describe('the one-line note for a terminal send', () => {
   it('reads "Cancelled · hi there · 09:00" and opens or dismisses on a tap', async () => {
@@ -175,7 +178,7 @@ describe('useSendView', () => {
     const cancelled = record({ fateAt: new Date(Date.now() - 9_900).toISOString() });
     const view = await mount(<Probe sends={[cancelled]} store={store} />);
     expect(snapshot().tick).toBe(0);
-    await interact(() => new Promise(resolve => setTimeout(resolve, 300)));
+    await clock.wait(300);
     expect(snapshot().tick).toBe(1);
 
     await interact(() => snapshot().setExpanded('send-1', true));

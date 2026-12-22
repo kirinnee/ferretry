@@ -21,6 +21,8 @@ import {
   RedactionSources,
   ProfileSecrets,
   type DaemonId,
+  SecretCloneParts,
+  type SecretCloneAccounts,
   SecretScopes,
   SecretsChanged,
   type SecretName,
@@ -55,6 +57,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { createOnlyFor } from './lib/secrets/create-only.ts';
 import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
 import { admitUse, hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
@@ -72,7 +75,13 @@ import {
   UndeclaredSecretError,
 } from './lib/secrets/reach.ts';
 import { ChildEnvironments, namesSecret } from './lib/secrets/child-environments.ts';
-import { type SecretCloneIdentitySource, SecretExportService, SecretImportService } from './lib/secrets/clone.ts';
+import {
+  type CloneAudit,
+  type SecretCloneIdentitySource,
+  SecretExportService,
+  SecretImportService,
+} from './lib/secrets/clone.ts';
+import { cloneAuditDrafts } from './lib/secrets/clone-audit.ts';
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
@@ -266,11 +275,23 @@ export default implementDaemon(manifest, {
       limitRefusals,
     );
     const crypto = new WebCryptoCloneCrypto();
+    // The accounts part of a copy is Accounts' (the `secrets.clone-parts` hook): absent or unavailable, a copy of accounts is refused.
+    const cloneAccounts = (): SecretCloneAccounts | undefined => {
+      if (ctx.hooks.declaredProvider(SecretCloneParts, 'accounts') === undefined) return undefined;
+      const provider = ctx.hooks.provider(SecretCloneParts, 'accounts');
+      return provider === 'unavailable' ? undefined : provider;
+    };
+    // A copy leaves one summary record by import id, and one per account by handle (`cloneAuditDrafts`): names and counts only.
+    const auditClone: CloneAudit = record => {
+      for (const draft of cloneAuditDrafts(record)) void ctx.needs.gate.audit(draft).catch(() => undefined);
+    };
     const imports = new SecretImportService({
       crypto,
       identity: kernelCloneIdentity(kernel),
       directory,
       clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
     });
     const exports = new SecretExportService({
       crypto,
@@ -278,6 +299,8 @@ export default implementDaemon(manifest, {
       vault,
       directory,
       clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
     });
 
     let generation = 0;
@@ -727,37 +750,28 @@ export default implementDaemon(manifest, {
         // does not hold yet, recorded as this plugin's write; a held name answers `exists` and nothing is touched.
         ...(needer.permissions.createSecrets === true && putNew !== undefined
           ? {
-              putNew: async (name: SecretName, value: string) => {
-                const secret = String(name);
-                // A stored key is never a name: refused before anything is created or recorded as this plugin's mint.
-                if (!isPlainName(secret)) throw new UndeclaredSecretError(needer, secret, 'write');
-                const written = await directory.putNewIdentified(secret as SecretName, value);
-                if (written.kind === 'exists') {
-                  await auditCreate(needer.id, secret, 'refused');
-                  return 'exists' as const;
-                }
-                await mints.record(needer.id, secret as SecretName, written.write);
-                changed();
-                await auditCreate(needer.id, secret, 'succeeded');
-                return 'stored' as const;
-              },
-              // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
-              // and grants no read of the name, which stays outside the plugin's minted names.
-              takeBackNew: async (name: SecretName) => {
-                if ((await openOwnMint(needer.id, name)) === undefined) return false;
-                const removed = await full.remove(name);
-                await mints.forget(name).catch(() => undefined);
-                if (removed) {
-                  changed();
-                  await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
-                }
-                return removed;
-              },
-              // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
-              filedSame: async (name: SecretName, value: string) => {
-                const opened = await openOwnMint(needer.id, name);
-                return opened !== undefined && sameText(opened.value, value);
-              },
+              ...createOnlyFor(needer, { directory, mints, changed, auditCreate }),
+              ...(needer.permissions.createSecretPrefixes === undefined
+                ? {
+                    // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
+                    // and grants no read of the name, which stays outside the plugin's minted names.
+                    takeBackNew: async (name: SecretName) => {
+                      if ((await openOwnMint(needer.id, name)) === undefined) return false;
+                      const removed = await full.remove(name);
+                      await mints.forget(name).catch(() => undefined);
+                      if (removed) {
+                        changed();
+                        await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
+                      }
+                      return removed;
+                    },
+                    // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
+                    filedSame: async (name: SecretName, value: string) => {
+                      const opened = await openOwnMint(needer.id, name);
+                      return opened !== undefined && sameText(opened.value, value);
+                    },
+                  }
+                : {}),
             }
           : {}),
         remove: async name => {

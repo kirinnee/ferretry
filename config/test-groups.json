@@ -30,8 +30,17 @@
       ]
     },
     {
-      "name": "kernel",
+      "name": "kernel-host-private",
       "job": "b",
+      "prefixes": [
+        "packages/core/kernel/tests/unit/host/p",
+        "packages/core/kernel/tests/unit/host/r",
+        "packages/core/kernel/tests/unit/testing/"
+      ]
+    },
+    {
+      "name": "kernel",
+      "job": "a",
       "prefixes": ["packages/core/kernel/"]
     },
     {
@@ -46,7 +55,7 @@
     },
     {
       "name": "ferrets-daemon",
-      "job": "b",
+      "job": "a",
       "prefixes": [
         "packages/core/ferrets/tests/unit/daemon/",
         "packages/core/ferrets/tests/unit/tail/data-unreadable-gap.test.ts"
@@ -63,8 +72,13 @@
       "prefixes": ["packages/app/"]
     },
     {
-      "name": "everything-else-core-a-l",
+      "name": "core-and-board",
       "job": "a",
+      "prefixes": ["packages/core/", "packages/cli/", "packages/plugins/board/", "packages/plugins/connections/"]
+    },
+    {
+      "name": "everything-else-core-a-l",
+      "job": "b",
       "prefixes": [
         "packages/core/",
         "packages/cli/",
@@ -80,7 +94,7 @@
     },
     {
       "name": "everything-else",
-      "job": "a",
+      "job": "b",
       "prefixes": ["packages/"]
     }
   ],
@@ -117,7 +131,18 @@
     {
       "name": "shard-4",
       "job": "a",
-      "prefixes": ["packages/core/mailbox/"]
+      "prefixes": [
+        "packages/core/mailbox/",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-q.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-r.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-s.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-u.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-w.test.ts"
+      ]
     },
     {
       "name": "shard-5",
@@ -174,6 +199,7 @@
         "packages/app/tests/integration/machine-stop.visual.test.ts",
         "packages/app/tests/integration/mobile-pages.visual.test.ts",
         "packages/app/tests/integration/notification-open.test.ts",
+        "packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts",
         "packages/app/tests/integration/onboarding-e2e.visual.test.ts",
         "packages/app/tests/integration/pairing-code-leak.visual.test.ts",
         "packages/app/tests/integration/plugin-frame.security.test.ts",

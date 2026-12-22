@@ -71,7 +71,9 @@ describe('output bound', () => {
     utimesSync(old, longAgo, longAgo);
     const spill = createSpill(h);
     await spill.write('new');
-    await Bun.sleep(100);
+    // The sweep runs behind the write: turn the event loop until the old file is gone, never sleep.
+    for (let turn = 0; turn < 2_000 && Bun.file(old).size !== 0; turn += 1)
+      await new Promise<void>(resolve => setImmediate(resolve));
     expect(Bun.file(old).size).toBe(0);
     expect(await Bun.file(fresh).exists()).toBe(true);
   });

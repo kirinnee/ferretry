@@ -93,6 +93,14 @@ describe('ladderStepOf and stepChip: the live step, per step', () => {
     expect(ladderStepOf(rows, 'mvuc7tsi-33333333')).toBeUndefined();
   });
 
+  it('says what a login that was not renewed is waiting on', () => {
+    const login = [{ ferret: 'a', step: 'login_waiting' }];
+    expect(stepChip(ladderStepOf(login, 'a')!).label).toBe('Login lapsed: waiting on sign-in request');
+    expect(stepChip('login_lapsed').label).toBe('Login lapsed: not renewed');
+    expect(stepChip('login_renewed').label).toBe('Login renewed: retry not sent');
+    expect(stepChip('login_ended').label).toBe('Login ended');
+  });
+
   it('reads an absent or malformed list as no step, never a guess', () => {
     expect(ladderStepOf(undefined, 'a')).toBeUndefined();
     expect(ladderStepOf([{ ferret: 'a', step: 'killed' }], 'a')).toBeUndefined();

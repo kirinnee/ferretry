@@ -35,7 +35,7 @@ afterEach(async () => {
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 
@@ -246,7 +246,7 @@ describe('the Agents tab', () => {
     });
     await click(held.container, '[role="radiogroup"] input[value="auto"]');
     expect(must(held.container.querySelector('[data-agent-permissions-note]'), 'note').textContent).toBe(
-      'Saved, but not in effect until you confirm it.',
+      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
     );
     const calls: Call[] = [];
     const broken = await open({
@@ -317,7 +317,7 @@ describe('the Agents tab', () => {
     await flip(held.container, 'Ferretry settings');
     await click(held.container, '[data-change-submit]');
     expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
-      'Saved, but not in effect until you confirm it.',
+      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
     );
 
     const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
@@ -501,7 +501,7 @@ describe('Conversations › Keep in sync', () => {
     const held = await open({ routes: { [WRITE]: { path: 'conversation.yaml', etag: 'e', outcome: 'pending' } } });
     await flip(held.container, 'Keep in sync');
     expect(must(held.container.querySelector('[data-keep-in-sync-note]'), 'note').textContent).toBe(
-      'Saved, but not in effect until you confirm it.',
+      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
     );
     const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
     await flip(refused.container, 'Keep in sync');

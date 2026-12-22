@@ -50,7 +50,7 @@ export const isPairingRedirectStale = (writtenAtMs: number, nowMs: number): bool
 
 /**
  * The longest page the daemon will write, in CHARACTERS (UTF-16 code units, what `z.string().max` counts), not bytes:
- * the real page is about 300 characters, so this is a bound, not a budget.
+ * the real page is about 2,300 characters (most of it the ferret mark), so this is a bound, not a budget.
  */
 export const PAIRING_REDIRECT_PAGE_MAX_CHARS = 4_096 as const;
 

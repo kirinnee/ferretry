@@ -6,8 +6,11 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { TidyApi } from '@ferretry/plugin-tidy/contract';
+import type { SelfWatchRead } from './lib/sweep-silence.ts';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { McpApi } from '@ferretry/plugin-mcp/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { TerminalsApi } from '@ferretry/plugin-terminals/contract';
 import type { LoginFactsApi, OwnerHoldApi, UsageHeadroomApi } from '../contract/others.ts';
@@ -28,10 +31,13 @@ import type {
 
 /** What the warden needs of the rest of the daemon: ports it was handed, and the optional Usage and Board. */
 export interface WardenHost {
+  readonly tidy?: () => Pick<TidyApi, 'trashMergedWorktree' | 'trashReady'> | undefined;
   /** Routes the features add while they register (`contributeRoutes`); the daemon index serves them beside its own. */
   readonly routes?: Record<string, RouteHandler>;
   /** Called by the daemon index when a launch is announced for a ferret (`ferret.changed`); a feature adds its own. */
   readonly launchListeners?: ((ferret: string, left: boolean) => void)[];
+  /** Called by the daemon index when MCP says running ferrets cannot call a server (`mcp.ferrets-behind`); a feature adds its own. */
+  readonly behindListeners?: ((event: import('./lib/mcp-behind.ts').BehindEvent) => Promise<void>)[];
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
@@ -53,6 +59,8 @@ export interface WardenHost {
   readonly decisions?: Pick<WardenDecisions, 'decide'>;
   /** Terminals, when it is on: the liveness look at each ferret's own pane. Off, the liveness checks do not run. */
   readonly terminals?: () => TerminalsApi | undefined;
+  /** MCP, when it is on: tells whether a server a ferret misses is still there. Off: a row is kept until the ferret stops or launches again. */
+  readonly mcp?: () => Pick<McpApi, 'connections'> | undefined;
   /** Browsers, when it is on: it closes the browsers left under a ferret's pane. Off, that check does not run. */
   readonly browsers?: () => BrowsersApi | undefined;
   /**
@@ -100,7 +108,9 @@ export interface WardenSubsystem {
   launched(ferret: string): void;
   /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
-  arm(): () => void;
+  /** Whether Warden's own sweep is running as it should (the silence watch), for the status and the doctor. */
+  selfWatch(): Promise<SelfWatchRead>;
+  arm(): () => void | Promise<void>;
 }
 
 /** Teaching Ferretry a screen it does not know (`dialog-learn.ts`): what it clears, and the propose-then-save flow. */

@@ -15,6 +15,7 @@ import manifest from '../manifest.ts';
 import { buildAccounts } from './accounts.ts';
 import { sshAgentsFor } from './lib/ssh-agents/api.ts';
 import type { TwoFactorStageId } from '../contract/routes/index.ts';
+import { AccountsClone } from './lib/copy-accounts.ts';
 import { AccountsSavedLogins } from './lib/saved-logins-hook.ts';
 import { buildRules } from './rules.ts';
 
@@ -61,7 +62,14 @@ export default implementDaemon(manifest, {
         // The machine's one ssh-agent supervisor, lent to the plugins that keep SSH keys (W3-3b).
         sshAgents: perNeeder(needer => sshAgentsFor(needer.id, folderClaims)),
       },
-      subscribers: b.subscribers,
+      subscribers: {
+        ...b.subscribers,
+        // A ferret that ended takes its SSH key yeses with it (W3-3b); the rest of what ends is half b's.
+        'ferrets.changed': async (event: Parameters<NonNullable<typeof b.subscribers>['ferrets.changed']>[0]) => {
+          await b.subscribers['ferrets.changed'](event);
+          if (event.gone === true || event.state === 'stopped') await a.ssh.ferretEnded(event.ferret);
+        },
+      },
       hooks: {
         'input.phone-approval:phone': b.hooks['input.phone-approval:phone'],
         'input.secure-copy:copy': b.hooks['input.secure-copy:copy'],
@@ -73,7 +81,14 @@ export default implementDaemon(manifest, {
           grants: b.grants,
           ...(a.core.vault === undefined ? {} : { vault: a.core.vault }),
         }),
+        // The Vault's copy to another machine reaches the account store only through this hook (no route, no tool of Accounts').
+        'secrets.clone-parts:accounts': new AccountsClone({
+          directory: a.core.logins.accounts,
+          ...(a.core.vault === undefined ? {} : { vault: a.core.vault }),
+        }),
         'redaction.sources:source': a.masks,
+        // Every ferret gets Ferretry's `ssh` first on its PATH (W3-3b).
+        'launch.parts': () => [{ id: 'accounts-ssh', item: a.ssh.launchParts }],
         'step-up.stages:add-2fa-key': addTwoFactorKeyStage(a.seeds),
         'step-up.stages:approve-sign-in-rule': b.stepUpStages['approve-sign-in-rule'],
         'step-up.stages:approve-paste-rule': b.stepUpStages['approve-paste-rule'],

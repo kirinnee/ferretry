@@ -1,4 +1,4 @@
-import type { Log, LoopPort, MachineHold, MachinePressure } from '../contract/ports.ts';
+import type { Log, LoopPort, MachineHold, MachinePressure, MachineStrain } from '../contract/ports.ts';
 import { MachineLoadGuard } from './lib/machine-load-guard.ts';
 import { MachineDiskReading } from './disk-pressure.ts';
 
@@ -11,6 +11,7 @@ export function armMachineLoadGuard(
   readDisk?: () => Promise<number | undefined>,
 ): {
   readonly view: () => MachineHold;
+  readonly strain: () => MachineStrain;
   readonly pressure: () => MachinePressure | undefined;
   readonly stop: () => void;
 } {
@@ -20,7 +21,12 @@ export function armMachineLoadGuard(
   let worstLag = 0;
   // A test host without the optional metrics seam has no machine guard. The production host always supplies it.
   if (pressure === undefined && readDisk === undefined)
-    return { view: () => guard.view(), pressure: () => guard.pressure(), stop: () => undefined };
+    return {
+      view: () => guard.view(),
+      strain: () => guard.strain(),
+      pressure: () => guard.pressure(),
+      stop: () => undefined,
+    };
   const sample = (lagMs: number): void => {
     const before = guard.view();
     const now = monotonicMs();
@@ -44,6 +50,7 @@ export function armMachineLoadGuard(
   });
   return {
     view: () => guard.view(),
+    strain: () => guard.strain(),
     pressure: () => guard.pressure(),
     stop: () => {
       stop();

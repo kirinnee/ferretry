@@ -29,6 +29,7 @@ import {
   AccountIndexDocumentSchema,
   accountIndexProblems,
   type AccountRecord,
+  type SshKeyRecord,
   type AddTwoFactorKeyRequest,
   type AccountSummary,
   type LoginMethod,
@@ -55,6 +56,7 @@ import {
   type TwoFactorKeySummary,
   foldObservation,
   historySummaryOf,
+  pendingChangeOf,
   type GeneratedPassword,
   type GeneratePasswordRequest,
   type AccountHistoryView,
@@ -333,6 +335,8 @@ function accountSummary(
     label: account.label,
     ...kindPartsOf(account),
     ...(historySummaryOf(account.history) === undefined ? {} : { history: historySummaryOf(account.history) }),
+    ...(account.pendingPassword === undefined ? {} : { pendingChange: pendingChangeOf(account.pendingPassword) }),
+    ...(account.changeUrl === undefined ? {} : { changeUrl: account.changeUrl }),
     ...organisingOf(account),
     ...(account.username === undefined ? {} : { username: account.username }),
     fields: { password: account.seals.password !== undefined },
@@ -450,11 +454,21 @@ function withRecipe(signIn: SignInRecord, recipe: string | null | undefined, at:
     : { ...rest, recipe, recipeVersion: next, updatedAt: at };
 }
 
+/** One SSH key account as the plan reads it: its handle and key, whether it is archived, and the record (public facts and the seal's name). */
+export interface SshAccountView {
+  readonly id: AccountId;
+  readonly key: string;
+  readonly label: string;
+  readonly archived: boolean;
+  readonly ssh: SshKeyRecord;
+}
+
 /**
  * The management surface. Seals what it is given; opens nothing; returns names, labels and flags only. Every change
  * runs under the store's {@link LoginStoreLock}; the composition root builds ONE directory, so every caller shares it.
  */
 export class AccountDirectory {
+  private readonly changingPasswords = new Map<AccountId, string>();
   private readonly documents: AccountDocuments;
   private readonly lock: LoginStoreLock;
   private readonly newKey: () => string;
@@ -568,6 +582,22 @@ export class AccountDirectory {
         at: this.clock.now(),
       };
       const result = await work(draft);
+      for (const [id, before] of Object.entries(read.document.accounts)) {
+        if (before.pendingPassword === undefined) continue;
+        const after = draft.accounts[id];
+        if (
+          after === undefined ||
+          after.key !== before.key ||
+          after.username !== before.username ||
+          after.archivedAt !== before.archivedAt
+        )
+          throw new LoginEntryError('invalid_change', 'Resolve the pending password before changing this account.');
+        if (after.seals.password !== before.seals.password && after.seals.password !== before.pendingPassword.seal)
+          throw new LoginEntryError(
+            'invalid_change',
+            'Resolve the pending password before replacing the current password.',
+          );
+      }
       const next: AccountIndexDocument = { format: 1, accounts: draft.accounts, signIns: draft.signIns };
       const problem = accountIndexProblems(next)[0];
       if (problem !== undefined) throw refusalFor(problem.path, problem.message);
@@ -677,6 +707,91 @@ export class AccountDirectory {
         ruleApplied: made.ruleApplied,
         keptOld: account.seals.password !== undefined,
       };
+    });
+  }
+
+  /**
+   * Seals a NEW password beside the current one as PENDING (W4-1b): the account's current password and every sign-in are
+   * untouched. An unresolved pending password refuses another attempt. `hold` pins the seal inside this same store turn,
+   * before any queued owner promotion or discard can see it. Only the seal identity is returned.
+   */
+  async beginPending(id: AccountId, host: string, value: string, expectedKey?: string, hold = false): Promise<string> {
+    let heldSeal: string | undefined;
+    try {
+      return await this.transact(async draft => {
+        const account = this.accountIn(draft, id);
+        refuseArchived(account);
+        if (expectedKey !== undefined && account.key !== expectedKey)
+          throw new LoginEntryError('invalid_change', 'The approved account changed.');
+        if (account.pendingPassword !== undefined || this.changingPasswords.has(id))
+          throw new LoginEntryError('invalid_change', 'Resolve the pending password before starting another change.');
+        const seal = await this.seal(draft, account.key, 'password', value);
+        draft.accounts[id] = { ...account, pendingPassword: { seal, startedAt: draft.at, host }, updatedAt: draft.at };
+        if (hold) {
+          this.changingPasswords.set(id, seal);
+          heldSeal = seal;
+        }
+        return seal;
+      });
+    } catch (error) {
+      if (heldSeal !== undefined) this.releasePending(id, heldSeal);
+      throw error;
+    }
+  }
+
+  /**
+   * The pending password becomes the current one, in one change: the old one goes to history and is never deleted by this. The
+   * pending seal IS the new current seal, so nothing is copied. `false`: there was no pending password.
+   */
+  async promotePending(id: AccountId, expected?: string): Promise<boolean> {
+    return await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      const { pendingPassword, ...rest } = account;
+      if (pendingPassword === undefined || (expected !== undefined && pendingPassword.seal !== expected)) return false;
+      if (this.changingPasswords.has(id) && expected !== this.changingPasswords.get(id)) return false;
+      const previous = account.seals.password;
+      const history = previous === undefined ? account.history : withReplaced(account.history, previous, draft.at);
+      draft.accounts[id] = {
+        ...rest,
+        ...(history === undefined ? {} : { history }),
+        seals: { ...account.seals, password: pendingPassword.seal },
+        updatedAt: draft.at,
+      };
+      return true;
+    });
+  }
+
+  /** Forgets the pending password (its seal is swept); the current one is untouched. `false`: there was none. */
+  async discardPending(id: AccountId): Promise<boolean> {
+    return await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      const { pendingPassword: _pending, ...rest } = account;
+      if (_pending === undefined || this.changingPasswords.has(id)) return false;
+      draft.accounts[id] = { ...rest, updatedAt: draft.at };
+      return true;
+    });
+  }
+
+  /** Pins an in-flight verification to one seal. Owner discard/promote cannot race it. */
+  async holdPending(id: AccountId, seal: string): Promise<boolean> {
+    return await this.lock.run(async () => {
+      const { document } = await this.documents.read();
+      if (document.accounts[id]?.pendingPassword?.seal !== seal || this.changingPasswords.has(id)) return false;
+      this.changingPasswords.set(id, seal);
+      return true;
+    });
+  }
+
+  releasePending(id: AccountId, seal: string): void {
+    if (this.changingPasswords.get(id) === seal) this.changingPasswords.delete(id);
+  }
+
+  /** Records (or, with `null`, forgets) where the site changes a password. */
+  async setChangeUrl(id: AccountId, changeUrl: string | null): Promise<void> {
+    await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      const { changeUrl: _old, ...rest } = account;
+      draft.accounts[id] = { ...rest, ...(changeUrl === null ? {} : { changeUrl }), updatedAt: draft.at };
     });
   }
 
@@ -990,6 +1105,11 @@ export class AccountDirectory {
   ): Promise<SignInSummary> {
     return await this.transact(draft => {
       const account = this.accountIn(draft, accountId);
+      if (account.kind === 'ssh-key')
+        throw new LoginEntryError(
+          'invalid_change',
+          'An SSH key account has servers, not website sign-ins or automatic sign-in rules.',
+        );
       if (Object.keys(draft.signIns).length >= MAX_SIGN_INS)
         throw new SecretStoreError('full', `this daemon already keeps ${String(MAX_SIGN_INS)} sign-ins`);
       if (signInsOf(draft.signIns, account.key).length >= MAX_SIGN_INS_PER_ACCOUNT)
@@ -1026,6 +1146,11 @@ export class AccountDirectory {
       const current = this.signInIn(draft, id);
       const handle = handlesByKey(draft.accounts).get(current.account) as AccountId;
       const account = draft.accounts[handle] as AccountRecord;
+      if (account.kind === 'ssh-key')
+        throw new LoginEntryError(
+          'invalid_change',
+          'An SSH key account has servers, not website sign-ins or automatic sign-in rules.',
+        );
       const place = change.place ?? current.place;
       if (change.place !== undefined) assertPlaceFree(draft, account, place, id, handle);
       let next: SignInRecord = withRecipe(current, change.recipe, draft.at);
@@ -1160,6 +1285,8 @@ export class AccountDirectory {
     return await this.transact(async draft => {
       const keep = this.accountIn(draft, keepId);
       const from = this.accountIn(draft, fromId);
+      if (keep.pendingPassword !== undefined || from.pendingPassword !== undefined)
+        throw new LoginEntryError('merge_refused', 'Resolve the pending password before merging these accounts.');
       const kept = new Set(signInsOf(draft.signIns, keep.key).flatMap(([, signIn]) => placeHosts(signIn.place)));
       for (const [, signIn] of signInsOf(draft.signIns, from.key))
         for (const host of placeHosts(signIn.place))
@@ -1181,7 +1308,7 @@ export class AccountDirectory {
       if (holdsKindParts(from))
         throw new LoginEntryError(
           'merge_refused',
-          `${from.label} keeps extra fields, recovery codes or a note; move them to ${keep.label} first`,
+          `${from.label} keeps extra fields, recovery codes, a note or an SSH key; move them to ${keep.label} first`,
         );
       const seals = await this.mergedSeals(draft, keep, from);
       const history = await this.keptHistory(draft, keep, from);
@@ -1331,6 +1458,56 @@ export class AccountDirectory {
     return await this.transact(draft => {
       const { archivedAt: _archived, ...rest } = this.accountIn(draft, id);
       draft.accounts[id] = { ...rest, updatedAt: draft.at };
+      return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
+    });
+  }
+
+  /**
+   * THE SSH KEY ACCOUNTS (W3-3b): every account that holds a key, with its key and its record of servers. Archived ones are
+   * marked so a ferret's plan can refuse them in words. Names and public facts only: the seal's NAME is here, never the value.
+   */
+  async sshAccounts(): Promise<readonly SshAccountView[]> {
+    const { document } = await this.documents.read();
+    return Object.entries(document.accounts).flatMap(([id, account]) =>
+      account.ssh === undefined
+        ? []
+        : [
+            {
+              id,
+              key: account.key,
+              label: account.label,
+              archived: account.archivedAt !== undefined,
+              ssh: account.ssh,
+            },
+          ],
+    );
+  }
+
+  /**
+   * The SSH key part of one account, changed in ONE write. `work` gets what the account holds now and a sealer (a private key
+   * is sealed under a fresh name; the old seal is swept), and answers what it holds after (`undefined`: no key). The account
+   * must be of kind `ssh-key`: another kind refuses, so a login can never quietly hold a key.
+   */
+  async changeSsh(
+    id: AccountId,
+    work: (
+      held: SshKeyRecord | undefined,
+      seal: (privateKey: string) => Promise<string>,
+      accountKey: string,
+    ) => Promise<SshKeyRecord | undefined> | SshKeyRecord | undefined,
+  ): Promise<AccountSummary> {
+    return await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      refuseArchived(account);
+      if (account.kind !== 'ssh-key')
+        throw new LoginEntryError('invalid_change', `${account.label} is not an SSH key account`);
+      const next = await work(
+        account.ssh,
+        async value => await this.seal(draft, account.key, 'ssh', value, account.ssh?.seal),
+        account.key,
+      );
+      const { ssh: _was, ...rest } = account;
+      draft.accounts[id] = { ...rest, ...(next === undefined ? {} : { ssh: next }), updatedAt: draft.at };
       return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
     });
   }

@@ -3,15 +3,12 @@
  * line: a line the write rule's text test (`rawTextHoldsSecret`) still refuses after the cut is replaced by one plain
  * withheld line (`WITHHELD_LINE`), every other line stays as the cut left it. Fake values only.
  *
- * Per-test limits (testing standard): how it grows at 256 KiB is tests/perf/daemon/net-component-text.test.ts; the
- * repo prose test reads every `docs/**` markdown file once (about 6 s alone), so both carry an explicit limit.
+ * How it grows at 256 KiB is tests/perf/daemon/net-component-text.test.ts; the walk over the repo prose is
+ * tests/integration/daemon/repo-prose-not-over-withheld.test.ts.
  */
 import { describe, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Glob } from 'bun';
 import should from 'should';
-import { findFlagSecrets, rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import { rawTextHoldsSecret } from '@ferretry/std/credential-words';
 import { WITHHELD_LINE } from '../../../daemon/lib/service/catalog.ts';
 import { shownFor } from './redact-support.ts';
 
@@ -85,31 +82,6 @@ describe('component text lines the write rule refuses are withheld', () => {
       else should(shown.text).equal(text);
     });
   }
-
-  it('should withhold nothing in the repo prose that the write rule accepts', () => {
-    // Arrange
-    const root = join(import.meta.dir, '../../../../../..');
-    const files = [...new Glob('docs/**/*.md').scanSync({ cwd: root }), 'CLAUDE.md'];
-    let lines = 0;
-    const overWithheld: string[] = [];
-
-    // Act
-    for (const file of files) {
-      const text = readFileSync(join(root, file), 'utf8');
-      const shown = shownFor(text).text.split('\n');
-      text.split('\n').forEach((line, at) => {
-        lines += 1;
-        // The write rule reads an instructions text two ways: as lines of text, and as a value (the flag rule).
-        const unit = line.replace(/\r$/u, '');
-        if (shown[at] === WITHHELD_LINE && !rawTextHoldsSecret(unit) && findFlagSecrets({ text: unit }).length === 0)
-          overWithheld.push(`${file}:${String(at + 1)}`);
-      });
-    }
-
-    // Assert
-    should(lines).be.above(1000);
-    should(overWithheld).deepEqual([]);
-  }, 60_000);
 });
 
 describe('a flag and its value that the lines of an instructions text split are still found', () => {

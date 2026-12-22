@@ -321,6 +321,22 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
     ),
   },
   {
+    name: 'change_password',
+    description:
+      "Ask the owner to change an account's password on its website (one yes). You never see the old or the new password. Answers: waiting on the owner (request id; wait with input_wait, then call again), changed, or stopped (why). 10 calls an hour.",
+    inputSchema: object(
+      {
+        account: { type: 'string', maxLength: 128, description: "The account's label or id." },
+        site: {
+          type: 'string',
+          maxLength: 253,
+          description: 'Only when the account signs in at several sites: the host.',
+        },
+      },
+      ['account'],
+    ),
+  },
+  {
     name: 'browser_list',
     description: 'List the browser pages open in your session, by name.',
     inputSchema: object({}),

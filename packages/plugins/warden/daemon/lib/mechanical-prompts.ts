@@ -46,6 +46,10 @@ export function mechanicalKeys(
 }
 
 export interface MechanicalPromptPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
+  /** The shared connectivity verdict read synchronously, at its true age: no probe, no I/O inside the key's confirmation budget. Unknown is false. */
+  offlineKnown?(): boolean;
   readonly memory: MachineMembersStore;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
   read(sessionId: string): Promise<{ readonly id: string; readonly kind: string } | undefined>;
@@ -54,6 +58,8 @@ export interface MechanicalPromptPorts {
   live(): Promise<readonly string[]>;
   screenState(sessionId: string): Promise<ScreenState>;
   readonly key: DialogClearPorts['key'];
+  /** Warden Activity: ONE line per trusted folder, called once after the LAST key went (never when a key was not sent). */
+  readonly acted: DialogClearPorts['acted'];
   sleep(ms: number): Promise<void>;
 }
 
@@ -62,7 +68,7 @@ const REDRAW_POLLS = 10;
 const REDRAW_MS = 100;
 
 /**
- * A receipt is durable before the first key; a crash or failed key burns the attempt and the same prompt id is not pressed again.
+ * Each key is receipted durably before it is sent. A crash or failed key burns that key; an offline refusal restores its receipt.
  * A prompt whose id CHANGES after the Down (the screen redrawn as a new dialog) is a new prompt: it can take one more Enter, and only
  * on a frame re-verified inside the conditional key to be exactly the recorded Yes screen.
  */
@@ -72,11 +78,13 @@ export class MechanicalPrompts {
 
   clear(watched: readonly WatchedDialog[]): Promise<DialogClearResult> {
     return this.serial.run(async () => {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: watched, cleared: 0 };
       // A roster that cannot be read presses nothing: every dialog goes back, so the base clear and the notice path still run.
       const roster = await this.ports.live().catch(() => undefined);
       if (roster === undefined) return { toTell: [...watched], cleared: 0 };
       const live = new Set(roster);
       const stored = await this.ports.memory.read();
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: watched, cleared: 0 };
       const memory = Object.fromEntries(Object.entries(stored).filter(([id]) => live.has(id)));
       // Receipts of ended launches go whenever a complete live roster was read, not only when another key is pressed.
       if (Object.keys(memory).length !== Object.keys(stored).length) await this.ports.memory.write(memory);
@@ -105,11 +113,18 @@ export class MechanicalPrompts {
     if (keys === undefined) return 'untouched';
     const receipt = [frame.launch, item.dialog.id];
     if (JSON.stringify(memory[item.sessionId]) === JSON.stringify(receipt)) return 'untouched';
-    memory[item.sessionId] = receipt;
-    await this.ports.memory.write(memory);
+    // A completed Down is a receipt for that key only. Resume only the same launch's recorded Yes row.
+    const previous = memory[item.sessionId];
+    if (JSON.stringify(previous) === JSON.stringify([...receipt, 'Down']) && keys[0] !== 'Enter') return 'untouched';
     for (const [index, key] of keys.entries()) {
       // The redraw after a Down is waited for (bounded), then the key is checked again inside keyOnly.
       if (index > 0 && !(await this.redrawn(item, folder, key))) return 'untouched';
+      // Probes can take six seconds: warm them before Ferrets starts its two-second confirmation budget.
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'untouched';
+      const earlier = memory[item.sessionId];
+      memory[item.sessionId] = key === 'Down' ? [...receipt, 'Down'] : receipt;
+      await this.ports.memory.write(memory);
+      let offline = false;
       const matches = (fresh: ClearFrame) => mechanicalKeys(item, fresh, folder)?.[0] === key;
       const sent = await this.ports.key(item.sessionId, key, matches, {
         required: true,
@@ -120,11 +135,32 @@ export class MechanicalPrompts {
           if (current?.id !== item.dialog.id || current.kind !== item.dialog.kind) return false;
           if ((await this.ports.folder(item.sessionId)) !== folder) return false;
           const fresh = await this.ports.frame(item.sessionId);
+          if (this.ports.offlineKnown?.() === true) {
+            offline = true;
+            return false;
+          }
           return fresh !== undefined && fresh.launch === frame.launch && matches(fresh);
         },
       });
-      if (!sent) return 'untouched';
+      if (!sent) {
+        if (offline) {
+          if (earlier === undefined) delete memory[item.sessionId];
+          else memory[item.sessionId] = earlier;
+          await this.ports.memory.write(memory);
+        } else {
+          // A failed key with no outage still burns the attempt, as it did before.
+          memory[item.sessionId] = receipt;
+          await this.ports.memory.write(memory);
+        }
+        return 'untouched';
+      }
     }
+    this.ports.acted(
+      item.sessionId,
+      'dismiss_dialog',
+      'done',
+      `Trusted the project folder on a ${item.harness ?? 'harness'} trust screen (a folder registered as a project).`,
+    );
     return 'cleared';
   }
 

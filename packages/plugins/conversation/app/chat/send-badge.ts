@@ -4,6 +4,7 @@ import type { SendCancelEffectSchema } from '@ferretry/core-mailbox/contract';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { isSessionEndedTimeout } from './send-ledger.ts';
 import { WAIT_REASON_COPY } from '../queue/send-queue.ts';
+import { NOT_SURE_SENT_INLINE } from '../../contract/send-words.ts';
 
 type SendCancelEffect = z.infer<typeof SendCancelEffectSchema>;
 
@@ -23,7 +24,8 @@ const QUIET_TONE = 'border-border bg-surface-2 text-muted';
  * Why a send settled without proof, in plain words. Each says what is KNOWN — never more.
  */
 const REASONS: Readonly<Record<SendUnaccountedReason, string>> = {
-  timeout: 'the agent was still holding it after a long wait',
+  // A lost protocol answer, an agent that never showed it, a queue it never left: only this is true of all three.
+  timeout: 'the agent has not shown it',
   ferret_ended: 'the session ended before it arrived',
   composer_discarded: 'the agent’s queue let go of it before reading it',
   transcript_unreadable: 'the agent’s transcript could not be read, so arrival could not be checked',
@@ -84,7 +86,7 @@ const queueBadge = (record: LedgerSendRecord): SendBadge | undefined => {
     case 'failed':
       if (record.fate === 'unaccounted')
         return {
-          label: 'unconfirmed',
+          label: NOT_SURE_SENT_INLINE,
           tone: QUIET_TONE,
           detail: queue.failure ?? 'nothing proves it reached the agent, though it may have',
         };
@@ -114,7 +116,7 @@ const HELD_NOTE =
  *     will be read when the current turn ends. Never shown for a merely busy agent.
  *   * `delivered` — the agent's transcript shows the message.
  *   * `not delivered` — proven absent after every attempt; Retry is safe because it cannot duplicate.
- *   * `unconfirmed` — could be proven neither way. NOT an error, and never red: it may well have
+ *   * `not sure it arrived` — could be proven neither way. NOT an error, and never red: it may well have
  *     landed, and red invites a resend that would make the agent read it twice.
  */
 /**
@@ -165,9 +167,9 @@ export const sendBadge = (record: LedgerSendRecord): SendBadge => {
     };
   if (record.fate === 'unaccounted' || record.fate === 'timed_out')
     return {
-      label: 'unconfirmed',
+      label: NOT_SURE_SENT_INLINE,
       tone: QUIET_TONE,
-      detail: `unconfirmed — ${reasonOf(record)}; it may still have landed`,
+      detail: `${NOT_SURE_SENT_INLINE} — ${reasonOf(record)}; it may still have landed`,
     };
   // AN OPEN ROW THIS BROWSER CAN NO LONGER READ says that, and why, instead of the last fate it saw:
   // "the daemon has it and is checking" was the sentence a phone kept showing after the daemon had

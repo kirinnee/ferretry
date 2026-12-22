@@ -311,3 +311,45 @@ describe('ProtocolCopyGateway profile targets', () => {
     await should(new ProtocolCopyGateway(rig({ stage: 'nope' }).client).stageProfileTargets()).be.rejected();
   });
 });
+
+describe('the change-password calls (W4-1b)', () => {
+  it("should post the owner's ask and parse a result that holds names and never a value", async () => {
+    const { calls, client } = rig({
+      status: 'started',
+      account: { id: 'GITHUB_WORK', label: 'GitHub work' },
+      host: 'github.com',
+    });
+    const result = await new ProtocolAccountGateway(client).changePassword('GITHUB_WORK', {
+      ferret: 'lizzette',
+      host: 'github.com',
+    });
+    should(result.status).equal('started');
+    should(calls[0]).eql({
+      route: 'POST /v1/accounts/:id/password/change',
+      init: { params: { id: 'GITHUB_WORK' }, body: { ferret: 'lizzette', host: 'github.com' } },
+    });
+    const leaky = new ProtocolAccountGateway(
+      rig({ status: 'changed', account: { id: 'A', label: 'A' }, host: 'github.com', password: 'hunter2' }).client,
+    );
+    await should(leaky.changePassword('GITHUB_WORK', { ferret: 'lizzette' })).be.rejected();
+  });
+
+  it('should record the change page, and settle a pending password through the two routes', async () => {
+    const { calls, client } = rig({ acted: true });
+    const gateway = new ProtocolAccountGateway(client);
+    await gateway.setChangeUrl('GITHUB_WORK', 'https://github.com/settings/security');
+    should(await gateway.actOnPending('GITHUB_WORK', 'promote')).eql({ acted: true });
+    await gateway.actOnPending('GITHUB_WORK', 'discard');
+    should(calls.map(call => call.route)).eql([
+      'PUT /v1/accounts/:id/change-url',
+      'POST /v1/accounts/:id/password/pending/promote',
+      'POST /v1/accounts/:id/password/pending/discard',
+    ]);
+    should(calls[0]?.init).eql({
+      params: { id: 'GITHUB_WORK' },
+      body: { changeUrl: 'https://github.com/settings/security' },
+    });
+    for (const route of calls.map(call => call.route)) should(declared.has(route)).be.true();
+    await should(gateway.setChangeUrl('GITHUB_WORK', 'http://github.com/x')).be.rejected();
+  });
+});

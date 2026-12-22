@@ -4,7 +4,7 @@
  * observed the moment it opens; one modal at a time app-wide; a locked machine says so; and nothing secret is drawn.
  * Vault's own kind (code first, the input form) is proved in Vault's tests: the two meet only through the shell's seam.
  */
-import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import {
   type BackgroundViewProps,
   openRequest,
@@ -12,7 +12,15 @@ import {
   type RequestKind,
   useRegisterRequestKind,
 } from '@ferretry/app';
-import { ensureDom, interact, mount, must, ShellContext } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  mount,
+  must,
+  ShellContext,
+} from '@ferretry/app/testing';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
 import {
   askFromUrl,
@@ -118,7 +126,7 @@ function Machine({ daemon, kind }: { readonly daemon: string; readonly kind: Req
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setImmediate(resolve));
   });
 };
 const click = async (element: Element | null): Promise<void> => {
@@ -130,8 +138,16 @@ const shown = (): string | null =>
 const notNow = (): Element | null => document.body.querySelector('[aria-label="Not now"]');
 const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').length;
 
+// The slow reads and the waits for them run on a clock the test moves: no real time is spent.
+let clock: ManualClock;
+beforeEach(() => {
+  const date = Date.now;
+  clock = installManualClock();
+  Date.now = date; // the suite sets the system time itself (`setSystemTime`), which a card's freshness reads
+});
 afterEach(() => {
   setSystemTime();
+  clock.restore();
   tappedAsks.take('m');
   window.history.replaceState(null, '', '/');
   forgetColdAsk();
@@ -668,7 +684,7 @@ describe('a kind that registers after the modal has mounted', () => {
       // The code stays on screen (never swapped for another card) while the tapped card's own kind is still slow.
       expect(shown()).toBe('c');
       await interact(async () => {
-        await new Promise(resolve => setTimeout(resolve, 200));
+        clock.advance(200);
       });
       expect(shown()).toBe('a');
     } finally {
@@ -714,7 +730,7 @@ describe('a kind that registers after the modal has mounted', () => {
       await settle();
       expect(shown()).toBeNull();
       await interact(async () => {
-        await new Promise(resolve => setTimeout(resolve, 120));
+        clock.advance(120);
       });
       await interact(() => ready.raise(code('d')));
       await settle();
@@ -777,7 +793,11 @@ describe('each kind on its own', () => {
 describe('the read model, kind by kind (round 2)', () => {
   const wait = (ms: number): Promise<void> =>
     interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, ms));
+      // A read that finishes starts the next one a turn later: the clock moves again after each.
+      for (let round = 0; round < 4; round += 1) {
+        clock.advance(ms);
+        await new Promise(resolve => setImmediate(resolve));
+      }
     });
 
   it('keeps a cold tap pinned while unrelated kinds register and list other cards, then opens the tapped one', async () => {

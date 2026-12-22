@@ -6,15 +6,9 @@
 import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import { CORE, FakeTransport, inventoryOf, json } from './fixtures.ts';
+import { holdPageTime } from '../../support/page-time.ts';
 
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, what: string, limit = 1_000): Promise<void> => {
-  const deadline = Date.now() + limit;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`waited ${limit} ms for ${what}`);
-    await wait(2);
-  }
-};
+const { wait, until } = holdPageTime();
 
 /** A daemon whose plugin list read is decided by the test, one read at a time (`script` runs per read, in order). */
 function scripted(script: readonly ('fail' | 'ok' | 'hold')[]) {

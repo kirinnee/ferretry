@@ -86,7 +86,7 @@ interface Selection {
   readonly seedRows: readonly number[];
 }
 
-/** `imp_` and 24 hex digits of the SHA-256 of this import's id and exact selection. */
+/** `imp_` and the whole SHA-256 of this import's id and exact selection. */
 export function importSubject(id: ImportId, selection: Selection): `imp_${string}` {
   const text = JSON.stringify([
     'ferretry.import-accounts.v1',
@@ -94,7 +94,7 @@ export function importSubject(id: ImportId, selection: Selection): `imp_${string
     selection.items.map(item => [item.row, item.replace, item.duplicateKey ?? null]),
     selection.seedRows,
   ]);
-  return `imp_${createHash('sha256').update(text).digest('hex').slice(0, 24)}`;
+  return `imp_${createHash('sha256').update(text).digest('hex')}`;
 }
 
 const oneLineOf = (text: string, max: number): string =>

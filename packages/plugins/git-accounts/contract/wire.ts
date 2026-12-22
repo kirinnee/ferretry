@@ -99,6 +99,8 @@ export const GitAccountSchema = z.strictObject({
   connectedBy: GitConnectedBySchema.optional(),
   /** GitHub no longer accepts the credential (a 401): the person adds a new token or signs in again. Never stored; read live. */
   needsReconnect: z.literal(true).optional(),
+  /** Since when GitHub has refused it, and whether the person was told. Cleared by a new sign-in or a good answer. */
+  signedOut: z.strictObject({ at: z.iso.datetime(), told: z.boolean() }).optional(),
   createdAt: z.iso.datetime(),
 });
 export type GitAccount = z.infer<typeof GitAccountSchema>;

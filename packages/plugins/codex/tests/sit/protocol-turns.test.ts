@@ -29,11 +29,11 @@ import type { CodexLink } from '../../contract/link.ts';
 import type { CodexProtocolThread } from '../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
+import { binary, skipSit } from '../support/sit-binary.ts';
 
-const binary = process.env.CODEX_SIT_BINARY;
 const q = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
-test.skipIf(binary === undefined)(
+test.skipIf(skipSit)(
   'M15: stale idle never steers another client’s gated turn; stale busy drains its exact item as a new turn',
   async () => {
     if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name the pinned release');
@@ -465,7 +465,14 @@ trust_level = "trusted"
           return method === 'thread/queue/start' ? { ok: false, reason: 'timeout', method } : actual;
         },
       };
-      const recoveredStart = await sendProtocol({ ...thread, link: lostStart }, { text: 'LOST_START_P7_SYNTHETIC' });
+      // The server opens the turn a moment before that turn holds its user message: the Tail lends the kernel's sleep so the read settles
+      // on it (an empty newest turn is "opening, maybe ours", never proof of absence).
+      const recoveredStart = await sendProtocol(
+        { ...thread, link: lostStart },
+        { text: 'LOST_START_P7_SYNTHETIC' },
+        undefined,
+        delay => realClock().sleep(delay),
+      );
       expect(['started', 'queued']).toContain(recoveredStart.kind);
       await until(
         'recovered start delivered once',
@@ -575,9 +582,16 @@ trust_level = "trusted"
           return actual;
         },
       };
-      // Reviewer's reproduction: deletion COMMITTED, but its real successful reply is dropped.
-      const recoveredDelete = await sendProtocol({ ...thread, link: recovering }, { text: 'LOST_DELETE_P7_SYNTHETIC' });
-      expect(recoveredDelete).toEqual({ kind: 'unavailable', reason: 'queue-not-started' });
+      // Reviewer's reproduction: deletion COMMITTED, but its real successful reply is dropped. A dropped reply cannot be told from the
+      // server having started the item itself (its turn is not in the history yet), so this is unconfirmed, never "not started": only a
+      // delete the server CONFIRMED (`deleted: true`) lets the Mailbox type the message. The queue still must not hold it.
+      const recoveredDelete = await sendProtocol(
+        { ...thread, link: recovering },
+        { text: 'LOST_DELETE_P7_SYNTHETIC' },
+        undefined,
+        delay => realClock().sleep(delay),
+      );
+      expect(recoveredDelete).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
       expect(await link.request('thread/queue/list', { threadId })).toEqual({
         ok: true,
         result: {
@@ -585,7 +599,7 @@ trust_level = "trusted"
           nextCursor: null,
         },
       });
-      // The harness permits exactly one typed fallback only after that proof of absence.
+      // The item is gone and the server said nothing certain: the harness never types it; a person's manual retry is the way on.
       tmux('set-buffer', '-b', 'p7-fallback', 'LOST_DELETE_P7_SYNTHETIC');
       tmux('paste-buffer', '-p', '-b', 'p7-fallback', '-t', 'p7:tui');
       await until('fallback rendered in the TUI', () =>

@@ -11,6 +11,8 @@ import {
   normalizeRelativePath,
   rootIsDenied,
 } from './path-policy.ts';
+import { SAVE_MAX_BYTES } from '../../../../contract/file-save.ts';
+import { bytesToSave, type SaveLocks, SaveRefusal, versionOf } from './save.ts';
 import type {
   AfterValidationHook,
   ComponentIdentity,
@@ -21,6 +23,7 @@ import type {
   ReadTarget,
   SessionChangesView,
   SessionGit,
+  SessionFileWriter,
   SessionRootPinner,
   SpanChooser,
 } from './ports.ts';
@@ -30,6 +33,7 @@ import {
   FsError,
   type FsFileView,
   type FsListing,
+  type FsSaveInput,
   MAX_DIFF_SIDE_BYTES,
   MAX_FILE_BYTES,
   MAX_LISTING_ENTRIES,
@@ -60,11 +64,21 @@ export function withinFolder(directory: string, path: string): boolean {
  * today's `fenceRefusal` ran. Absent for a person, whose reads are unchanged: the pin is taken with `'none'`.
  */
 export interface SessionReadFence {
-  readonly caller: 'agent';
+  /** Whose act it is behind: an agent's read, or a person's save (the same fence, said in words that fit a write). */
+  readonly caller: 'agent' | 'save';
 }
 
 /** The one fence value: an agent's read. */
 export const AGENT_READ_FENCE: SessionReadFence = Object.freeze({ caller: 'agent' });
+
+/**
+ * A person's SAVE sits behind the agent's fence: the state home and a file with more than one name are refused for a write
+ * as for an agent's read, because a save must never reach the daemon's own config, keys or grants.
+ */
+const SAVE_FENCE: SessionReadFence = Object.freeze({ caller: 'save' });
+
+const refusedFor = (fence: SessionReadFence): string =>
+  fence.caller === 'save' ? 'so it is not saved' : 'so it is not read for an agent';
 
 /**
  * The state-home fence ({@link SessionReadFence}), for a read made on an AGENT's behalf.
@@ -101,13 +115,13 @@ async function fenceRefusal(
   pinned: PinnedRoot,
   rel: string,
 ): Promise<FsError | undefined> {
-  return (await fencedNames(fence, pinned, [rel])).has(rel) ? homeRefusal() : undefined;
+  return fence !== undefined && (await fencedNames(fence, pinned, [rel])).has(rel) ? homeRefusal(fence) : undefined;
 }
 
-const homeRefusal = (): FsError =>
+const homeRefusal = (fence: SessionReadFence): FsError =>
   new FsError(
     'denied',
-    "that path is inside this daemon's state home, which holds this machine's credentials, so it is not read for an agent",
+    `that path is inside this daemon's state home, which holds this machine's credentials, ${refusedFor(fence)}`,
   );
 
 /**
@@ -123,7 +137,7 @@ function hardLinkRefusal(
   if (fence === undefined || metadata.type !== 'file' || (metadata.links ?? 1) <= 1) return undefined;
   return new FsError(
     'denied',
-    `${rel} is a hard link (the file has ${String(metadata.links)} names), and another of its names could be inside this daemon's state home, so it is not read for an agent`,
+    `${rel} is a hard link (the file has ${String(metadata.links)} names), and another of its names could be inside this daemon's state home, ${refusedFor(fence)}`,
   );
 }
 
@@ -132,6 +146,21 @@ interface Delivery {
   readonly raw?: boolean;
   readonly span?: SpanChooser;
   readonly afterRead?: (file: ReadTarget) => void;
+  /** A person's read for EDITING: the view also carries the file's version, or the reason it has none. */
+  readonly edit?: true;
+}
+
+/** What a person's save needs from its caller: the one lock of a real file, and the vault's verdict on the file as it is now. */
+export interface SaveHooks {
+  readonly locks: SaveLocks;
+  /** Does this file hold a vault value? Asked once every gate has passed; a vault that cannot open throws (nothing is written). */
+  readonly holdsValue: (bytes: Uint8Array) => Promise<boolean>;
+  /** @internal Test-only barrier: the file is opened and judged, not yet read. See {@link AfterValidationHook}. */
+  readonly afterValidation?: AfterValidationHook;
+  /** @internal Test-only barrier: the file was judged and read, the early look has not run. */
+  readonly beforeWrite?: AfterValidationHook;
+  /** @internal Test-only barrier: the early look passed, the write (and its last look) has not started. */
+  readonly afterEarlyLook?: AfterValidationHook;
 }
 
 /**
@@ -166,6 +195,8 @@ export class SessionFilesystem {
      * directly in it, so a repository's own `.claude/` is served; without one no name is home-anchored.
      */
     private readonly home?: string,
+    /** What replaces a file's bytes for a person's save. Absent: this daemon saves nothing. */
+    private readonly writer?: SessionFileWriter,
   ) {}
 
   /** Where this pinned root's relative names start, so the shared secret rule can tell the home folder from a project. */
@@ -343,6 +374,8 @@ export class SessionFilesystem {
        * keyed a verdict on the open-time stat uses it to prove the bytes it just read are still that object's.
        */
       readonly afterRead?: (file: ReadTarget) => void;
+      /** A PERSON's working-tree read for editing: the view also says its `version`, or why it has none. */
+      readonly edit?: true;
       /** @internal Test-only barrier; see {@link AfterValidationHook}. */
       readonly afterValidation?: AfterValidationHook;
       readonly fence?: SessionReadFence;
@@ -362,9 +395,126 @@ export class SessionFilesystem {
             ...(options.raw === true ? { raw: true } : {}),
             ...(options.span === undefined ? {} : { span: options.span }),
             ...(options.afterRead === undefined ? {} : { afterRead: options.afterRead }),
+            ...(options.edit === true ? { edit: true as const } : {}),
           });
     } finally {
       await pinned.close();
+    }
+  }
+
+  /**
+   * A PERSON's save of one EXISTING text file: the whole new text, if the file still is the version it was made from.
+   *
+   * What it is NOT: it creates nothing, renames nothing, never follows a link and never writes through one. It is behind every
+   * gate a read has, run for the file as it is NOW (containment by the pinned walk, the denylist, gitignore, a regular
+   * file), and, for a write, for everybody: the state-home fence, the refusal of a file with more than one name, and
+   * nothing inside any `.git`. A file that holds a vault value is refused (`holds_secret`): the person was shown masks, so
+   * the text they hold is not the file's.
+   *
+   * ONE STEP AT A TIME PER REAL FILE (`hooks.locks`): look, compare, write. The look is repeated from the same descriptor
+   * (the early look) and once more INSIDE the kernel's replace, after the new file is written and synced and right before the
+   * rename (the last look), where the name is proved to still reach the file. THE GAP THAT REMAINS CANNOT BE CLOSED: a ferret
+   * writes through its own tools and holds no lock this daemon can ask for it, so a write that lands after the last look and
+   * before the rename returns is replaced by this one. Measured: about a millisecond (1 KB median 0.15 ms, max 1.2; 1 MiB
+   * median 0.27 ms, max 2.0; load 38), never zero; the version, not the clock, is what the person is protected by outside it.
+   *
+   * Answers the version of the bytes it put on disk, or of the bytes already there when a repeat finds them equal to what
+   * was sent (a save repeated after a lost reply). The bytes are the string's own: line endings, BOM and the final newline.
+   */
+  async saveFile(cwd: string, relativePath: string, input: FsSaveInput, hooks: SaveHooks): Promise<string> {
+    // Everything that needs no disk, first: a text that cannot be written or is too long costs nothing.
+    const bytes = bytesToSave(input.content);
+    const rel = normalizeRelativePath(relativePath);
+    if (rel === '') throw new FsError('invalid_path', 'a file path is required');
+    if (this.writer === undefined) throw new FsError('unsupported', 'this daemon cannot save files');
+    const pinned = await this.pin(cwd, SAVE_FENCE);
+    try {
+      const fenced = await fenceRefusal(SAVE_FENCE, pinned, rel);
+      if (fenced !== undefined) throw fenced;
+      if (insideGit(rel)) throw gitRefusal(rel);
+      // Keyed on the real path of the FILE, so a ferret whose folder is inside another's (`/repo` saving `sub/f.txt`, `/repo/sub`
+      // saving `f.txt`) takes the same lock for the same file.
+      return await hooks.locks.run(
+        `${pinned.rootReal}/${rel}`,
+        async () => await this.saveLocked(pinned, rel, bytes, input, hooks),
+      );
+    } finally {
+      await pinned.close();
+    }
+  }
+
+  private async saveLocked(
+    pinned: PinnedRoot,
+    rel: string,
+    bytes: Uint8Array,
+    input: FsSaveInput,
+    hooks: SaveHooks,
+  ): Promise<string> {
+    const writer = this.writer;
+    if (writer === undefined) throw new FsError('unsupported', 'this daemon cannot save files');
+    // The same two-sided policy binding as a read: the verdict before the walk and the one after both count.
+    const refusalBeforeOpen = await this.refusalFor(pinned, rel);
+    if (refusalBeforeOpen !== undefined) throw viewRefusal(refusalBeforeOpen);
+    const opened = await pinned.open(rel);
+    try {
+      const metadata = opened.metadata;
+      if (metadata.type !== 'file') throw new FsError('not_a_file', `not a regular file: ${rel}`);
+      const linked = hardLinkRefusal(SAVE_FENCE, rel, metadata);
+      if (linked !== undefined) throw linked;
+      await hooks.afterValidation?.();
+      const refusal = await this.refusalFor(pinned, rel, opened.canonical);
+      if (refusal !== undefined) throw viewRefusal(refusal);
+      if (insideGit(opened.canonical)) throw gitRefusal(rel);
+      if (!(await this.policyPathUnchanged(pinned, rel, opened.identities))) throw changedDuringPolicy(rel);
+
+      const current = metadata.size > SAVE_MAX_BYTES ? undefined : await opened.read(SAVE_MAX_BYTES);
+      if (current === undefined)
+        throw new SaveRefusal('too_large', `${rel} is over the ${SAVE_MAX_BYTES}-byte limit a file is edited at`);
+      if (looksBinary(current) || !isUtf8(current))
+        throw new SaveRefusal('not_text', `${rel} is not text, so it is not edited`);
+      // The person was shown masks, so what they send is not this file. Said before anything about versions: a hash of it must not be.
+      if (await hooks.holdsValue(current))
+        throw new SaveRefusal('holds_secret', `${rel} holds a private value, so it is not saved`);
+
+      const have = versionOf(current);
+      // A repeat (the reply was lost): already what was sent, so nothing is written, whatever version it was made from.
+      const written = versionOf(bytes);
+      if (have === written) return have;
+      if (have !== input.version)
+        throw new SaveRefusal('changed', `${rel} changed since it was opened`, {
+          content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(current),
+          version: have,
+        });
+
+      // The EARLY look: the file once more from the same descriptor, and the name must still reach it. It stays (a leaf swapped
+      // for a link here is answered `changed`, before a temp file is made). A change seen in either look cannot hand the new
+      // text over faithfully (the file is moving), so it says only that it changed.
+      await hooks.beforeWrite?.();
+      const changed = (): SaveRefusal =>
+        new SaveRefusal('changed', `${rel} changed while it was being saved, so nothing was written`);
+      const again = await opened.read(SAVE_MAX_BYTES);
+      if (
+        again === undefined ||
+        versionOf(again) !== have ||
+        !(await this.policyPathUnchanged(pinned, rel, opened.identities))
+      )
+        throw changed();
+      await hooks.afterEarlyLook?.();
+      // The LAST look runs inside the kernel's replace: after the new file is written and synced, right before the rename.
+      // There the folder holding the new file has a new ctime, so the folders are compared by device and inode and only the
+      // file by device, inode and ctime. A throw drops the new file and replaces nothing.
+      await writer.replace(rel, bytes, async () => {
+        const last = await opened.read(SAVE_MAX_BYTES);
+        if (
+          last === undefined ||
+          versionOf(last) !== have ||
+          !(await this.sameFileStill(pinned, rel, opened.identities))
+        )
+          throw changed();
+      });
+      return written;
+    } finally {
+      await opened.close();
     }
   }
 
@@ -561,7 +711,12 @@ export class SessionFilesystem {
       if (!(await this.policyPathUnchanged(pinned, rel, opened.identities))) throw changedDuringPolicy(rel);
 
       const view: FsFileView = { path: rel, size: metadata.size, mtime: metadata.mtime };
-      if (metadata.size > maxBytes) return { ...view, tooLarge: true };
+      const tooLarge = {
+        ...view,
+        tooLarge: true,
+        ...(delivery.edit === true ? { readOnly: 'too-large' as const } : {}),
+      };
+      if (metadata.size > maxBytes) return tooLarge;
 
       // Every refusal has run. What is left is how much to read: the caller may take one span of a large file.
       const identity = opened.identities.at(-1);
@@ -571,11 +726,17 @@ export class SessionFilesystem {
           : await delivery.span({ identity, size: metadata.size, mtime: metadata.mtime });
       const bytes = await opened.read(maxBytes, span);
       if (delivery.afterRead !== undefined) delivery.afterRead(await opened.restat());
-      if (bytes === undefined) return { ...view, tooLarge: true };
+      if (bytes === undefined) return tooLarge;
       if (delivery.raw === true) return { ...view, bytes };
       if (base64) return { ...view, base64: Buffer.from(bytes).toString('base64') };
-      if (looksBinary(bytes) || !isUtf8(bytes)) return { ...view, binary: true };
-      return { ...view, content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
+      if (looksBinary(bytes) || !isUtf8(bytes))
+        return { ...view, binary: true, ...(delivery.edit === true ? { readOnly: 'not-text' as const } : {}) };
+      const content = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+      if (delivery.edit !== true) return { ...view, content };
+      // One name only: a file with another name is another name's file too, and a save replaces this name alone.
+      return (metadata.links ?? 1) > 1
+        ? { ...view, content, readOnly: 'linked' }
+        : { ...view, content, version: versionOf(bytes) };
     } finally {
       await opened.close();
     }
@@ -772,6 +933,38 @@ export class SessionFilesystem {
    * moving. A rename round trip that leaves the original object at the name is caught only as far as its
    * change time shows it — best-effort, and why that is safe, on {@link ComponentIdentity}.
    */
+  /**
+   * The last look's name check: the name still walks to the same objects. Every folder is the same by device and inode (a
+   * folder's ctime moves when the kernel puts the new file in it), the file itself by device, inode and ctime.
+   */
+  private async sameFileStill(
+    pinned: PinnedRoot,
+    rel: string,
+    expected: readonly ComponentIdentity[],
+  ): Promise<boolean> {
+    let reopened: PinnedTarget | undefined;
+    try {
+      reopened = await pinned.open(rel);
+      const now = reopened.identities;
+      return (
+        now.length === expected.length &&
+        expected.every((was, at) => {
+          const is = now[at];
+          return (
+            is !== undefined &&
+            is.dev === was.dev &&
+            is.ino === was.ino &&
+            (at < expected.length - 1 || is.ctimeNs === was.ctimeNs)
+          );
+        })
+      );
+    } catch {
+      return false;
+    } finally {
+      await reopened?.close();
+    }
+  }
+
   private async policyPathUnchanged(
     pinned: PinnedRoot,
     rel: string,
@@ -802,6 +995,21 @@ function sameComponentWalk(left: readonly ComponentIdentity[], right: readonly C
       component.mode === other.mode
     );
   });
+}
+
+/** Whether any segment of a root-relative path is a `.git` (a repository's own folder, or a worktree's pointer file). */
+const insideGit = (rel: string): boolean => rel.split('/').includes('.git');
+
+const gitRefusal = (rel: string): FsError =>
+  new FsError('denied', `${rel} is inside a .git folder, so it is not saved`);
+
+/** The refusal a gate's view says, as the error a save raises: `denied` (403) or `ignored` (403). */
+function viewRefusal(view: FsFileView): FsError {
+  const word = view.denied === true ? 'the protected-secrets list' : 'the repository secrets policy';
+  return new FsError(
+    view.denied === true ? 'denied' : 'ignored',
+    `${view.path} is refused by ${word}, so it is not saved`,
+  );
 }
 
 function changedDuringPolicy(rel: string): FsError {

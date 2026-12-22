@@ -76,6 +76,21 @@ export class StateBootRecovery {
     return changed;
   }
 
+  /** A start refused at the call because the internet went started nothing: the row goes back from `starting` to `owed`, so the next online sweep revives it. */
+  async reopen(row: BootRecoveryRow): Promise<boolean> {
+    let changed = false;
+    const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => ({
+      format: 1 as const,
+      owed: (current?.owed ?? []).map(item => {
+        if (item.token !== row.token || item.phase !== 'starting') return item;
+        changed = true;
+        return { ...item, phase: 'owed' as const };
+      }),
+    }));
+    if (!saved.ok) throw new Error('boot recovery ledger could not be reopened');
+    return changed;
+  }
+
   /** No opinion is allow:true. A durable handoff must win within two seconds on the kernel clock. */
   async take(
     input: AutoResumeDecideInput,

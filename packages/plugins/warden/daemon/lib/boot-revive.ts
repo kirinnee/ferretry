@@ -8,6 +8,7 @@ export interface BootRecovery {
   owed(): Promise<readonly BootRecoveryRow[]>;
   close(row: BootRecoveryRow): Promise<void>;
   change(row: BootRecoveryRow, phase: BootRecoveryRow['phase'], word?: BootRecoveryRow['word']): Promise<boolean>;
+  reopen?(row: BootRecoveryRow): Promise<boolean>;
 }
 
 interface BootHold {
@@ -179,7 +180,7 @@ export class BootRevive {
     const row = handoff(subject);
     const held = await this.check(subject);
     if (held !== undefined) return held;
-    if (this.ports.startsHeld?.()) return { reason: 'machine load holds starts' };
+    if (this.ports.startsHeld?.()) return { reason: this.ports.startsHeldWhy?.() ?? 'machine load holds starts' };
     await beforeStarting();
     const switched = await this.ports.autoResume().catch(() => undefined);
     if (switched !== true) {
@@ -219,6 +220,11 @@ export class BootRevive {
     } catch {
       return { reason: 'its current end could not be read', settled: true };
     }
+  }
+
+  /** A start refused at the call because the internet went: nothing started, so the row is owed again. */
+  async reopen(subject: ReviveSubject): Promise<void> {
+    await this.ports.recovery?.reopen?.(handoff(subject));
   }
 
   async finish(subject: ReviveSubject, outcome: WardenResumeOutcome): Promise<void> {

@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { interact, mount, noteClientDaemon, RouterProvider } from '@ferretry/app/testing';
+import {
+  installManualClock,
+  interact,
+  type ManualClock,
+  mount,
+  noteClientDaemon,
+  RouterProvider,
+} from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { Suspense } from 'react';
 import { EMPTY_FILTER } from '../../../../app/features/find/find-model.ts';
@@ -47,7 +54,10 @@ describe('Find through the shell’s router', () => {
     asked.length = 0;
     document.body.replaceChildren();
   });
+  let clock: ManualClock | undefined;
   afterEach(() => {
+    clock?.restore();
+    clock = undefined;
     globalThis.history.replaceState(null, '', '/');
   });
 
@@ -77,14 +87,13 @@ describe('Find through the shell’s router', () => {
 
   it('typing replaces the entry, picking a filter adds one, and Back undoes the pick', async () => {
     globalThis.history.replaceState(null, '', '/d/alpha/registry/find');
+    clock = installManualClock();
     const view = await show();
     await settle();
     const before = globalThis.history.length;
     await typeInto(q('[data-find-search]'), 'jq');
     await settle();
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 300));
-    });
+    await interact(() => clock?.advance(300));
     await settle();
     expect(here()).toBe('/d/alpha/registry/find?q=jq');
     expect(globalThis.history.length).toBe(before);
@@ -95,7 +104,7 @@ describe('Find through the shell’s router', () => {
     expect(asked.at(-1)?.get('kind')).toBe('skill');
     await interact(async () => {
       globalThis.history.back();
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setImmediate(resolve));
     });
     await settle();
     expect(here()).toBe('/d/alpha/registry/find?q=jq');
@@ -113,7 +122,7 @@ describe('Find through the shell’s router', () => {
     await interact(async () => {
       globalThis.history.pushState(null, '', '/d/alpha/registry/registries');
       globalThis.history.back();
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setImmediate(resolve));
     });
     await settle();
     expect(here()).toBe('/d/alpha/registry/find?q=ripgrep&list=mine');

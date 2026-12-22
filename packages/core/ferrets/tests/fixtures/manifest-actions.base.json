@@ -1792,6 +1792,23 @@
     },
     {
       "audit": {
+        "record": "file.saved"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": "secrets",
+      "key": "PUT /v1/ferrets/:ferretId/fs/file",
+      "method": "PUT",
+      "minimum": "operator",
+      "naturallyIdempotent": "a save made from a version the file no longer has is refused (409 changed); one whose text is already on disk answers 200 and writes nothing",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/fs/file"
+    },
+    {
+      "audit": {
         "skip": "a media read records nothing, as a file read does not"
       },
       "caller": "any",

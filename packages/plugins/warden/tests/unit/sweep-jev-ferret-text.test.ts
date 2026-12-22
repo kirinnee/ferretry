@@ -85,6 +85,7 @@ const allAlone = enabled({
     failover: true,
     stop: true,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
 });

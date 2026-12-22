@@ -3,6 +3,7 @@ import { ComposerDraftProvider } from '@ferretry/app';
 import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { sendFilesAtOnce } from '../../../app/lib/voice-mode/send-files-at-once.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
 
 /**
  * WHAT VOICE MODE TAKES OUT OF THE COMPOSER (owner, round 7): the dictation mic is not drawn while the mode is on, and a file
@@ -29,7 +30,7 @@ describe('the dictation mic while voice mode is on', () => {
       </ComposerDraftProvider>,
     );
     const mic = () => mounted?.container.querySelector('button[aria-label^="Dictat"]') ?? null;
-    await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
+    await clockOf.wait(50);
     expect(mic()).not.toBeNull();
     await interact(async () => voiceMode.start('ferret-1', 'Studio Mac'));
     expect(mic()).toBeNull();
@@ -63,7 +64,8 @@ const composer = () => {
   return { form, send, submits, file, attach };
 };
 
-const settle = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms));
+const clockOf = pageClock();
+const settle = (ms = 120): Promise<void> => clockOf.wait(ms);
 
 describe('a file attached while voice mode is on is sent at once', () => {
   test('a pasted file is submitted by the composer once it is on the tray and its upload is done', async () => {

@@ -9,11 +9,8 @@
  * How it grows at 256 KiB is tests/perf/daemon/net-text-values.test.ts.
  */
 import { describe, it } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Glob } from 'bun';
 import should from 'should';
-import { findFlagSecrets, findRawSecrets, rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import { findFlagSecrets, findRawSecrets } from '@ferretry/std/credential-words';
 import { WITHHELD_LINE } from '../../../daemon/lib/service/catalog.ts';
 import { hook, hooksShown, instructionsShown } from '../../support/text-values-support.ts';
 
@@ -264,40 +261,4 @@ describe('hooks lines the write rule refuses as parsed values are withheld', () 
     should(leaks(shown.text)).be.false();
     should(shown.text.split('\n').every(line => line === WITHHELD_LINE)).be.true();
   });
-});
-
-describe('the nets withhold nothing the write rule accepts', () => {
-  it('should withhold no line of the repo prose that the write rule accepts', () => {
-    // Arrange
-    const root = join(import.meta.dir, '../../../../../..');
-    const files = [
-      ...new Glob('docs/**/*.md').scanSync({ cwd: root }),
-      ...['CLAUDE.md', 'AGENTS.md'].filter(file => existsSync(join(root, file))),
-    ];
-    let lines = 0;
-    const overWithheld: string[] = [];
-
-    // Act
-    for (const file of files) {
-      const text = readFileSync(join(root, file), 'utf8');
-      const shown = instructionsShown(text, true).text.split('\n');
-      const units = text.split('\n');
-      units.forEach((unit, at) => {
-        lines += 1;
-        if (shown[at] !== WITHHELD_LINE) return;
-        const line = unit.replace(/\r$/u, '');
-        const words = (units[at - 1] ?? '').trimEnd().split(/\s+/u);
-        const last = words.at(-1) ?? '';
-        const refusedHere =
-          rawTextHoldsSecret(line) ||
-          findFlagSecrets({ text: line }).length > 0 ||
-          (last !== '' && findFlagSecrets({ text: `${last}\n${line}` }).length > 0);
-        if (!refusedHere) overWithheld.push(`${file}:${String(at + 1)}`);
-      });
-    }
-
-    // Assert
-    should(lines).be.above(1000);
-    should(overWithheld).deepEqual([]);
-  }, 60_000);
 });

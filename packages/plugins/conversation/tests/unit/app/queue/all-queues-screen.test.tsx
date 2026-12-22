@@ -19,6 +19,7 @@ const LIST = 'GET /v1/ferrets';
 const QUEUE = 'GET /v1/ferrets/:ferretId/queue';
 const EDIT = 'PATCH /v1/ferrets/:ferretId/queue/:messageId';
 const CANCEL = 'DELETE /v1/ferrets/:ferretId/queue/:messageId';
+const RETRY = 'POST /v1/ferrets/:ferretId/sends/:sendId/retry';
 
 let mounted: ReactTestRenderer | undefined;
 let outboxes: DaemonOutbox[] = [];
@@ -63,6 +64,17 @@ const daemon = (queues: Record<string, unknown>, broken: readonly string[] = [])
       },
       [EDIT]: () => ({}),
       [CANCEL]: () => ({}),
+      [RETRY]: call => ({
+        v: 1,
+        sendId: `again-${call.params.sendId}`,
+        acceptedAt: '2026-10-30T10:05:00.000Z',
+        acceptedTurn: 0,
+        path: 'direct',
+        message: 'for mira',
+        attachmentIds: [],
+        senderKind: 'human',
+        fate: 'accepted',
+      }),
     },
     'd1',
   );
@@ -169,6 +181,21 @@ describe('AllQueuesScreen', () => {
     expect(client.callsTo(EDIT).map(call => [call.params.ferretId, call.params.messageId])).toEqual([['f2', 'q2']]);
     await press('q1', 'Cancel message');
     expect(client.callsTo(CANCEL).map(call => [call.params.ferretId, call.params.messageId])).toEqual([['f1', 'q1']]);
+  });
+
+  test('Send again on a message nobody is sure of forces that very send, on its own ferret', async () => {
+    const client = daemon({
+      f1: { messages: [queued('q1', 'for casen')] },
+      f2: { messages: [{ ...queued('q2', 'for mira', 1), state: 'unconfirmed' }] },
+    });
+    open(client);
+    await read();
+    await press('q2', 'Send again');
+    expect(client.callsTo(RETRY)).toHaveLength(0);
+    await press('q2', 'Send again anyway');
+    expect(client.callsTo(RETRY).map(call => [call.params.ferretId, call.params.sendId, call.body])).toEqual([
+      ['f2', 'q2', { force: true }],
+    ]);
   });
 
   test('a queue that cannot be read keeps what was last read, and this device’s own saved messages still show', async () => {

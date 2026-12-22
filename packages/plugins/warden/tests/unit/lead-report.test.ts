@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import should from 'should';
 import {
   buildLeadReport,
+  causeDetail,
   LEAD_COMMAND_VERBS,
   leadMessage,
   leadOwnerNotice,
@@ -210,17 +211,35 @@ describe('what a lead is told about a move that was refused', () => {
     const jobs = buildLeadReport(WREN, { ...base, why: { code: 'jobs', jobs: 'pid 41 (bun)' } });
     const survivors = buildLeadReport(WREN, { ...base, why: { code: 'survivors', jobs: 'pid 41 (bun)' } });
 
+    const approved = buildLeadReport(WREN, { ...base, why: { code: 'jobs', jobs: 'pid 41 (bun)', approved: true } });
+
     // Assert
-    should(jobs.why).containEql('still running (pid 41 (bun)), and the Warden may not stop them');
+    should(jobs.why).containEql(
+      "still running (pid 41 (bun)). The Warden does not stop a ferret's background jobs yet",
+    );
+    should(jobs.why).containEql('will check again');
+    should(jobs.why).not.containEql('approv');
+    should(approved.why).containEql('the owner must approve again once they have ended');
     should(survivors.why).containEql('still running after the Warden stopped them: pid 41 (bun)');
   });
 
   it('should carry the sentence of an approved move that was refused', () => {
     // Act
+    const report = buildLeadReport(WREN, {
+      ...base,
+      why: { code: 'refused', reason: 'claude-b cannot take it now', approved: true },
+    });
+
+    // Assert
+    should(report.why).containEql('Approving it did not move it: claude-b cannot take it now');
+  });
+
+  it('should not say "approving" for a scheduled move the gate refused', () => {
+    // Act
     const report = buildLeadReport(WREN, { ...base, why: { code: 'refused', reason: 'claude-b cannot take it now' } });
 
     // Assert
-    should(report.why).containEql('claude-b cannot take it now');
+    should(report.why).equal('The Warden did not move it: claude-b cannot take it now.');
   });
 
   it('should identify a proposal-raise refusal without implying approval was given', () => {
@@ -423,6 +442,25 @@ describe('what a lead is told when the stop check could not end a survivor', () 
     should(report.why).containEql('no third time');
     should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
   });
+
+  it('should say a ferret marked stopped was still running, and offer the stop while it still is', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'survived', reason: 'its pane is still open', ended: false },
+    });
+    should(report.happened).equal('wren was marked stopped, but it was still running: its pane is still open.');
+    should(report.why).containEql('never signals a process itself');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+
+  it('should offer nothing when the survivor has ended since', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'survived', reason: 'its pane is still open', ended: true },
+    });
+    should(report.why).containEql('has ended since');
+    should(report.options).eql([]);
+  });
 });
 
 describe('the done check tells the lead', () => {
@@ -514,5 +552,33 @@ describe('the commands a lead is offered', () => {
   it('should only offer flags that the move verb declares', () => {
     should(source).containEql("flag: '-a, --agent <agent>'");
     should(source).containEql("flag: '--conversation <choice>'");
+  });
+});
+
+describe('what a lead is told about a start that is slow', () => {
+  it('should say how long, that nothing was stopped or restarted, and offer the lead a wait or a stop', () => {
+    // Arrange
+    const cause: LeadCause = { kind: 'slow_start', startingMin: 7, asOf: '2026-12-22T23:42:00.000Z' };
+
+    // Act
+    const report = buildLeadReport(WREN, cause);
+    const message = leadMessage(report);
+
+    // Assert
+    should(report.kind).equal('slow_start');
+    should(report.happened).equal('wren had been starting for 7 min and was not ready as of Dec 22, 3:42 PM PST.');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+    should(message).containEql('stopped and restarted nothing');
+    should(message).containEql('It may be ready by now: look at its state first');
+    should(message).containEql('Leave it if it is ready now');
+  });
+
+  it('should tell one slow start from another by how long it has run', () => {
+    // Arrange
+    const at = '2026-12-22T23:42:00.000Z';
+
+    // Act / Assert
+    should(causeDetail({ kind: 'slow_start', startingMin: 7, asOf: at })).equal(7);
+    should(causeDetail({ kind: 'slow_start', startingMin: 9, asOf: at })).equal(9);
   });
 });

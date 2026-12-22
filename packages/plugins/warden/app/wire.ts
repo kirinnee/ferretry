@@ -36,6 +36,7 @@ import {
   type WardenDayStatsSchema,
   type WardenJevCheckSchema,
   type WardenLadderStepSchema,
+  type WardenSelfWatchSchema,
   type WardenJevCheckWhySchema,
   type WardenJevPathStepSchema,
   type WardenReviveResultsSchema,
@@ -244,7 +245,7 @@ export const WARDEN_REVIVE_PROGRESS_MINUTES = 10;
 export type WardenJevCheckWhy = z.infer<typeof WardenJevCheckWhySchema>;
 type WardenJevAct = Exclude<
   WardenActionKind,
-  'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
+  'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt' | 'dismiss_dialog'
 >;
 
 type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
@@ -252,6 +253,7 @@ type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 /** One check Jev made of a flag (the contract's: it names the ferret). */
 export type WardenJevCheck = z.infer<typeof WardenJevCheckSchema>;
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
+type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
 
 /** What Jev did about a flag before an investigation (or an act) that followed it. */
 export interface WardenJevBefore {
@@ -373,6 +375,8 @@ export type WardenDayStats = z.infer<typeof WardenDayStatsSchema>;
 /** `GET /v1/warden/status`: the contract's view with the loose parts written out. */
 export interface WardenStatusView {
   readonly config: WardenConfig;
+  /** Recorded outage history; absent from older daemons or when the ledger cannot be read. */
+  readonly network?: { readonly offline: boolean; readonly since?: string };
   readonly lastSweepAt?: string;
   readonly nextSweepAt?: string;
   readonly flags: readonly WardenFlag[];
@@ -397,6 +401,8 @@ export interface WardenStatusView {
   readonly jevChecks?: readonly WardenJevCheck[];
   /** The live ladder step of each ferret that is on one; absent from an older daemon. */
   readonly ladder?: readonly WardenLadderStep[];
+  /** Whether Warden's own sweep is running as it should; absent from an older daemon. */
+  readonly selfWatch?: WardenSelfWatch;
 }
 
 // ─── pure helpers ────────────────────────────────────────────────────────────────────────────────────────────────

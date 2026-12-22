@@ -5,7 +5,7 @@ import { LoopsPort } from '@ferretry/plugin-loops/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { SshAgentsPort } from '@ferretry/plugin-accounts/contract';
+import { AccountsGitView, GIT_VIEW_KEY, SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
   ProjectChanged,
@@ -143,7 +143,11 @@ export default definePlugin({
     settings: [settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 })],
   },
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
-  hooks: { takes: [{ hook: LaunchParts }], offers: [{ hook: GitAccountRetirers }] },
+  // Accounts shows each connected account's public facts beside the saved sign-ins (W4-5, `accounts.git-view`): read-only.
+  hooks: {
+    takes: [{ hook: LaunchParts }, { hook: AccountsGitView, key: GIT_VIEW_KEY }],
+    offers: [{ hook: GitAccountRetirers }],
+  },
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
   privacy: {

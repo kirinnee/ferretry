@@ -9,7 +9,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium, pageSettled } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -82,6 +82,7 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
     it(`no second modal; the card says touch once more, Unlock unlocks, the prompt never shows (${variant.name})`, async () => {
       const { context, tab, problems } = await open(variant, 'offer=open&unlock=1');
       try {
+        await pageSettled(tab);
         await tab.getByRole('button', { name: 'Connect', exact: true }).click();
         await tab.waitForSelector('[data-first-passkey-add]');
         // Before the passkey: the machine\'s refusal is waiting, and the card holds it, so there is no modal.

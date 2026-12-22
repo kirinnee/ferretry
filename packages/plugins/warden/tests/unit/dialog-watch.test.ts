@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { fakeAsks, wardenAsks } from '../support/asks.ts';
@@ -63,7 +64,7 @@ function stand(
     unreadable: false,
     unreadablePrompts: [] as readonly string[],
   };
-  const watch = new WardenDialogWatch({
+  const ports: ConstructorParameters<typeof WardenDialogWatch>[0] = {
     dialogs: async () => {
       if (state.unreadable) throw new Error('the fleet could not be read');
       return { dialogs: state.dialogs, unreadable: state.unreadablePrompts };
@@ -91,8 +92,10 @@ function stand(
     record: type => {
       log.events.push(type);
     },
-  });
+  };
+  const watch = new WardenDialogWatch(ports);
   return {
+    ports,
     watch,
     state,
     log,
@@ -689,6 +692,23 @@ describe('reading the ferrets that are parked on a dialog', () => {
     // Assert
     should(inventory.dialogs).eql([]);
     should(inventory.unreadable).eql([broken]);
+    should(inventory.unreadable).not.containEql(quiet);
+  });
+
+  it('should name a ferret whose state Ferrets could not read ({ unreadable: true }) apart from one that showed none', async () => {
+    // Arrange
+    const fleet = fleetOf({}, {});
+    const [flagged, quiet] = fleet.map(session => session.config.id);
+    const prompts = {
+      prompt: async (id: string) => (id === flagged ? { unreadable: true } : {}),
+    } as unknown as Pick<FerretsApi, 'prompt'>;
+
+    // Act
+    const inventory = await ferretInventory(prompts, async () => fleet);
+
+    // Assert
+    should(inventory.dialogs).eql([]);
+    should(inventory.unreadable).eql([flagged]);
     should(inventory.unreadable).not.containEql(quiet);
   });
 
@@ -1689,4 +1709,54 @@ describe('reading a dialog’s wait over the real Asks', () => {
     ).be.rejectedWith('asks refused the close');
     should(await itemsOpen(rig)).equal(1);
   });
+});
+
+for (const network of NETWORKS)
+  it('offline dialog notice: ' + network, async () => {
+    const h = stand();
+    Object.assign(h.ports, { offlineNow: offlineGate(network) });
+    h.state.dialogs = [{ sessionId: 's1', name: 'builder', mode: 'interactive', dialog: { id: 'd1', kind: 'other' } }];
+    await h.watch.look(true);
+    should(h.log.raised.length).equal(network === 'refused' ? 0 : 1);
+    if (network === 'refused') should(h.memory()).eql({});
+  });
+it('holds notice closes and memory cleanup during an outage', async () => {
+  const h = stand({ s1: ['old', '1'] });
+  Object.assign(h.ports, { offlineNow: offlineGate('refused') });
+  await h.watch.look(false);
+  should(h.log.cleared).eql([]);
+  should(h.memory()).eql({ s1: ['old', '1'] });
+});
+
+it('records nothing and keeps no receipt if the final notice inventory read observes an outage', async () => {
+  let down = false;
+  const h = stand({}, undefined, undefined, async () => {
+    down = true;
+    return [];
+  });
+  h.state.dialogs = [{ ...watched('f1', { kind: 'permission' }), mode: 'auto' }];
+  Object.assign(h.ports, { offlineNow: async () => down });
+  await h.watch.look(true);
+  should(h.log.events).eql([]);
+  should(h.memory()).eql({});
+});
+
+it('keeps the receipt of a notice it raised when the link drops before the look ends', async () => {
+  let down = false;
+  const h = stand();
+  h.state.dialogs = [watched('f1'), watched('f2')];
+  Object.assign(h.ports, { offlineNow: async () => down });
+  const raise = h.ports.notices.raise.bind(h.ports.notices);
+  h.ports.notices.raise = async notice => {
+    const written = await raise(notice);
+    down = true;
+    return written;
+  };
+  await h.watch.look(true);
+  const kept = h.memory();
+  should(Object.keys(kept)).have.length(1);
+  down = false;
+  const events = h.log.events.length;
+  await h.watch.look(true);
+  should(h.log.events.slice(events).filter(each => each === 'fleet.warden_dialog_raised')).have.length(1);
 });

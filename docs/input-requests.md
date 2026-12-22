@@ -2017,6 +2017,23 @@ as a call error, never ignored), and the answer is one of three, holding names a
   just-in-time yes does not itself type the password: with no standing rule the owner's input request is the `waiting` answer. The two meet when
   the standing rules are removed (W1-12).
 
+### A password change is one yes
+
+Design: [Accounts, "Generator and change password"](https://ferretry-secrets.pages.dev/accounts/) (W4-1b; the contract and the flow are in [secrets.md](secrets.md#change-a-password-one-yes-proven-by-a-sign-in)). A ferret that calls `change_password` raises **ONE request**, and nothing happens until the owner answers it.
+
+- **The request.** The header line (who asked · account · site), one sentence saying who asked to change which account on which site, what a yes does
+  (open the site's change page in the machine's own window, type the old password and a new one it makes, sign in with the new one in a fresh window,
+  keep the old one current until that works) and two buttons: **Change it** and **Not now**. It lists `GET /v1/password-changes`; every word is a fact the
+  daemon holds, never the ask's text, and no password (old, new or pending) is on it.
+- **One yes per change.** The yes is `POST /v1/password-changes/:id/answer {choice}` under the `approve-sign-in-grant` act, so a remote device takes its
+  passkey right after the tap and before anything is sent. It is never a standing rule and "Use automatically" does not apply. A request that settled
+  answers `no-request`.
+- **The ferret waits** with `input_wait` on the request id, then calls `change_password` again to read how it ended once (`changed` or `stopped` with a
+  fixed sentence). The owner not answering for 30 minutes closes it and tells the ferret; a restart closes every open request; a ferret that ends takes its
+  request with it, and the Warden counts it as waiting on the owner.
+- **A stop** raises the stopped-sign-in request below, with the machine's masked picture; the account shows "A change did not finish — check the site" and
+  offers **Make it current** (only after the owner checked the site takes it) and **Forget it**.
+
 ### A stopped sign-in shows a picture
 
 Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/) ("Stuck?"; W1-17). When the machine's own window (above) stops, the
@@ -2109,7 +2126,7 @@ trusted.
 
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; part 2:
 [tags, favourites, archive and search](#tags-favourites-archive-and-search) and the screens). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
-its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
+its own), `recovery-codes`, `secure-note` or `ssh-key` (an SSH key for any server, W3-3b: [docs/secrets.md](secrets.md#an-ssh-key-for-any-server-w3-3b-accounts)). A passkey note comes later; payment, identity and bank items are not planned. An API key
 can live ON a login account as a sealed extra field.
 
 - **The record.** Every account stores its `kind`. `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`
