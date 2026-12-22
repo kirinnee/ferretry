@@ -19,6 +19,8 @@ import {
   type AccountsApi,
   type AccountsConfig,
   AccountsConfigSchema,
+  AccountsGitView,
+  GIT_VIEW_KEY,
   type PlaceKey,
 } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
@@ -217,12 +219,18 @@ export function buildAccounts(
     });
   });
 
+  // Git accounts' public facts (W4-5), looked up on every call: with Git accounts off the answer is "not available".
+  const gitAccounts = async (): Promise<unknown> => {
+    const found = ctx.hooks.provider(AccountsGitView, GIT_VIEW_KEY);
+    return found === 'unavailable' ? undefined : await found.view();
+  };
   const imports = new AccountImports({
     directory: accounts,
     clock: { now: () => kernel.clock.nowMs() },
     schedule: (expire, delay) => kernel.clock.after(milliseconds(delay), expire),
   });
   const baseRoutes = accountRoutes({
+    gitAccounts,
     accounts,
     health: narrowAccountHealth(
       index,

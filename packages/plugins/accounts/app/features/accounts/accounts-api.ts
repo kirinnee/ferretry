@@ -6,6 +6,7 @@
  * Nothing is cached at module scope, because an account belongs to a machine. Every answer is parsed by its schema, as
  * today's `request(path, schema)` did.
  */
+import { type GitAccountsView, GitAccountsViewSchema } from '../../../contract/git-view.ts';
 import { AccountsHealthSchema, type AccountsHealth } from '../../../contract/routes/health.ts';
 import { z } from 'zod';
 
@@ -447,4 +448,9 @@ export async function declineCopySave(client: AccountsClient, id: string): Promi
     params: { saveId: id },
     body: {},
   });
+}
+
+/** The Git accounts Ferretry holds, as public facts (W4-5): `available: false` when Git accounts is off. */
+export async function readGitAccounts(client: AccountsClient, read: ReadMode = {}): Promise<GitAccountsView> {
+  return await ask(client, 'GET /v1/accounts/git-accounts', GitAccountsViewSchema, quietInit(read));
 }

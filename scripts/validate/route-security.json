@@ -1143,6 +1143,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/accounts/git-accounts",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/accounts/health",
       "minimum": "operator",
       "caller": "person",

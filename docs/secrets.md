@@ -3021,6 +3021,31 @@ admin:ssh_signing_key, read:user, user:email` (`GITHUB_TOKEN_SCOPES`): `admin:` 
 asked (the check requires at least these, never at most), and GitHub gives no way to narrow a classic token to some repositories.
 The 401 note lives in the daemon's memory: after a restart it returns on the first call GitHub refuses.
 
+### A Git account is shown in Accounts and stored where it was (W4-5: `accounts`, `git-accounts`)
+
+Accounts' list is **one list of everything Ferretry signs in with**, so each connected Git account appears in it as a read-only
+item tagged "Git": its token ("token connected, scopes …"), each project's SSH key (public line, fingerprint, registered or being
+repaired) and its signing key. **Storage did not move**: the token and the private keys stay sealed where they were
+(`state/git-accounts/tokens.json`, `keys.json`), under the same vault key, in a holder that `use` and `${secret:NAME}` still cannot reach.
+Moving the seals would add no protection and would put the push path at risk.
+
+- **The seam is a read-only hook.** Accounts OFFERS `accounts.git-view` (key `git`, `takers: ['git-accounts']`); Git accounts is the one
+  plugin that answers it, with the facts `GET /v1/git-accounts` and `GET /v1/git-accounts/project-keys` already answer. Accounts
+  reads it through `GET /v1/accounts/git-accounts` (the owner's view: `secrets.use`, person only; a ferret is refused) and parses
+  the answer with a **strict schema** (`accounts/contract/git-view.ts`): fixed field names, and every text field refuses what a token
+  (`ghp_…`, `github_pat_…`) or a private key (`-----BEGIN … PRIVATE KEY`) looks like. A provider that answers anything else is
+  refused, not passed on. Git accounts builds the answer into a new object, so a field added to its record later is never carried across by accident.
+- **No new holder.** Accounts holds no token and no private key, a ferret gets nothing it did not get at launch, the audit is unchanged
+  (a read), and Git accounts off answers `available: false`, which the screen never draws as "no Git accounts".
+- **Governance is the project link.** The item shows "Used by projects linked to this account" in place of the account switch: a ferret
+  uses a Git account only inside a project linked to it and only through git and gh. No new switch semantics.
+- **Archive is not offered** for a Git item: it would hide the account from every linked project and silently break their pushes. The
+  disabled button says so. Search matches the login, name, host and project names; the item appears under All only.
+- **Reconnect, remove, backup and signing stay Git accounts' own routes and gates**, reached from the item by one link to Settings ›
+  GitHub accounts.
+
+**GAP.** If the owner later wants the two sealed files merged into Accounts' document, that is a follow-up with an upgrade step; this piece does not do it.
+
 ## A project's SSH key (B3, per project since P7: `git-accounts`)
 
 **Each project has its own SSH key on each Git account it uses, made by Ferretry, and removed with the project.** A ferret

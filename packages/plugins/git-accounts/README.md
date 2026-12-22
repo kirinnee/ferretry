@@ -3,6 +3,13 @@
 GitHub accounts connected to this machine, so ferrets can push, sign and use `gh` as them. The contract for tokens, keys and
 the `gh` seam is [docs/secrets.md](../../../docs/secrets.md) (sections "A Git account's token", "A project's SSH key").
 
+## Shown in Accounts
+
+Each connected account also appears in the Accounts list as a read-only "Git" item (token status and scopes, project keys, signing key).
+Accounts offers the hook `accounts.git-view`; this plugin answers it from `daemon/lib/accounts-view.ts` with public facts only, copied
+into a new object. Storage stays here: the token and keys are still sealed in this plugin's own documents. Reconnect, remove, backup and
+signing remain this plugin's routes. Contract: [docs/secrets.md](../../../docs/secrets.md) › "A Git account is shown in Accounts".
+
 ## Who runs the ssh-agents
 
 Each project key lives in an `ssh-agent` of its own, and **Accounts supervises it** (W3-3b): one supervisor implementation for the

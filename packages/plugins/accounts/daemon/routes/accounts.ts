@@ -78,6 +78,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from '../../contract/routes/index.ts';
+import { type GitAccountsView, GitAccountsViewSchema } from '../../contract/git-view.ts';
 import { AccountDefaultsNotWritten } from '../adapters/kernel-defaults-writer.ts';
 import {
   AccountDefaultNotUsable,
@@ -127,6 +128,8 @@ export interface RecipeMasking {
 
 /** Everything these routes need, already built. */
 export interface AccountRoutesDeps {
+  /** What Git accounts answers through `accounts.git-view`, or `undefined` when it is off (W4-5). Public facts only. */
+  readonly gitAccounts?: () => Promise<unknown>;
   readonly health?: { read(): Promise<AccountsHealth> };
   /** Management only: it seals and never opens. */
   readonly accounts: AccountDirectory;
@@ -570,6 +573,13 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     ),
     // "THESE LOOK LIKE ONE ACCOUNT" is derived from passwords, so it is the owner's alone even though it only reads:
     // a ferret is refused, and the answer is handles only (S82).
+    // THE GIT ACCOUNTS (W4-5): what Git accounts says of each connected account, parsed here by a strict schema so nothing
+    // but public facts can pass. Git accounts off: `available: false`, which the screen never reads as "no accounts".
+    'GET /v1/accounts/git-accounts': owned('see the Git accounts', async () => {
+      const view = await deps.gitAccounts?.();
+      if (view === undefined) return { available: false, accounts: [] } satisfies GitAccountsView;
+      return GitAccountsViewSchema.parse(view);
+    }),
     'GET /v1/accounts/look-alike':
       lookAlike === undefined
         ? unavailable('cannot compare saved values yet')
