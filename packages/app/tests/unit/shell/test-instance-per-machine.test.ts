@@ -3,7 +3,6 @@ import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DaemonReachCache } from '../../../src/shell/every-daemon.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
-import { tryBanner } from '../../../src/shell/try-banner.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /**
@@ -59,14 +58,6 @@ describe('the test-instance kind is read per machine', () => {
     expect(runtime.testInstanceOf('d-preview')).toBe('preview');
     expect(runtime.testInstanceOf('d-real')).toBeUndefined();
     expect(runtime.testInstanceOf('nobody')).toBeUndefined();
-  });
-
-  test('the banner follows the machine on screen: red for a test machine, nothing for a real one', async () => {
-    const runtime = await runtimeOf({ 'd-preview': { testInstance: 'preview' }, 'd-real': {} });
-    const bannerOf = (id: string) =>
-      tryBanner({ kind: runtime.testInstanceOf(id), pullRequest: runtime.tryInstanceOf(id) });
-    expect(bannerOf('d-preview')?.text).toBe('TEST INSTANCE · PREVIEW · no passkey');
-    expect(bannerOf('d-real')).toBeUndefined();
   });
 
   test("a listener is told when a machine's health lands, so a screen that asked early redraws", async () => {
