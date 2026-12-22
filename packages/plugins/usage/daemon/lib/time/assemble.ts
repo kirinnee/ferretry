@@ -68,8 +68,10 @@ function besideOf(row: BesideRow, startedAt: number): TimeBeside {
 
 const COST_PARTIAL = " The cost covers only some of the turn's calls.";
 
-function turnsOf(snapshot: FoldSnapshot, startedAt: number): TimeTurn[] {
-  return snapshot.turns.slice(-TIME_LIMITS.turns).map(turn => {
+/** The turns that touch the window, uncut. */
+function turnsOf(snapshot: FoldSnapshot, startedAt: number, from: number, to: number): TimeTurn[] {
+  const touching = snapshot.turns.filter(turn => turn.endAt >= from && turn.startAt <= to);
+  return touching.slice(-TIME_LIMITS.turns).map(turn => {
     const unpriced = turn.calls > 0 && turn.unpricedCalls === turn.calls;
     const from = Math.max(0, turn.startAt - startedAt);
     return {
@@ -109,8 +111,9 @@ export function assembleTime(input: {
   const from = Math.min(Math.max(0, input.window.from ?? 0), wall);
   const to = Math.min(Math.max(from, input.window.to ?? wall), wall);
   const piece = Math.max(1, Math.ceil((to - from) / WINDOW_PIECES));
-  const inside = fold.spans.flatMap(span => clipped(span, base + from, base + to) ?? []);
-  const main = foldSpans(inside, piece, TIME_LIMITS.spans, false).map(span => toSpan(span, base));
+  // Every span that touches the window comes back UNCUT (its true from, to and length): the chart clips. Only the totals are cut.
+  const touching = fold.spans.filter(span => span.to > base + from && span.from < base + to);
+  const main = foldSpans(touching, piece, TIME_LIMITS.spans, false).map(span => toSpan(span, base));
   const beside = fold.closedBeside
     .filter(row => row.to > base + from && row.from < base + to)
     .sort((a, b) => b.to - b.from - (a.to - a.from) || a.from - b.from)
@@ -118,13 +121,38 @@ export function assembleTime(input: {
     .sort((a, b) => a.from - b.from)
     .map(row => besideOf(row, base));
   const longestWaits = fold.longest.slice(0, TIME_LIMITS.longestWaits).map(span => toSpan(span, base));
-  const totals = Object.entries(fold.totals)
+  // The whole timeline's totals are exact; a window's are the spans' parts inside it, which add up to the window.
+  const kept: Record<string, number> =
+    from === 0 && to === wall
+      ? fold.totals
+      : touching.reduce<Record<string, number>>((sum, span) => {
+          const part = clipped(span, base + from, base + to);
+          if (part === undefined) return sum;
+          const key = `${part.kind}|${part.waiting ? 1 : 0}`;
+          sum[key] = (sum[key] ?? 0) + (part.to - part.from);
+          return sum;
+        }, {});
+  const totals = Object.entries(kept)
     .map(([key, ms]) => ({ ...splitTotalKey(key), ms }))
     .filter(row => row.ms > 0)
     .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind));
   const costFold = input.cost?.fold;
-  const notes = [input.note, input.cost?.note].filter((note): note is string => note !== undefined);
   const costStatus = input.cost?.status ?? 'unreadable';
+  // Context keeps only its newest turns; the totals still count the rest, and the answer says so.
+  const turnsCut = costFold !== undefined && costFold.totals.turns > costFold.turns.length;
+  const notes = [
+    input.note,
+    input.cost?.note,
+    turnsCut
+      ? `Only the newest ${String(costFold?.turns.length)} of ${String(costFold?.totals.turns)} turns are listed; the totals count all of them.`
+      : undefined,
+  ].filter((note): note is string => note !== undefined);
+  // An unknown cost is never shown as $0.00: whatever left it short (unpriced calls, a read that stopped, Context's own
+  // accounting doubt) is said here.
+  const costDoubts = [
+    costFold !== undefined && costFold.totals.unpricedCalls > 0 ? costFold.totals.costWhy : undefined,
+    costStatus === 'read' ? undefined : (input.cost?.note ?? 'The cost covers only part of the transcript.'),
+  ].filter((why): why is string => why !== undefined);
   return {
     v: 1,
     ferret: input.ferret,
@@ -132,10 +160,10 @@ export function assembleTime(input: {
     status:
       input.status === 'unreadable'
         ? 'unreadable'
-        : input.status === 'read' && costStatus === 'read'
+        : input.status === 'read' && costStatus === 'read' && !turnsCut
           ? 'read'
           : 'partial',
-    ...(notes[0] === undefined ? {} : { note: notes[0] }),
+    ...(notes.length === 0 ? {} : { note: notes.join(' ') }),
     startedAt: startedAt === undefined ? null : (new Date(startedAt).toISOString() as TimeAnalysis['startedAt']),
     wallMs: wall,
     live: input.live,
@@ -145,7 +173,8 @@ export function assembleTime(input: {
     beside,
     besideTotal: fold.besideTotal,
     longestWaits,
-    turns: costFold === undefined || startedAt === undefined ? [] : turnsOf(costFold, startedAt),
+    turns:
+      costFold === undefined || startedAt === undefined ? [] : turnsOf(costFold, startedAt, base + from, base + to),
     turnsTotal: costFold?.totals.turns ?? 0,
     cost:
       costFold === undefined
@@ -159,9 +188,7 @@ export function assembleTime(input: {
             usdMicros: costFold.totals.costMicros,
             parts: costFold.totals.parts,
             unpricedCalls: costFold.totals.unpricedCalls,
-            ...(costFold.totals.unpricedCalls === 0 || costFold.totals.costWhy === undefined
-              ? {}
-              : { why: costFold.totals.costWhy }),
+            ...(costDoubts.length === 0 ? {} : { why: costDoubts.join(' ') }),
           },
   };
 }

@@ -121,9 +121,12 @@ export const TimeAnalysisSchema = z.strictObject({
   wallMs: Ms,
   /** The last span is still running: its end is `computedAt`. */
   live: z.boolean(),
-  /** The part of the timeline `main` and `beside` cover, as offsets from `startedAt`. Totals always cover all of it. */
+  /**
+   * The part of the timeline to look at, as offsets from `startedAt`. `main`, `beside` and `turns` carry every item that TOUCHES it,
+   * UNCUT (its true from, to and length; the chart clips); only `totals` are cut to it, and add up to `to - from`.
+   */
   window: z.strictObject({ from: Ms, to: Ms }),
-  /** Adds up to `wallMs`, largest first. */
+  /** Adds up to the window (`wallMs` when it is the whole timeline), largest first. */
   totals: z.array(z.strictObject({ kind: TimeKindSchema, waiting: z.boolean(), ms: Ms })).readonly(),
   main: z.array(TimeSpanSchema).max(TIME_LIMITS.spans).readonly(),
   beside: z.array(TimeBesideSchema).max(TIME_LIMITS.beside).readonly(),

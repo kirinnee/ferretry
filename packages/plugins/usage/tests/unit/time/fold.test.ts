@@ -128,7 +128,7 @@ describe('where one ferret’s time goes, each millisecond once', () => {
     const now = T0 + 50_000;
     expect(wallOf(finish(state, now, true))).toBe(50_000);
     expect(shape(finish(state, now, true)).at(-1)).toBe('model 0-50');
-    expect(shape(finish(state, now, false)).at(-1)).toBe('none* 2-50');
+    expect(shape(finish(state, now, false)).at(-1)).toBe('idle* 2-50');
     expect(wallOf(finish(state, undefined))).toBe(2_000);
   });
 
@@ -249,5 +249,243 @@ describe('turns are counted as Context counts them', () => {
     foldEvents(context, events, CATALOG);
     const state = fold(events);
     expect(state.turn).toBe(context.totals.turns);
+  });
+});
+
+describe('what a harness message, a call that never answered and a repeated end report do to the lane', () => {
+  test('a harness message that ends nothing we know no longer turns the whole gap into model time', () => {
+    const state = finish(fold(new Scenario().person(0).reply(2).person(3_600, 'harness').reply(3_605).events));
+    expect(shape(state)).toEqual(['model 0-2', 'none* 2-3600', 'model 3600-3605']);
+    // an end report of a task nobody started is the same: it ends nothing
+    const unknown = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .reply(2)
+          .person(3_600, 'harness', { ended: { task: 'zz', failed: false } })
+          .reply(3_605).events,
+      ),
+    );
+    expect(shape(unknown)).toEqual(['model 0-2', 'none* 2-3600', 'model 3600-3605']);
+  });
+
+  test('a line the harness wrote in the model’s name is no reply: the hours before it are not model time', () => {
+    const scenario = new Scenario().person(0).call(1, 'a', 'Bash').result(2, 'a');
+    scenario.events.push({
+      kind: 'message',
+      at: new Date(T0 + 12_000_000).toISOString(),
+      offset: 900,
+      length: 10,
+      role: 'assistant',
+      bytes: 10,
+      harness: true,
+    } as ContextEvent);
+    const state = finish(fold(scenario.events));
+    expect(shape(state)).toEqual(['model 0-1', 'command 1-2', 'none* 2-12000']);
+  });
+
+  test('with a call open a harness message changes nothing', () => {
+    const state = finish(
+      fold(new Scenario().person(0).call(1, 'a', 'Bash').person(5, 'harness').result(9, 'a').events),
+    );
+    expect(shape(state)).toEqual(['model 0-1', 'command 1-9']);
+  });
+
+  test('a call whose result never came ends at the last event before the next turn or person', () => {
+    const state = finish(
+      fold(new Scenario().person(0).call(2, 'a', 'Bash', { command: 'build' }).person(100).reply(4_005).events),
+    );
+    expect(shape(state)).toEqual(['model 0-2', 'idle* 2-100', 'model 100-4005']);
+    expect(state.totals['build|0']).toBeUndefined();
+  });
+
+  test('a Codex command still running when the turn ends moves beside, its end not known', () => {
+    const state = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .call(2, 'c1', 'exec', { command: 'build' })
+          .result(12, 'c1', { running: 'cell1' })
+          .person(500).events,
+      ),
+    );
+    expect(shape(state)).toEqual(['model 0-2', 'build 2-12', 'idle* 12-500']);
+    expect(state.closedBeside).toEqual([
+      expect.objectContaining({ kind: 'build', from: T0 + 2_000, to: T0 + 12_000, endKnown: false }),
+    ]);
+    // a poll that finds it ended later still closes it, and says when
+    const later = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .call(2, 'c1', 'exec', { command: 'build' })
+          .result(12, 'c1', { running: 'cell1' })
+          .person(500)
+          .call(510, 'c2', 'wait', { polls: 'cell1' })
+          .result(520, 'c2', { ended: { failed: false } }).events,
+      ),
+    );
+    expect(later.closedBeside).toEqual([expect.objectContaining({ endKnown: true, to: T0 + 520_000 })]);
+  });
+
+  test('the same end reported twice (an attachment, then a message) counts once, at the first', () => {
+    const end = { ended: { task: 'h', failed: false } };
+    const state = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .call(3, 'a', 'Bash', { command: 'build' })
+          .result(4, 'a', { background: 'h' })
+          .reply(6)
+          .person(90, 'harness', end)
+          .reply(92)
+          .person(95, 'harness', end)
+          .reply(96).events,
+      ),
+    );
+    expect(shape(state)).toEqual([
+      'model 0-3',
+      'build 3-4',
+      'model 4-6',
+      'build* 6-90',
+      'model 90-92',
+      'none* 92-95',
+      'model 95-96',
+    ]);
+    expect(state.besideTotal).toBe(1);
+  });
+
+  test('an end queued while the harness was busy only closes the command beside: the model keeps its time and no turn opens', () => {
+    const queued = { ended: { task: 'h', failed: true, queued: true as const } };
+    const state = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .call(1, 'a', 'Bash', { command: 'build' })
+          .result(2, 'a', { background: 'h' })
+          .reply(5)
+          .person(8, 'person', queued)
+          .reply(12)
+          .person(15, 'person', queued).events,
+      ),
+    );
+    expect(shape(state)).toEqual(['model 0-1', 'build 1-2', 'model 2-12', 'none* 12-15']);
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: true, failed: true, to: T0 + 8_000 })]);
+  });
+
+  test('an end report while a call is open closes the command beside and leaves the main lane alone', () => {
+    const state = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .call(1, 'bg', 'Bash', { command: 'build' })
+          .result(2, 'bg', { background: 'h' })
+          .call(3, 'b', 'Bash')
+          .person(10, 'harness', { ended: { task: 'h', failed: false } })
+          .result(20, 'b').events,
+      ),
+    );
+    expect(shape(state)).toEqual(['model 0-1', 'build 1-2', 'model 2-3', 'command 3-20']);
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: true, to: T0 + 10_000 })]);
+  });
+});
+
+describe('the main lane, over many made-up orders of events', () => {
+  /** A small seeded generator, so a failure names its seed. */
+  const generator = (seed: number) => {
+    let state = seed;
+    return (n: number): number => {
+      state = (state * 48_271) % 2_147_483_647;
+      return state % n;
+    };
+  };
+
+  test('has no hole and no overlap, its kinds add to the wall, and no span crosses a turn start', () => {
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const pick = generator(seed);
+      const s = new Scenario();
+      const starts: number[] = [];
+      let clock = 0;
+      let open = 0;
+      let bg = 0;
+      for (let n = 0; n < 40; n += 1) {
+        clock += pick(4) === 0 ? -pick(5) : pick(30);
+        switch (pick(10)) {
+          case 0:
+            s.person(clock, pick(3) === 0 ? 'ferret' : 'person');
+            starts.push(clock);
+            break;
+          case 1:
+            s.reply(clock);
+            break;
+          case 2:
+            open += 1;
+            s.call(clock, `c${String(open)}`, pick(5) === 0 ? 'AskUserQuestion' : 'Bash', {
+              command: ['build', 'ci', 'sleep', 'ferret', undefined][pick(5)],
+            });
+            break;
+          case 3: {
+            const id = `c${String(1 + pick(Math.max(1, open)))}`;
+            const background = pick(3) === 0;
+            if (background) bg += 1;
+            s.result(clock, id, background ? { background: `h${String(bg)}` } : {});
+            break;
+          }
+          case 4:
+            s.person(
+              clock,
+              'harness',
+              pick(2) === 0 ? { ended: { task: `h${String(1 + pick(Math.max(1, bg)))}`, failed: false } } : {},
+            );
+            break;
+          case 5:
+            s.events.push({
+              kind: 'turn',
+              state: 'started',
+              at: new Date(T0 + clock * 1_000).toISOString(),
+              offset: 1_000 + n,
+              length: 1,
+            });
+            starts.push(clock);
+            break;
+          case 6:
+            s.events.push({
+              kind: 'turn',
+              state: pick(2) === 0 ? 'completed' : 'aborted',
+              at: new Date(T0 + clock * 1_000).toISOString(),
+              offset: 2_000 + n,
+              length: 1,
+            });
+            break;
+          default:
+            s.reply(clock);
+        }
+      }
+      const state = finish(fold(s.events, 1 + pick(5)));
+      const where = `seed ${String(seed)}`;
+      expect(
+        state.spans.every(span => span.to > span.from),
+        where,
+      ).toBe(true);
+      for (const [index, span] of state.spans.slice(1).entries())
+        expect(span.from, where).toBe((state.spans[index] as Span).to);
+      expect(totalMs(state), where).toBe(wallOf(state));
+      // a turn starts at the latest time seen so far, whatever its own stamp says
+      let high = Number.NEGATIVE_INFINITY;
+      const cut = new Set<number>();
+      for (const event of s.events) {
+        high = Math.max(high, Date.parse(event.at ?? '') - T0);
+        if (
+          (event.kind === 'turn' && event.state === 'started') ||
+          (event.kind === 'message' && event.from !== 'harness' && event.from !== undefined)
+        )
+          cut.add(high);
+      }
+      for (const at of cut)
+        expect(
+          state.spans.some(span => span.from - T0 < at && at < span.to - T0),
+          `${where}: a span crosses ${String(at)}`,
+        ).toBe(false);
+    }
   });
 });

@@ -71,7 +71,9 @@ export class TimeAnalyzer {
     const deadline = this.deps.nowMs() + CONTEXT_LIMITS.elapsedMs;
     const advanced = await this.#advance(root, { bytes: CONTEXT_LIMITS.readBytes, deadline });
     const cost = await this.#cost(root, { bytes: CONTEXT_LIMITS.readBytes, deadline });
-    const live = summary.state !== 'stopped';
+    // A read the limit stopped has seen the transcript only to where it stopped: it ends at the last event it read, and
+    // time it did not read is never counted as any kind.
+    const live = summary.state !== 'stopped' && advanced.status === 'read';
     const now = this.deps.nowMs();
     return assembleTime({
       ferret: root,

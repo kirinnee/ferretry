@@ -117,8 +117,12 @@ interface ContextMessageEvent extends ContextEventPlace {
    * has one (Claude's channel origin writes the same banner), and otherwise a GUESS, since a person can type a banner.
    */
   readonly from?: ContextMessageFrom;
-  /** A message that reports a background command ended: its opaque handle and whether it failed. */
-  readonly ended?: { readonly task: string; readonly failed: boolean };
+  /**
+   * A message that reports a background command ended: its opaque handle and whether it failed. `queued` means Claude Code wrote the
+   * report as a queued attachment while it was busy (it is no chat message and is no part of Context's numbers): it can only say
+   * when the command ended, never that the ferret stopped to hear of it.
+   */
+  readonly ended?: { readonly task: string; readonly failed: boolean; readonly queued?: true };
 }
 
 interface ContextCompactionEvent extends ContextEventPlace {

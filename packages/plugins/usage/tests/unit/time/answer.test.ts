@@ -55,6 +55,40 @@ function rig(events: readonly ContextEvent[], state: FerretSummary['state'] = 's
   return { analyzer, asked, costs, cache };
 }
 
+/** The same ferret, but its transcript is longer than the one read the limit allows: the first page ends before the file does. */
+function rigStopped(events: readonly ContextEvent[], state: FerretSummary['state'], now: number): TimeAnalyzer {
+  const end = events.length * 100;
+  const read = async (_ferret: string, options: { from?: number } = {}) => {
+    const from = options.from ?? 0;
+    return ok({
+      v: 1,
+      spendFromOffset: 0,
+      file: 'file-1',
+      checkpoint: 'c',
+      from,
+      end: from === 0 ? end : from,
+      size: end * 3,
+      events: from === 0 ? events : [],
+    } as ContextEventPage);
+  };
+  const clock = { nowMs: () => now, yieldToLoop: async () => undefined };
+  const costs = new FoldReads({
+    events: read,
+    store: new MemoryFoldCache(),
+    nowMs: clock.nowMs,
+    yieldToLoop: clock.yieldToLoop,
+    pageBytes: 1 << 20,
+  });
+  return new TimeAnalyzer({
+    events: read,
+    costs,
+    cache: new TimeFoldCache(),
+    get: async () => summary(state),
+    rates: async () => CATALOG,
+    ...clock,
+  });
+}
+
 const cacheWrite = { cacheWrite: 5_000, cacheWrite5m: 5_000, input: 20, cacheRead: 0 };
 
 /** Two requests ten minutes apart: the second pays to write the cache again. */
@@ -109,6 +143,35 @@ describe('the answer for one ferret', () => {
       unpricedCalls: 1,
       why: expect.stringContaining('mystery-model'),
     });
+  });
+
+  test('a read the limit stopped ends at the last event it read, never at now, and never counts unread time', async () => {
+    const events = new Scenario().person(0).reply(2).events;
+    const answer = await rigStopped(events, 'working', T0 + 60_000).analyze(lead, {});
+    expect(answer).toMatchObject({ status: 'partial', live: false, wallMs: 2_000 });
+    expect(answer.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(2_000);
+  });
+
+  test('an unknown cost always says why: a cost read that stopped is never a bare $0.00', async () => {
+    const events = new Scenario().person(0).reply(2).events;
+    const answer = await rigStopped(events, 'stopped', T0 + 60_000).analyze(lead, {});
+    expect(answer.cost.why).toEqual(expect.any(String));
+  });
+
+  test('a live ferret that finished its turn has been waiting for you since, not "none"', async () => {
+    const events = new Scenario().person(0).reply(2).events;
+    const answer = await rig(events, 'idle', T0 + 60_000).analyzer.analyze(lead, {});
+    expect(answer.totals).toContainEqual({ kind: 'idle', waiting: true, ms: 58_000 });
+    expect(answer.totals.some(row => row.kind === 'none')).toBe(false);
+  });
+
+  test('says when the turn list is cut: only the newest turns are listed, the totals count all', async () => {
+    const s = new Scenario();
+    for (let n = 0; n < 340; n += 1) s.person(n * 10).reply(n * 10 + 2);
+    const answer = await rig(s.events).analyzer.analyze(lead, {});
+    expect(answer.turnsTotal).toBeGreaterThan(answer.turns.length);
+    expect(answer.status).toBe('partial');
+    expect(answer.note).toContain('newest');
   });
 
   test('a live ferret runs to now and says so; one that stopped ends at its last event', async () => {
@@ -182,11 +245,16 @@ describe('the window', () => {
     expect(whole.main.length).toBeLessThanOrEqual(TIME_LIMITS.spans);
     expect(whole.main.some(span => span.folded !== undefined)).toBe(true);
     expect(whole.main.reduce((sum, span) => sum + span.to - span.from, 0)).toBe(whole.wallMs);
-    const part = await analyzer.analyze(lead, { from: 1_000_000, to: 1_010_000 });
-    expect(part.window).toEqual({ from: 1_000_000, to: 1_010_000 });
-    expect(part.main.every(span => span.from >= 1_000_000 && span.to <= 1_010_000)).toBe(true);
+    const part = await analyzer.analyze(lead, { from: 1_000_500, to: 1_010_500 });
+    expect(part.window).toEqual({ from: 1_000_500, to: 1_010_500 });
     expect(part.main.some(span => span.tool !== undefined)).toBe(true);
-    expect(part.totals).toEqual(whole.totals);
+    // every span that touches the window comes back with its true from and to: the first starts before it and the last ends after
+    expect(part.main.every(span => span.to > 1_000_500 && span.from < 1_010_500)).toBe(true);
+    expect((part.main[0] as { from: number }).from).toBeLessThan(1_000_500);
+    expect((part.main.at(-1) as { to: number }).to).toBeGreaterThan(1_010_500);
+    // the totals are the window's own and add up to it
+    expect(part.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(10_000);
+    expect(whole.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(whole.wallMs);
   });
 });
 

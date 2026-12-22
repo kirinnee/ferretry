@@ -18,9 +18,9 @@ const ORDER: readonly ContextCommandKind[] = [
   'build',
   'typecheck',
   'lint',
+  'sleep',
   'install',
   'git',
-  'sleep',
   'search',
 ];
 

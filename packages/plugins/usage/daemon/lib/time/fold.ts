@@ -49,6 +49,8 @@ export interface BesideRow {
   failed?: true;
   /** False when nobody recorded its end: `to` is then the last event. */
   endKnown: boolean;
+  /** Its end was lost when the ferret moved on (a new turn, a person's message): `to` is the last event before that. */
+  lost?: true;
 }
 
 export interface TimeFold {
@@ -65,6 +67,10 @@ export interface TimeFold {
   cursor: number | undefined;
   /** Turn counting, exactly Context's rule. */
   turn: number;
+  /** How many seams (a person's message, a turn's start or end) the lane has crossed. */
+  seams: number;
+  /** A turn started at this time and no event has named the gap before it yet: the next record does (a person, usually). */
+  cutAt: number | undefined;
   open: boolean;
   sawStarted: boolean;
   sessionTotal: number | undefined;
@@ -100,6 +106,8 @@ export const emptyTime = (): TimeFold => ({
   clock: undefined,
   cursor: undefined,
   turn: 0,
+  seams: 0,
+  cutAt: undefined,
   open: false,
   sawStarted: false,
   sessionTotal: undefined,
@@ -181,12 +189,13 @@ function put(fold: TimeFold, span: Span): void {
   if (fold.spans.length > 6_000) fold.spans = boundSpans(fold.spans);
 }
 
-const gap = (kind: TimeKind, from: number, to: number): Span => ({
+/** A gap never joins the one before it across a seam (a person's message, a turn's start or end): its id carries the count. */
+const gap = (kind: TimeKind, from: number, to: number, seam: number): Span => ({
   kind,
   waiting: true,
   from,
   to,
-  id: `g:${kind}`,
+  id: `g:${kind}:${String(seam)}`,
 });
 
 const callSpan = (call: OpenCall, from: number, to: number): Span => ({
@@ -209,8 +218,8 @@ function settle(fold: TimeFold, to: number, closer: TimeKind, reply: boolean): v
     const head = fold.calls[0];
     if (head !== undefined) put(fold, callSpan(head, cursor, to));
     else if (fold.request !== undefined && reply)
-      put(fold, { kind: 'model', waiting: false, from: cursor, to, id: 'm', turn: fold.turn });
-    else put(fold, gap(closer, cursor, to));
+      put(fold, { kind: 'model', waiting: false, from: cursor, to, id: `m:${String(fold.seams)}`, turn: fold.turn });
+    else put(fold, gap(closer, cursor, to, fold.seams));
     fold.cursor = to;
   }
   if (reply) {
@@ -256,6 +265,34 @@ function closeBeside(fold: TimeFold, row: BesideRow): void {
   }
 }
 
+/**
+ * A person, a new turn or a turn's end finds calls still open: nothing will answer them (an interrupt, a crash, a resume).
+ * They end at the last event BEFORE it, their end not known, so they never take the time after. A Codex command still running
+ * moves beside, where a later poll can still say when it ended.
+ */
+function dropStale(fold: TimeFold, before: number): void {
+  if (fold.calls.length === 0) return;
+  settle(fold, before, 'none', false);
+  for (const call of fold.calls) {
+    const handle = Object.keys(fold.running).find(key => fold.running[key] === call.id);
+    if (handle === undefined) continue;
+    delete fold.running[handle];
+    fold.openBeside[handle] = {
+      from: call.start,
+      to: before,
+      kind: call.kind,
+      tool: call.tool,
+      ...(call.target === undefined ? {} : { target: call.target }),
+      ...(call.command === undefined ? {} : { command: call.command }),
+      turn: call.turn,
+      offset: call.offset,
+      endKnown: false,
+      lost: true,
+    };
+  }
+  fold.calls = [];
+}
+
 function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-result' }>, at: number): void {
   const call = fold.calls.find(open => open.id === event.callId);
   if (call === undefined) return;
@@ -294,6 +331,12 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
       delete fold.running[call.polls];
       const polled = first === undefined ? undefined : fold.calls.find(open => open.id === first);
       if (polled !== undefined) remove(polled, event.ended.failed);
+      const beside = fold.openBeside[call.polls];
+      if (beside !== undefined) {
+        delete fold.openBeside[call.polls];
+        const { lost: _lost, ...row } = beside;
+        closeBeside(fold, { ...row, to: at, endKnown: true, ...(event.ended.failed ? { failed: true as const } : {}) });
+      }
     }
   }
   if (fold.calls.length === 0) trigger(fold, at);
@@ -323,20 +366,50 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
       if (stated === undefined) continue;
       fold.startedAt = fold.clock = fold.cursor = stated;
     }
+    const before = fold.clock;
     const at = Math.max(fold.clock, stated ?? fold.clock);
     fold.clock = at;
+    // Settings and the harness's own instructions (a developer or system message) come between a turn's start and its first words.
+    const inert =
+      event.kind === 'settings' || (event.kind === 'message' && event.role !== 'user' && event.role !== 'assistant');
+    if (fold.cutAt !== undefined && !inert) {
+      // A person's (or a ferret's) message names the gap before it, and a turn's start inside that gap only splits it in two of
+      // the same kind; anything else after a turn's start finds the gap unnamed, and it ends at the start. Either way the start
+      // is a seam nothing joins across.
+      const who =
+        event.kind === 'message' && event.role === 'user' && event.ended?.queued !== true
+          ? (event.from ?? (event.harness ? 'harness' : 'person'))
+          : undefined;
+      settle(
+        fold,
+        fold.cutAt,
+        who === undefined || who === 'harness' ? 'none' : who === 'ferret' ? 'ferret' : 'idle',
+        false,
+      );
+      fold.seams += 1;
+      fold.cutAt = undefined;
+    }
     switch (event.kind) {
       case 'message': {
         if (event.role === 'assistant') {
-          settle(fold, at, 'none', true);
+          // A line the harness wrote in the model's name ("no response requested", an interrupt) is no reply of the model's.
+          settle(fold, at, 'none', !event.harness);
           break;
         }
         if (event.role !== 'user') break;
-        if (!event.harness && !fold.sawStarted) startTurn(fold);
+        if (!event.harness && event.ended?.queued !== true && !fold.sawStarted) startTurn(fold);
         const from = event.from ?? (event.harness ? 'harness' : 'person');
-        if (event.ended !== undefined) {
-          const row = fold.openBeside[event.ended.task];
-          if (row === undefined) break;
+        const row = event.ended === undefined ? undefined : fold.openBeside[event.ended.task];
+        if (event.ended?.queued === true) {
+          // Queued while the harness was busy: it says when the command ended and nothing about the ferret's own time, and a
+          // report of a command already closed (the same end written again) changes nothing.
+          if (row === undefined || event.ended === undefined) break;
+          delete fold.openBeside[event.ended.task];
+          row.to = at;
+          row.endKnown = true;
+          if (event.ended.failed) row.failed = true;
+          closeBeside(fold, row);
+        } else if (event.ended !== undefined && row !== undefined) {
           delete fold.openBeside[event.ended.task];
           row.to = at;
           row.endKnown = true;
@@ -345,7 +418,13 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
           settle(fold, at, row.kind, false);
           if (fold.calls.length === 0) trigger(fold, at);
         } else if (from !== 'harness') {
+          dropStale(fold, before);
           settle(fold, at, from === 'ferret' ? 'ferret' : 'idle', false);
+          fold.seams += 1;
+          trigger(fold, at);
+        } else if (fold.calls.length === 0) {
+          // A notice that ends nothing we know: it starts a request, and the gap before it is nobody's.
+          settle(fold, at, 'none', false);
           trigger(fold, at);
         }
         break;
@@ -374,10 +453,17 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
         onUsage(fold, event, at);
         break;
       case 'turn':
+        dropStale(fold, before);
         if (event.state === 'started') {
+          fold.cutAt = at;
           fold.sawStarted = true;
           startTurn(fold);
-        } else fold.open = false;
+        } else {
+          settle(fold, at, 'none', false);
+          fold.seams += 1;
+          fold.open = false;
+          fold.request = undefined;
+        }
         break;
       case 'compaction':
         if (!fold.open) startTurn(fold);
@@ -402,11 +488,20 @@ export function finishedTime(fold: TimeFold, now: number | undefined, working: b
   if (end > copy.cursor) {
     if (head !== undefined) put(copy, callSpan(head, copy.cursor, end));
     else if (copy.request !== undefined && working && now !== undefined)
-      put(copy, { kind: 'model', waiting: false, from: copy.cursor, to: end, id: 'm', turn: copy.turn });
-    else put(copy, gap('none', copy.cursor, end));
+      put(copy, {
+        kind: 'model',
+        waiting: false,
+        from: copy.cursor,
+        to: end,
+        id: `m:${String(copy.seams)}`,
+        turn: copy.turn,
+      });
+    // A live ferret that is not working has finished its turn: the time since is spent waiting for you.
+    else put(copy, gap(now !== undefined && (!working || !copy.open) ? 'idle' : 'none', copy.cursor, end, copy.seams));
     copy.cursor = end;
   }
-  for (const row of Object.values(copy.openBeside)) closeBeside(copy, { ...row, to: lastEvent });
+  for (const row of Object.values(copy.openBeside))
+    closeBeside(copy, row.lost === true ? row : { ...row, to: lastEvent });
   copy.openBeside = {};
   const last = copy.spans.at(-1);
   if (last !== undefined) consider(copy, last);

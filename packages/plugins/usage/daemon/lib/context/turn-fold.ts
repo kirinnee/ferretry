@@ -568,6 +568,8 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
 }
 
 function onMessage(fold: FerretFold, event: Extract<ContextEvent, { kind: 'message' }>): void {
+  // A background command's end that Claude queued while busy is a record for the timeline only: it changes no number here.
+  if (event.ended?.queued === true) return;
   const at = atMs(event.at);
   if (event.role === 'user' && !event.harness && fold.firstUserBytes === null) fold.firstUserBytes = event.bytes;
   const opens = event.role === 'user' && !event.harness && !fold.sawStarted;
