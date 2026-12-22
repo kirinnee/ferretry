@@ -23,6 +23,7 @@ const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve =
 const page = (options: {
   readonly page: string;
   readonly covered?: boolean;
+  readonly settle?: boolean;
   readonly onNext: () => void;
   readonly title?: string;
 }) => (

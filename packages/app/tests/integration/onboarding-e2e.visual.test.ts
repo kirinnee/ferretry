@@ -349,11 +349,12 @@ describe('the first run, end to end', () => {
         // ── "Which AI do you want to use?" is the first page, over the machine's REAL provider catalog ─────────────────
         // "Connected to <machine>" is NOT drawn over a step page (it lay over the question, the ferret and the bar): it is in the page, as a one-pixel
         // status line for a screen reader. It must be THERE (a missing toast fails this), measured while a step page is up.
-        const toastDrawn = await tab.evaluate(async () => {
-          const until = Date.now() + 8_000;
-          while (Date.now() < until) {
-            const toast = document.querySelector('[data-paired-toast]');
-            if (toast !== null && document.querySelector('[data-step-page]') !== null) {
+        // Polled in the page by Playwright, which carries on across the navigation the pairing's last step makes.
+        const toastDrawn = await tab
+          .waitForFunction(
+            () => {
+              const toast = document.querySelector('[data-paired-toast]');
+              if (toast === null || document.querySelector('[data-step-page]') === null) return null;
               const box = toast.getBoundingClientRect();
               return {
                 w: box.width,
@@ -361,11 +362,12 @@ describe('the first run, end to end', () => {
                 close: document.querySelector('.fy-pair-toast__close')?.getBoundingClientRect().width ?? 0,
                 said: (toast.textContent ?? '').trim(),
               };
-            }
-            await new Promise(resolve => setTimeout(resolve, 50));
-          }
-          return null;
-        });
+            },
+            undefined,
+            { timeout: 8_000 },
+          )
+          .then(handle => handle.jsonValue())
+          .catch(() => null);
         expect(toastDrawn, 'the Connected toast is in the page on a step page (as a status line)').not.toBeNull();
         expect(
           Math.max(toastDrawn?.w ?? 99, toastDrawn?.h ?? 99, toastDrawn?.close ?? 99),

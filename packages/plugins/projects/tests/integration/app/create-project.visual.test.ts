@@ -113,6 +113,7 @@ describe('create a project', () => {
       await tab.waitForSelector('[data-github-accounts]');
       expect(await tab.locator('[data-choice]').count()).toBe(2);
       await tab.locator('[data-choice="github-202"]').click();
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Use this account' }).click();
       await tab.waitForSelector('[data-github-linked]');
       expect(await tab.innerText('[data-github-saved]')).toContain('Ferrets here push as @sam-at-work.');
