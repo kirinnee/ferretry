@@ -305,16 +305,14 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Done, never said so',
     test: 'a merged PR and an idle ferret. Stopped within 15 min.',
-    status: 'pending',
-    slice: 'slice 14 (done check)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-6',
     group: 'lifecycle',
     title: 'Reviewer never stops',
     test: 'a reviewer writes its file and idles. Stopped; lead told once.',
-    status: 'pending',
-    slice: 'slice 14 (done check)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-7',
