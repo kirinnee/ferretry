@@ -1899,6 +1899,7 @@ async function start(world: World): Promise<TestHost> {
             pool?.checked(path);
             if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new Error(`${path} already exists`);
             if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new Error(`no such file ${path}`);
+            if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
             writingFile(path);
             rootFiles.set(path, text);
           },
@@ -1907,12 +1908,14 @@ async function start(world: World): Promise<TestHost> {
               pool.checked(path);
               if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new RootError('outside');
               if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new RootError('outside');
+              if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
               writingFile(path);
               pool.write(path, bytes);
               return;
             }
             if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new Error(`${path} already exists`);
             if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new Error(`no such file ${path}`);
+            if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
             writingFile(path);
             rootFiles.set(path, new TextDecoder().decode(bytes));
           },
