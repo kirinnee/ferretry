@@ -115,7 +115,7 @@ describe('Settings › Web search', () => {
     await press(byLabel('Remove Brave Search'));
     expect(calls.filter(call => call.route === 'PUT /v1/web-search/setup').map(call => call.body)).toEqual([
       { providers: ['serper', 'exa', 'brave'] },
-      { providers: ['serper', 'brave'] },
+      { providers: ['serper', 'exa'] },
     ]);
   });
 
