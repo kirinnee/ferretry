@@ -52,7 +52,7 @@ export type Verdict =
 const WINDOW_BEFORE_MS = 300;
 const WINDOW_AFTER_MS = 2000;
 const COVER = 0.8;
-export const key = (p: Pick<P, 'pid' | 'start'>): string => `${p.pid}:${p.start}`;
+const key = (p: Pick<P, 'pid' | 'start'>): string => `${p.pid}:${p.start}`;
 
 /** Folds one look into the ferret's leaders: the topmost session leaders below `root`, what they use, and which are gone. */
 export function track(leaders: Map<string, Leader>, look: Look, root: number): void {
