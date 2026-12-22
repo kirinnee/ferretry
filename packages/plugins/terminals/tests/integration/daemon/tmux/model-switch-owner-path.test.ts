@@ -77,6 +77,7 @@ async function owner() {
   const deps: FerretRuntimeControlDeps = {
     resolve: async () => FERRET,
     seam: async () => seam,
+    currentHandleOf: () => handle,
     runtimeSwitchOf: () => claudeRuntimeSwitchFor,
     // The ferret as every surface reads it: on the new model once the confirm is gone, on the old one while it stands.
     view: async () => {
@@ -89,9 +90,11 @@ async function owner() {
       journal.push({ event, data });
     },
     quarantine: async () => undefined,
+    markFastSwitched: async () => undefined,
     effects: () => effects,
     stopHeld: async () => undefined,
     serial: new RecordingSerial(),
+    holdFastOn: async () => undefined,
     served: async () => SERVED,
     clock: { now: () => NOW },
     sleeper: { sleep: async () => undefined },
