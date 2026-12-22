@@ -104,6 +104,34 @@ describe('the Tail host at boot', () => {
     await booted.stop();
   });
 
+  test('a parked host is said in the log and is a failing doctor row, a restarting one is a warning, a healthy one is neither', async () => {
+    const warned: string[] = [];
+    const clock = clockAt();
+    const spawn = new FakeSpawn(started => void settle(2).then(() => started.exit(64)));
+    const booted = hostedAtBoot(
+      adapters(spawn, []),
+      [manifest('ferrets', { entry: 'tail/hosted.ts', hosts: 'tails' })],
+      '/home/x',
+      clock,
+      { warn: sentence => warned.push(sentence) },
+      NO_MASK,
+    );
+    expect(booted.lines()).toEqual([]);
+    booted.start();
+    await settle(8);
+    expect(booted.lines()).toMatchObject([{ plugin: 'ferrets', state: 'warn' }]);
+    for (const wait of [1_000, 2_000]) {
+      await clock.advance(wait);
+      await settle(8);
+    }
+    expect(booted.lines()).toMatchObject([{ plugin: 'ferrets', state: 'fail', name: 'replies reader (fyd tails)' }]);
+    expect(booted.lines()[0]?.detail).toContain('refused to start (64)');
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('chats show no new replies');
+    expect(warned[0]).toContain('tried again in 5 minutes');
+    await booted.stop();
+  });
+
   test('with no adapters, no owner or two owners, nothing starts and the port answers nothing', async () => {
     const warned: string[] = [];
     const spawn = new FakeSpawn(() => undefined);

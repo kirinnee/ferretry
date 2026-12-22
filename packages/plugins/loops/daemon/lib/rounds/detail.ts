@@ -9,7 +9,7 @@ import {
 } from '../../../contract/index.ts';
 import type { RoundRecord } from '../round-store.ts';
 import type { NeedsLedger } from './assess.ts';
-import { tripAsk } from './breaker.ts';
+import { liftHoldWords, tripAsk } from './breaker.ts';
 import type { DesignDecision } from './design-store.ts';
 import type { PendingEntry } from './ledger.ts';
 import { currentVerdicts } from './snapshot.ts';
@@ -41,34 +41,37 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
   const judge =
     run === undefined
       ? null
-      : run.state === 'passed'
-        ? { outcome: 'pass' as const }
-        : run.state === 'stopped'
-          ? { outcome: 'stopped' as const, reason: run.reason ?? 'The run stopped.' }
-          : run.state === 'tripped' && message?.type === 'trip'
-            ? {
-                outcome: 'stop' as const,
-                reason: {
-                  reason: message.reasons[0],
-                  reasons: message.reasons,
-                  message: message.text,
-                  choices: message.choices,
-                },
-              }
-            : run.state === 'tripped'
-              ? { outcome: 'tripped' as const, reason: run.reason ?? 'The recorded trip question is unavailable.' }
-              : input.recorded !== undefined && run.state === 'active'
-                ? {
-                    outcome: 'another-round' as const,
-                    reasons: [...input.recorded.reasons],
-                    round: input.recorded.round,
-                    head: input.recorded.head,
-                    waiting: input.judgement ?? 'waiting for the runner to record its judgement',
-                  }
-                : {
-                    outcome: 'waiting' as const,
-                    reason: input.judgement ?? 'waiting for the runner to record its judgement',
-                  };
+      : run.state === 'completed'
+        ? // built by another hand: nothing was judged, so there is no judge outcome to show
+          null
+        : run.state === 'passed'
+          ? { outcome: 'pass' as const }
+          : run.state === 'stopped'
+            ? { outcome: 'stopped' as const, reason: run.reason ?? 'The run stopped.' }
+            : run.state === 'tripped' && message?.type === 'trip'
+              ? {
+                  outcome: 'stop' as const,
+                  reason: {
+                    reason: message.reasons[0],
+                    reasons: message.reasons,
+                    message: message.text,
+                    choices: message.choices,
+                  },
+                }
+              : run.state === 'tripped'
+                ? { outcome: 'tripped' as const, reason: run.reason ?? 'The recorded trip question is unavailable.' }
+                : input.recorded !== undefined && run.state === 'active'
+                  ? {
+                      outcome: 'another-round' as const,
+                      reasons: [...input.recorded.reasons],
+                      round: input.recorded.round,
+                      head: input.recorded.head,
+                      waiting: input.judgement ?? 'waiting for the runner to record its judgement',
+                    }
+                  : {
+                      outcome: 'waiting' as const,
+                      reason: input.judgement ?? 'waiting for the runner to record its judgement',
+                    };
   const ask =
     run?.state === 'tripped' && message?.type === 'trip' && decision !== undefined
       ? tripAsk({
@@ -118,7 +121,15 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
     rulings: ledger.rulings,
     judge,
     headStatus,
-    breaker: ask === null ? null : { choices: [...ask.options], askKey: ask.key, askId: input.askId },
+    breaker:
+      ask === null
+        ? null
+        : {
+            choices: [...ask.options],
+            askKey: ask.key,
+            askId: input.askId,
+            hold: message?.type === 'trip' && message.stage === 'stalled' ? liftHoldWords(ask.task) : null,
+          },
     stepBack:
       input.stepBack === undefined
         ? null

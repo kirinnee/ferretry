@@ -219,7 +219,7 @@ run_one() {
   shift 2
   oom_before="$(oom_kill_count)"
   set +e
-  ./scripts/test/swept.sh bun scripts/test/stall-watch.ts "${FY_TEST_STALL_SECONDS:-300}" -- bun test --config="${run_config}" "${timeout_flag[@]}" --coverage --reporter=junit --reporter-outfile="${run_dir}/junit.xml" "$@" 2>&1 | tee "${run_dir}/console.log"
+  FY_TEST_GROUP="${group}" ./scripts/test/swept.sh bun scripts/test/stall-watch.ts "${FY_TEST_STALL_SECONDS:-300}" -- bun test --config="${run_config}" "${timeout_flag[@]}" --coverage --reporter=junit --reporter-outfile="${run_dir}/junit.xml" "$@" 2>&1 | tee "${run_dir}/console.log"
   local status=${PIPESTATUS[0]}
   if [[ ${status} -ne 0 && ! -s "${run_dir}/junit.xml" ]]; then
     # Nothing to rescue without a report: keep the process's own status, never quarantine's generic 2.

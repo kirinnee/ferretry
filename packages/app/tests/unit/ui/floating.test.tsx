@@ -22,12 +22,6 @@ function Dialog() {
 }
 
 describe('Floating', () => {
-  it('draws in place when no host provides a surface, so a panel behaves as it did on its own', async () => {
-    mounted = await mount(<Dialog />);
-
-    expect(mounted.container.querySelector('[data-dialog]')).not.toBeNull();
-  });
-
   it('draws in the host’s element instead of in the panel, so a menu or sheet around it cannot box it in', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);

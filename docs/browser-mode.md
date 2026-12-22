@@ -383,6 +383,36 @@ identities:
   It is your call, site by site. Ferretry never signs in anywhere on its own beyond what you set up, and a bank
   can lock an account for unusual access.
 
+## Tab icons: read, never fetched
+
+A browser tab in the app draws the page's own icon (a PNG, ICO, JPEG or WebP of at most 8 KiB and 256 px a side; never SVG) instead
+of the globe. **The worker sends no request to get it.** The page is only read, in a DevTools isolated world, for its
+`link rel=icon` addresses; the picture is what **Chrome itself already fetched** for the page, taken from Chrome's own DevTools record of
+the page (never Playwright's body reader, which can fall back to a network request): only a request of type `Other` made by the
+**main frame for the page's current document** and named by that document as its icon is read; its decoded size is counted as it
+arrives and past 8 KiB it is refused without its body ever being asked for; the body is asked of Chrome's own buffer
+(`Network.getResponseBody`, no network fallback) only after it finished, one read at a time; a navigation discards a read in
+flight and everything kept. The picture is checked byte by byte before anything leaves the worker, then again by the daemon and
+by the wire schema. There is therefore no destination, route, proxy, local-network or window question for the lookup to get
+wrong. Measured on a real Chrome 154 (headless and headed alike): 4 of 7 popular sites give a usable picture on the first visit
+to a profile (2 more are SVG-only, refused, and 1 names no icon link), 0 of 7 on a later visit, because Chrome's own icon cache
+issues no request; Chrome fetches an implicit `/favicon.ico` in the browser process, where no page event sees it.
+
+**What an identity has shown, it remembers, in RAM only.** Each identity keeps a small memory of icons per origin (at most 500
+origins, least recently used forgotten first, only icons that passed every check). **It is never written to disk**: no file, no
+flush, nothing that could keep a value the status would hide, and it is lost when the daemon restarts, after which a tab shows
+the globe until Chrome loads its icon again. A later page of that origin shows the remembered icon with no request at all; a tab
+shows the globe and its reason only for an origin that identity has not shown an icon for since the daemon started. The memory is
+**per identity and never shared** (a stealth or proxied identity's origins reach no other identity), it is **not written for or read by
+a page that is not attested to be in the identity's own profile** (incognito and secure pages), it is checked with the status's own
+redaction (an icon, or the origin it is kept under, that the status would change is neither kept nor shown), and it lives on the
+daemon's machine even when the identity's Chrome runs on a worker.
+
+**A protected context shows no icon.** Once a native password or one-time code of any length has been typed into a browser
+context, the same decision that withholds PDFs and downloads withholds every tab icon of that context: an icon is opaque
+attacker-chosen bytes that no text mask can judge, so the status carries neither an icon nor a reason and the memory neither
+keeps nor shows one for those pages, until that identity's browser is restarted.
+
 ## Honest limits
 
 - **Some sites challenge anyway.** Plenty of sites score the network, not the browser: a datacenter IP —

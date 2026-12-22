@@ -111,7 +111,7 @@ it to zero, and a file per open line (`ports-pending/<slug>.txt`, closed by `git
 deleting adjacent lines of one list still conflict. Prefer that shape: when a shared list keeps growing, give each item
 its own file and let one reader compose them.
 
-Checked by `scripts/ci/one-folder.ts` in the tree-train node proof, on the test servers (`scripts/ci/node-proof-folder.sh`, [CI/CD](../ci-cd/index.md); there is no GitHub workflow for it):
+Checked by `scripts/ci/one-folder.ts` in the tree-train node proof, on the test servers (`scripts/ci/node-proof-folder.sh`, [CI/CD](../ci-cd/index.md); no workflow of its own; GitHub CI calls it from the `folder` job of `ci.yaml` on the final train root):
 
 - The PR's own diff (merge-base, so a merge from the base never counts) is split into the home package, which is the one
   with the most changed lines, or the ones on a `Home: <package>[, <package>]` line of the body, and everything else.

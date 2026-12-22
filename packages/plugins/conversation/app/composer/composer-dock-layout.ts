@@ -17,7 +17,7 @@ import { devicePreference, localKey } from '@ferretry/app';
 
 export const COMPOSER_DOCK_LAYOUT_KEY = localKey('conversation', 'composer-dock-layout');
 export type ComposerDockLayout = 'stacked' | 'row' | 'auto';
-export const COMPOSER_DOCK_LAYOUT_DEFAULT: ComposerDockLayout = 'row';
+const COMPOSER_DOCK_LAYOUT_DEFAULT: ComposerDockLayout = 'row';
 
 const preference = devicePreference<ComposerDockLayout>(
   COMPOSER_DOCK_LAYOUT_KEY,
@@ -25,7 +25,5 @@ const preference = devicePreference<ComposerDockLayout>(
   COMPOSER_DOCK_LAYOUT_DEFAULT,
 );
 
-export const parseComposerDockLayout = preference.parse;
-export const readComposerDockLayout = preference.read;
 export const writeComposerDockLayout = preference.write;
 export const useComposerDockLayout = preference.use;

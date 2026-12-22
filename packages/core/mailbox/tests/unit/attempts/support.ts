@@ -18,9 +18,8 @@ import {
   type Evidence,
   type RecordTexts,
   type WordBarrier,
-  type SendEntry,
-  isFinished,
-} from '../../../daemon/lib/attempts/index.ts';
+} from '../../../daemon/lib/attempts/ledger.ts';
+import { type SendEntry, isFinished } from '../../../daemon/lib/attempts/rules.ts';
 
 type RecordSource = NonNullable<ReturnType<NonNullable<RecordTexts['sourceOf']>>>;
 
@@ -31,6 +30,7 @@ export class MemoryStore implements AttemptStore {
   wordsUntrusted: number | null = null;
   wordBarrier: WordBarrier | null = null;
   proofGapUntil: Instant | null = null;
+  sourceGapThrough = 0;
   proofs: readonly BufferedProof[] = [];
   proofWrites = 0;
   put(entry: SendEntry): Promise<void> {
@@ -50,6 +50,7 @@ export class MemoryStore implements AttemptStore {
     readonly wordsUntrusted: number | null;
     readonly wordBarrier: WordBarrier | null;
     readonly proofGapUntil: Instant | null;
+    readonly sourceGapThrough: number;
     readonly proofs: readonly BufferedProof[];
   }> {
     return Promise.resolve({
@@ -57,6 +58,7 @@ export class MemoryStore implements AttemptStore {
       wordsUntrusted: this.wordsUntrusted,
       wordBarrier: this.wordBarrier,
       proofGapUntil: this.proofGapUntil,
+      sourceGapThrough: this.sourceGapThrough,
       proofs: this.proofs,
     });
   }
@@ -73,11 +75,13 @@ export class MemoryStore implements AttemptStore {
     wordsUntrusted?: number | null,
     wordBarrier?: WordBarrier | null,
     proofGapUntil?: Instant | null,
+    sourceGapThrough?: number,
   ): Promise<void> {
     for (const entry of entries) await this.put(entry);
     if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
     if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
     if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
+    if (sourceGapThrough !== undefined) this.sourceGapThrough = Math.max(this.sourceGapThrough, sourceGapThrough);
   }
 }
 

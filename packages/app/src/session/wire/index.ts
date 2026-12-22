@@ -10,5 +10,6 @@ export * from './frames.ts';
 export * from './handshake.ts';
 export * from './identity.ts';
 export * from './member-session.ts';
+export * from './guest-session.ts';
 export * from './owner-payloads.ts';
 export * from './tunnel.ts';

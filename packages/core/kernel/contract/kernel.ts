@@ -14,7 +14,7 @@ export const Carriers = defineHook('carriers', {
   takers: ['connections'],
 });
 
-export const SessionModeKeySchema = z.enum(['device', 'pair', 'member', 'link']);
+export const SessionModeKeySchema = z.enum(['device', 'pair', 'member', 'guest', 'link']);
 export const SessionModes = defineHook('session.modes', {
   mode: 'provide',
   key: SessionModeKeySchema,

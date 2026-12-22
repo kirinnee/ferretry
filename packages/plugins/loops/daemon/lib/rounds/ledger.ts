@@ -314,7 +314,11 @@ export class Ledger {
   async decide(
     run: { readonly task: string; readonly generation: number },
     epoch: Epoch | undefined,
-    outcome: { readonly state: 'passed' | 'stopped' | 'tripped'; readonly reason: string; readonly at: number },
+    outcome: {
+      readonly state: 'passed' | 'completed' | 'stopped' | 'tripped';
+      readonly reason: string;
+      readonly at: number;
+    },
     outbox: readonly OutboxEntry[],
   ): Promise<boolean> {
     const statements: Statement[] = [

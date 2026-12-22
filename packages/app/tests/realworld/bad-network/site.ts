@@ -86,6 +86,7 @@ const REWRITES: readonly (readonly [prefix: string, to: string])[] = [
   ['/d/', 'app/index.html'],
   ['/pair', 'app/index.html'],
   ['/join', 'app/index.html'],
+  ['/registry', 'app/index.html'],
   ['/shared', 'app/index.html'],
   ['/settings', 'app/index.html'],
 ];

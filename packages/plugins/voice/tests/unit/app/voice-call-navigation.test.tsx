@@ -24,6 +24,9 @@ import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { interact, type Mounted, mount, must } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
 import { downUnit, micUnit, sentUnit, PANEL_CLASS } from '../../support/app/stream-wire.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * A voice call belongs to the ferret it started with and goes on across the app (owner 2026-12-21): the call host, outside
@@ -177,7 +180,7 @@ const rig = () => {
 };
 
 const settle = async (): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+  await clockWait(20);
 };
 const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
 const click = async (selector: string): Promise<void> => {
@@ -237,7 +240,7 @@ describe('a voice call goes on when the person opens another page', () => {
   test('a tap or a key that navigates never stops a question being read, on the call’s own chat too', async () => {
     const r = await onCall();
     await r.ask();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 700)));
+    await clockWait(700);
     expect(r.reader.getState().status).toBe('reading');
     expect(q('[data-auto-read]')?.textContent).toContain('Speak, or press Stop.');
     expect(q('[data-auto-read]')?.textContent).not.toContain('Tap anywhere');
@@ -436,7 +439,7 @@ describe('a start that finishes late', () => {
     expect(r.store.get(B).active).toBe(true);
     // Back on A: its notice reads the machine again, finds speech ready, and must not take the call from B.
     await mounted.render(r.app(A));
-    await interact(() => new Promise(resolve => setTimeout(resolve, 1_300)));
+    await clockWait(1_300);
     expect(q('[data-voice-mode-notice]')?.textContent).toContain('Speech is ready on desk. Press Talk to start.');
     expect(r.store.get(B).active).toBe(true);
     expect(r.store.get(A).active).toBe(false);
