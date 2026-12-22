@@ -24,7 +24,7 @@ interface Page {
 
 async function submit(
   body: string,
-  options: { focus?: string; handler?: 'handle' | 'stop'; account?: string; field?: string } = {},
+  options: { focus?: string; handler?: 'handle'; account?: string; field?: string } = {},
 ): Promise<Page> {
   const window = new Window({ url: `${ORIGIN}/account` });
   const world = new FakeWorld();
@@ -53,8 +53,7 @@ async function submit(
         seen.push(
           `${(event as unknown as { submitter?: { id: string } }).submitter?.id ?? ''}|${form.getAttribute('method')}`,
         );
-        if (options.handler === 'handle') event.preventDefault();
-        else event.stopPropagation();
+        event.preventDefault();
       });
     // An unhandled submit would navigate: count it, as the browser's own submission is the leak this guards.
     window.addEventListener('submit', event => submitted.push(event));
@@ -139,7 +138,7 @@ it('refuses when the focus or the account is not the approved one', async () => 
   expect((await submit(markup, { account: 'someone-else', handler: 'handle' })).result).toBe('refused');
 });
 
-it('a method-less form only submits through the page handler: nobody handled it is refused with nothing sent, a stopped one goes as a POST and is restored', async () => {
+it('a method-less form only submits through the page handler: nobody handled it is refused with nothing sent (real Chrome proves the stopped one)', async () => {
   const markup = form('<button id="go">Save</button>');
   const handled = await submit(markup, { handler: 'handle' });
   expect([handled.result, handled.seen, handled.methodAfter, handled.navigations]).toEqual([
@@ -150,6 +149,4 @@ it('a method-less form only submits through the page handler: nobody handled it 
   ]);
   const unhandled = await submit(markup);
   expect([unhandled.result, unhandled.methodAfter, unhandled.navigations]).toEqual(['uncertain', null, 0]);
-  const stopped = await submit(markup, { handler: 'stop' });
-  expect([stopped.result, stopped.seen, stopped.methodAfter]).toEqual(['acted', ['go|post'], null]);
 });
