@@ -526,6 +526,18 @@ describe('the sankey graph', () => {
       ],
     }));
     expect(visible(thin)).toBe(0);
+    // a pack of 12: the list folds its ferrets too, and the levels above are opened
+    const twelve: SankeyInput[] = Array.from({ length: 12 }, (_, at) => ({
+      ferret: `f${String(at)}`,
+      name: `n${String(at).padStart(2, '0')}`,
+      rows: [
+        row({ kind: 'ci', waiting: true, command: 'ci', target: 'gh', ms: (30 - at) * MIN }),
+        ...Array.from({ length: 12 }, (_, n) =>
+          row({ kind: 'command', tool: `prog${String(n)}`, ms: (n + 1) * MIN * (at + 1) }),
+        ),
+      ],
+    }));
+    expect(visible(twelve)).toBe(0);
     // nothing folded: nothing is opened
     expect(revealMore(input, all, new Set(), new Set(), new Set()).open.size).toBe(0);
   });

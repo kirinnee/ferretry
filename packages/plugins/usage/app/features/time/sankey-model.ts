@@ -602,6 +602,8 @@ export function revealMore(
     // the parent and every row above it must be open: the biggest root starts open, every other row starts closed
     const parts = row.parent.split('/').slice(1);
     parts.forEach((_, at) => {
+      // a level above can fold too (a pack of more than 8 ferrets folds its ferrets): its parent is opened in full
+      nextOpen.add(at === 0 ? '' : `/${parts.slice(0, at).join('/')}`);
       const id = `/${parts.slice(0, at + 1).join('/')}`;
       if (id === biggest) nextToggled.delete(id);
       else nextToggled.add(id);
