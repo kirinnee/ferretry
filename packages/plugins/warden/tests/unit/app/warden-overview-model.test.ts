@@ -550,6 +550,7 @@ describe('wardenInboxLine', () => {
     why: 'Disk: 97% full.',
     howToResolve: 'Free disk space.',
     since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+    needsOwner: true,
   };
 
   it('should show nothing while the read is loading', () => {

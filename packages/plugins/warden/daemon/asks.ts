@@ -92,6 +92,8 @@ export interface OpenMachineNotice {
   readonly why: string;
   readonly howToResolve: string;
   readonly since: Instant;
+  /** A task: it waits on the owner. A plain notice only informs. */
+  readonly needsOwner: boolean;
 }
 
 /** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
@@ -548,6 +550,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
             why: full.why,
             howToResolve: full.howToResolve ?? '',
             since: InstantSchema.parse(row.at),
+            needsOwner: row.type === 'task',
           };
         }),
     );

@@ -71,6 +71,29 @@ describe('a disk-pressure notice, read back from Asks', () => {
     expect(await w.agenda.openMachineNotices()).toEqual([]);
   });
 
+  test('should say which open notices wait on the owner: the pressure task does, a plain notice does not', async () => {
+    const w = rig();
+    await w.notice.sync(held, fullDisk);
+    w.advance(MACHINE_PRESSURE_START_AFTER_MS);
+    await w.notice.sync(held, fullDisk);
+    await w.asks.raise(
+      {
+        kind: 'notice',
+        title: 'Warden on Jul 30',
+        why: 'a day line',
+        howToResolve: 'Nothing to answer.',
+        raisedBy: 'daemon',
+        about: { kind: 'machine' },
+      },
+      { requestId: 'daily-1', raiseKey: 'warden:daily-line:2026-07-30' as never },
+    );
+    const open = await w.agenda.openMachineNotices();
+    expect(open.map(each => [each.title.slice(0, 8), each.needsOwner]).sort()).toEqual([
+      ['The disk', true],
+      ['Warden o', false],
+    ]);
+  });
+
   test('should not list a ferret’s own notice, or another raiser’s ask, as a machine notice', async () => {
     const w = rig();
     await w.agenda.notice('f1', {

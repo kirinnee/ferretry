@@ -658,6 +658,8 @@ export const WardenOpenNoticeSchema = z.strictObject({
   why: z.string(),
   howToResolve: z.string(),
   since: InstantSchema,
+  /** Waits on the owner (free the disk), as against one that only informs (a day line): only the first counts as a need. */
+  needsOwner: z.boolean(),
 });
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 

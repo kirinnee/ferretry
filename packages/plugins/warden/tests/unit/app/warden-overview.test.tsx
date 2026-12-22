@@ -436,6 +436,7 @@ describe('WardenOverview', () => {
       why: 'Disk: 97% full.',
       howToResolve: 'Free disk space: delete old worktrees, caches and build output you do not need.',
       since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+      needsOwner: true,
     };
     const view = await render({
       status: ready(wardenStatus({ lastSweepAt: '2026-07-31T11:59:00.000Z', notices: [open] })),
@@ -472,6 +473,7 @@ describe('WardenOverview', () => {
                   why: 'w',
                   howToResolve: '',
                   since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+                  needsOwner: true,
                 },
               ],
             }),

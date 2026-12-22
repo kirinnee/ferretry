@@ -187,6 +187,7 @@ describe('WardenStrip open notice line', () => {
     why: 'Disk: 97% full.',
     howToResolve: 'Free disk space: delete old worktrees, caches and build output you do not need.',
     since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+    needsOwner: true,
   };
 
   it('should say the Warden’s open disk notice on Home, with no Agenda to read it in', async () => {
@@ -220,6 +221,76 @@ describe('WardenStrip open notice line', () => {
     } finally {
       await two.unmount();
       await none.unmount();
+    }
+  });
+});
+
+describe('WardenStrip open notices that do not need the owner, and notices that were not read', () => {
+  const daily = {
+    id: 'A1',
+    title: 'Warden on Jul 30',
+    why: 'w',
+    howToResolve: 'Nothing to answer.',
+    since: InstantSchema.parse('2026-07-31T11:30:00.000Z'),
+    needsOwner: false,
+  };
+  const disk = {
+    id: 'A2',
+    title: 'The disk is nearly full',
+    why: 'w',
+    howToResolve: 'Free disk space.',
+    since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+    needsOwner: true,
+  };
+
+  it('should not call a daily line a need: green shield, nobody needs you, no warning sentence', async () => {
+    const view = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: [daily, { ...daily, id: 'A3' }] })} now={NOW} />,
+    );
+    try {
+      expect(view.container.textContent).toContain('nobody needs you');
+      expect(view.container.querySelector('[data-testid="warden-open-notice"]')).toBeNull();
+      expect(view.container.querySelector('.text-ok')).not.toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should name the disk notice first even when a newer daily line is listed ahead of it', async () => {
+    const view = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: [daily, disk] })} now={NOW} />,
+    );
+    try {
+      expect(view.container.querySelector('[data-testid="warden-open-notice"]')?.textContent).toBe(disk.title);
+      expect(view.container.textContent).toContain('1 need you');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should never say nobody needs you, nor show a green shield, when the owner’s notices were not read', async () => {
+    const view = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: undefined })} now={NOW} />,
+    );
+    try {
+      expect(view.container.textContent).not.toContain('nobody needs you');
+      expect(view.container.textContent).toContain('couldn’t read notices');
+      expect(view.container.querySelector('.text-ok')).toBeNull();
+      expect(view.container.querySelector('svg.text-warn')).not.toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should leave a ferret’s view alone: it carries no notices and is not told they were unread', async () => {
+    const view = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, wardenRunning: false, notices: undefined })} now={NOW} />,
+    );
+    try {
+      expect(view.container.textContent).not.toContain('couldn’t read notices');
+      expect(view.container.textContent).toContain('no flags for your work');
+    } finally {
+      await view.unmount();
     }
   });
 });
