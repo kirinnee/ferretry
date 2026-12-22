@@ -6,7 +6,7 @@
  * the Projects plugin's. A RELAUNCH is a second page of the same browser opened at `/` (what the manifest's start_url opens): it
  * shares the device's storage (the paired list, the onboarding ledger, the later list) but not the first page's tab memory.
  *
- * ONE DEVICE, ONE JOURNEY, five page loads (each load of the real app is ~2.5 s, so the cases are walked in order on one device
+ * ONE DEVICE, ONE JOURNEY, four page loads (each load of the real app is ~2.5 s, so the cases are walked in order on one device
  * instead of three devices that each walk the same steps again). The three tests below depend on each other IN ORDER: a test that
  * finds the device its predecessor should have left missing says so, instead of failing somewhere unrelated. The cases they carry:
  *
@@ -79,9 +79,18 @@ const reach = async (tab: Page, key: string): Promise<void> => {
   }
 };
 
-/** The real flow, from the last machine step into project setup: the name is saved, Next lands on "Your first ferret". */
-const intoProjectSetup = async (tab: Page): Promise<void> => {
-  await tab.goto(`${origin}${FLOW}`);
+/**
+ * The real flow, from the last machine step into project setup: the name is saved, Next lands on "Your first ferret".
+ * `inApp`: the page already shows the app, so the flow's address is entered the way the app's own links enter it (a history entry
+ * the router reads on `popstate`), not by loading the whole app again (2,800 module requests, ~2.6 s).
+ */
+const intoProjectSetup = async (tab: Page, how: 'load' | 'inApp' = 'load'): Promise<void> => {
+  if (how === 'inApp')
+    await tab.evaluate(address => {
+      window.history.pushState(null, '', address);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, FLOW);
+  else await tab.goto(`${origin}${FLOW}`);
   await reach(tab, 'onboarding.name');
   await tab.getByLabel('Machine name').last().fill('harbor-lamp');
   await pageSettled(tab);
@@ -147,7 +156,7 @@ describe('project setup, one device walked from a fresh open to the first ferret
     expect(await reach_('http://example.com/'), 'a foreign address by name is refused').toBe(false);
     expect(await reach_('http://93.184.216.34/'), 'a foreign address by number is refused').toBe(false);
 
-    await intoProjectSetup(fresh);
+    await intoProjectSetup(fresh, 'inApp');
     expect(await fresh.locator('[data-first-ferret-prompt]').inputValue(), '(d) the first job is prefilled').toContain(
       'five bullets',
     );
