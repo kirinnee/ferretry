@@ -99,14 +99,14 @@ const LANE_TONE: Readonly<Record<WorkLaneId, string>> = {
   built: 'var(--viz-2)',
   proving: 'var(--viz-2)',
   done: 'var(--viz-3)',
-  parked: 'var(--pend)',
+  parked: 'var(--viz-8)',
 };
 const UNKNOWN_TONE = 'var(--pend)';
 /** A stretch the task was Done while its pull request had not merged yet: Done is where waiting stops, so it is not drawn as Done. */
 const MERGE_WAIT = 'merge-wait';
 type Part = WorkLaneId | typeof MERGE_WAIT | null;
 const partOf = (lane: WorkLaneId | null): Part => (lane === 'done' ? MERGE_WAIT : lane);
-const laneTone = (part: Part): string =>
+export const laneTone = (part: Part): string =>
   part === null ? UNKNOWN_TONE : part === MERGE_WAIT ? LANE_TONE.done : LANE_TONE[part];
 /** A stretch is a wait unless a ferret is working in it (only the active lanes are solid). */
 const isWait = (part: Part): boolean => part === null || part === MERGE_WAIT || workLaneCategory(part) !== 'active';

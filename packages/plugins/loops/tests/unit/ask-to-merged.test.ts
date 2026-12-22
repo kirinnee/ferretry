@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { TaskEvent } from '@ferretry/plugin-board/contract';
 import { durationText, sharesOf } from '../../app/features/ask-to-merged/format.ts';
 import { replayLanes } from '../../app/features/ask-to-merged/lanes.ts';
-import { buildView, type Facts } from '../../app/features/ask-to-merged/model.ts';
+import { buildView, laneTone, type Facts } from '../../app/features/ask-to-merged/model.ts';
 
 const T0 = Date.parse('2026-12-20T09:00:00Z');
 const H = 3_600_000;
@@ -129,5 +129,10 @@ describe('the section view', () => {
     expect(durationText(40_000)).toBe('40 s');
     expect(sharesOf([1, 1, 1])).toEqual([34, 33, 33]);
     expect(sharesOf([1_000_000, 1])).toEqual([100, 0]);
+  });
+  test('every row that can stand in Where it went has its own colour', () => {
+    const rows = [null, 'merge-wait', 'new', 'discovery', 'spec', 'ready', 'doing', 'built', 'parked'] as const;
+    const tones = rows.map(row => laneTone(row));
+    expect(new Set(tones).size).toBe(rows.length);
   });
 });
