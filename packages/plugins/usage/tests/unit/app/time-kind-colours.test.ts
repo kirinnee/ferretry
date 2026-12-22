@@ -6,9 +6,17 @@
  * lowered past: it is listed in {@link KNOWN} by its exact identity, and the ledger is compared BOTH ways like the theme matrix's.
  */
 import { describe, expect, it } from 'bun:test';
-import { PALETTE_IDS, STYLE_IDS } from '../../../../../app/src/theme/catalog.ts';
-import { readPaletteCss, readStyleFile, readStylePackCss } from '../../../../../app/src/testing/theme-css.ts';
-import { resolveColour, tokenMap, type Rgba, type ThemeMode } from '../../../../../app/tests/support/theme-tokens.ts';
+import {
+  PALETTE_IDS,
+  type Rgba,
+  readPaletteCss,
+  readStyleFile,
+  readStylePackCss,
+  resolveColour,
+  STYLE_IDS,
+  type ThemeMode,
+  tokenMap,
+} from '@ferretry/app/testing/theme-colours';
 import type { TimeKind } from '../../../contract/index.ts';
 import { DASHED_KINDS, HOLLOW_KINDS, KIND_TONE } from '../../../app/features/time/time-model.ts';
 
