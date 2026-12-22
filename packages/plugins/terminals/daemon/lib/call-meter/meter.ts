@@ -18,6 +18,7 @@ export const LIMITS = {
 const KEEP_MS = 900_000;
 /** Newcomers show only in a call's first seconds: after that a look reads the known leaders' trees alone. */
 const FULL_MS = 4_000;
+const PRUNE_MS = 30_000;
 const WHY = { '1': 'short', '2': 'other', '3': 'together', '4': 'running', short: 'short', '8': null } as const;
 const NOT_READ = { how: 'none', reason: '8' } as const;
 
@@ -56,6 +57,7 @@ interface FerretState {
   calls: Call[];
   lastLook: number;
   lastStart: number;
+  prunedAt: number;
 }
 
 /** Looks come every 1 s for a call's first 10 s, then every 2 s; shed: twice as far apart. */
@@ -100,13 +102,14 @@ export class Meter {
   async tick(shed: boolean): Promise<void> {
     const now = this.reads.clock();
     for (const f of this.ferrets.values()) {
+      if (f.calls.length === 0 && f.leaders.size === 0) continue; // nothing heard, nothing alive: nothing to do
+      const open = f.calls.some(c => !c.done);
       const alive = [...f.leaders.values()].some(l => l.goneAt === undefined);
       const age = now - f.lastStart;
-      const due = now - f.lastLook >= everyMs(age, shed) - 100;
-      if (f.root !== undefined && (alive || f.calls.some(c => !c.done)) && due)
+      if (f.root !== undefined && (alive || open) && now - f.lastLook >= everyMs(age, shed) - 100)
         await this.look(f, age < FULL_MS || !alive);
-      this.settle(f);
-      this.prune(f, now);
+      if (open) this.settle(f);
+      if (now - f.prunedAt >= PRUNE_MS) this.prune(f, now);
     }
   }
   /** The ferret ended, was relaunched or removed: what it had open is written as not measured. */
@@ -137,6 +140,7 @@ export class Meter {
       calls: [],
       lastLook: 0,
       lastStart: 0,
+      prunedAt: 0,
     };
     this.ferrets.set(ferret, f);
     return f;
@@ -165,6 +169,7 @@ export class Meter {
     }
   }
   private prune(f: FerretState, now: number): void {
+    f.prunedAt = now;
     const from = Math.min(now - KEEP_MS, ...f.calls.filter(c => !c.done).map(c => c.end ?? c.start));
     f.looks = f.looks.filter(at => at >= from);
     f.calls = f.calls.filter(c => !c.done || c.start > now - KEEP_MS);
