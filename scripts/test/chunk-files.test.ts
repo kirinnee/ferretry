@@ -288,9 +288,6 @@ const shard3 = [
   'packages/plugins/codex/tests/integration/rollouts-pooled.test.ts',
   'packages/plugins/codex/tests/integration/runtimes-kit-permission-mode.test.ts',
   'packages/plugins/codex/tests/integration/signal-hook.test.ts',
-  'packages/plugins/onboarding/tests/integration/app/end-page-defaults.visual.test.ts',
-  'packages/plugins/onboarding/tests/integration/app/end-page.visual.test.ts',
-  'packages/plugins/onboarding/tests/integration/app/living-background.visual.test.ts',
   'packages/plugins/streaming/tests/integration/daemon/live-reply-drafts-real-redaction.test.ts',
   'packages/plugins/streaming/tests/integration/daemon/live-reply-drafts.test.ts',
 ];
@@ -328,14 +325,13 @@ describe('chunk-files: the real shard-3 list at the CI default of 40', () => {
     expect(alone.map(files => files.length)).toEqual([31, 34, 76, 8, 8]);
   });
 
-  it('packs the other packages as before: the plugins stay in their two chunks, each package whole', () => {
+  it('packs the other packages as before: the two plugins left share one chunk, each package whole', () => {
     const others = chunks.filter(
       files => !ferretsChunks.includes(files) && !files.some(file => file.startsWith('packages/app/')),
     );
-    expect(others.map(files => files.length)).toEqual([39, 2]);
+    expect(others.map(files => files.length)).toEqual([38]);
     expect(others.map(files => [...new Set(files.map(packageOf))])).toEqual([
-      ['packages/plugins/codex', 'packages/plugins/onboarding'],
-      ['packages/plugins/streaming'],
+      ['packages/plugins/codex', 'packages/plugins/streaming'],
     ]);
   });
 });

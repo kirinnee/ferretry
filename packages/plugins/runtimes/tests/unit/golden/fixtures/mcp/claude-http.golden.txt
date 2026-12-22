@@ -1,3 +1,0 @@
-"golden":
-  "type": "http"
-  "url": "https://docs.example.test/mcp"

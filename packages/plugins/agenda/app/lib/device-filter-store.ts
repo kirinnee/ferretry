@@ -23,3 +23,12 @@ export const deviceFilterStore = (): DeviceNotificationFilterStore => {
   deviceFilter ??= new DeviceNotificationFilterStore(browserFilterStorage(), browserNotificationFilterMirror());
   return deviceFilter;
 };
+
+/**
+ * Forget the made store, so the next {@link deviceFilterStore} reads the storage and the mirror that exist THEN. A browser
+ * page never calls it (its storage never changes); a process that runs many pages in turn does, as the unit tier does
+ * (one process, a different stand-in for `localStorage` and `indexedDB` per file), so no file inherits the last one's.
+ */
+export const resetDeviceFilterStore = (): void => {
+  deviceFilter = undefined;
+};

@@ -208,65 +208,6 @@ export const bigPack = (live = 60, ended = 300): PackTable => {
   return { ...base, self: MARA, rows };
 };
 
-/** The longest name the phone tests draw: no spaces, so only an ellipsis can keep it inside the panel. */
-const LONG_NAME = `reviewer-of-the-migration-ordering-and-the-dual-write-plan-${'x'.repeat(20)}`;
-
-/**
- * The most counts a phone is asked to hold: 12 need you, 48 work (the lead is one), 7 sit at their prompt, 312 are done (ended ones are shown
- * by the test), and the first needs-you ferret has a {@link LONG_NAME} beside its model, task, PR and price.
- */
-export const crowdedPack = (): PackTable => {
-  const rows: PackRow[] = [];
-  const named = (index: number): string => (index === 0 ? LONG_NAME : `n${String(index).padStart(2, '0')}`);
-  for (let index = 0; index < 12; index += 1)
-    rows.push(
-      row(`f-n${index}`, named(index), {
-        parent: 'f-mara',
-        model: 'claude-opus-5-5',
-        state: 'needs-you',
-        ferretState: 'idle',
-        task: { ref: `&F${12100 + index}` },
-        pr: {
-          number: 3900 + index,
-          url: 'https://example.test/pull/1',
-          state: 'open',
-          draft: false,
-          checks: 'failing',
-        },
-        spend: spend(1.92, 25.8, 89, 4, 12.63),
-        last: {
-          at: instantAgo(5 + index),
-          source: 'message',
-          text: `Which of the two orders should part ${index} take?`,
-        },
-      }),
-    );
-  for (let index = 0; index < 47; index += 1)
-    rows.push(
-      row(`f-w${index}`, `w${String(index).padStart(2, '0')}`, { parent: 'f-mara', spend: spend(0.5, 8, 80, 2, 0.4) }),
-    );
-  for (let index = 0; index < 7; index += 1)
-    rows.push(
-      row(`f-i${index}`, `i${index}`, {
-        parent: 'f-mara',
-        state: 'waiting',
-        ferretState: 'idle',
-        spend: spend(0.5, 8, 80, 2, 0.4),
-      }),
-    );
-  for (let index = 0; index < 312; index += 1)
-    rows.push(
-      row(`f-d${index}`, `d${String(index).padStart(3, '0')}`, {
-        parent: 'f-mara',
-        state: 'ended',
-        ferretState: 'stopped',
-        endedAt: instantAgo(20 + index),
-        spend: spend(0.3, 5, 85, 2, 0.12),
-      }),
-    );
-  return { ...base, self: MARA, rows };
-};
-
 /** What a helper (not the lead) is sent: the lead's and its siblings' spend is not for this caller, so no number came for them. */
 export const hiddenPack = (): PackTable => ({
   ...base,

@@ -11,6 +11,9 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit, sentUnit, unitOf } from '../../support/app/stream-wire.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * A call opens in one class and stays; only a link that has failed to carry it for a sustained time steps it down to A, once, and
@@ -133,7 +136,7 @@ function rig(options: { readonly flapping?: boolean; readonly working?: boolean 
   };
 }
 
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const wait = (ms: number): Promise<void> => clockWait(ms);
 /** Lets `ms` pass in short steps: React holds a state change inside one long act scope until it ends, so a timer it starts would not start. */
 const pass = async (ms: number): Promise<void> => {
   for (let spent = 0; spent < ms; spent += 20) await wait(20);

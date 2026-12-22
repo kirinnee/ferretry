@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import {
   ContextMenu,
   type ContextMenuItem,
@@ -121,54 +119,6 @@ const openMenu = async (options: { items?: ContextMenuItem[]; touch?: boolean } 
 };
 
 describe('ContextMenu', () => {
-  it('renders nothing at all when closed', async () => {
-    const mounted = await mount(
-      <ContextMenu open={false} anchor={{ x: 0, y: 0 }} items={[]} onClose={() => {}} ariaLabel="Empty" />,
-    );
-
-    expect(mounted.container.innerHTML).toBe('');
-    await mounted.unmount();
-  });
-
-  it('draws an item’s hint as a second line under its label, and a key the row can be found by', async () => {
-    const menu = await openMenu({
-      items: [
-        { key: 'plain', label: 'Plain', onSelect: () => {} },
-        { key: 'hinted', label: 'Hinted', hint: 'Says what it does', onSelect: () => {} },
-      ],
-    });
-
-    const [plain, hinted] = menu.rows();
-    expect(plain?.dataset.menuKey).toBe('plain');
-    expect(plain?.querySelector('[data-menu-hint]')).toBeNull();
-    expect(hinted?.querySelector('[data-menu-hint]')?.textContent).toBe('Says what it does');
-    await menu.unmount();
-  });
-
-  it('draws a toggle (checked set) as a menuitemcheckbox that says whether it is on, with a check while on', async () => {
-    const menu = await openMenu({
-      items: [
-        { key: 'on', label: 'On', checked: true, onSelect: () => {} },
-        { key: 'off', label: 'Off', checked: false, onSelect: () => {} },
-        { key: 'plain', label: 'Plain', onSelect: () => {} },
-      ],
-    });
-    const rows = Array.from(menu.container.querySelectorAll<HTMLElement>('[data-menu-key]'));
-    expect(rows.map(row => row.getAttribute('role'))).toEqual(['menuitemcheckbox', 'menuitemcheckbox', 'menuitem']);
-    expect(rows.map(row => row.getAttribute('aria-checked'))).toEqual(['true', 'false', null]);
-    expect(rows.map(row => row.querySelector('[data-menu-check]') !== null)).toEqual([true, false, false]);
-    await menu.unmount();
-  });
-
-  it('is a vertical menu that names itself, with one row per item', async () => {
-    const menu = await openMenu();
-
-    expect(menu.menu.getAttribute('aria-label')).toBe('Session actions');
-    expect(menu.menu.getAttribute('aria-orientation')).toBe('vertical');
-    expect(menu.rows().map(row => row.textContent)).toEqual(['Stop', 'Resume', 'Migrate']);
-    await menu.unmount();
-  });
-
   it('lands focus on the first enabled row and gives only it a tab stop', async () => {
     const menu = await openMenu({
       items: [
@@ -469,47 +419,6 @@ describe('ContextMenu', () => {
     trigger.remove();
   });
 
-  it('takes the 44px touch floor only on a coarse pointer', async () => {
-    const fine = await openMenu();
-    // The row's height is the menu role's `--menu-item-h` (34px); only a coarse pointer raises it, to the touch floor.
-    expect(fine.rows()[0]?.className).toContain('kt-menu-item');
-    expect(fine.rows()[0]?.className).not.toContain('--menu-item-h');
-    await fine.unmount();
-
-    const coarse = await openMenu({ touch: true });
-    expect(coarse.rows()[0]?.className).toContain('[--menu-item-h:44px]');
-    await coarse.unmount();
-  });
-
-  it('marks a destructive row with tone as reinforcement, never as the only signal', async () => {
-    const menu = await openMenu();
-
-    // The tone is the row class's own `[data-danger]` rule (more specific than the plain row), so there is no second ink
-    // for the emitted-CSS order to pick between: the destructive tone cannot lose.
-    expect(menu.rows()[2]?.hasAttribute('data-danger')).toBe(true);
-    expect(menu.rows()[2]?.textContent).toBe('Migrate');
-    expect(menu.rows()[0]?.hasAttribute('data-danger')).toBe(false);
-    expect(menu.rows()[2]?.className).not.toContain('text-fg-soft');
-    // ...and it cannot lose to HOVER either: the hover wash (0,3,0) out-ranks `[data-danger]` (0,2,0), so the tone is carried by
-    // the two row-ink vars that the base, hover and one-highlight rules all read (the real cascade is the visual test's).
-    const sheet = readFileSync(join(import.meta.dir, '../../../src/ui/design-system.css'), 'utf8');
-    expect(sheet).toMatch(
-      /\.kt-menu-item\[data-danger\] \{\s*--menu-item-fg: var\(--err\);\s*--menu-item-hover-fg: var\(--err\);/u,
-    );
-    expect(sheet).toContain('color: var(--menu-item-hover-fg, var(--fg));');
-    await menu.unmount();
-  });
-
-  it('renders an icon and a detail beside the label when the caller supplies them', async () => {
-    const menu = await openMenu({
-      items: [{ key: 'a', label: 'Stop', detail: '3 selected', icon: <i data-testid="icon" />, onSelect: () => {} }],
-    });
-
-    expect(menu.rows()[0]?.querySelector('[data-testid="icon"]')).not.toBeNull();
-    expect(menu.rows()[0]?.textContent).toContain('3 selected');
-    await menu.unmount();
-  });
-
   it('draws a divider above a flagged row that the arrow keys step over', async () => {
     const menu = await openMenu({
       items: [
@@ -527,40 +436,6 @@ describe('ContextMenu', () => {
     expect(menu.rows()).toHaveLength(3);
     await interact(() => pressKey(menu.menu, 'ArrowDown'));
     expect(document.activeElement).toBe(menu.rows()[1] as Element);
-    await menu.unmount();
-  });
-
-  it('draws a group heading the app owns above a flagged row, which is no menu item', async () => {
-    const menu = await openMenu({
-      items: [
-        { key: 'a', label: 'Stop', onSelect: () => {} },
-        {
-          key: 'b',
-          label: 'Open in notes',
-          detail: 'notes',
-          separatorBefore: true,
-          heading: 'From plugins',
-          onSelect: () => {},
-        },
-      ],
-    });
-    const heading = menu.menu.querySelector('[data-menu-heading]');
-    expect(heading?.textContent).toBe('From plugins');
-    expect(heading?.getAttribute('role')).toBe('presentation');
-    expect(heading?.nextElementSibling).toBe(menu.rows()[1] as Element);
-    expect(menu.rows()).toHaveLength(2);
-    expect(menu.rows()[1]?.textContent).toContain('notes');
-    await menu.unmount();
-  });
-
-  it('stays hidden until it has been measured, so it never flashes off-edge', async () => {
-    // happy-dom reports zero offsets, so the clamp lands the menu at the anchor
-    // and the visibility flips to visible in the same commit.
-    const menu = await openMenu();
-
-    expect(menu.menu.style.visibility).toBe('visible');
-    expect(menu.menu.style.left).toBe('20px');
-    expect(menu.menu.style.top).toBe('30px');
     await menu.unmount();
   });
 

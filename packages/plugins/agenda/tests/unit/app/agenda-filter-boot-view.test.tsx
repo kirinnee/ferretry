@@ -13,7 +13,7 @@ import {
   readNotificationFilterDocument,
 } from '@ferretry/kernel/contract/notification-filter';
 import half from '../../../app/index.ts';
-import { deviceFilterStore } from '../../../app/lib/device-filter-store.ts';
+import { deviceFilterStore, resetDeviceFilterStore } from '../../../app/lib/device-filter-store.ts';
 import { NOTIFICATION_FILTER_PREFERENCES_KEY } from '../../../app/lib/notification-filter.ts';
 import { AgendaFilterBootView } from '../../../app/views/agenda-filter-boot-view.tsx';
 
@@ -66,11 +66,14 @@ beforeAll(() => {
 });
 
 // The store reads this browser's storage once, when first made: made here, before the test harness installs its own DOM.
+// A store an earlier file made in this process holds THAT file's storage and mirror, so it is forgotten first.
 beforeAll(() => {
+  resetDeviceFilterStore();
   deviceFilterStore();
 });
 
 afterAll(() => {
+  resetDeviceFilterStore(); // the store made over this file's stand-ins is not left for the next file
   for (const [name, descriptor] of Object.entries(saved)) {
     if (descriptor === undefined) delete (globalThis as Record<string, unknown>)[name];
     else Object.defineProperty(globalThis, name, descriptor);

@@ -355,6 +355,119 @@ suite('run: git, a window of real merges and a declaration in the PR', () => {
 
 // ─── the workflow wiring ─────────────────────────────────────────────────────────────────────────────────────────
 
+suite('run: added test lines versus product lines', () => {
+  test('the 200-line floor is inclusive; deletions never offset additions; a body reason permits the excess', () => {
+    const root = repo(0);
+    const file = 'packages/plugins/board/tests/unit/host.test.ts';
+    put(root, file, 'old test\n'.repeat(250));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'existing tests');
+    const base = git(root, 'rev-parse', 'HEAD');
+    put(root, file, 'new test\n'.repeat(199));
+    git(root, 'commit', '-qam', 'below floor');
+    const input = () => ({ ...env(root), FY_ONE_FOLDER_BASE_SHA: base });
+    expect(run(root, input()).code).toBe(0);
+    put(root, file, 'new test\n'.repeat(200));
+    git(root, 'commit', '-qam', 'at floor');
+    const red = run(root, input());
+    expect(red.code).toBe(1);
+    expect(red.lines.join('\n')).toContain('200 test lines added, 0 product lines added');
+    expect(red.lines.join('\n')).toContain('## Test size');
+    expect(red.lines.join('\n')).toContain('reason');
+    for (const body of [
+      '',
+      '## Test size\n\n## Summary\nUnrelated text',
+      '## Test size\n<!-- Explain here -->',
+      '## Test sizes\nA different heading',
+      '```md\n## Test size\nExample text only\n```',
+      '## Test size\n\n  ## Summary\nUnrelated text',
+    ])
+      expect(run(root, { ...input(), FY_ONE_FOLDER_PR_BODY: body }).code).toBe(1);
+    expect(
+      run(root, {
+        ...input(),
+        FY_ONE_FOLDER_PR_BODY: '## Test size\nRegression cases for existing behaviour.',
+      }).code,
+    ).toBe(0);
+    expect(
+      run(root, {
+        ...input(),
+        FY_ONE_FOLDER_PR_BODY: '## TEST SIZE ##\r\nRegression cases for existing behaviour.\r\n## Summary\r\n',
+      }).code,
+    ).toBe(0);
+  });
+
+  test('test paths, support and fixtures share the source classifier; generated code and docs buy no allowance', () => {
+    const root = repo(0);
+    for (const file of [
+      'packages/a/tests/unit/case.ts',
+      'packages/a/testing/world.ts',
+      'packages/a/fixtures/data.ts',
+      'scripts/ci/check.spec.tsx',
+    ])
+      put(root, file, 'test support\n'.repeat(50));
+    for (const file of [
+      'docs/reason.md',
+      'generated/large.ts',
+      'packages/a/types.d.ts',
+      'migration/tool.ts',
+      'node_modules/pkg/index.ts',
+    ])
+      put(root, file, 'excluded\n'.repeat(300));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'test additions');
+    expect(run(root, env(root)).code).toBe(1);
+    put(root, 'packages/a/daemon/product.ts', 'product\n'.repeat(199));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'product short');
+    expect(run(root, env(root)).code).toBe(1);
+    put(root, 'packages/a/daemon/product.ts', 'product\n'.repeat(200));
+    git(root, 'commit', '-qam', 'equal product');
+    expect(run(root, env(root)).code).toBe(0);
+  });
+
+  test('upstream additions brought in by a merge never count toward the PR ratio', () => {
+    const root = repo(0);
+    put(root, 'scripts/ci/feature.test.ts', 'case\n'.repeat(200));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'test feature');
+    git(root, 'checkout', '-q', 'main');
+    put(root, 'packages/a/daemon/upstream.ts', 'upstream\n'.repeat(500));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'upstream product');
+    git(root, 'checkout', '-q', 'feature');
+    git(root, 'merge', '-q', '--no-ff', '-m', 'merge base', 'main');
+    expect(run(root, env(root)).code).toBe(1);
+  });
+
+  test('unchanged renames add no test lines and cannot buy product allowance', () => {
+    const root = repo(0);
+    const oldTest = 'packages/a/tests/unit/old.test.ts';
+    const oldProduct = 'packages/a/daemon/old.ts';
+    put(root, oldTest, 'existing case\n'.repeat(200));
+    put(root, oldProduct, 'existing product\n'.repeat(200));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'existing files');
+    const base = git(root, 'rev-parse', 'HEAD');
+    git(root, 'mv', oldTest, 'packages/a/tests/unit/new.test.ts');
+    git(root, 'commit', '-q', '-m', 'rename test');
+    expect(run(root, { ...env(root), FY_ONE_FOLDER_BASE_SHA: base }).code).toBe(0);
+    const renamedTest = git(root, 'rev-parse', 'HEAD');
+    git(root, 'mv', oldProduct, 'packages/a/daemon/new.ts');
+    put(root, 'packages/a/tests/unit/extra.test.ts', 'new case\n'.repeat(200));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'rename product and add cases');
+    const result = run(root, { ...env(root), FY_ONE_FOLDER_BASE_SHA: renamedTest });
+    expect(result.code).toBe(1);
+    expect(result.lines.join('\n')).toContain('200 test lines added, 0 product lines added');
+    put(root, 'packages/a/daemon/new.ts', `${'existing product\n'.repeat(200)}new product\n`);
+    git(root, 'commit', '-qam', 'edit renamed product');
+    expect(run(root, { ...env(root), FY_ONE_FOLDER_BASE_SHA: renamedTest }).lines.join('\n')).toContain(
+      '200 test lines added, 1 product lines added',
+    );
+  });
+});
+
 test('the node proof runs the size/churn check, after the one-folder and composition rules, whatever they ended as', () => {
   const script = readFileSync(join(import.meta.dir, 'node-proof-folder.sh'), 'utf8');
   const order = ['one-folder', 'composition-guard', 'size-churn'];

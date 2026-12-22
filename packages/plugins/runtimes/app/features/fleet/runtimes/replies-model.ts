@@ -37,13 +37,13 @@ export type RepliesControl =
 const PROTOCOL_WORDS = { 'app-server': 'Codex app-server', acp: 'its streaming protocol' } as const;
 
 /** Live replies is off for the machine: the Live card is held (unless it is the one chosen) and says why. */
-export const LIVE_OFF_REASON = 'Live replies is off for this machine. Turn it on in Settings › General › Plugins.';
+const LIVE_OFF_REASON = 'Live replies is off for this machine. Turn it on in Settings › General › Plugins.';
 
 /** The sentence under the cards, as the owner worded it. */
-export const REPLIES_NOTE = 'Applies to new agents, and to existing ones when they restart.';
+const REPLIES_NOTE = 'Applies to new agents, and to existing ones when they restart.';
 
 /** The same sentence for a harness that fixes its runner when an agent is created (Copilot, OpenCode, Kiro): a restart never moves one. */
-export const NEW_AGENTS_ONLY_NOTE = 'Applies to new agents only. An existing agent keeps the route it started on.';
+const NEW_AGENTS_ONLY_NOTE = 'Applies to new agents only. An existing agent keeps the route it started on.';
 
 /** What the Replies section shows for `runtime`. */
 export const repliesControl = (runtime: Pick<RuntimeView, 'channel'>): RepliesControl => {
