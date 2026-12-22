@@ -430,6 +430,22 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     });
   };
 
+  /**
+   * One link of the write chain. The chain is a promise every later write waits on, so it must NEVER stay rejected: a throw in
+   * one link (a payload that has no canonical form, a store that throws) would otherwise fail every later write of every ferret
+   * on this host, for good. A throwing link answers its own callers with a failure and the chain goes on.
+   */
+  const link = (run: () => Promise<void>, onThrow: (failure: DbFailure) => void): Promise<void> => {
+    writing = writing.then(async () => {
+      try {
+        await run();
+      } catch {
+        onThrow(failed('the write could not be made'));
+      }
+    });
+    return writing;
+  };
+
   const flushNow = (): Promise<void> => {
     timer?.();
     timer = undefined;
@@ -437,8 +453,15 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     queue = [];
     queued = 0;
     if (batch.length === 0) return writing;
-    writing = writing.then(() => commit(batch));
-    return writing;
+    return link(
+      () => commit(batch),
+      failure => {
+        for (const pending of batch) {
+          if (pending.group !== undefined) failures.set(pending.group, failure);
+          pending.settle(err(failure));
+        }
+      },
+    );
   };
 
   return {
@@ -448,26 +471,30 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     },
     ensureFormat: ferret => {
       if (stopped) return Promise.resolve(false);
-      const prior = flushNow();
+      void flushNow();
       let accepted = false;
-      writing = prior.then(async () => {
-        const digest = requestDigest([ferret, TAIL_LOG_FORMAT]);
-        const result = await mutate({
-          request: { caller: SELF_CALLER, requestId: `tail-format-${digest.slice(0, 32)}`, digest, result: '{}' },
-          statements: [
-            {
-              sql: 'DELETE FROM tail_log WHERE ferret = ? AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = ? AND format < ?)',
-              params: [ferret, ferret, TAIL_LOG_FORMAT],
-            },
-            {
-              sql: "UPDATE tail_view SET epoch = epoch + 1, v = 0, registers = '{}', cursors = '{}', bytes = 0, format = ? WHERE ferret = ? AND format < ?",
-              params: [TAIL_LOG_FORMAT, ferret, TAIL_LOG_FORMAT],
-            },
-          ],
-        });
-        accepted = result.ok;
-      });
-      return writing.then(() => accepted);
+      return link(
+        async () => {
+          const digest = requestDigest([ferret, TAIL_LOG_FORMAT]);
+          const result = await mutate({
+            request: { caller: SELF_CALLER, requestId: `tail-format-${digest.slice(0, 32)}`, digest, result: '{}' },
+            statements: [
+              {
+                sql: 'DELETE FROM tail_log WHERE ferret = ? AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = ? AND format < ?)',
+                params: [ferret, ferret, TAIL_LOG_FORMAT],
+              },
+              {
+                sql: "UPDATE tail_view SET epoch = epoch + 1, v = 0, registers = '{}', cursors = '{}', bytes = 0, format = ? WHERE ferret = ? AND format < ?",
+                params: [TAIL_LOG_FORMAT, ferret, TAIL_LOG_FORMAT],
+              },
+            ],
+          });
+          accepted = result.ok;
+        },
+        () => {
+          accepted = false;
+        },
+      ).then(() => accepted);
     },
     append: (entry, group) => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
@@ -482,13 +509,17 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     },
     checkpoint: saved => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
-      const prior = flushNow();
-      let answer!: DbResult<void>;
-      writing = prior.then(async () => {
-        const result = await mutate(checkpointOf(saved));
-        answer = result.ok ? ok(undefined) : err(result.error);
-      });
-      return writing.then(() => answer);
+      void flushNow();
+      let answer: DbResult<void> = err(failed('the checkpoint could not be made'));
+      return link(
+        async () => {
+          const result = await mutate(checkpointOf(saved));
+          answer = result.ok ? ok(undefined) : err(result.error);
+        },
+        failure => {
+          answer = err(failure);
+        },
+      ).then(() => answer);
     },
     flush: flushNow,
     stop: async () => {

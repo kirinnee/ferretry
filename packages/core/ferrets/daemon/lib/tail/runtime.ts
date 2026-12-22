@@ -38,6 +38,7 @@ import { SAVED_STATE_MAX } from '../tail-rows/read.ts';
 import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-proof.ts';
+import { wellFormedId, wellFormedOutput } from './record-id.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
@@ -367,7 +368,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   // Every tool id of this ferret is keyed by ONE salt that its checkpoint keeps; a checkpoint without one gets one now.
   const salt = checkpoint.salt ?? (deps.mintSalt ?? ((): string => randomBytes(16).toString('hex')))();
   checkpoint = { ...checkpoint, salt };
-  const correlate = deps.translator.toolIds === 'opaque' ? (id: string): string => id : correlationOf(salt);
+  const correlation = correlationOf(salt);
+  const correlate =
+    deps.translator.toolIds === 'opaque'
+      ? (id: string): string => id
+      : (id: string): string => correlation(wellFormedId(id));
 
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
@@ -581,6 +586,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     } catch {
       return err({ kind: 'translator', message: 'the translator could not read this input' });
     }
+    // The one boundary for harness-chosen ids: from here on every id is well formed (see record-id.ts).
+    out = wellFormedOutput(out);
     const start = source.source === 'transcript' ? source.from : (held?.offset ?? 0);
     const end = start + out.consumed;
     if (!offsetSchema.safeParse(end).success || !offsetSchema.safeParse(out.consumed).success)

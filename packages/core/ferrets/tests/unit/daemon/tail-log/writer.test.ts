@@ -619,3 +619,57 @@ test('a checkpoint acknowledging a DIFFERENT lone-surrogate key preserves the pe
     db.raw.close();
   }
 });
+
+describe('the write chain never stays rejected', () => {
+  const broken = 'id-\ud800';
+
+  test('a batch that throws answers its own writers with a failure, and another ferret is stored after it', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      const first = await writer.append(entry({ n: 1, recordId: broken }));
+      expect(first.ok).toBe(false);
+      const second = await writer.append(entry({ n: 2, ferret: ferret('elm') }));
+      expect(second).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      expect(logRows(db).map(row => `${row.ferret}:${row.record_id}`)).toEqual(['elm:r2']);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('every writer of a throwing batch settles, and its fenced group refuses the rest of its ingest', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    try {
+      const group = {};
+      const results = await Promise.all([
+        writer.append(entry({ n: 1 }), group),
+        writer.append(entry({ n: 2, recordId: broken }), group),
+      ]);
+      expect(results.map(result => result.ok)).toEqual([false, false]);
+      const third = writer.append(entry({ n: 3 }), group);
+      const fourth = writer.append(entry({ n: 4 }));
+      await writer.flush();
+      expect((await third).ok).toBe(false);
+      expect((await fourth).ok).toBe(true);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a checkpoint that throws answers a failure and the next checkpoint and append still work', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      const saved = (recordId: string) => ({
+        ferret: ferret('oak'),
+        sourceOffset: 100,
+        registers: '{}',
+        cursors: '{}',
+        records: [{ recordId }],
+      });
+      expect((await writer.checkpoint(saved(broken))).ok).toBe(false);
+      expect((await writer.checkpoint(saved('r1'))).ok).toBe(true);
+      expect((await writer.append(entry({ n: 1 }))).ok).toBe(true);
+    } finally {
+      db.raw.close();
+    }
+  });
+});
