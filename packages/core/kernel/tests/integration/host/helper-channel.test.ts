@@ -14,6 +14,7 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   ftruncateSync,
   openSync,
   readlinkSync,
@@ -1020,5 +1021,27 @@ describe('protections that no other test held (each fails without its line in he
     expect(await dockerWith(waiting).got).toBe('');
     expect(performance.now() - waitingStart).toBeLessThan(8000);
     expect(waiting.refused).toEqual(['timeout']);
+  });
+});
+
+describe('ROUND 3', () => {
+  test('a socket that cannot be removed is no unhandled rejection at the deadline, and close() closes every descriptor and then still tells its caller', async () => {
+    const stray: unknown[] = [];
+    const note = (reason: unknown): void => void stray.push(reason);
+    process.on('unhandledRejection', note);
+    const r = await rig({ deadlineMs: 150 });
+    // The run folder can no longer be written to, so the socket file cannot be unlinked.
+    chmodSync(r.folder.path, 0o500);
+    try {
+      await Bun.sleep(600);
+      expect(stray).toEqual([]);
+      const program = String(r.channel.program);
+      const fd = Number(program.slice(program.lastIndexOf('/') + 1));
+      await expect(r.channel.close()).rejects.toThrow();
+      expect(() => fstatSync(fd)).toThrow();
+    } finally {
+      chmodSync(r.folder.path, 0o700);
+      process.off('unhandledRejection', note);
+    }
   });
 });
