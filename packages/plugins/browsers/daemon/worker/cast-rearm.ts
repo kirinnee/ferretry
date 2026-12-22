@@ -44,6 +44,9 @@ interface Asks {
  * still the one that was withheld is judged INSIDE the queue, after every start, stop and resize ahead of it has finished, so a
  * restart can neither outlive the last viewer nor race a resize into a second listener.
  *
+ * A RESTART THAT IS REFUSED (the page could not be resized, Chrome did not start the cast) is asked for again in the same way and
+ * within the same limit: somebody still watches, and nothing else would ever start the picture again.
+ *
  * ASKS BELONG TO ONE CAST. A cast that replaced it from outside (a resize, a viewer joining) gets asks of its own, bounded
  * afresh, and the old cast's pending ask is cancelled: it could only judge itself stale and leave the new cast's withheld
  * first frame with nobody asking again.
@@ -53,7 +56,7 @@ export class CastRearm {
 
   constructor(private readonly ports: CastRearmPorts) {}
 
-  /** A frame of this cast was withheld. */
+  /** A frame of this cast was withheld, or the cast that was to replace it could not be started. */
   withheld(page: Page, id: string, epoch: number): void {
     // A frame of a cast already stopped or replaced: whatever replaced it reports its own frames.
     if (this.ports.epoch(id) !== epoch) return;

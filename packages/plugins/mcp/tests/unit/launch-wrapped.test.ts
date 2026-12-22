@@ -491,7 +491,16 @@ describe('a repository server the person signed in to goes through its wrapper t
   } as unknown as LiveCatalog;
 
   function repoRig(
-    options: { held?: readonly SecretName[]; parked?: boolean; renew?: boolean; attempt?: string } = {},
+    options: {
+      held?: readonly SecretName[];
+      parked?: boolean;
+      parkedServer?: string;
+      renew?: boolean;
+      attempt?: string;
+      live?: LiveCatalog;
+      settingsNames?: readonly string[];
+      bindScreens?: NonNullable<ConstructorParameters<typeof McpLaunchParts>[0]['bindScreens']>;
+    } = {},
   ) {
     const asked: Ask[] = [];
     const launch = new McpLaunchParts({
@@ -505,12 +514,16 @@ describe('a repository server the person signed in to goes through its wrapper t
       renewal: { refreshForLaunch: async () => {} },
       mcpFormat: harness => (harness === 'codex' ? 'toml' : 'json'),
       layered: async () => new Set(),
-      catalog: { live: async () => live },
+      reservedNames: async () => new Set(options.settingsNames ?? []),
+      catalog: { live: async () => options.live ?? live },
+      ...(options.bindScreens === undefined ? {} : { bindScreens: options.bindScreens }),
       wrappers: {
         ...(options.attempt === undefined ? {} : { preparing: async () => options.attempt ?? '' }),
         endpoint: async request => {
           asked.push(request);
-          return options.parked === true ? undefined : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
+          return options.parked === true || options.parkedServer === request.server
+            ? undefined
+            : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
         },
       },
     });
@@ -534,11 +547,72 @@ describe('a repository server the person signed in to goes through its wrapper t
     expect(t.asked[0]).toMatchObject({ server: SUBJECT, attempt: 'pending-repository-launch' });
   });
 
-  test('Codex gets only the address, pinned as the rest of a Codex launch is', async () => {
+  test('Codex gets only the address under an isolated name, with the original name pinned disabled', async () => {
     const { launch } = repoRig();
-    const part = (await launch.parts(specFor('codex'))).find(each => each.kind === 'mcp' && each.name === 'grafana');
+    const parts = await launch.parts(specFor('codex'));
+    const part = parts.find(each => each.kind === 'mcp' && each.name === 'grafana-wrapped');
     expect(part).toMatchObject({ config: { url: WRAPPER }, pin: true });
     expect(JSON.stringify(part)).not.toContain('bearer_token_env_var');
+    expect(configOf(parts, 'grafana')).toEqual({ url: 'http://localhost.invalid/', enabled: false });
+    expect(configOf(parts, 'legacy')).toEqual({ url: 'http://localhost.invalid/', enabled: false });
+  });
+
+  test('the wrapper alias avoids every machine, live-repo and blocked-repo name and retains its screen identity', async () => {
+    const identity = { kind: 'repo', repo: 'repo-key', server: 'grafana', digest: 'd'.repeat(64) };
+    let bindings: unknown;
+    const extra = {
+      ...live,
+      items: new Map([['grafana-wrapped', { command: 'machine-server' }]]),
+      repo: live.repo.map(entry => (entry.name === 'grafana' ? { ...entry, screenIdentity: identity } : entry)),
+      blocked: [{ name: 'grafana-wrapped-wrapped', remote: true, file: '/work/app/.codex/config.toml', loaded: true }],
+    } as unknown as LiveCatalog;
+    const { launch } = repoRig({
+      live: extra,
+      bindScreens: async (_ferret, recorded) => {
+        bindings = recorded;
+      },
+    });
+    const parts = await launch.parts(specFor('codex'));
+    expect(configOf(parts, 'grafana-wrapped-wrapped-wrapped')).toEqual({ url: WRAPPER });
+    expect(bindings).toMatchObject({ 'grafana-wrapped-wrapped-wrapped': identity });
+    expect(bindings).not.toHaveProperty('grafana');
+    expect(configOf(parts, 'grafana-wrapped')).toEqual({ command: 'machine-server' });
+  });
+
+  test('aliases stay stable across repeated launches, catalog reordering and another wrapper being parked', async () => {
+    const secondUrl = 'https://second.example.test/mcp';
+    const first = live.repo.find(entry => entry.name === 'grafana')!;
+    const second = {
+      ...first,
+      name: 'grafana-wrapped',
+      subject: 'second',
+      server: repoServer({ type: 'http', url: secondUrl }),
+    };
+    const held = [REPO_NAMES.access, mcpOAuthSecretNames('second', secondUrl).access];
+    const fixture = { ...live, repo: [first, second] };
+    for (const entries of [fixture.repo, [...fixture.repo].reverse()]) {
+      for (const parkedServer of [undefined, SUBJECT]) {
+        const { launch } = repoRig({
+          live: { ...fixture, repo: entries },
+          held,
+          ...(parkedServer === undefined ? {} : { parkedServer }),
+        });
+        for (let turn = 0; turn < 2; turn++) {
+          const parts = await launch.parts(specFor('codex'));
+          expect(configOf(parts, 'grafana-wrapped-wrapped-wrapped')).toEqual({ url: WRAPPER });
+          expect(configOf(parts, 'grafana-wrapped')).toEqual({ url: 'http://localhost.invalid/', enabled: false });
+          expect(parts.filter(part => part.kind === 'mcp' && part.pin !== true)).toEqual([]);
+        }
+      }
+    }
+  });
+
+  test('a wrapper never replaces a runtime-settings server, including a disabled settings name', async () => {
+    const { launch } = repoRig({ settingsNames: ['grafana-wrapped', 'grafana-wrapped-wrapped'] });
+    const parts = await launch.parts(specFor('codex'));
+    expect(configOf(parts, 'grafana-wrapped-wrapped-wrapped')).toEqual({ url: WRAPPER });
+    expect(configOf(parts, 'grafana-wrapped')).toBeUndefined();
+    expect(configOf(parts, 'grafana-wrapped-wrapped')).toBeUndefined();
   });
 
   test('a parked wrapper leaves the server out; a server nobody signed in to stays plain; a legacy /sse one keeps its header', async () => {

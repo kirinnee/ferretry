@@ -19,11 +19,16 @@ const PLUGIN_OFF = 'plugin_paused';
 
 export interface UsageRows {
   readonly rows: readonly UsageAccountView[];
+  /**
+   * When the daemon last collected the feed, in epoch milliseconds. `null` when the feed says nothing of it, calls itself stale,
+   * could not be read, or Usage is off: a reading with no age is never one that may block anything.
+   */
+  readonly at: number | null;
   /** Why the feed is missing, when Usage is on and could not be read. `null` when read, or when Usage is off. */
   readonly error: string | null;
 }
 
-export const NO_USAGE: UsageRows = Object.freeze({ rows: [], error: null });
+export const NO_USAGE: UsageRows = Object.freeze({ rows: [], at: null, error: null });
 
 export const readUsageRows = async (client: RuntimesClient): Promise<UsageRows> => {
   let answer: unknown;
@@ -33,9 +38,10 @@ export const readUsageRows = async (client: RuntimesClient): Promise<UsageRows> 
     const detail = callFailure(failure);
     if (detail?.code === PLUGIN_OFF) return NO_USAGE;
     const why = typeof detail?.message === 'string' && detail.message !== '' ? ` (${detail.message})` : '';
-    return { rows: [], error: `Quota could not be read${why}.` };
+    return { rows: [], at: null, error: `Quota could not be read${why}.` };
   }
   const feed = UsageFeedViewSchema.safeParse(answer);
-  if (!feed.success) return { rows: [], error: 'Quota could not be read (the answer was not a usage feed).' };
-  return { rows: feed.data.accounts, error: null };
+  if (!feed.success) return { rows: [], at: null, error: 'Quota could not be read (the answer was not a usage feed).' };
+  const collected = feed.data.stale || feed.data.at === undefined ? Number.NaN : Date.parse(feed.data.at);
+  return { rows: feed.data.accounts, at: Number.isFinite(collected) ? collected : null, error: null };
 };

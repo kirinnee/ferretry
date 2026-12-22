@@ -16,6 +16,7 @@
  * `touch` is the phone: thumb-sized targets.
  */
 
+import { taskFerretNamer } from '../lib/board-present.ts';
 import { formatTaskRef, type LaneCategory } from '../../contract/index.ts';
 import { MessageSquarePlus } from 'lucide-react';
 import type { CSSProperties } from 'react';
@@ -61,7 +62,7 @@ export function BoardTask({
   card: boardTask,
   density,
   category,
-  names,
+  names: liveNames,
   now,
   showMachine,
   href,
@@ -72,6 +73,7 @@ export function BoardTask({
   touch = false,
 }: BoardTaskProps) {
   const { task } = boardTask;
+  const names = taskFerretNamer(task, liveNames);
   const preview = plainPreview(task.summary);
   const segments = taskSegments(task, {
     names,

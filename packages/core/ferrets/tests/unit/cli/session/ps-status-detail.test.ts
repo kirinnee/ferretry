@@ -40,7 +40,9 @@ describe('fy ps tells a finished, a failed, a waiting and a stopped ferret apart
     expect(state({ state: 'stopped', finishedAt: COMPLETED, cause: { kind: 'completed' } })).toBe(
       'stopped (completed)',
     );
-    // The daemon stamps cause=completed on an auto ferret that failed by `signal help`; with no done signal it is not completed.
+    // An auto ferret that failed by `signal help` ends with cause=stopped (never completed), so a late done cannot certify it;
+    // a cause=completed with no `finishedAt` is a done whose write was interrupted: not yet a finish, so the bare state.
+    expect(state({ state: 'stopped', cause: { kind: 'stopped' } })).toBe('stopped');
     expect(state({ state: 'stopped', cause: { kind: 'completed' } })).toBe('stopped');
     expect(state({ state: 'stopped', cause: { kind: 'start_failed' } })).toBe('stopped (failed)');
     expect(state({ state: 'stopped', cause: { kind: 'stopped' } })).toBe('stopped');

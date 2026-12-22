@@ -29,6 +29,7 @@ async function subject(
   platform = 'linux',
   tmuxAnswer?: ConstructorParameters<typeof ScriptedTmux>[0],
   ownCgroup?: string,
+  mayTouch?: (caller: string, target: string) => boolean,
 ) {
   spyOn(hostFacts, 'hostCgroupFacts').mockResolvedValue({
     platform,
@@ -45,6 +46,7 @@ async function subject(
   let caller: 'ferret' | 'owner' = 'ferret';
   const ferrets = fakeFerrets();
   if (effectiveLimits !== undefined) ferrets.effectiveLimits = effectiveLimits;
+  if (mayTouch !== undefined) ferrets.mayTouch = mayTouch;
   const plugin = implementDaemon(manifest, {
     build: ctx =>
       buildTerminals(ctx, { realPath: async path => path, tmux, socketPath: '/fixture/state/terminals/tmux.sock' }),
@@ -72,6 +74,34 @@ async function subject(
     },
   };
 }
+
+/** The route a ferret reads through the whole daemon: it sees the rows of itself and its helper, and no other ferret's. */
+it('should show a ferret only its own and its helper’s rows on GET /v1/cgroups/config', async () => {
+  const HELPER = 'f-helper';
+  const OTHER = 'f-other';
+  spyOn(FleetMemoryWatcher.prototype, 'state').mockResolvedValue({
+    throttled: [FERRET, HELPER, OTHER].map(sessionId => ({ sessionId, callsign: `name-of-${sessionId}` })),
+    fleetSlowed: false,
+    killed: [FERRET, HELPER, OTHER, undefined].map(sessionId => ({ sessionId, at: '2026-12-22T01:00:00.000Z' })),
+    overBudget: [],
+  });
+  const { host } = await subject(
+    undefined,
+    'linux',
+    undefined,
+    undefined,
+    (caller, target) => caller === target || target === HELPER,
+  );
+
+  const response = await host.request('GET', '/v1/cgroups/config');
+
+  expect(response.status).toBe(200);
+  const view = LimitsViewSchema.parse(JSON.parse(response.body));
+  expect(view.throttled.map(row => row.sessionId)).toEqual([FERRET, HELPER]);
+  expect(view.killed.map(row => row.sessionId)).toEqual([FERRET, HELPER]);
+  expect(response.body).not.toContain(OTHER);
+  await host.stop();
+});
 
 const launched = (calls: (readonly string[])[]) => {
   const argv = calls.findLast(call => call[0] === 'new-session') ?? [];

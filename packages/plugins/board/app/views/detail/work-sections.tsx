@@ -151,6 +151,15 @@ function SpecSection({
         {view.stateText}
         {view.boundCrossed ? ' · it moved a bound the approved one had' : ''}
       </p>
+      {view.reasons.length === 0 ? null : (
+        <ul aria-label="Why approval is needed" className="fy-work-list">
+          {view.reasons.map(reason => (
+            <li className="fy-board-detail__quiet" key={reason.code}>
+              {reason.text}
+            </li>
+          ))}
+        </ul>
+      )}
       {view.canApprove ? <ApproveSpec onApprove={onApprove} version={view.version} /> : null}
       {view.markdown === null ? (
         <p className="fy-board-detail__quiet">The text of version {view.version} is not on this read.</p>

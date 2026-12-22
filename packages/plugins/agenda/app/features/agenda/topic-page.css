@@ -122,8 +122,11 @@
 }
 @media (max-width: 640px) {
   /* Five tabs must not push the last one out of sight on a 390 px phone: tighter tabs (a narrower phone still scrolls the strip). */
+  .fy-topic__tabs {
+    gap: 0;
+  }
   .fy-topic__tabs .kt-tab {
-    padding-inline: var(--gap-sm);
+    padding-inline: 6px;
   }
 }
 /* A task's title in the Log opens that task: a tap target of the floor's height (the phone's 44 px; no change where the floor is 0). */

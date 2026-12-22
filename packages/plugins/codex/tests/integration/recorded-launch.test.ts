@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { Harness, RunSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { LaunchRecordSource } from '@ferretry/plugin-conversation/contract';
+import type { McpLaunchNamesSource } from '@ferretry/plugin-mcp/contract';
 import type { CodexApi } from '../../contract/index.ts';
 import manifest from '../../manifest.ts';
 import { registeredCodex } from '../support/registered.ts';
@@ -178,6 +179,24 @@ describe('a launch whose record could not be committed proves nothing until a la
     await harness.start(box.spec('f1'), box.runner, ENV);
     const restarted = (box.buildHalf().provides as { codex: CodexApi }).codex;
     expect(await restarted.recordedLaunch?.(FERRET)).toMatchObject({ channel: 'typed', rollout: { position: 0 } });
+  });
+});
+
+describe('the MCP names a launch left out belong to that launch only', () => {
+  const omittedAfterRestart = async (box: ReturnType<typeof world>['box']) => {
+    const [source] = (box.buildHalf().hooks['mcp.launch-names'] as () => readonly { item: McpLaunchNamesSource }[])();
+    return await source?.item.omittedNames?.('codex', 'f1');
+  };
+
+  test('after a daemon restart, a committed launch answers and an earlier launch’s leftover record is unknown', async () => {
+    const { box, harness } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await omittedAfterRestart(box)).toEqual(new Set());
+
+    // The next launch can neither write its record nor clear the earlier one, which still says "nothing left out".
+    box.breakStateWrite();
+    expect((await harness.resume(box.spec('f1'), box.runner, ENV, 'conv-1')).ok).toBe(true);
+    expect(await omittedAfterRestart(box)).toBeUndefined();
   });
 });
 

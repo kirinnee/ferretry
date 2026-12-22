@@ -35,6 +35,12 @@ function reportedParams(url: string): unknown {
   return JSON.parse(new URL(url).searchParams.get('params') ?? 'null');
 }
 
+/** The screencast starts and stops the worker was sent so far, in order. */
+async function castLog(client: BrowserWorkerClient): Promise<readonly string[]> {
+  const { pages } = await client.navigate('p1', 'cast-log');
+  return (reportedParams(pages[0]?.url ?? '') as { castLog: string[] }).castLog;
+}
+
 async function rejection(work: Promise<unknown>): Promise<{ code?: string; status?: number; message: string }> {
   try {
     await work;
@@ -537,7 +543,60 @@ describe('browser worker client — screencast', () => {
     await client.navigate('p1', 'emit-frames');
     should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
     should(newcomer).be.empty();
+    // The worker was not told that anybody left, so it goes on bringing the picture back for the first viewer.
+    should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast']);
     await client.stopScreencast('p1', viewer);
+  });
+
+  it('should stop the page when a newcomer restart fails after the viewer before it has left', async () => {
+    // Arrange: A watches, B's start is under way.
+    const client = await connect();
+    const viewer = (): void => undefined;
+    await client.startScreencast('p1', VIEWPORT, viewer);
+    const refused = rejection(client.startScreencast('p1', { width: 0, height: 0 }, () => undefined));
+
+    // Act: A leaves while B still counts as a viewer, then B is refused.
+    await client.stopScreencast('p1', viewer);
+    should((await refused).code).equal('upstream_failed');
+
+    // Assert: nobody is left, and the worker knows.
+    should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast', 'stopScreencast']);
+    // The page can be watched again.
+    const frames: BrowserScreencastFrame[] = [];
+    await client.startScreencast('p1', VIEWPORT, frame => void frames.push(frame));
+    await client.navigate('p1', 'emit-frames');
+    should(frames).have.length(2);
+  });
+
+  it('should stop the page when a restart fails and the viewer queued behind it has already left', async () => {
+    const client = await connect();
+    const viewer = (): void => undefined;
+    const queued = (): void => void 0;
+    await client.startScreencast('p1', VIEWPORT, viewer);
+    const refused = rejection(client.startScreencast('p1', { width: 0, height: 0 }, () => undefined));
+    const next = client.startScreencast('p1', VIEWPORT, queued);
+
+    await client.stopScreencast('p1', viewer);
+    await client.stopScreencast('p1', queued);
+    should((await refused).code).equal('upstream_failed');
+    await next;
+
+    should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast', 'stopScreencast']);
+  });
+
+  it('should not send a queued start once every viewer has left', async () => {
+    const client = await connect();
+    const viewer = (): void => undefined;
+    const queued = (): void => void 0;
+    const first = client.startScreencast('p1', VIEWPORT, viewer);
+    const next = client.startScreencast('p1', VIEWPORT, queued);
+
+    await client.stopScreencast('p1', viewer);
+    await client.stopScreencast('p1', queued);
+    await first;
+    await next;
+
+    should(await castLog(client)).deepEqual(['startScreencast', 'stopScreencast']);
   });
 
   it('should keep the existing viewer streaming when a newcomer restart fails with another queued behind it', async () => {
