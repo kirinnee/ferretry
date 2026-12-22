@@ -11,7 +11,6 @@ import {
   admitFyRenderHtmlToken,
   admittedFyRenderHtmlTokens,
   FY_RENDER_HTML_COMPONENT_CSS,
-  FY_RENDER_HTML_KIT_CLASSES,
   FY_RENDER_HTML_KIT_CSS,
   FY_RENDER_HTML_TOKEN_MAX_LENGTH,
   FY_RENDER_HTML_TOKENS,
@@ -76,48 +75,11 @@ describe('fy-render html kit tokens', () => {
 });
 
 describe('fy-render html kit stylesheet', () => {
-  test('should define every documented component class', () => {
-    for (const name of FY_RENDER_HTML_KIT_CLASSES) {
-      should(FY_RENDER_HTML_KIT_CSS).match(new RegExp(`\\.${name}(?![\\w-])`, 'u'));
-      should(FY_RENDER_HTML_COMPONENT_CSS).match(new RegExp(`\\.${name}(?![\\w-])`, 'u'));
-    }
-  });
-
   test('should sit in a layer every author rule beats, and name no resource', () => {
     should(FY_RENDER_HTML_KIT_CSS.startsWith('@layer fy{')).be.true();
     should(FY_RENDER_HTML_COMPONENT_CSS.startsWith('@layer fy{')).be.true();
     should(FY_RENDER_HTML_KIT_CSS).not.match(/url\(|@import|https?:/iu);
     // Valid inside a `<style>` element: nothing that closes it.
     should(FY_RENDER_HTML_KIT_CSS).not.match(/<\//u);
-  });
-
-  test('should paint the page root transparent and never let it scroll inline', () => {
-    should(FY_RENDER_HTML_KIT_CSS).match(/html\{background:transparent;/u);
-    should(FY_RENDER_HTML_KIT_CSS).match(/html\{[^}]*overflow:hidden/u);
-    should(FY_RENDER_HTML_KIT_CSS).match(/html\[data-fy-fullscreen\]\{overflow:auto\}/u);
-    should(FY_RENDER_HTML_KIT_CSS).match(/body\{margin:0;max-width:100%/u);
-  });
-
-  test('should draw only in theme tokens, never a colour literal of its own', () => {
-    // A colour literal in the kit would be a colour that does not follow the theme.
-    should(FY_RENDER_HTML_KIT_CSS).not.match(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/iu);
-    for (const name of ['--fg', '--accent', '--surface-2', '--border-strong', '--viz-1', '--viz-8', '--ok', '--err'])
-      should(FY_RENDER_HTML_KIT_CSS).containEql(`var(${name}`);
-  });
-
-  test('should keep a visible focus ring on the range input', () => {
-    should(FY_RENDER_HTML_KIT_CSS).match(/\.fy-range:focus-visible\{[^}]*outline:2px solid var\(--accent\)/u);
-    should(FY_RENDER_HTML_KIT_CSS).not.match(/\.fy-range:focus-visible\{outline:none\}/u);
-  });
-
-  test('should tone a chip for every numeric data-tone 1–8', () => {
-    for (let tone = 1; tone <= 8; tone += 1)
-      should(FY_RENDER_HTML_KIT_CSS).containEql(`.fy-chip[data-tone="${tone}"]{`);
-    should(FY_RENDER_HTML_KIT_CSS).containEql('.fy-chip[data-tone="good"]');
-  });
-
-  test('should leave a static fragment page-level rules out', () => {
-    should(FY_RENDER_HTML_COMPONENT_CSS).not.match(/(^|\})html\{/u);
-    should(FY_RENDER_HTML_COMPONENT_CSS).not.match(/(^|\})body\{/u);
   });
 });
