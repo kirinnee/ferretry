@@ -3,7 +3,6 @@ export default {
   label: 'Inkwell',
   blurb: 'Indigo on cool zinc.',
   order: 10,
-  default: true,
   light: {
     'bubble-bg': '#eceffc',
   },

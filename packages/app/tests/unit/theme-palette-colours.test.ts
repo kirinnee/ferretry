@@ -207,8 +207,8 @@ describe('palettes are packs: one folder each, discovered, nothing listed by han
     const orders = PALETTE_PACKS.map(pack => pack.order);
     expect(orders).toEqual([...orders].sort((a, b) => a - b));
     expect(new Set(orders).size).toBe(orders.length);
-    expect(PALETTE_PACKS.filter(pack => 'default' in pack).map(pack => pack.id)).toEqual(['studio']);
-    expect(DEFAULT_PALETTE).toBe('studio');
+    expect(PALETTE_PACKS.filter(pack => 'default' in pack).map(pack => pack.id)).toEqual(['watercolour']);
+    expect(DEFAULT_PALETTE).toBe('watercolour');
     expect(PALETTES.map(entry => entry.label)).toEqual(PALETTE_PACKS.map(pack => pack.label));
   });
 

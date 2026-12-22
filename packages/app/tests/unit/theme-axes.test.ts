@@ -248,8 +248,8 @@ describe('the catalogue, the files and themes.css agree', () => {
     expect(STYLES.map(entry => [entry.id, entry.label, entry.blurb, entry.defaultPalette])).toEqual(
       STYLE_PACKS.map(pack => [pack.id, pack.label, pack.blurb, pack.defaultPalette]),
     );
-    expect(STYLE_PACKS.filter(pack => 'default' in pack).map(pack => pack.id)).toEqual(['studio']);
-    expect(DEFAULT_STYLE).toBe('studio');
+    expect(STYLE_PACKS.filter(pack => 'default' in pack).map(pack => pack.id)).toEqual(['paint']);
+    expect(DEFAULT_STYLE).toBe('paint');
   });
 
   it('lets a style declare it fights the readability rules, and only a style', () => {

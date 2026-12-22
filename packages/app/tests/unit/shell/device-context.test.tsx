@@ -16,6 +16,7 @@ import {
   useOptionalDevice,
 } from '../../../src/shell/device-context.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { PALETTES, type PaletteId } from '../../../src/theme/catalog.ts';
@@ -82,8 +83,14 @@ function browserOf(dark: boolean): ShellWindow {
   };
 }
 
+/** These tests are about the pickers, not about the look a person starts with, so they start from Studio by name. */
+const STUDIO_START = JSON.stringify({
+  format: 1,
+  value: { style: 'studio', palette: 'studio', keepPalette: false, mode: 'system', textScale: 'default' },
+});
+
 function parts() {
-  const storage = memoryStore();
+  const storage = memoryStore({ [APP_STORAGE.theme]: STUDIO_START });
   const daemons = new DaemonList({ storage, now: () => 1 });
   const runtime = new ShellRuntime({
     appVersion: '5.1.0',
