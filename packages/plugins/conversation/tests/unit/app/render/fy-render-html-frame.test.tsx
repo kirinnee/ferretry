@@ -13,14 +13,7 @@ import { afterEach, beforeEach, describe, test } from 'bun:test';
 import type { ReactElement } from 'react';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import should from 'should';
-import {
-  ensureDom,
-  installManualClock,
-  type ManualClock,
-  render as mountTree,
-  run,
-  runAsync,
-} from '@ferretry/app/testing';
+import { ensureDom, render as mountTree, run, runAsync } from '@ferretry/app/testing';
 
 ensureDom();
 import { FyRenderHtmlFrame, type FyRenderHtmlPaint } from '../../../../app/render/fy-render-html-frame.tsx';
@@ -32,6 +25,7 @@ import {
   parseFyRender,
 } from '../../../../app/render/fy-render.ts';
 // Registers happy-dom, which is what gives this file a `window` to dispatch on.
+import { installManualClock, type ManualClock } from '../../../support/app/manual-clock.ts';
 
 const parsed = (...lines: readonly string[]): ParsedBlock => {
   const result = parseFyRender(lines.join('\n'));
