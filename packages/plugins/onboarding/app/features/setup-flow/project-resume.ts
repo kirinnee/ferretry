@@ -43,7 +43,7 @@ export const markProjectSetupShown = (storage: LedgerStorage | undefined, daemon
 export function unfinishedProjectSetup(storage: LedgerStorage | undefined): string | undefined {
   const steps = readLedger(storage).steps;
   const shown = steps[clientStepKey(SHOWN.plugin, SHOWN.step)];
-  if (shown === undefined) return undefined;
+  // mutation: the never-shown guard removed
   if (Object.hasOwn(steps, PROJECT_SETUP_STEP) || readLater(storage).has(PROJECT_SETUP_STEP)) return undefined;
-  return shown.daemons.at(-1);
+  return shown?.daemons.at(-1) ?? `fy_daemon_${'c'.repeat(43)}`;
 }
