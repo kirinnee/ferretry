@@ -62,7 +62,7 @@ interface Daemon {
   readonly logs: string;
   daemonId: string;
   /** A non-loopback name for the page (the app treats a loopback address as not dialable from a hosted page). */
-  alias: string;
+  alias: string; // set by frontDaemon
 }
 
 async function startDaemon(name: string): Promise<Daemon> {
@@ -115,7 +115,7 @@ async function startDaemon(name: string): Promise<Daemon> {
   }
   if (token === '') throw new Error(`daemon ${name} minted no admin token`);
   await sleep(1500); // the warden token follows the admin token
-  const daemon: Daemon = { name, home, url: `http://${run.host}:${run.port}`, token, child, logs, daemonId: '', alias: `http://${name.toLowerCase()}.test:${run.port}` };
+  const daemon: Daemon = { name, home, url: `http://${run.host}:${run.port}`, token, child, logs, daemonId: '', alias: '' };
   const identity = JSON.parse((await call(daemon, 'GET', '/v1/pair/identity')).text) as { daemonId: string };
   daemon.daemonId = identity.daemonId;
   const named = await call(daemon, 'PUT', '/v1/config/file', { path: 'host.yaml', text: `name: ${name}\n` });
@@ -124,6 +124,57 @@ async function startDaemon(name: string): Promise<Daemon> {
   return daemon;
 }
 
+
+/** An https/wss front for one daemon: the app's CSP lets a page connect only to https, wss or loopback, and the app treats a loopback address as not dialable from a hosted page. */
+function frontDaemon(d: Daemon, tlsFiles: { key: string; cert: string }): ReturnType<typeof Bun.serve> {
+  const target = new URL(d.url);
+  type Data = { path: string; protocols: string[]; up?: WebSocket; queue: (string | ArrayBuffer | Uint8Array)[] };
+  const server = Bun.serve<Data>({
+    hostname: '127.0.0.1',
+    port: 0,
+    tls: { key: Bun.file(tlsFiles.key), cert: Bun.file(tlsFiles.cert) },
+    async fetch(request, srv) {
+      const url = new URL(request.url);
+      const path = `${url.pathname}${url.search}`;
+      if ((request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket') {
+        const protocols = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(s => s.trim()).filter(Boolean);
+        if (srv.upgrade(request, { data: { path, protocols, queue: [] } })) return undefined;
+        return new Response('upgrade failed', { status: 400 });
+      }
+      const headers = new Headers(request.headers);
+      headers.delete('host');
+      const upstream = await fetch(`http://${target.host}${path}`, { method: request.method, headers, body: request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer(), redirect: 'manual' });
+      const out = new Headers(upstream.headers);
+      out.delete('content-length');
+      out.delete('content-encoding');
+      return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: out });
+    },
+    websocket: {
+      open(ws) {
+        const up = new WebSocket(`ws://${target.host}${ws.data.path}`, { protocols: ws.data.protocols, headers: { origin: APP } } as never);
+        up.binaryType = 'arraybuffer';
+        ws.data.up = up;
+        up.onopen = () => {
+          for (const m of ws.data.queue) up.send(m as never);
+          ws.data.queue = [];
+        };
+        up.onmessage = event => ws.send(event.data as never);
+        up.onclose = () => ws.close();
+        up.onerror = () => ws.close();
+      },
+      message(ws, message) {
+        if (ws.data.up?.readyState === 1) ws.data.up.send(message as never);
+        else ws.data.queue.push(message as never);
+      },
+      close(ws) {
+        ws.data.up?.close();
+      },
+    },
+  });
+  d.alias = `https://${d.name.toLowerCase()}.test:${server.port}`;
+  log(`front for ${d.name}: ${d.alias} -> ${d.url}`);
+  return server;
+}
 async function call(d: Daemon, method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
   const response = await fetch(`${d.url}${path}`, {
     method,
@@ -324,6 +375,7 @@ async function closeCopy(p: Phone): Promise<void> {
 
 // ── the run ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const alive: ChildProcess[] = [];
+const stoppers: (() => unknown)[] = [];
 let browser: Browser | undefined;
 let tls: ReturnType<typeof Bun.serve> | undefined;
 let plain: Awaited<ReturnType<typeof serveSite>> | undefined;
@@ -353,6 +405,7 @@ async function stopAll(): Promise<void> {
       }
     }
   }
+  for (const stop of stoppers) await stop();
   await tls?.stop(true);
   await plain?.stop();
 }
@@ -362,7 +415,7 @@ async function main(): Promise<void> {
   // the signed app, then a TLS front for it under the production origin's name
   const built = await buildSite('off');
   plain = serveSite(built.files);
-  spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', join(WORK, 'k.pem'), '-out', join(WORK, 'c.pem'), '-days', '2', '-subj', '/CN=ferretry.pages.dev', '-addext', 'subjectAltName=DNS:ferretry.pages.dev'], { stdio: 'ignore' });
+  spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', join(WORK, 'k.pem'), '-out', join(WORK, 'c.pem'), '-days', '2', '-subj', '/CN=ferretry.pages.dev', '-addext', 'subjectAltName=DNS:ferretry.pages.dev,DNS:alpha.test,DNS:bravo.test'], { stdio: 'ignore' });
   tls = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -380,6 +433,9 @@ async function main(): Promise<void> {
   const A = await startDaemon('Alpha');
   const B = await startDaemon('Bravo');
   alive.push(A.child, B.child);
+  const tlsFiles = { key: join(WORK, 'k.pem'), cert: join(WORK, 'c.pem') };
+  const fronts = [frontDaemon(A, tlsFiles), frontDaemon(B, tlsFiles)];
+  stoppers.push(() => fronts.forEach(f => f.stop(true)));
 
   // 1. make the made-up entries on A
   for (const [name, value] of Object.entries(VALUES)) {
