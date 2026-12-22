@@ -41,7 +41,7 @@ export function clock() {
 
 /** Lets every promise that can settle without time settle: macrotask turns (a picture is decoded off the main thread, which takes real time under load). */
 async function settle(): Promise<void> {
-  for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(done => setTimeout(done, 2));
+  for (let turn = 0; turn < 16; turn += 1) await new Promise<void>(done => setTimeout(done, 0));
 }
 
 /** The daemon's end of a phones lane: sends the daemon's messages, reads what the worker sent. */
