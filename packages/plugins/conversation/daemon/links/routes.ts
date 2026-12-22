@@ -65,7 +65,7 @@ const paged = async <T>(read: () => Promise<T>): Promise<T> => {
  * and the first words of every conversation) and a keep creates ferrets that can launch an agent. No answer carries a whole
  * transcript or a file path. All `noStore`: a listing is a statement about now.
  */
-export function linkRoutes(links: Pick<LinkService, 'list' | 'preview' | 'keep' | 'history' | 'historyEntry'>) {
+export function linkRoutes(links: Pick<LinkService, 'list' | 'preview' | 'keep'>) {
   const param = (call: Call, name: string): string => {
     const decoded = decodeParameter(call.params.get(name) ?? '');
     if (decoded === undefined || decoded === '')

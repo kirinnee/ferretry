@@ -90,7 +90,7 @@ async function boot(github: FakeGithub, options: Boot) {
   return {
     host,
     buzzes,
-    poke: async (body: Partial<PokeRequest>) =>
+    poke: async (body: Partial<PokeRequest> & Pick<PokeRequest, 'repo'>) =>
       await host.provided(PullsPort).poke({ reason: 'push', owner: 'octo', ...body }),
     pass: async (advance = 0) => {
       if (advance > 0) await host.clock.advance(advance);
