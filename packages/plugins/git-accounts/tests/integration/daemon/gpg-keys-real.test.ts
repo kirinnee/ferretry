@@ -34,19 +34,6 @@ const CLIENT = 'Ov23FAKECLIENTID';
 const HAVE_SSH = ['ssh-agent', 'ssh-add'].every(tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0);
 const HAVE_GPG = ['gpg', 'curl', 'git'].every(tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0);
 
-const account = (extra: Partial<GitAccount> = {}): GitAccount => ({
-  id: ACCOUNT as GitAccount['id'],
-  provider: 'github',
-  host: 'github.com',
-  hostUserId: '4242',
-  login: 'octo-fake',
-  name: 'Octo Fake',
-  scopes: [],
-  keys: {},
-  createdAt: '2026-11-19T00:00:00.000Z',
-  ...extra,
-});
-
 /** The git-config pairs a launch environment spells, in order. */
 function settingsOf(env: Readonly<Record<string, string>>): Array<[string, string]> {
   const count = Number(env['GIT_CONFIG_COUNT'] ?? '0');

@@ -299,7 +299,7 @@ describe('new files, ignored names and file reads', () => {
             const handle = kernel.roots.root(name as never, scope as never);
             return {
               ...handle,
-              lstat: async (path: string) => ({ ...(await handle.lstat(path)), size: 1 }),
+              lstat: async (path: never) => ({ ...(await handle.lstat(path)), size: 1 }),
             } as never;
           },
         } as never,

@@ -313,20 +313,12 @@ export function memoryShape(machine: MemoryMachine): { folders: string[]; worktr
   };
 }
 
-/** `makeRepository` on a real disk, or the in-memory one when the file called `runOnMemoryGit()`. */
-export const fixtureRepository = async (): Promise<Fixture> =>
-  memoryGitOn() ? makeMemoryRepository() : (await import('./real-git.ts')).makeRepository();
-
 /** `snapshotOf` for either kind of fixture folder. */
 export async function snapshotOfFolder(folder: string): Promise<Map<string, string>> {
   const made = madeTrees.get(folder);
   if (made !== undefined) return new Map(made.files);
   return isMemoryFolder(folder) ? memorySnapshot(folder) : (await import('./real-git.ts')).snapshotOf(folder);
 }
-
-/** `git rev-parse HEAD` of a target's project: its first commit, which the remote also holds. */
-export const headOf = (repo: string, real: (repo: string) => string): string =>
-  memoryGitOn() ? FIRST_COMMIT : real(repo);
 
 /** The ferret's HEAD detaches (no branch) or the source's HEAD moves to another commit, as another process could do mid-move. */
 export function moveSourceHead(

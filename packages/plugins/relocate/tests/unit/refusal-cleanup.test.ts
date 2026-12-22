@@ -3,13 +3,10 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { kernelCheckout } from '../../daemon/lib/checkout.ts';
-import { kernelWorkingTree } from '../../daemon/lib/git-bundle.ts';
 import { realKernel } from '../support/real-git.ts';
-import { bytes, hostile } from '../support/hostile.ts';
-import { targetWorld } from '../support/target.ts';
 import { world } from '../support/world.ts';
 import { FERRET } from '../support/fake-ferrets.ts';
-import { FIRST_COMMIT, makeMemoryRepository, runOnMemoryGit } from '../support/memory-git.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
 
 runOnMemoryGit();
 

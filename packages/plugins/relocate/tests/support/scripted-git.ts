@@ -41,7 +41,15 @@ export function scriptedKernel(
     runs,
     spawn: {
       ...real.spawn,
-      runBytes: async (_program, args, spawnOptions) => {
+      runBytes: async (
+        _program: string,
+        args: readonly string[],
+        spawnOptions?: {
+          readonly stdin?: unknown;
+          readonly cwd?: string | { readonly describe: string };
+          readonly env?: unknown;
+        },
+      ) => {
         const invocation: Invocation = {
           args: subcommand(args),
           stdin: spawnOptions?.stdin as Uint8Array | string | undefined,
