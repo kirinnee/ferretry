@@ -128,16 +128,21 @@ export function step(state: Watch, event: Event): Out {
     case 'read': {
       if (event.id <= state.dropUpTo) return same;
       const running = runningOf(event.progress);
-      const found = new Set([...running].filter(key => !state.own.has(key)));
+      // Between the two halves of one request the daemon says an install runs and lists no running tool: what was found stays as it was.
+      const between = event.progress.running && running.size === 0;
+      const found = between ? state.found : new Set([...running].filter(key => !state.own.has(key)));
       const tick = [...found].filter(key => !state.seen.has(key));
       const sig = JSON.stringify([
         event.progress.running,
-        ...[...found].sort().map(key => event.progress.items.find(item => item.harness === key)?.stage),
+        // WHICH tool is at WHICH step: another tool starting is a change too.
+        ...[...found].sort().map(key => `${key}:${event.progress.items.find(item => item.harness === key)?.stage}`),
       ]);
       const next: Watch = {
         ...state,
         found,
-        seen: new Set([...state.seen, ...found].filter(key => running.has(key))),
+        // A tool that runs again has no old failure to show: the words of its last try are gone.
+        failed: Object.fromEntries(Object.entries(state.failed).filter(([key]) => !running.has(key))),
+        seen: between ? state.seen : new Set([...state.seen, ...found].filter(key => running.has(key))),
         progress: event.progress,
         dropUpTo: event.id,
         lastOk: event.now,

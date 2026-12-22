@@ -177,7 +177,7 @@ that is not there). Three rules, in order:
    - The judge is not asked, so a passkey proof is not spent on a save that is held anyway.
    - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
    - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
-   - **A confirm does not move the etag** (it changes no text). A save that sends only the field the person changed puts back nothing they did not choose; a save that sends more than that can put an untouched value back. Budgets sends a login's whole entry (`docs/budgets.md`). Not all other saves were checked.
+   - **A confirm does not move the etag** (it changes no text). A save that sends only the field the person changed puts back nothing they did not choose; a save that sends more than that can put an untouched value back. Budgets sends a login's whole entry (`docs/budgets.md`). These change only what the person changed: permissions, security settings, a device's permissions and unlock, the accounts' defaults, a secret's limits. Other saves may still send more.
    - A removal never puts a waiting edit into effect (the file goes back to its defaults).
    - A held REMOVAL is confirmed or discarded by an etag of its own, made of the text it would end and the sentences shown.
      So a yes to one removal never confirms a later one that ends more. The disk etag, for `ifMatch`, stays `absent`.

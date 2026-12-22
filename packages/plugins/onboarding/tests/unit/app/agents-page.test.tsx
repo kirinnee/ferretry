@@ -739,6 +739,7 @@ describe('Next installs what was ticked, and only that', () => {
         running = true;
         throw Object.assign(new Error('an install is already running on this machine; wait for it to finish'), {
           status: 409,
+          code: 'fleet_setup_busy',
         });
       },
       readProgress: async () =>

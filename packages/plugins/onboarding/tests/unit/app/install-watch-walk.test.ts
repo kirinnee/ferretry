@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import {
+  blind,
   cards,
   initial,
   type Item,
@@ -58,10 +59,13 @@ class Daemon {
     return true;
   }
   private visible(run: Run): Item[] {
-    return run.late ? run.items.filter((_, index) => index <= run.next) : run.items;
+    // A late run lists a tool only once it starts: between one tool done and the next starting the daemon runs and lists nothing running.
+    return run.late
+      ? run.items.filter((one, index) => index < run.next || (index === run.next && one.stage !== 'waiting'))
+      : run.items;
   }
-  advance(to: number): { ended?: { id: number; failed: string[] } } {
-    let ended: { id: number; failed: string[] } | undefined;
+  advance(to: number): { ended?: { id: number; failed: string[]; words: Record<string, string> } } {
+    let ended: { id: number; failed: string[]; words: Record<string, string> } | undefined;
     for (let guard = 0; this.run !== undefined && this.run.stageEnds <= to && guard < 50; guard += 1) {
       const run = this.run;
       const current = run.items[run.next];
@@ -77,12 +81,17 @@ class Daemon {
         const ok = run.will[current.harness] === true;
         run.items[run.next] = ok
           ? { ...current, stage: 'done' }
-          : { ...current, stage: 'failed', sentence: `${current.harness} failed` };
+          : { ...current, stage: 'failed', sentence: `${current.harness} failed in run ${run.id}` };
         if (ok) this.installed.add(current.harness);
         run.next += 1;
         run.stageEnds = at + 500;
         if (run.next >= run.items.length) {
-          ended = { id: run.id, failed: run.items.filter(one => one.stage === 'failed').map(one => one.harness) };
+          const bad = run.items.filter(one => one.stage === 'failed');
+          ended = {
+            id: run.id,
+            failed: bad.map(one => one.harness),
+            words: Object.fromEntries(bad.map(one => [one.harness, one.sentence ?? ''])),
+          };
           this.items = run.items.slice();
           this.run = undefined;
           break;
@@ -124,7 +133,21 @@ function walk(seed: number): void {
   const period = new Set<string>(); // found tools already ticked in their current running period
   let lastAcceptedRunning: ReadonlySet<string> = new Set();
   let lastRunRead: number | undefined;
+  /** The id of the read sent right after the own answer: the page does not press Next while it is out. */
+  let afterAnswer: number | undefined;
   const log: string[] = [];
+  // What the walk knows by itself, never from the model: the newest words per tool, when the daemon's picture last changed as READ, when a read last arrived.
+  const words: Record<string, string> = {};
+  let streak = { sig: '', at: now };
+  let lastReadAt = now;
+  const sigOf = (progress: Progress, ownTools: ReadonlySet<string>): string =>
+    JSON.stringify([
+      progress.running,
+      ...progress.items
+        .filter(one => RUNNING.includes(one.stage) && progress.running && !ownTools.has(one.harness))
+        .map(one => `${one.harness}:${one.stage}`)
+        .sort(),
+    ]);
 
   const apply = (event: Parameters<typeof step>[1]): Out => {
     const before = state;
@@ -132,6 +155,15 @@ function walk(seed: number): void {
     // RULE late: a read numbered at or below the last start/end of an own request changes nothing.
     if (event.type === 'read' && event.id <= before.dropUpTo) expect(out.state, log.join(' ')).toBe(before);
     state = out.state;
+    if (event.type === 'started') for (const key of event.keys) delete words[key];
+    if (event.type === 'answered' && event.answer.kind === 'failed') Object.assign(words, event.answer.words);
+    if (event.type === 'read' && event.id > before.dropUpTo) {
+      lastReadAt = event.now;
+      for (const one of event.progress.items)
+        if (event.progress.running && RUNNING.includes(one.stage)) delete words[one.harness];
+      const sig = sigOf(event.progress, new Set(own?.tools ?? []));
+      if (sig !== streak.sig) streak = { sig, at: event.now };
+    }
     for (const key of out.tick) {
       // RULE tick once: a tool is ticked once per running period; a person's untick is not overruled by the next read.
       expect(period.has(key), `ticked ${key} twice in one run: ${log.join(' ')}`).toBe(false);
@@ -139,11 +171,10 @@ function walk(seed: number): void {
       ticked.add(key);
     }
     if (event.type === 'read' && event.id > before.dropUpTo) {
-      lastAcceptedRunning = new Set(
-        event.progress.running
-          ? event.progress.items.filter(one => RUNNING.includes(one.stage)).map(one => one.harness)
-          : [],
-      );
+      const listedNow = event.progress.items.filter(one => RUNNING.includes(one.stage)).map(one => one.harness);
+      // Between the two halves (a run, nothing listed running) what was found stays as it was.
+      if (!(event.progress.running && listedNow.length === 0))
+        lastAcceptedRunning = new Set(event.progress.running ? listedNow : []);
       for (const key of [...period]) if (!lastAcceptedRunning.has(key)) period.delete(key);
     }
     return out;
@@ -170,6 +201,47 @@ function walk(seed: number): void {
       ).toBe(true);
     // Own is only ever a request this page has in flight.
     if (own === undefined) expect(state.own.size, where).toBe(0);
+    // RULE blind: running (or a run said to run) and no read taken in for the limit.
+    const knownRunning =
+      state.own.size > 0 || state.found.size > 0 || (own === undefined && state.progress?.running === true);
+    expect(blind(state, SLOW), `blind ${where}`).toBe(knownRunning && now - lastReadAt >= SLOW);
+
+    // RULE fresh read: one more read of the fake daemon, in order, is compared with what the daemon says (the walk's own arithmetic).
+    const fresh = daemon.progress();
+    const ownTools = new Set(own?.tools ?? []);
+    const probe = step(state, { type: 'read', id: state.sent + 1_000_000, now, progress: fresh }).state;
+    const listed = new Set(
+      fresh.running ? fresh.items.filter(one => RUNNING.includes(one.stage)).map(one => one.harness) : [],
+    );
+    const between = fresh.running && listed.size === 0;
+    const expectedFound = between ? [...state.found] : [...listed].filter(key => !ownTools.has(key));
+    expect([...probe.found].sort(), `found ${where}`).toEqual(expectedFound.sort());
+    // The cards: what the daemon lists (a waiting or running one only while it runs), the newest words on a failed one, and a card for words it no longer lists.
+    const wordsNow = Object.fromEntries(Object.entries(words).filter(([key]) => !listed.has(key)));
+    const shown = cards(probe);
+    for (const item of fresh.items) {
+      if (RUNNING.includes(item.stage) && !fresh.running) {
+        expect(
+          shown.some(one => one.harness === item.harness),
+          `ghost card ${item.harness} ${where}`,
+        ).toBe(false);
+        continue;
+      }
+      const card = shown.find(one => one.harness === item.harness);
+      expect(card?.stage, `card ${item.harness} ${where}`).toBe(item.stage);
+      if (item.stage === 'failed')
+        expect(card?.sentence, `words ${item.harness} ${where}`).toBe(wordsNow[item.harness] ?? item.sentence);
+    }
+    for (const [key, sentence] of Object.entries(wordsNow))
+      if (!fresh.items.some(one => one.harness === key))
+        expect(shown.find(one => one.harness === key)?.sentence, `kept words ${key} ${where}`).toBe(sentence);
+    // What Next does, from the daemon and the walk's own clock: wait for a foreign install until the same step has lasted the limit.
+    const foreignRuns = expectedFound.length > 0 || (own === undefined && fresh.running);
+    const sig = sigOf(fresh, ownTools);
+    const since = sig === streak.sig ? streak.at : now;
+    const expectedAction =
+      own !== undefined ? 'wait' : !foreignRuns ? 'install' : now - since >= SLOW ? 'go-on' : 'wait';
+    expect(nextAction(probe, SLOW), `Next ${where}`).toBe(expectedAction);
   };
 
   const sendRead = (): Pending => {
@@ -181,6 +253,7 @@ function walk(seed: number): void {
   const deliver = (index: number, lost: boolean): void => {
     const [pending] = queue.splice(index, 1);
     if (pending === undefined) return;
+    if (pending.id === afterAnswer) afterAnswer = undefined;
     const accepted = !lost && pending.id > state.dropUpTo;
     apply(
       lost ? { type: 'lost', id: pending.id, now } : { type: 'read', id: pending.id, now, progress: pending.progress },
@@ -190,10 +263,19 @@ function walk(seed: number): void {
   };
   const here = (): ReadonlySet<string> => new Set(daemon.installed);
   const press = (): void => {
+    // The page holds Next until the read that follows its own answer is back.
+    if (afterAnswer !== undefined) return;
     const action = nextAction(state, SLOW);
     if (action === 'wait') return;
     if (action === 'go-on') {
+      const found = new Set(state.found);
       apply({ type: 'went-on', ticked: [...ticked], here: here() });
+      // RULE named at the end: what was ticked and is neither here nor running (found or own) is remembered, and nothing else.
+      expect([...state.deferred].sort(), `seed ${seed} went on: ${log.join(' ')}`).toEqual(
+        [...ticked]
+          .filter(key => !daemon.installed.has(key) && !found.has(key) && !(own?.tools ?? []).includes(key))
+          .sort(),
+      );
       log.push('went-on');
       return;
     }
@@ -214,13 +296,10 @@ function walk(seed: number): void {
       sendRead();
     }
   };
-  const settleOwn = (ended?: { id: number; failed: string[] }): void => {
+  const settleOwn = (ended?: { id: number; failed: string[]; words: Record<string, string> }): void => {
     if (own === undefined) return;
     if (ended !== undefined && ended.id === own.runId)
-      ownAnswer =
-        ended.failed.length === 0
-          ? { kind: 'done' }
-          : { kind: 'failed', words: Object.fromEntries(ended.failed.map(key => [key, `${key} failed`])) };
+      ownAnswer = ended.failed.length === 0 ? { kind: 'done' } : { kind: 'failed', words: ended.words };
   };
   const deliverOwnAnswer = (): void => {
     if (own === undefined || ownAnswer === undefined) return;
@@ -229,7 +308,7 @@ function walk(seed: number): void {
     lastRunRead = undefined;
     own = undefined;
     ownAnswer = undefined;
-    sendRead();
+    afterAnswer = sendRead().id;
   };
 
   for (let index = 0; index < 70; index += 1) {
@@ -250,7 +329,12 @@ function walk(seed: number): void {
     } else if (roll < 0.6) {
       press();
     } else if (roll < 0.68) {
-      const tool = TOOLS[Math.floor(random() * TOOLS.length)] as string;
+      // Another device often tries again what has just failed here.
+      const failedHere = Object.keys(words);
+      const tool =
+        failedHere.length > 0 && random() < 0.6
+          ? (failedHere[Math.floor(random() * failedHere.length)] as string)
+          : (TOOLS[Math.floor(random() * TOOLS.length)] as string);
       if (daemon.run === undefined && random() < 0.7) {
         daemon.start([tool, ...(random() < 0.4 ? [TOOLS[(TOOLS.indexOf(tool as never) + 1) % 3] as string] : [])], now);
         log.push(`other(${tool})`);
@@ -271,6 +355,11 @@ function walk(seed: number): void {
       // Going back and forward: the page is drawn again from nothing, and only the next read says what runs. (Frame-locked while own.)
       if (own === undefined) {
         state = initial(now, state.seen);
+        lastReadAt = now;
+        streak = { sig: '', at: now };
+        // A page drawn again has no memory of an old failure.
+        for (const key of Object.keys(words)) delete words[key];
+        afterAnswer = undefined;
         queue.length = 0;
         lastAcceptedRunning = new Set();
         log.push('remount');
@@ -312,9 +401,7 @@ function walk(seed: number): void {
     apply({
       type: 'answered',
       answer:
-        ended === undefined || ended.failed.length === 0
-          ? { kind: 'done' }
-          : { kind: 'failed', words: Object.fromEntries(ended.failed.map(key => [key, `${key} failed`])) },
+        ended === undefined || ended.failed.length === 0 ? { kind: 'done' } : { kind: 'failed', words: ended.words },
       now,
     });
     sendRead();

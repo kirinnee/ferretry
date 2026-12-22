@@ -303,6 +303,11 @@ export function AgentsPage({
   reading.current = readProgress;
   const pickNow = useRef(pick);
   pickNow.current = pick;
+  // The save reads what is installed through this, never as a dependency: a list read again after a failed Next would register the save
+  // anew, and the frame clears its error on every registration.
+  const installedNow = useRef(installed);
+  installedNow.current = installed;
+  const [retryWords, setRetryWords] = useState<string | undefined>(undefined);
   /** Every event goes through the one model (`install-watch.ts`); the page only feeds it and draws what it says. */
   const fire = useCallback((event: Event): void => {
     const out = advance(watchNow.current, event);
@@ -331,7 +336,7 @@ export function AgentsPage({
       fire({ type: 'lost', id, now: Date.now() });
     }
   }, [fire]);
-  const busyNow = running(watch).size > 0;
+  const busyNow = running(watch).size > 0 || foreign(watch);
   // The page asks as long as it is open: quickly while something runs, slowly otherwise (a reload and a second device are found either way).
   useEffect(() => {
     if (harnessRead.kind !== 'ready' || reading.current === undefined) return;
@@ -413,7 +418,7 @@ export function AgentsPage({
   const targetKey = targets.map(target => `${target.harness.key}:${target.command}`).join('|');
   const wanted = useRef(targets);
   wanted.current = targets;
-  /** ONE way to install, for Next and for Retry: the same request, the same answers (409 = another install runs, found by the next read). */
+  /** ONE way to install, for Next and for Retry: the same request, the same answers (the busy refusal = another install runs, found by the next read). */
   const runInstall = useCallback(
     async (run: readonly InstallTarget[]): Promise<{ readonly kind: Answer['kind']; readonly error?: unknown }> => {
       fire({ type: 'started', keys: run.map(target => target.harness.key), now: Date.now() });
@@ -426,7 +431,7 @@ export function AgentsPage({
         answer =
           thrown instanceof InstallFailure
             ? { kind: 'failed', words: thrown.byHarness }
-            : (thrown as { status?: number }).status === 409
+            : (thrown as { code?: string }).code === 'fleet_setup_busy'
               ? { kind: 'busy' }
               : { kind: 'error' };
       }
@@ -450,11 +455,12 @@ export function AgentsPage({
       : targetKey === ''
         ? null
         : async () => {
+            setRetryWords(undefined);
             const action = nextAction(watchNow.current, slowMs);
             if (action === 'go-on') {
               // Another install runs and has been slow (or unseen) for a while: Next goes on and installs nothing; what was ticked and is
               // neither here nor running is named on the closing page.
-              const here = new Set(installed.filter(isInstalled).map(tool => tool.key));
+              const here = new Set(installedNow.current.filter(isInstalled).map(tool => tool.key));
               fire({ type: 'went-on', ticked: pickNow.current.ticked, here });
               // The frame turns the page the moment this returns, so what the closing page needs is remembered NOW, not by the effect.
               const gone = watchNow.current;
@@ -474,16 +480,32 @@ export function AgentsPage({
               throw new SaidOnPage(done.error instanceof Error ? done.error.message : 'Not installed.');
             if (done.kind === 'busy')
               throw new Error('Another install was running when you pressed Next. Press Next again.');
-            if (done.kind === 'error') throw done.error;
+            if (done.kind === 'error') {
+              // A refusal that is not "another install" (the shown command changed) is said on the page: the scan is read again, the shown
+              // command changes, and the frame clears what it says whenever the save is registered anew.
+              if ((done.error as { status?: number } | null)?.status === 409 && done.error instanceof Error) {
+                setRetryWords(done.error.message);
+                throw new SaidOnPage(done.error.message);
+              }
+              throw done.error;
+            }
           };
     if (save === null && !holding.current) return;
     holding.current = save !== null;
     host.current?.commit(save);
-  }, [harnessRead.kind, empty, emptyWords, targetKey, runInstall, fire, installed, slowMs]);
+  }, [harnessRead.kind, empty, emptyWords, targetKey, runInstall, fire, slowMs]);
   /** Retry one tool that failed: the same path as Next, for that tool only. */
   const retry = (key: string): void => {
     const target = wanted.current.find(candidate => candidate.harness.key === key);
-    if (target !== undefined) void runInstall([target]);
+    if (target === undefined) return;
+    setRetryWords(undefined);
+    void runInstall([target]).then(done => {
+      // A failed install has its own card and words. Anything else the daemon or the connection said is said here, above the list.
+      if (done.kind === 'error')
+        setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
+      else if (done.kind === 'busy' && watchNow.current.found.size === 0)
+        setRetryWords('Another install was running when you pressed Retry. Press Retry again.');
+    });
   };
   // A failed tool can be left out only while another ticked tool is already on this machine (then there is something to go on with).
   const installing = running(watch);
@@ -502,6 +524,11 @@ export function AgentsPage({
     );
   return (
     <>
+      {retryWords === undefined ? null : (
+        <p className="m-0 mb-3 text-cell text-warn" role="alert" data-install-retry-error="">
+          {retryWords}
+        </p>
+      )}
       {/* Above the list, so a phone sees what is happening without scrolling to it. */}
       <InstallProgressList
         items={cards(watch).filter(

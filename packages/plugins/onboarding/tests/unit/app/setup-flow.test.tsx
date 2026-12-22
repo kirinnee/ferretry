@@ -412,6 +412,10 @@ function setup(options: {
   readonly installProgress?: () => unknown;
   /** Called when the install route is called. */
   readonly onInstall?: () => void;
+  /** What the install route answers (it may throw): the body names the tools and the command each was shown with. */
+  readonly installAnswer?: (body: { harnesses: string[]; shown: { harness: string; command: string }[] }) => unknown;
+  /** The command the scan plans for installing Codex (default `install codex`). */
+  readonly codexCommand?: () => string;
   readonly hostTools?: readonly { id: string; label: string; state: string; needed: string; line: string }[] | 'fails';
 
   /** Answers the permission files and the page's own (quiet) list read by itself: a fake daemon that misbehaves as the test says. */
@@ -445,7 +449,7 @@ function setup(options: {
                   harness: 'codex',
                   label: 'Codex',
                   installed: false,
-                  install: { kind: 'runnable', command: 'install codex' },
+                  install: { kind: 'runnable', command: options.codexCommand?.() ?? 'install codex' },
                 },
               ],
             };
@@ -454,6 +458,10 @@ function setup(options: {
         }
         if (route === 'POST /v1/runtimes/machine/tools/install') {
           options.onInstall?.();
+          if (options.installAnswer !== undefined)
+            return options.installAnswer(
+              (request as { body: { harnesses: string[]; shown: { harness: string; command: string }[] } }).body,
+            );
           const harnesses = (request as { body?: { harnesses: string[] } } | undefined)?.body?.harnesses ?? [];
           return {
             outcomes: harnesses.map(harness => ({ harness, outcome: 'installed', command: 'install', output: [] })),
@@ -1541,9 +1549,14 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
       await interact(() => box('codex')?.click());
       // Ticked first: while an install runs the choices are locked.
       other = true;
-      await later(200);
-      // Another install runs (Claude Code, from a second device): Next waits, then goes on after 3 "minutes" and installs nothing.
-      await later(600);
+      const nextButton = (): HTMLButtonElement | null | undefined =>
+        view?.container.querySelector<HTMLButtonElement>('[data-step-next]');
+      // Another install runs (Claude Code, from a second device): the page sees it and holds Next ...
+      for (let n = 0; n < 100 && nextButton()?.disabled !== true; n += 1) await later(20);
+      expect(nextButton()?.disabled, 'Next is held while the other install runs').toBe(true);
+      // ... until the same step has lasted the page's limit; then Next goes on and installs nothing.
+      for (let n = 0; n < 200 && nextButton()?.disabled === true; n += 1) await later(20);
+      expect(nextButton()?.disabled, 'Next is free after the limit').not.toBe(true);
       for (let round = 0; round < 10 && view?.container.querySelector('[data-flow-end]') === null; round += 1) {
         await next();
         await later(60);
@@ -1560,6 +1573,118 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     } finally {
       agentsTiming = {};
     }
+  });
+
+  const failedWith = (status: number | undefined, code: string | undefined, message: string) => (): never => {
+    throw Object.assign(new Error(message), status === undefined ? {} : { status }, code === undefined ? {} : { code });
+  };
+  const COMMIT_ERROR = '[data-flow-commit-error]';
+  for (const [name, status, code, message] of [
+    ['a refused passkey (403)', 403, 'unlock_required', 'Unlock this machine with your passkey first.'],
+    ['a server error (500)', 500, undefined, 'The machine could not start the install.'],
+    ['a lost connection', undefined, undefined, 'The connection to this machine was lost.'],
+    [
+      'a 409 that is not "another install" (the command changed)',
+      409,
+      'fleet_setup_refused',
+      'The install command for Codex is not the one that was shown (it is now: install codex v2); nothing was run.',
+    ],
+    [
+      'a 409 that is "another install"',
+      409,
+      'fleet_setup_busy',
+      'an install is already running on this machine; wait for it to finish',
+    ],
+  ] as const) {
+    it(`Next failing with ${name}: the words stand above Next, also after the list of installed tools was read again`, async () => {
+      const run = setup({
+        scan: 'plans',
+        machines: [machine()],
+        installAnswer: failedWith(status, code, message),
+      });
+      view = await mount(run.tree);
+      await settle();
+      await interact(() => box('codex')?.click());
+      await next();
+      await later(300);
+      const words =
+        (view?.container.querySelector(COMMIT_ERROR) ?? view?.container.querySelector('[data-install-retry-error]'))
+          ?.textContent ?? '';
+      expect(pageKey()).toBe('onboarding.agents');
+      // The daemon's own sentence for any refusal that is not "another install"; the page's words for that one.
+      expect(words.length).toBeGreaterThan(0);
+      if (code !== 'fleet_setup_busy') expect(words).toContain(message.slice(0, 20));
+    });
+  }
+
+  for (const [name, status, message] of [
+    ['a refused passkey (403)', 403, 'Unlock this machine with your passkey first.'],
+    ['a server error (500)', 500, 'The machine could not start the install.'],
+  ] as const) {
+    it(`Retry failing with ${name}: the page says it above the list, and it stays after the list was read again`, async () => {
+      let calls = 0;
+      const run = setup({
+        scan: 'plans',
+        machines: [machine()],
+        installAnswer: () => {
+          calls += 1;
+          if (calls > 1) return failedWith(status, undefined, message)();
+          return {
+            outcomes: [
+              {
+                harness: 'codex',
+                outcome: 'failed',
+                cause: 'needs-admin',
+                reason: 'It needs admin rights.',
+                manualCommand: 'sudo install codex',
+                output: [],
+              },
+            ],
+          };
+        },
+      });
+      view = await mount(run.tree);
+      await settle();
+      await interact(() => box('codex')?.click());
+      await next();
+      await later(300);
+      await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
+      await later(300);
+      expect(view?.container.querySelector('[data-install-retry-error]')?.textContent).toBe(message);
+    });
+  }
+
+  it('an install refused because the command changed: the first press says so and shows the new command, the second press installs it', async () => {
+    let command = 'install codex';
+    const sent: string[] = [];
+    const run = setup({
+      scan: 'plans',
+      machines: [machine()],
+      codexCommand: () => command,
+      installAnswer: body => {
+        const shown = body.shown.find(row => row.harness === 'codex')?.command ?? '';
+        sent.push(shown);
+        if (shown !== 'install codex v2') {
+          command = 'install codex v2';
+          return failedWith(
+            409,
+            'fleet_setup_refused',
+            'The install command for Codex is not the one that was shown (it is now: install codex v2); nothing was run.',
+          )();
+        }
+        return { outcomes: [{ harness: 'codex', outcome: 'installed', command: shown, output: [] }] };
+      },
+    });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('codex')?.click());
+    await next();
+    await later(300);
+    expect(view?.container.querySelector('[data-install-retry-error]')?.textContent).toContain('nothing was run');
+    expect(view?.container.textContent).toContain('install codex v2');
+    await next();
+    await later(300);
+    expect(sent).toEqual(['install codex', 'install codex v2']);
   });
 
   it('ticking Codex too, from the first page, walks both segments in order; unticking Claude drops its pages', async () => {

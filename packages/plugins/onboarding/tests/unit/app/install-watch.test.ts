@@ -159,4 +159,23 @@ describe('what the agents page believes about an install (the pure model)', () =
     expect(late.state).toBe(state);
     expect([...state.found]).toEqual(['codex']);
   });
+  it('between the two halves of one request the daemon runs and lists nothing running: what was found stays, and Next waits', () => {
+    let out = read(initial(0), 1, progress(item('fourth', 'installing')));
+    out = read(out.state, 2, { running: true, items: [item('fourth', 'done')] });
+    expect([...out.state.found]).toEqual(['fourth']);
+    expect(out.letGo).toBe(false);
+    expect(nextAction(out.state, SLOW)).toBe('wait');
+    // The daemon has really finished: Next is the page's own again.
+    out = read(out.state, 3, { running: false, items: [item('fourth', 'done')] });
+    expect(nextAction(out.state, SLOW)).toBe('install');
+    expect(out.letGo).toBe(true);
+  });
+
+  it("a read that shows a tool running again drops that tool's old failure words", () => {
+    let state = started(initial(0), ['codex']);
+    state = answered(state, { kind: 'failed', words: { codex: 'Codex: disk full' } });
+    expect(state.failed.codex).toBe('Codex: disk full');
+    const out = read(state, 5, progress(item('codex', 'installing')));
+    expect(out.state.failed.codex).toBeUndefined();
+  });
 });
