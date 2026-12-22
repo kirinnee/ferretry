@@ -21,7 +21,7 @@ import type { AnchorHTMLAttributes, MouseEvent, Ref } from 'react';
 export interface RouteLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> {
   /** The canonical in-app pathname, built by `lib/pages/routes.ts`. */
   readonly to: string;
-  /** Invoked for a plain primary click only; the default action is prevented. */
+  /** Invoked for a plain primary click only; the default action is prevented. Without it the click is left alone (the shell routes it). */
   readonly onNavigate?: (to: string) => void;
   readonly ref?: Ref<HTMLAnchorElement>;
 }
@@ -32,8 +32,13 @@ export function RouteLink({ to, onNavigate, onClick, ...rest }: RouteLinkProps) 
       href={to}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        // No effect supplied: the click is not taken here. It stays a link, and the shell (`in-app-links.tsx`) steps its router.
+        if (onNavigate === undefined) {
+          onClick?.(event);
+          return;
+        }
         event.preventDefault();
-        onNavigate?.(to);
+        onNavigate(to);
         onClick?.(event);
       }}
       {...rest}
