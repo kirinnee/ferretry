@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import should from 'should';
@@ -16,23 +17,22 @@ const idOf = (n: number): ConversationId => ConversationIdSchema.parse(`c${Strin
 /** A disk that counts the reads each hold of the pool's lock makes, over the real one it wraps. */
 class CountingDisk implements ConversationLeaseDisk {
   readonly readsPerHold: number[] = [];
-  private held = false;
-  private reads = 0;
+  /** The hold the running code is inside of: a read outside every hold is not counted. */
+  private readonly hold = new AsyncLocalStorage<{ reads: number }>();
   constructor(private readonly inner: ConversationLeaseDisk) {}
   async exclusive<T>(harness: HistoryHarness, work: () => Promise<T>): Promise<T> {
     return await this.inner.exclusive(harness, async () => {
-      this.held = true;
-      this.reads = 0;
+      const counter = { reads: 0 };
       try {
-        return await work();
+        return await this.hold.run(counter, work);
       } finally {
-        this.held = false;
-        this.readsPerHold.push(this.reads);
+        this.readsPerHold.push(counter.reads);
       }
     });
   }
   async read(harness: HistoryHarness, conversation: ConversationId): Promise<string | undefined> {
-    if (this.held) this.reads += 1;
+    const counter = this.hold.getStore();
+    if (counter !== undefined) counter.reads += 1;
     return await this.inner.read(harness, conversation);
   }
   write(harness: HistoryHarness, conversation: ConversationId, text: string) {
@@ -113,7 +113,7 @@ export async function runLeaseSweepScenario(real: ConversationLeaseDisk, pool: s
   should(released).eql([mine]);
   // 600 dead + a reused pid + an unreadable file.
   should(removed).equal(STALE + 2);
-  should((await real.list('claude')).sort()).eql([fresh, liveSession, livePid, young, theirs].sort());
+  should([...(await real.list('claude'))].sort()).eql([fresh, liveSession, livePid, young, theirs].sort());
   should(await real.read('claude', theirs)).not.be.undefined();
   should(Math.max(...disk.readsPerHold)).be.belowOrEqual(50);
   should(Date.now() - started).be.below(60_000);

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -372,7 +373,8 @@ class FakeDisk implements ConversationLeaseDisk {
   readonly readsPerHold: number[] = [];
   /** Runs as a hold of the lock begins, before it is taken: a test's way of letting the world move after a look. */
   beforeLock: (() => void) | undefined;
-  private reads = 0;
+  /** The hold the running code is inside of: a read outside every hold is not counted. */
+  private readonly hold = new AsyncLocalStorage<{ reads: number }>();
   private queue: Promise<unknown> = Promise.resolve();
 
   /** Holds are one at a time, as the real lock makes them. */
@@ -381,12 +383,12 @@ class FakeDisk implements ConversationLeaseDisk {
     const turn = this.queue.then(async () => {
       this.calls.push(`lock ${harness}`);
       this.locks += 1;
-      this.reads = 0;
+      const counter = { reads: 0 };
       try {
-        return await work();
+        return await this.hold.run(counter, work);
       } finally {
         this.locks -= 1;
-        this.readsPerHold.push(this.reads);
+        this.readsPerHold.push(counter.reads);
         this.calls.push(`unlock ${harness}`);
       }
     });
@@ -396,7 +398,8 @@ class FakeDisk implements ConversationLeaseDisk {
 
   async read(harness: HistoryHarness, conversation: ConversationId): Promise<string | undefined> {
     this.calls.push(`read ${harness}/${conversation} locked=${String(this.locks)}`);
-    if (this.locks > 0) this.reads += 1;
+    const counter = this.hold.getStore();
+    if (counter !== undefined) counter.reads += 1;
     return this.files.get(`${harness}/${conversation}`);
   }
 

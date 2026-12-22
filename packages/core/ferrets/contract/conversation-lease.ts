@@ -295,11 +295,11 @@ function parsedLease(text: string | undefined, conversation: ConversationId): Co
 export type ConversationStanding = (session: string) => Promise<ConversationHolderStanding>;
 
 /** A lease must have gone a day unwritten before a sweep may remove it. */
-export const LEASE_SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
+const LEASE_SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
 /** How many leases a sweep judges and removes in one hold of the pool's lock. */
-export const LEASE_SWEEP_BATCH = 50;
+const LEASE_SWEEP_BATCH = 50;
 /** How long a sweep waits between two holds of the lock, so a claimant always gets a turn. */
-export const LEASE_SWEEP_PAUSE_MS = 100;
+const LEASE_SWEEP_PAUSE_MS = 100;
 
 export interface ConversationLeaseSweepOptions {
   /** The wait between batches (the daemon's clock; a test's none). */
