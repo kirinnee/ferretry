@@ -34,6 +34,24 @@ export interface MachineStrain {
   readonly diskUnread?: true;
 }
 
+/**
+ * How the daemon is keeping up, as numbers: the loop's own lateness and the free space of the disk Ferretry's state lives
+ * on. The same figures `/healthz` and the machine decision hold, with no folder, path or process name in them.
+ */
+export interface MachineHealth {
+  /** The 99th-percentile lateness of the recent loop ticks, in ms. */
+  readonly p99Ms: number;
+  /** How many ticks were late enough to count as a stall since this daemon started. */
+  readonly stalls: number;
+  /** The disk's I/O pressure now, where the host reports it. */
+  readonly ioSaturated?: boolean;
+  /** How many CPU cores and how much memory the machine has, as the host reports them; absent when it cannot say (never zero). */
+  readonly cpus?: number;
+  readonly totalMemoryBytes?: number;
+  /** The state folder's disk, one snapshot; absent when the host cannot say (never zero). */
+  readonly disk?: { readonly freeBytes: number; readonly totalBytes: number };
+}
+
 /** The event loop's read-only account of its lateness and sampled machine pressure. No write or restart lever. */
 export interface LoopPort extends WorkPort {
   /**
@@ -51,6 +69,12 @@ export interface LoopPort extends WorkPort {
   machineHold?(): MachineHold;
   /** What {@link machineHold} stands on, with how full each is ({@link MachineStrain}). Read-only; absent where `machineHold` is. */
   machineStrain?(): MachineStrain;
+  /**
+   * How the loop and the state disk are doing right now ({@link MachineHealth}), for a page that says what slows the
+   * daemon down. Read-only and cheap (the meter's own window and one `statfs`); absent on a host without metrics. It
+   * does not check who asks: the route that hands it out decides that.
+   */
+  machineHealth?(): Promise<MachineHealth>;
   /**
    * The total milliseconds the loop has been unable to run anything since this daemon started, through NOW (a late tick
    * that has not fired yet is counted). Never decreasing, so the blocked time over a window is the difference of two

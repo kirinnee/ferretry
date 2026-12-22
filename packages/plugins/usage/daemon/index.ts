@@ -73,6 +73,7 @@ import { buildContext } from './routes/context.ts';
 import { buildTime } from './routes/time.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
+import { systemHandler } from './routes/system.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
@@ -560,6 +561,12 @@ export default implementDaemon(manifest, {
         'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
         'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
         'GET /v1/usage/cost': context.cost,
+        'GET /v1/usage/system': systemHandler({
+          nowMs,
+          loop: kernel.loop,
+          terminals: () => uses.terminals.current(),
+          ferrets: needs.ferrets,
+        }),
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
           publicFeed()

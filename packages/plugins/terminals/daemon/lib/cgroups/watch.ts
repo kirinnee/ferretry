@@ -16,6 +16,7 @@
  *
  * Each ferret hears about it once per episode (a note in its own journal), not once per tick.
  */
+import type { FerretMemoryRow } from '../../../contract/ferret-memory.ts';
 import type { ResolvedLimits } from '../protocol/limits.ts';
 import { eventsGrowth } from './memory-events.ts';
 import type {
@@ -84,6 +85,8 @@ interface ScopeMemory {
   /** The biggest process at the last pressured look. */
   seen?: { readonly what: string; readonly bytes: number };
   lastCurrent: number;
+  /** `memory.current` as last read; absent when it could not be (`lastCurrent` is 0 then, for the blame order only). */
+  currentBytes?: number;
 }
 
 export interface MemoryWatchPorts {
@@ -157,6 +160,7 @@ export class FleetMemoryWatcher {
   private fleetSlowedAt: number | undefined;
   private fleetNotified = false;
   private applied: AppliedLimits | undefined;
+  private lookedAt: number | undefined;
   private killed: KilledFerret[] = [];
   private overBudget: OverBudgetFerret[] = [];
   private readonly lastKillAt = new Map<string, number>();
@@ -204,6 +208,8 @@ export class FleetMemoryWatcher {
         const state: ScopeMemory = previous ?? { events: scope.events, lastCurrent: 0 };
         state.events = scope.events;
         state.lastCurrent = scope.currentBytes ?? 0;
+        if (scope.currentBytes === undefined) delete state.currentBytes;
+        else state.currentBytes = scope.currentBytes;
         this.scopes.set(scope.scope, state);
         if (growth.high > 0) {
           const first = !slowedSessions.has(id);
@@ -260,6 +266,7 @@ export class FleetMemoryWatcher {
         else await this.recordKill(blamed.id, blamed.state.seen, now);
       }
       for (const [name] of vanished) this.scopes.delete(name);
+      this.lookedAt = now;
       this.fleetEvents = sighting.events;
       this.fleetLocalEvents = sighting.localEvents;
       this.browserEvents = sighting.browserEvents;
@@ -308,6 +315,44 @@ export class FleetMemoryWatcher {
       killed: [...this.killed],
       overBudget: [...this.overBudget],
       ...(this.applied === undefined ? {} : { applied: this.applied }),
+    };
+  }
+
+  /**
+   * What the last look kept of each running ferret's memory, handed out as it is: nothing is read here. A value that
+   * could not be read is `null`, never 0. `undefined` before the first look. Names and numbers only: the kill's
+   * `what` (a process) is never part of it.
+   */
+  memoryNow():
+    | {
+        readonly at: string;
+        readonly rows: readonly FerretMemoryRow[];
+        readonly stopped: readonly { readonly ferret: string; readonly at: string }[];
+      }
+    | undefined {
+    if (this.lookedAt === undefined) return undefined;
+    const now = this.ports.now();
+    const caps = new Map<string, number | null>();
+    for (const scope of this.applied?.scopes ?? []) {
+      if (scope.sessionId === undefined) continue;
+      const cap = scope.memoryHigh ?? scope.memoryMax ?? null;
+      caps.set(scope.sessionId, cap);
+    }
+    const rows = new Map<string, { bytes: number | null; slowed: boolean }>();
+    for (const [name, state] of this.scopes) {
+      const id = sessionOfGroup(name);
+      if (id === undefined) continue;
+      const slowed = state.throttledAt !== undefined && now - state.throttledAt <= THROTTLE_MEMORY_MS;
+      const before = rows.get(id);
+      const bytes = Math.max(before?.bytes ?? -1, state.currentBytes ?? -1);
+      rows.set(id, { bytes: bytes < 0 ? null : bytes, slowed: slowed || before?.slowed === true });
+    }
+    return {
+      at: this.ports.iso(this.lookedAt),
+      rows: [...rows].map(([ferret, row]) => ({ ferret, ...row, capBytes: caps.get(ferret) ?? null })),
+      stopped: this.killed.flatMap(entry =>
+        entry.sessionId === undefined ? [] : [{ ferret: entry.sessionId, at: entry.at }],
+      ),
     };
   }
 

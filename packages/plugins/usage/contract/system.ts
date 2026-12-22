@@ -1,0 +1,106 @@
+/**
+ * `GET /v1/usage/system`: how is this computer, and what is slowing the ferrets down? The one answer behind Insights › System.
+ *
+ * ONLY WHAT THE DAEMON ALREADY KNOWS. Nothing here measures: every figure is the kernel's last machine reading, the limits
+ * watcher's last look (every 30 seconds) or the restart queue in memory. A number that was not read is `null`, never 0, and a
+ * source that is absent (macOS, ferret limits off) says why in `why` instead of drawing a guess.
+ *
+ * NUMBERS, FIXED WORDS AND FERRET NAMES ONLY. No command, path or process name leaves, and a FERRET may not read it at all: it
+ * names every other ferret. Whether a tile is a problem is the KERNEL's own hold decision (`hold`), never a second limit set here.
+ */
+import { z } from 'zod';
+import { InstantSchema } from './common.ts';
+
+const Bytes = z.number().int().nonnegative();
+const Count = z.number().int().nonnegative();
+
+/** The most ferrets one answer lists; the page shows the largest ten and the rest behind "Show all". */
+export const SYSTEM_LIMITS = { ferrets: 200, waiting: 100 } as const;
+
+export const SystemHeadlineSchema = z.strictObject({
+  /** The worst thing, by weight: a start hold, a pause of optional work, ferrets slowed, nothing, or the kernel could not tell. */
+  kind: z.enum(['unknown', 'start-hold', 'optional-paused', 'ferrets-slowed', 'ok']),
+  /** `problem` is the only tone that is coloured, and it always comes with the words. */
+  tone: z.enum(['ok', 'problem', 'unknown']),
+  /** One number and one consequence. */
+  text: z.string().min(1).max(160),
+  /** At most one short sentence, only when it helps. */
+  also: z.string().min(1).max(120).optional(),
+});
+
+const Tile = {
+  /** The kernel's own decision names this one of the reasons it holds starts or sheds work. */
+  problem: z.boolean(),
+};
+
+export const SystemViewSchema = z.strictObject({
+  v: z.literal(1),
+  at: InstantSchema,
+  headline: SystemHeadlineSchema,
+  /** `perCpu` is load per core (1 = every core busy); `null`: not read. */
+  load: z.strictObject({ perCpu: z.number().nonnegative().finite().nullable(), cpus: Count.nullable(), ...Tile }),
+  /** Free is what can still be given out (the kernel's own available-memory opinion); `null`: not known (macOS has none). */
+  memory: z.strictObject({ freeBytes: Bytes.nullable(), totalBytes: Bytes.nullable(), ...Tile }),
+  /** The disk Ferretry's own state lives on. */
+  disk: z.strictObject({ freeBytes: Bytes.nullable(), totalBytes: Bytes.nullable(), ...Tile }),
+  daemon: z.strictObject({
+    rssBytes: Bytes.nullable(),
+    /** The 99th-percentile delay of the daemon's own loop, in ms. */
+    p99Ms: z.number().nonnegative().finite().nullable(),
+    stalls: Count.nullable(),
+    /** `false` only when the kernel itself calls the loop slow; `null` when it cannot tell. */
+    keepingUp: z.boolean().nullable(),
+    ...Tile,
+  }),
+  /** The kernel's start decision; `null` when it cannot tell (never read as healthy). */
+  hold: z
+    .strictObject({
+      holdStarts: z.boolean(),
+      shedOptional: z.boolean(),
+      reason: z.enum(['healthy', 'delay', 'memory', 'daemon-memory', 'load', 'disk']),
+    })
+    .nullable(),
+  ferrets: z.discriminatedUnion('known', [
+    z.strictObject({
+      known: z.literal(true),
+      /** When the watcher last looked. */
+      readAt: InstantSchema,
+      /** Largest memory first; a ferret whose memory was not read comes last with `memoryBytes: null`. */
+      rows: z
+        .array(
+          z.strictObject({
+            id: z.string().min(1),
+            name: z.string().min(1),
+            memoryBytes: Bytes.nullable(),
+            capBytes: Bytes.nullable(),
+            slowed: z.boolean(),
+          }),
+        )
+        .max(SYSTEM_LIMITS.ferrets),
+    }),
+    z.strictObject({
+      known: z.literal(false),
+      why: z.enum(['limits-off', 'macos', 'no-cgroups', 'not-yet', 'unavailable']),
+    }),
+  ]),
+  waiting: z.strictObject({
+    /** Restarts waiting for their ferret's next idle moment; `null`: Ferrets could not say. */
+    restarts: z
+      .array(
+        z.strictObject({
+          id: z.string().min(1),
+          name: z.string().min(1),
+          reason: z.enum(['mid-turn', 'in-flight', 'own-session', 'blocked']),
+          since: InstantSchema,
+        }),
+      )
+      .max(SYSTEM_LIMITS.waiting)
+      .nullable(),
+    /** Ferrets stopped for too much memory since this daemon started (the last 20 it still holds), newest first; `null`: not known. */
+    stopped: z
+      .array(z.strictObject({ id: z.string().min(1), name: z.string().min(1), at: InstantSchema }))
+      .max(SYSTEM_LIMITS.waiting)
+      .nullable(),
+  }),
+});
+export type SystemView = z.infer<typeof SystemViewSchema>;

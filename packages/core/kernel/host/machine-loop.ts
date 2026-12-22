@@ -1,10 +1,14 @@
-import type { Log, LoopPort, MachinePressure, WorkPort } from '../contract/ports.ts';
+import type { Log, LoopPort, MachineHealth, MachinePressure, WorkPort } from '../contract/ports.ts';
 import { createLoopMeter, type IoPressureSource, type LoopMeter, type LoopWatchdogPort } from './loop-health.ts';
 import { armMachineLoadGuard } from './machine-load-guard.ts';
 
 /** The host opts into measurement; test hosts can supply a private pressure reader or leave it absent. */
 export interface MachineLoopHealth {
   readonly disk?: () => Promise<number | undefined>;
+  /** The machine's cores and memory, read once from the host facts. */
+  readonly machine?: { readonly cpus: number; readonly totalMemoryBytes: number };
+  /** The same disk as bytes, one snapshot; `machineHealth` hands out the numbers and never the folder. */
+  readonly diskSpace?: () => Promise<{ readonly freeBytes: number; readonly totalBytes: number } | undefined>;
   readonly ioPressure?: IoPressureSource;
   readonly watchdog?: () => LoopWatchdogPort;
   readonly pressure?: () => MachinePressure;
@@ -28,6 +32,26 @@ export function createMachineLoopMeter(options: Parameters<typeof createLoopMete
         ...(health?.pressure === undefined ? {} : { pressure: machine.pressure }),
         machineHold: machine.view,
         machineStrain: machine.strain,
+        machineHealth: async (): Promise<MachineHealth> => {
+          const view = meter.view();
+          const space = await health?.diskSpace?.().catch(() => undefined);
+          const usable =
+            space !== undefined &&
+            Number.isFinite(space.freeBytes) &&
+            Number.isFinite(space.totalBytes) &&
+            space.totalBytes > 0 &&
+            space.freeBytes >= 0 &&
+            space.freeBytes <= space.totalBytes;
+          return {
+            p99Ms: view.p99Ms,
+            stalls: view.stalls,
+            ...(health?.machine === undefined || !(health.machine.cpus > 0) || !(health.machine.totalMemoryBytes > 0)
+              ? {}
+              : { cpus: health.machine.cpus, totalMemoryBytes: health.machine.totalMemoryBytes }),
+            ...(view.io === undefined ? {} : { ioSaturated: view.io.saturated }),
+            ...(usable ? { disk: { freeBytes: space.freeBytes, totalBytes: space.totalBytes } } : {}),
+          };
+        },
       };
     },
     stopMachine: () => machine?.stop(),

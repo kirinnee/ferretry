@@ -136,3 +136,29 @@ test('the port names a nearly full disk and low memory with how much is free', a
   expect(port.machineStrain?.()).toEqual({ disk: 0.03, memory: 0.02 });
   loop.stopMachine();
 });
+
+test('machine health hands out the loop and the state disk as numbers, and a doubtful disk is absent, never zero', async () => {
+  const loop = createMachineLoopMeter({ nowMs: () => 0 });
+  let space: { freeBytes: number; totalBytes: number } | undefined = { freeBytes: 40, totalBytes: 100 };
+  const port = loop.port(
+    {
+      pressure: () => ({ loadPerCpu: 0, daemonRssBytes: 1 }),
+      diskSpace: async () => space,
+      machine: { cpus: 8, totalMemoryBytes: 1000 },
+    },
+    { observe: () => () => undefined },
+    log,
+  );
+  expect(await port.machineHealth?.()).toEqual({
+    p99Ms: 0,
+    stalls: 0,
+    cpus: 8,
+    totalMemoryBytes: 1000,
+    disk: { freeBytes: 40, totalBytes: 100 },
+  });
+  for (const doubtful of [undefined, { freeBytes: 101, totalBytes: 100 }, { freeBytes: 1, totalBytes: 0 }]) {
+    space = doubtful;
+    expect((await port.machineHealth?.())?.disk).toBeUndefined();
+  }
+  loop.stopMachine();
+});
