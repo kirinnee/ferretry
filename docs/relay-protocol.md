@@ -2164,10 +2164,12 @@ Pages are whole records and meet exactly at `start`; a page asked of a file that
 session's transcript is `409 log_cursor_stale`. An older daemon answers `unknown_route` and the chat
 keeps reading `/logs`.
 Each page also carries `offsets`, one byte offset per line of `log`, so a row knows where it came from.
-`GET /v1/ferrets/:ferretId/log-search?q=…&who=all|me|agent&tools=0|1` searches the whole transcript and
-answers every match oldest first with that same offset and a scrubbed snippet; the chat loads pages back
-to a match's offset and scrolls to the row that holds it. A search is asked once per query and is not
-conditional.
+`GET /v1/ferrets/:ferretId/conversation-search?q=…&who=all|me|agent&tools=true|false&before=<epoch>.<seq>` searches the
+Tail's log of the conversation, newest first, one bounded look per page (2,000 rows or 8 MiB, at most 50 hits), and answers
+`{ v, ferret, hits[{ recordId, version, kind, snippet, at? }], more, scanned }`: the daemon masks each candidate row
+before it matches, so a secret never matches and no snippet carries one, and the answer never echoes the words asked. `more` is the cursor of the next page (`null`: the
+start of the log). The chat jumps to a hit with `conversation-around?recordId=<id>`. A search is asked once per query and is
+not conditional.
 
 **New records are read forward from a byte, and every page says where its whole records end.** A `log-page`
 is `{ v: 2, ferret, log, start, end, file, offsets }`. `end` is the byte just after the last WHOLE record the read
