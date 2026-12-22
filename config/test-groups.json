@@ -133,6 +133,10 @@
       "job": "a",
       "prefixes": [
         "packages/core/mailbox/",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/project-move-b.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/project-move-c.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/project-move-d.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/project-move.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-b.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-g.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts",

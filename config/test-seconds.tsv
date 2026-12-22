@@ -6201,9 +6201,9 @@ int	11.1	packages/core/ferrets/tests/integration/daemon/worktrees/archived-trash
 int	0	packages/core/ferrets/tests/integration/daemon/worktrees/filesystem.test.ts
 int	0.9	packages/core/ferrets/tests/integration/daemon/worktrees/git-gateway.test.ts
 int	0.1	packages/core/ferrets/tests/integration/daemon/worktrees/kernel-host-io.test.ts
-int	13.8	packages/core/ferrets/tests/integration/daemon/worktrees/project-move.test.ts
+int	20.5	packages/core/ferrets/tests/integration/daemon/worktrees/project-move.test.ts
 int	0.7	packages/core/ferrets/tests/integration/daemon/worktrees/project-repo.test.ts
-int	12.6	packages/core/ferrets/tests/integration/daemon/worktrees/quarantine.test.ts
+int	22.1	packages/core/ferrets/tests/integration/daemon/worktrees/quarantine.test.ts
 int	0	packages/core/ferrets/tests/integration/daemon/worktrees/queue.test.ts
 int	0.1	packages/core/ferrets/tests/integration/daemon/worktrees/repo-access.test.ts
 int	0.4	packages/core/ferrets/tests/integration/daemon/worktrees/repo-list-limits.test.ts
@@ -6214,7 +6214,7 @@ int	0.3	packages/core/ferrets/tests/integration/daemon/worktrees/service-group.t
 int	6.3	packages/core/ferrets/tests/integration/daemon/worktrees/service.test.ts
 int	0	packages/core/ferrets/tests/integration/daemon/worktrees/state-registry.test.ts
 int	5.3	packages/core/ferrets/tests/integration/daemon/worktrees/terminal-roots.test.ts
-int	7.1	packages/core/ferrets/tests/integration/daemon/worktrees/tidy-safety.test.ts
+int	17.8	packages/core/ferrets/tests/integration/daemon/worktrees/tidy-safety.test.ts
 int	13.5	packages/core/ferrets/tests/integration/daemon/worktrees/trash-a.test.ts
 int	20.2	packages/core/ferrets/tests/integration/daemon/worktrees/trash-b.test.ts
 int	9.2	packages/core/ferrets/tests/integration/daemon/worktrees/trash-c.test.ts
@@ -7540,3 +7540,10 @@ scripts	0.7	scripts/validate/unit-budgets.test.ts
 scripts	8.6	scripts/validate/unwired-seams.test.ts
 scripts	0.0	scripts/validate/upgrade-fixture.test.ts
 scripts	10.8	scripts/validate/vocabulary.test.ts
+int	23.2	packages/core/ferrets/tests/integration/daemon/worktrees/quarantine-b.test.ts
+int	22.6	packages/core/ferrets/tests/integration/daemon/worktrees/quarantine-c.test.ts
+int	22.3	packages/core/ferrets/tests/integration/daemon/worktrees/quarantine-d.test.ts
+int	20.3	packages/core/ferrets/tests/integration/daemon/worktrees/project-move-b.test.ts
+int	20.3	packages/core/ferrets/tests/integration/daemon/worktrees/project-move-c.test.ts
+int	20.5	packages/core/ferrets/tests/integration/daemon/worktrees/project-move-d.test.ts
+int	17.6	packages/core/ferrets/tests/integration/daemon/worktrees/tidy-safety-b.test.ts

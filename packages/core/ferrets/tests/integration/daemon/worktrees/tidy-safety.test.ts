@@ -1,9 +1,6 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import path from 'node:path';
-import { cp, rename } from 'node:fs/promises';
-import * as contract from '@ferretry/core-ferrets/contract';
 import type { WorktreeRemovalRequest } from '@ferretry/core-ferrets/contract';
-import * as worktreeFeature from '../../../../daemon/features/worktrees.feature.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
 
@@ -36,44 +33,6 @@ async function fixture(label: string) {
 afterAll(cleanupTempDirectories);
 
 describe('Tidy data-loss regressions', () => {
-  test('MUST 1: the plugin removal contract requires a head and identity and accepts no loss flags', () => {
-    const removeWorktree = async () => ({
-      path: '/synthetic',
-      branch: 'feature',
-      branchRetained: true,
-      branchBlockers: [],
-      removedAt: '2026-11-01T00:00:00.000Z',
-    });
-    expect(worktreeFeature.worktreePortFor).toBeDefined();
-    expect(worktreeFeature.worktreePortFor('tidy', { removeWorktree }).removeWorktree).toBe(removeWorktree);
-    for (const needer of ['projects', 'pulls', 'arbitrary'])
-      expect('removeWorktree' in worktreeFeature.worktreePortFor(needer, { removeWorktree })).toBe(false);
-    const schema = contract.GuardedWorktreeRemovalRequestSchema;
-    expect(schema).toBeDefined();
-    const safe = {
-      path: '/synthetic/tree',
-      expectedHead: 'a'.repeat(40),
-      expectedIdentity: {
-        recordId: 'registry-row',
-        branchRef: 'refs/heads/feature',
-        checkout: '1:2',
-        head: 'a'.repeat(40),
-      },
-    };
-    expect(schema.safeParse(safe).success).toBe(true);
-    for (const field of ['expectedHead', 'expectedIdentity']) {
-      const invalid = { ...safe };
-      delete invalid[field as keyof typeof safe];
-      expect(schema.safeParse(invalid).success).toBe(false);
-    }
-    for (const [field, value] of [
-      ['overrides', []],
-      ['confirmations', []],
-      ['deleteBranch', true],
-    ] as const)
-      expect(schema.safeParse({ ...safe, [field]: value }).success).toBe(false);
-  });
-
   test('MUST 2: an unrelated managed branch at the same SHA cannot inherit a reviewed identity', async () => {
     const w = await fixture('same-sha');
     const other = await w.built.service.create({
@@ -128,31 +87,6 @@ describe('Tidy data-loss regressions', () => {
       );
   });
 
-  test('MUST 2: a new eligible registry record at the reviewed path cannot inherit consent', async () => {
-    const w = await fixture('new-record');
-    const state = w.state.port([contract.WorktreesFile]);
-    await state.update(contract.WorktreesFile, current => ({
-      ...current!,
-      worktrees: current!.worktrees.map(row => ({ ...row, ownershipToken: 'new-record-token' })),
-    }));
-    const gitDir = (await setupGit(w.target, 'rev-parse', '--absolute-git-dir')).trim();
-    await Bun.write(path.join(gitDir, 'worktree-owner'), 'new-record-token');
-    expect((await w.built.service.checkRemoval(w.target, undefined, true)).removable).toBe(true);
-    const result = await w.built.service.remove(w.request).catch(error => error);
-    expect(result.code).toBe('unsafe_remove');
-    expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
-  });
-
-  test('MUST 2: a clean directory replacement with copied metadata cannot inherit consent', async () => {
-    const w = await fixture('new-inode');
-    await rename(w.target, `${w.target}-original`);
-    await cp(`${w.target}-original`, w.target, { recursive: true });
-    expect((await w.built.service.checkRemoval(w.target, undefined, true)).removable).toBe(true);
-    const result = await w.built.service.remove(w.request).catch(error => error);
-    expect(result.code).toBe('unsafe_remove');
-    expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
-  });
-
   test('override-able blockers still yield a reviewed identity, and removal still needs each override', async () => {
     const w = await fixture('override-able');
     await setupGit(w.target, 'commit', '--allow-empty', '-m', 'feat: not pushed');
@@ -179,14 +113,6 @@ describe('Tidy data-loss regressions', () => {
     expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(false);
   });
 
-  test('a blocker no override can clear yields no reviewed identity, whatever else is accepted', async () => {
-    const w = await fixture('no-override');
-    await Bun.write(path.join(w.target, 'notes.txt'), 'untracked\n');
-    const decision = await w.built.service.checkRemoval(w.target, w.target, true);
-    expect(decision.blockers.some(blocker => blocker.override === undefined)).toBe(true);
-    expect(decision.reviewedIdentity).toBeUndefined();
-  });
-
   test('an incomplete attached-branch read at the mutation boundary keeps the checkout', async () => {
     const w = await fixture('truncated-branch');
     const spawn = w.io.git.runBytes;
@@ -197,26 +123,4 @@ describe('Tidy data-loss regressions', () => {
     await expect(w.built.service.remove(w.request)).rejects.toBeDefined();
     expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
   });
-
-  for (const change of ['detached', 'ignored'] as const)
-    test(`MUST 4: keeps ${change} content introduced at the final head check`, async () => {
-      const w = await fixture(change);
-      await Bun.write(path.join(w.repository.root, '.git/info/exclude'), 'late-ignored\n');
-      const spawn = w.io.git.runBytes;
-      let changed = false;
-      w.io.git.runBytes = async (program, args, options) => {
-        if (!changed && args.includes('rev-parse') && args.includes('--verify') && args.at(-1) === 'HEAD') {
-          changed = true;
-          if (change === 'detached') await setupGit(w.target, 'checkout', '--detach', w.request.expectedHead!);
-          else await Bun.write(path.join(w.target, 'late-ignored'), 'keep my data\n');
-        }
-        return await spawn(program, args, options);
-      };
-      const result = await w.built.service.remove(w.request).catch(error => error);
-      expect(changed).toBe(true);
-      expect(result.code).toBe('unsafe_remove');
-      expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
-      if (change === 'ignored')
-        expect(await Bun.file(path.join(w.target, 'late-ignored')).text()).toBe('keep my data\n');
-    });
 });
