@@ -12,8 +12,6 @@ import {
 import { CloneRefusal } from '../../../daemon/lib/account/clone-parts.ts';
 import { effectiveAgentControl } from '@ferretry/core-ferrets/contract';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
-import { CLONE_LOOSENINGS_LIMIT, CloneReviewSettingsSchema } from '../../../contract/index.ts';
-import type { ConfigText } from '../../../daemon/lib/ports.ts';
 import { configText, DEFAULT_WARDEN_CONFIG } from './fixtures/config-text.ts';
 
 const analyseCloneSettings = (
@@ -340,36 +338,6 @@ describe('clone settings: loosening is flagged per key', () => {
     should(by).eql({ 'layers.jev': true, intervalMinutes: false });
   });
 
-  it('says what a loosening key would loosen, in the judge’s own sentences, and only for a key that does', () => {
-    const theirs = MINE.replace('jev: false # off on purpose', 'jev: true').replace(
-      'intervalMinutes: 5',
-      'intervalMinutes: 10',
-    );
-    const { review } = rowsOf(warden({ theirs }), BASE_OF_MINE);
-    const by = Object.fromEntries(review.keys.map(row => [row.key, row.loosenings]));
-    should(by).eql({ 'layers.jev': ['Jev may now spend'], intervalMinutes: undefined });
-  });
-
-  it('a key that loosens more than the review can list is cut to the schema’s limit, and the whole review still parses', () => {
-    const many = (count: number): ConfigText => ({
-      ...configText,
-      loosening: (_path, _effective, text) =>
-        text === MINE ? [] : Array.from({ length: count }, (_, i) => `thing ${String(i + 1)}`),
-    });
-    const theirs = MINE.replace('jevUsdPerDay: 1', 'jevUsdPerDay: 5');
-    const review = (count: number) =>
-      reviewCloneSettings(analyse([warden({ theirs })], { 'warden.yaml': BASE_OF_MINE }, many(count))).map(file =>
-        CloneReviewSettingsSchema.parse(file),
-      )[0]?.keys[0];
-    should(review(8)?.loosenings).have.length(8);
-    const nine = review(9);
-    should(nine?.loosenings).have.length(CLONE_LOOSENINGS_LIMIT);
-    should(nine?.loosenings?.[CLONE_LOOSENINGS_LIMIT - 1]).equal('and 2 more');
-    should(nine?.loosenings?.[0]).equal('thing 1');
-    should(review(40)?.loosenings?.at(-1)).equal('and 33 more');
-    should(nine?.loosens).equal(true);
-  });
-
   it('flags a raised cap, not a lowered one', () => {
     const raised = rowsOf(warden({ theirs: MINE.replace('jevUsdPerDay: 1', 'jevUsdPerDay: 5') }), BASE_OF_MINE);
     should(raised.review.keys[0]?.loosens).equal(true);
@@ -500,10 +468,10 @@ describe('clone settings: a document that cannot be copied', () => {
     should(() => planCloneSettings(analysis, undefined)).throw(/Nothing was changed/);
   });
 
-  it(`a \${secret:NAME} reference stays a reference in the review`, () => {
+  it('a ${secret:NAME} reference stays a reference in the review', () => {
     const theirs = `${MINE}investigation:\n  token: \${secret:JEV_API_KEY}\n`;
     const text = JSON.stringify(reviewCloneSettings(analyseCloneSettings([warden({ theirs })], undefined)));
-    should(text).containEql(`\${secret:JEV_API_KEY}`);
+    should(text).containEql('${secret:JEV_API_KEY}');
   });
 
   it('a document sent twice is refused', () => {

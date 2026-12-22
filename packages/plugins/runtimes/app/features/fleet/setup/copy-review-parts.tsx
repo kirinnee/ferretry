@@ -229,15 +229,8 @@ export function SettingsPicker({
                 <span>
                   <span className="font-mono">{key.key}</span>: {key.mine === undefined ? 'unset here' : key.mine} →{' '}
                   {key.theirs === undefined ? 'removed' : key.theirs}
-                  {key.loosens === true && key.loosenings === undefined
-                    ? ' (loosens what this machine may spend or its agents may do)'
-                    : ''}
+                  {key.loosens === true ? ' (loosens what this machine may spend or its agents may do)' : ''}
                 </span>
-                {key.loosenings === undefined ? null : (
-                  <span className="text-warn" data-copy-key-loosens="">
-                    Taking this loosens: {key.loosenings.join('; ')}
-                  </span>
-                )}
                 {pick.docs.has(doc.path) ? (
                   <span className="flex flex-wrap items-center gap-3">
                     {(['take', 'keep'] as const).map(choice => (

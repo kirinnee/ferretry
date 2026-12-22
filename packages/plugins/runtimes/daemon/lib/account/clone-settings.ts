@@ -20,7 +20,6 @@
  * names a credential, a secret-store entry or the target of a `${secret:NAME}` reference.**
  */
 import {
-  CLONE_LOOSENINGS_LIMIT,
   CLONE_SETTINGS_KEYS_LIMIT,
   type CloneKeyChoice,
   type CloneOutcome,
@@ -237,8 +236,6 @@ interface Row {
   readonly mine?: unknown;
   readonly theirs?: unknown;
   readonly loosens?: boolean;
-  /** The sentences taking this key would loosen, the same ones the owner's confirmation of the change shows. */
-  readonly loosenings?: readonly string[];
 }
 
 interface FileAnalysis {
@@ -518,13 +515,6 @@ function analyseFile(
   };
 }
 
-/** The sentences a row lists, cut to what the review's wire schema holds: the last place says how many more there are. */
-function capLoosenings(sentences: readonly string[]): readonly string[] {
-  if (sentences.length <= CLONE_LOOSENINGS_LIMIT) return sentences;
-  const kept = sentences.slice(0, CLONE_LOOSENINGS_LIMIT - 1);
-  return [...kept, `and ${String(sentences.length - kept.length)} more`];
-}
-
 /** Each row flagged when taking it alone would loosen what this machine may spend or what its agents may do. */
 function withLoosening(
   config: ConfigText,
@@ -542,9 +532,7 @@ function withLoosening(
     if (!KEY_CHOICES[row.outcome].includes('take')) return row;
     const taken = new Map([[row.key, { value: theirs.get(row.key), present: theirs.has(row.key) }]]);
     const sentences = looseningOf(config, path, input.effective, mergedText(config, path, input, root, taken));
-    if (sentences === undefined) return row;
-    const added = [...sentences].filter(sentence => !already.has(sentence));
-    return { ...row, loosens: added.length > 0, ...(added.length > 0 ? { loosenings: capLoosenings(added) } : {}) };
+    return sentences === undefined ? row : { ...row, loosens: [...sentences].some(sentence => !already.has(sentence)) };
   });
 }
 
@@ -598,7 +586,6 @@ export function reviewCloneSettings(analysis: CloneSettingsAnalysis): CloneRevie
       ...(row.mine === undefined ? {} : { mine: display(row.mine) }),
       ...(row.theirs === undefined ? {} : { theirs: display(row.theirs) }),
       ...(row.loosens === true ? { loosens: true } : {}),
-      ...(row.loosenings === undefined ? {} : { loosenings: [...row.loosenings] }),
     })),
   }));
 }

@@ -122,9 +122,6 @@ export const CLONE_SETTINGS_DOCS = ['warden.yaml', 'learning.yaml', 'voice.yaml'
 export const CloneSettingsDocSchema = z.enum(CLONE_SETTINGS_DOCS);
 export type CloneSettingsDoc = z.infer<typeof CloneSettingsDocSchema>;
 
-/** The most sentences one review key lists of what taking it would loosen; the daemon cuts to this, so a long list never fails the parse. */
-export const CLONE_LOOSENINGS_LIMIT = 8;
-
 /** The most keys one settings document lists: a configuration file is far smaller than this. */
 export const CLONE_SETTINGS_KEYS_LIMIT = 2048;
 
@@ -154,8 +151,6 @@ export const CloneReviewSettingsSchema = z.strictObject({
         theirs: z.string().optional(),
         /** Taking this key would loosen what this machine may spend or what its agents may do. */
         loosens: z.boolean().optional(),
-        /** What taking it would loosen, in the words the owner's confirmation of that change shows (one sentence each). */
-        loosenings: z.array(NonEmptyStringSchema).max(CLONE_LOOSENINGS_LIMIT).optional(),
       }),
     )
     .max(CLONE_SETTINGS_KEYS_LIMIT),
