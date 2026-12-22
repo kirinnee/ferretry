@@ -39,7 +39,7 @@ const WORDS: Readonly<Record<string, Words>> = {
   },
   'onboarding.name': {
     name: 'Machine name',
-    words: "Named after this computer's host name.",
+    words: 'Set. You can change it any time.',
     href: daemon => daemonSettingsHref(daemon),
   },
   'warden.warden': {
