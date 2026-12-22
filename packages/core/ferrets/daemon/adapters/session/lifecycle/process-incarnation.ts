@@ -58,12 +58,16 @@ class PsProcessIncarnation implements ProcessIncarnation, ProcessProbing {
   async probe(pid: number): Promise<ProcessProbe> {
     if (!Number.isSafeInteger(pid) || pid <= 0) return { state: 'unknown' };
     try {
-      const { exitCode, stdout } = await this.spawn.run('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      const { exitCode, signal, stdout, stderr } = await this.spawn.run('ps', ['-o', 'lstart=', '-p', String(pid)], {
         env: { LC_ALL: 'C', TZ: 'UTC0' },
       });
       if (exitCode === 0) return { state: 'running', start: psStartSeconds(stdout) };
-      // `ps -p` of a pid that does not exist answers 1 with nothing printed; any other failure proves nothing.
-      return exitCode === 1 && stdout.trim() === '' ? { state: 'gone' } : { state: 'unknown' };
+      // `ps -p` of a pid that does not exist answers 1 with NOTHING on either stream. Anything else — a message on
+      // stderr, a timeout or a kill (no exit code, a signal), another code — proves nothing. A spawn error (`ps`
+      // itself missing included) lands in the catch: `ENOENT` means "no such process" only for the Linux `/proc` read.
+      return exitCode === 1 && signal === null && stdout.trim() === '' && stderr.trim() === ''
+        ? { state: 'gone' }
+        : { state: 'unknown' };
     } catch {
       return { state: 'unknown' };
     }

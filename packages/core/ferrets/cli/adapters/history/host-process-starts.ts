@@ -26,14 +26,15 @@ export function psStart(text: string): number | undefined {
   return Number.isFinite(millis) && millis > 0 ? Math.floor(millis / 1000) : undefined;
 }
 
+/** The errors a read of `/proc/<pid>/stat` answers when there is no such process. Only the Linux read may mean that. */
+const NO_SUCH_PROCESS = new Set(['ENOENT', 'ESRCH']);
+
 /**
  * The host's own record of when a process started: `/proc` on Linux, `ps` elsewhere.
  *
  * The value is only ever compared with another read on the same host, so each platform's own unit is fine. `ps` is
  * named by absolute path so a minimal `PATH` can neither miss it nor be handed another.
  */
-const NO_SUCH_PROCESS = new Set(['ENOENT', 'ESRCH']);
-
 export class HostProcessStarts implements ProcessStartSource {
   constructor(
     private readonly platform: string,
@@ -43,25 +44,37 @@ export class HostProcessStarts implements ProcessStartSource {
 
   async probe(pid: number): Promise<ProcessProbe> {
     if (!Number.isSafeInteger(pid) || pid <= 0) return { state: 'unknown' };
-    try {
-      if (this.platform === 'linux') {
+    if (this.platform === 'linux') {
+      try {
         const text = await readFile(join(this.procRoot, String(pid), 'stat'), 'utf8');
         return { state: 'running', start: procStatStart(text) };
+      } catch (error) {
+        return NO_SUCH_PROCESS.has((error as NodeJS.ErrnoException).code ?? '')
+          ? { state: 'gone' }
+          : { state: 'unknown' };
       }
+    }
+    try {
       const child = Bun.spawn([this.psExecutable, '-o', 'lstart=', '-p', String(pid)], {
         stdin: 'ignore',
         stdout: 'pipe',
-        stderr: 'ignore',
+        stderr: 'pipe',
         env: { LC_ALL: 'C', TZ: 'UTC0' },
       });
-      const [text, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+      const [text, errors, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
       if (code === 0) return { state: 'running', start: psStart(text) };
-      // `ps -p` of a pid that does not exist answers 1 with nothing printed; any other failure proves nothing.
-      return code === 1 && text.trim() === '' ? { state: 'gone' } : { state: 'unknown' };
-    } catch (error) {
-      return NO_SUCH_PROCESS.has((error as NodeJS.ErrnoException).code ?? '')
+      // `ps -p` of a pid that does not exist answers 1 with NOTHING on either stream. Anything else — a message on
+      // stderr, a kill by a signal, another code — proves nothing. A spawn error (`ps` itself missing included) lands
+      // in the catch: `ENOENT` means "no such process" only for the Linux `/proc` read above.
+      return code === 1 && child.signalCode === null && text.trim() === '' && errors.trim() === ''
         ? { state: 'gone' }
         : { state: 'unknown' };
+    } catch {
+      return { state: 'unknown' };
     }
   }
 
