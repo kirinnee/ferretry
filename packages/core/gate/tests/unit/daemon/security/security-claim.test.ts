@@ -116,6 +116,15 @@ describe('G114 G115 PATCH /v1/security takes the proof it widens on, in the queu
     expect(taken()).toBe(1);
   });
 
+  test('a remote raise whose call carries no governance answer is refused, no proof is taken, nothing is written', async () => {
+    const { taken, writes, routes, callAs } = setup();
+    const raise = callAs({ unlockValidityHours: 12 });
+    const call = { ...raise.call, governance: undefined } as unknown as CallContext;
+    expect(await refusedWith(routes['PATCH /v1/security'](call))).toBe(403);
+    expect(taken()).toBe(0);
+    expect(writes).toHaveLength(0);
+  });
+
   test('G114 G115 G131 a loosen-security proof never confirms a config loosening, judged first or not: the raise still takes it', async () => {
     const { taken, writes, routes, callAs, standingOf } = setup();
     const widen = callAs({ unlockValidityHours: 12 });

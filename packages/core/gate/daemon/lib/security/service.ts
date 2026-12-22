@@ -146,7 +146,7 @@ export class SecuritySettingsService {
 
   async #patchNow(patch: SecuritySettingsPatch, caller: SecurityCaller): Promise<SecurityPatchOutcome> {
     const read = this.#read();
-    // A damaged document is not a base to change; only the machine may replace it, whole.
+    // A document that is not in effect is not a base to change: nobody saves into it, the machine included.
     if (read.source === 'damaged' && !caller.hostLocal) return { ok: false, refusal: 'unavailable' };
     const current = read.settings;
     const next: SecuritySettings = { ...current, ...patch };
