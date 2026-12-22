@@ -16,7 +16,7 @@ parts are deliberately NOT taught: a Durian `chart` fence and the `codewalk` are
 chart's formulas have no bound on their work, and the code walk's notes are set as HTML), so a chart is the `fy-render`
 chart. `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw, or be one it names as shown as code.
-**Interim (r12 H11a, until the parser runs off the main thread):** an `animation` fence and the `:::tabs` and
+An `animation` fence and the `:::tabs` and
 `:::accordion` containers are shown as code too, their source as written, and the guide says so; and a message over the
 pre-parse limits is not parsed at all: it is shown as plain text under the note "shown as plain text"
 (`app/hypermedia/limits.ts`, `plain-fallback.tsx`). References (`@file`, `:agent`, …) stay owned by

@@ -9,9 +9,9 @@
  */
 import { daemonSettingsHref, useFerretWorkspace } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
-import type { AppComponent, PluginClient, RendererProps } from '@ferretry/kernel/manifest';
+import { endpointsClient, type AppComponent, type PluginClient, type RendererProps } from '@ferretry/kernel/manifest';
+import { SkillsEndpoints } from '../../contract/index.ts';
 import { type ReactNode, useEffect, useState } from 'react';
-import { readFerretSkills, readMachineSkills } from '../lib/client.ts';
 import { referenceScope, skillNameOf } from '../lib/skills-model.ts';
 
 /** The id Skills' manifest gives its `ferret.side` panel. */
@@ -25,10 +25,11 @@ export async function proveSkill(
   name: string,
   ferretId: string | undefined,
 ): Promise<boolean> {
+  const api = endpointsClient(SkillsEndpoints, client);
   try {
     if (ferretId !== undefined)
-      return (await readFerretSkills(client, ferretId)).skills.some(skill => skill.name === name);
-    const machine = await readMachineSkills(client);
+      return (await api.forComposer({ params: { ferretId } })).skills.some(skill => skill.name === name);
+    const machine = await api.inventory({});
     return [...machine.homes, ...machine.projects].some(place => place.skills.some(skill => skill.name === name));
   } catch {
     // Absence is honest: a read this caller may not make proves nothing.

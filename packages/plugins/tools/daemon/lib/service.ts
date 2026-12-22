@@ -20,7 +20,6 @@ import {
   type ToolPackageSummary,
   type ToolRemoveAnswer,
   type ToolShowAnswer,
-  type ToolSignInRow,
   type ToolUseAnswer,
   type ToolUseRequest,
 } from '../../contract/index.ts';
@@ -130,19 +129,6 @@ export class ToolsService {
       installs += Object.keys(file.tools[tool]?.installs ?? {}).length;
     const unconfirmed = this.#unconfirmed(tool, await this.#anyHeld());
     return { package: summary(found.package, found.skillFiles, installs, unconfirmed), installs: rows };
-  }
-
-  async signInRows(): Promise<readonly ToolSignInRow[]> {
-    const rows = await this.#rows(await this.#packages(), undefined);
-    return rows.map(row => ({
-      kind: 'tool' as const,
-      id: `${row.project.id}/${row.tool}/${row.install}`,
-      name: row.label,
-      project: row.project,
-      state: row.signIn,
-      expiry: row.expiry,
-      renewable: row.selfMaintaining,
-    }));
   }
 
   /**

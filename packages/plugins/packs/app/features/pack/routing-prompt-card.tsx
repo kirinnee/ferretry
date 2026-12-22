@@ -15,7 +15,7 @@
 
 import type { PackCleanUpJob, PackCleanUpSuggestion, PackView } from '../../../contract/index.ts';
 import { MAX_IDEA_CHARS, modelVocabulary } from '../../../contract/index.ts';
-import { UnsavedHint } from '@ferretry/app';
+import { UnsavedHint, useAction } from '@ferretry/app';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   cleanUpProblem,
@@ -68,8 +68,12 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
   const [idea, setIdea] = useState('');
   const [byHand, setByHand] = useState(false);
   const [drawnFrom, setDrawnFrom] = useState(routing.text);
-  const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const press = useAction(async (act: () => Promise<void>) => {
+    setOutcome(null);
+    await act();
+  });
+  const busy = press.busy;
   const [job, setJob] = useState<PackCleanUpJob | null>(initial?.job ?? null);
   const [suggestion, setSuggestion] = useState<PackCleanUpSuggestion | null>(initial?.suggestion ?? null);
   const [readError, setReadError] = useState<string | null>(null);
@@ -135,10 +139,8 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
   const nudge = routing.source === 'default' && !byHand;
 
   const save = (): void => {
-    setBusy(true);
-    setOutcome(null);
-    void state.savePrompt(blank ? null : words).then(result => {
-      setBusy(false);
+    void press.run(async () => {
+      const result = await state.savePrompt(blank ? null : words);
       if (result.kind === 'applied') {
         setOutcome({
           tone: 'ok',
@@ -151,12 +153,10 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
   };
 
   const startCleanUp = (): void => {
-    setBusy(true);
-    setOutcome(null);
-    setSuggestion(null);
-    setReadError(null);
-    void state.cleanUp(blank ? {} : { prompt: words }).then(started => {
-      setBusy(false);
+    void press.run(async () => {
+      setSuggestion(null);
+      setReadError(null);
+      const started = await state.cleanUp(blank ? {} : { prompt: words });
       if (started.kind === 'started') {
         setJob(started.job);
         setNowMs(clockRef.current.now());
@@ -165,29 +165,25 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
   };
 
   const startWrite = (): void => {
-    setBusy(true);
-    setOutcome(null);
-    setSuggestion(null);
-    setReadError(null);
-    // What is in the box counts as the owner's prompt only when it is theirs: a saved prompt, or words they typed.
-    const theirs = routing.source === 'default' && words === routing.text.trim() ? '' : words;
-    const note = idea.trim();
-    void state
-      .cleanUp({
+    void press.run(async () => {
+      setSuggestion(null);
+      setReadError(null);
+      // What is in the box is the owner's prompt only when it was saved or they typed it.
+      const theirs = routing.source === 'default' && words === routing.text.trim() ? '' : words;
+      const note = idea.trim();
+      const started = await state.cleanUp({
         mode: 'generate',
         ...(note === '' ? {} : { idea: note }),
         ...(theirs === '' ? {} : { prompt: theirs }),
-      })
-      .then(started => {
-        setBusy(false);
-        if (started.kind === 'started') {
-          setJob(started.job);
-          setNowMs(clockRef.current.now());
-        } else setOutcome(refusedOutcome(started));
       });
+      if (started.kind === 'started') {
+        setJob(started.job);
+        setNowMs(clockRef.current.now());
+      } else setOutcome(refusedOutcome(started));
+    });
   };
 
-  // Cmd/Ctrl+Enter in the idea field presses Write it for me, only when the button itself could be pressed.
+  // Cmd/Ctrl+Enter presses Write it for me only when its button could be pressed.
   const submitWrite = (): void => {
     if (!busy && !running && writeBlock === null) startWrite();
   };
@@ -199,20 +195,17 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
 
   const accept = (): void => {
     if (suggestion === null) return;
-    setBusy(true);
-    setOutcome(null);
-    void state.accept({ prompt: suggestion.after, suggested: suggestion.suggested }).then(result => {
-      setBusy(false);
+    void press.run(async () => {
+      const result = await state.accept({ prompt: suggestion.after, suggested: suggestion.suggested });
       if (result.kind === 'refused') {
         setOutcome({ tone: 'err', message: result.message });
         return;
       }
-      // Held for the owner's yes: not in effect, so the box keeps what it had and the review stays open.
+      // A held write leaves both the existing prompt and the review on screen.
       if (result.kind === 'held') {
         setOutcome({ tone: 'warn', message: result.message });
         return;
       }
-      // The accepted words are what the box shows next, whatever was typed before the clean-up.
       setDraft(suggestion.after);
       closeReview();
       setOutcome({ tone: 'ok', message: result.message });
@@ -220,10 +213,8 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
   };
 
   const undo = (): void => {
-    setBusy(true);
-    setOutcome(null);
-    void state.undo().then(result => {
-      setBusy(false);
+    void press.run(async () => {
+      const result = await state.undo();
       setOutcome({
         tone: result.kind === 'refused' ? 'err' : result.kind === 'held' ? 'warn' : 'ok',
         message: result.message,

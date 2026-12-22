@@ -322,30 +322,10 @@ describe('changeRoutes — reading a held change', () => {
     ).equal(failure);
   });
 
-  it('should answer a held change as the contract shows it', async () => {
-    const view = {
-      id: 'chg1',
-      change: { kind: 'login.enable', id: 'work' },
-      summary: 'Enable work',
-      consequences: [],
-      expiresAt: AT,
-      state: 'pending',
-    };
-    const routes = changeRoutes({
-      stage: async () => view,
-      view: (id: string) => ({ ...view, id }),
-      apply: async () => ({ outcome: 'applied' }),
-    } as never);
-    should(bodyOf(await call(routes, 'GET /v1/logins/changes/:changeId', { path: '/v1/logins/changes/chg9' }))).match({
-      id: 'chg9',
-      state: 'pending',
-    });
-  });
-
   it('should refuse a path whose change id is empty', async () => {
     const routes = changeRoutes({} as never);
     should(
-      await rejection(call(routes, 'GET /v1/logins/changes/:changeId', { path: '/v1/logins/changes/' })),
+      await rejection(call(routes, 'POST /v1/logins/changes/:changeId/apply', { path: '/v1/logins/changes//apply' })),
     ).containDeep({
       status: 400,
       code: 'bad_request',

@@ -2,9 +2,8 @@ import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { IssuesClient } from '../../../app/features/issues/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { IssuesSection } from '../../../app/features/issues/issues-section.tsx';
-import type { ReleasesClient } from '../../../app/features/releases/api.ts';
 import { ReleasesSection } from '../../../app/features/releases/releases-section.tsx';
 
 /** More's Releases and Issues links land on their own section of the PRs tab (`?section=`), once, when it first draws. */
@@ -66,14 +65,14 @@ const both = (search: string) => (
     <RouterProvider>
       <ScreenHrefProvider href={() => undefined}>
         <ReleasesSection
-          client={{ call: (async () => releases) as unknown as ReleasesClient['call'] }}
+          client={{ call: (async () => releases) as unknown as PullsClient['call'] }}
           daemon="box"
           nowMs={NOW}
           onOpen={() => undefined}
           project={PROJECT}
         />
         <IssuesSection
-          client={{ call: (async () => issues) as unknown as IssuesClient['call'] }}
+          client={{ call: (async () => issues) as unknown as PullsClient['call'] }}
           daemon="box"
           nowMs={NOW}
           onOpen={() => undefined}

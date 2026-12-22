@@ -1,7 +1,8 @@
-import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import { ApiError } from '@ferretry/kernel/contract';
+import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/contract';
-import { PULLS_CODES, ReleasesAnswerSchema, type ReleaseEntry } from '../../../contract/index.ts';
+import { PULLS_CODES, type PullEndpoints, type ReleaseEntry } from '../../../contract/index.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
 import { reposOf } from '../watch/repos.ts';
 import { readReleases, type ReleaseScope } from './read.ts';
@@ -19,13 +20,12 @@ export interface ReleasesDeps {
  * unchanged answer costs GitHub nothing, and the screen asking (every minute while open, and on the watch's own wake-up)
  * is what sets the pace. A repository with no account to read it as is `unread`, never "no releases".
  */
-export const releasesRoutes = (
-  deps: ReleasesDeps,
-): Readonly<Record<'GET /v1/pulls/:project/releases', RouteHandler>> => ({
-  'GET /v1/pulls/:project/releases': async call => {
+export const releasesHandler =
+  (deps: ReleasesDeps): EndpointHandler<typeof PullEndpoints.releases> =>
+  async ({ call, params }) => {
     const stray = call.request.query.keys().next();
     if (stray.done !== true) throw new ApiError(400, `unknown parameter ${stray.value}`, 'unknown_parameter');
-    const id = ProjectIdSchema.safeParse(decodeParameter(call.params.get('project') ?? ''));
+    const id = ProjectIdSchema.safeParse(params.project);
     if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
     const project = await deps.projects.find(id.data);
     if (project === undefined) throw new ApiError(404, 'Ferretry has no project with that id', PULLS_CODES.notFound);
@@ -43,6 +43,5 @@ export const releasesRoutes = (
     }
     const read = [...(await readReleases(deps.github, scopes, deps.nowMs))];
     const repos = slots.map(slot => slot ?? (read.shift() as ReleaseEntry));
-    return jsonResponse(ReleasesAnswerSchema.parse({ project: project.id, repos }));
-  },
-});
+    return { project: project.id, repos };
+  };

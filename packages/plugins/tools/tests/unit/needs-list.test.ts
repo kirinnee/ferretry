@@ -3,7 +3,6 @@ import type { AskFindQuery, AskFull, AskRow, AsksApiV2 } from '@ferretry/core-as
 import { AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { openNeeds } from '../../daemon/lib/need-list.ts';
 import { needKey } from '../../daemon/lib/need-key.ts';
-import { toolRoutes } from '../../daemon/routes.ts';
 import { ID_A } from './support.ts';
 
 const GONE = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -82,13 +81,5 @@ describe('the tool requests still open', () => {
     const endless = asksWith(Array.from({ length: 9 }, () => []));
     expect(await new AsksOpenNeeds(endless.api, 'tools').open()).toEqual([]);
     expect(endless.queries).toHaveLength(5);
-  });
-
-  test('the route answers them in the wire shape', async () => {
-    const row = { ask: 'A1', tool: 'jq', project: { id: ID_A, name: 'ferretry' }, ferret: 'mira', at: AT };
-    const routes = toolRoutes({} as never, {} as never, {} as never, {} as never, async () => [row], {} as never);
-    const answer = await routes['GET /v1/tools/needs']();
-    expect(answer.status).toBe(200);
-    expect(JSON.parse(String(answer.body))).toEqual({ needs: [row] });
   });
 });

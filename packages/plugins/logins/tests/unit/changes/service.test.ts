@@ -376,9 +376,9 @@ describe('changeRoutes', () => {
     const applied = await call(routes, 'POST /v1/logins/changes/:changeId/apply', {
       path: `/v1/logins/changes/${id}/apply`,
     });
-    const unknown = await call(routes, 'GET /v1/logins/changes/:changeId', { path: '/v1/logins/changes/nope' }).catch(
-      caught => caught,
-    );
+    const unknown = await call(routes, 'POST /v1/logins/changes/:changeId/apply', {
+      path: '/v1/logins/changes/nope/apply',
+    }).catch(caught => caught);
     const invalid = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.zap', id: 'work' } }).catch(
       caught => caught,
     );

@@ -12,9 +12,9 @@ import {
   type TmuxAttachProcess,
 } from '../../../../cli/adapters/attach/tmux-attacher.ts';
 import { AttachError } from '../../../../cli/lib/attach/ports.ts';
-import type { AttachTarget } from '../../../../cli/lib/protocol/attach-target.ts';
+import type { SessionAttachTarget } from '../../../../contract/index.ts';
 
-const TARGET: AttachTarget = {
+const TARGET: SessionAttachTarget = {
   socketPath: '/run/fy/tmux.sock',
   tmuxSession: 'fy-wren',
   paneId: '%3',
@@ -277,7 +277,7 @@ describe('BunTmuxAttachProcess, against a stand-in tmux', () => {
       interact: argv => real.interact(argv),
       processStart: pid => real.processStart(pid),
     };
-    const target: AttachTarget = {
+    const target: SessionAttachTarget = {
       ...TARGET,
       pid: process.pid,
       processStartTicks: start.kind === 'known' ? start.value : 1,

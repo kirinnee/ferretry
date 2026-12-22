@@ -280,12 +280,6 @@ describe('an id with no pack reads as the default and is never rewritten', () =>
     expect({ style: read.style, palette: read.palette }).toEqual({ style: DEFAULT_STYLE, palette: 'hacker' });
   });
 
-  it('a `family` that is not a pre-split family id is an unknown key: ignored, not read', () => {
-    const read = new ThemePreferenceStore(stored({ family: 'hacker', mode: 'dark', textScale: 'default' })).snapshot();
-    expect({ style: read.style, palette: read.palette }).toEqual({ style: DEFAULT_STYLE, palette: DEFAULT_PALETTE });
-    expect(Object.keys(read)).not.toContain('family');
-  });
-
   it('keeps the stored record byte for byte until the next explicit change', () => {
     const store = stored({ style: 'ghost', palette: 'ghost', mode: 'dark', textScale: 'default' });
     const before = store.entries()[APP_STORAGE.theme];
@@ -383,8 +377,8 @@ describe('a theme item names a style and a palette by pack id', () => {
     expect(ThemeSchema.safeParse({ ...item, palette: 7 }).success).toBe(false);
   });
 
-  it('ignores a top-level key it does not name (the old `base`), and still refuses an unknown token or value', () => {
-    expect(ThemeSchema.parse({ ...item, base: 'phosphor', note: 'x' })).toEqual({ ...item, light: {}, dark: {} });
+  it('refuses unknown top-level keys, tokens and values', () => {
+    expect(ThemeSchema.safeParse({ ...item, unknown: 'x' }).success).toBe(false);
     expect(ThemeSchema.safeParse({ ...item, light: { unknown: '#123456' } }).success).toBe(false);
     expect(ThemeSchema.safeParse({ ...item, dark: { bg: 'url(https://example.invalid/x)' } }).success).toBe(false);
   });

@@ -4,7 +4,7 @@ import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { WardenFlagged } from '../../contract/index.ts';
 import { WardenSweepLoop } from '../lib/runtime.ts';
-import { type WardenRunView, wardenFlags } from '../lib/protocol.ts';
+import type { WardenRunView } from '../lib/protocol.ts';
 import type { WardenContext, WardenBindings } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -20,7 +20,7 @@ function register({
   let flagged = new Set<string>();
   const announce = (view: WardenRunView): void => {
     const now = new Set<string>();
-    for (const anomaly of wardenFlags(view)) {
+    for (const anomaly of view.anomalies) {
       const key = `${anomaly.sessionId}|${anomaly.kind}`;
       now.add(key);
       if (!flagged.has(key))

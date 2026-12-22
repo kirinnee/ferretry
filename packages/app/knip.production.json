@@ -1,5 +1,5 @@
 {
-  "entry": ["src/main.tsx", "src/sync/label.ts", "src/theme/packs/*/*/*.ts"],
+  "entry": ["src/main.tsx", "src/theme/packs/*/*/*.ts"],
   "project": ["src/**/*.{ts,tsx,css}"],
   "ignore": [
     "src/worker/service-worker.ts",
@@ -11,7 +11,6 @@
   ],
   "allowed": {
     "entry:src/main.tsx": "the browser entry point the app shell build bundles from index.html; nothing imports it.",
-    "entry:src/sync/label.ts": "Device Sync's \"As of\" sentence helper is built and tested but the ferret list says it with the shared StaleMark part; no screen reads this file yet. The file is an entry so the gap is named here and not hidden.",
     "ignore:src/worker/service-worker.ts": "the service worker is its own bundle: packages/app/scripts/build-release.ts compiles it from this path (sw.verified.js) and the shell registers it by URL.",
     "ignore:src/worker/notifications.ts": "reached only from src/worker/service-worker.ts, the separate worker bundle the production entry never imports.",
     "ignore:src/release/keeper.ts": "reached only from src/worker/service-worker.ts, the separate worker bundle the production entry never imports.",
