@@ -20,6 +20,7 @@ import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
 import {
+  anchorOf,
   fieldsOfFormat,
   looseningFindings,
   readBaseSnapshot,
