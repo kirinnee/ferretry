@@ -88,6 +88,9 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
         (fs.includes(r.file) && own[g]!.some(o => o !== r.file && o.startsWith(r.from))) ||
         (fs.some(f => f !== r.file && f.startsWith(r.from)) && own[g]!.includes(r.file)),
     );
+  /** Does this set of files itself hold an `apart` file together with files it must stay away from? Then it cannot be placed whole. */
+  const split = (fs: readonly string[]): boolean =>
+    rules.some(r => fs.includes(r.file) && fs.some(f => f !== r.file && f.startsWith(r.from)));
   const lightest = (fs: readonly string[] = []): number => {
     let best = -1;
     for (let i = 0; i < N; i++) if (!clash(i, fs) && (best < 0 || (load[i] ?? 0) < (load[best] ?? 0))) best = i;
@@ -160,14 +163,18 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
   for (const [atom, fs] of [...light].sort((a, b) => sum(b[1]) - sum(a[1]))) {
     const s = sum(fs);
     const h = home.get(atom);
-    if (h !== undefined && (load[h] ?? 0) + s <= cap && !clash(h, fs)) {
+    if (split(fs)) {
+      // an apart file's folder is dealt file by file
+    } else if (h !== undefined && (load[h] ?? 0) + s <= cap && !clash(h, fs)) {
       place(atom, h, fs);
       continue;
     }
-    const l = lightest(fs);
-    if (h === undefined && (load[l] ?? 0) + s <= cap) {
-      place(atom, l, fs);
-      continue;
+    if (!split(fs)) {
+      const l = lightest(fs);
+      if (h === undefined && (load[l] ?? 0) + s <= cap) {
+        place(atom, l, fs);
+        continue;
+      }
     }
     for (const f of [...fs].sort((a, b) => seconds(b) - seconds(a))) {
       let g = h !== undefined && (load[h] ?? 0) + seconds(f) <= cap && !clash(h, [f]) ? h : lightest([f]);
@@ -239,6 +246,28 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
 };
 
 /** Every file must have exactly one owner under the new groups, and be where the layout dealt it. Returns the faults. */
+/**
+ * The browser test files, in the FEW sets that each run as one process (one Chrome, one scene server built once): the app's own visual files
+ * (they share a scene server: visual-app, 2026-12-22), the browsers plugin's Chrome files, the conversation plugin's, and every other
+ * plugin's. A set is one group; the groups of one part run side by side, so the whole browser tier is as long as its longest set.
+ */
+export const browserSets = (browserFiles: readonly string[]): Together[] => {
+  const key = (f: string): string =>
+    f.startsWith('packages/app/')
+      ? 'app'
+      : f.startsWith('packages/plugins/browsers/')
+        ? 'browsers'
+        : f.startsWith('packages/plugins/conversation/')
+          ? 'conversation'
+          : 'other';
+  const sets = new Map<string, string[]>();
+  for (const f of browserFiles) sets.set(key(f), [...(sets.get(key(f)) ?? []), f]);
+  return [...sets].map(([name, members]) => ({
+    why: `browser test files: ${name} (one process, one Chrome)`,
+    members,
+  }));
+};
+
 export const verify = (laid: readonly Laid[], files: readonly string[]): string[] => {
   const groups: TestGroup[] = laid.map(g => ({
     name: g.name,
@@ -268,12 +297,7 @@ const main = (): number => {
   const browserFiles = files.filter(f => isBrowserFile(readFileSync(f, 'utf8')));
   const withBrowser: LayoutConfig = {
     ...config,
-    together: [
-      ...config.together,
-      ...(browserFiles.length > 0
-        ? [{ why: 'every browser test file: one process, one Chrome', members: browserFiles }]
-        : []),
-    ],
+    together: [...config.together, ...browserSets(browserFiles)],
   };
   const laid = layout(files, f => weightOf(table, 'int', f), withBrowser);
   const faults = verify(laid, files);

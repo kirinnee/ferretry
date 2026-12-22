@@ -101,21 +101,16 @@ test('ACCEPTANCE: a fixture plugin with int tests is owned by one real int group
   expect(run('int', [fixture], other).out).toBe('');
 });
 
-test('the real config still fails a file in no group (an unpinned packages/app letter) and keeps every pin', () => {
+test('the real config still fails a file in no group (an unpinned packages/std file) and keeps every pin', () => {
   const { out } = run('int', [
-    'packages/app/tests/integration/y-unpinned.test.ts',
-    'packages/app/tests/integration/round-safe-x.test.ts',
+    'packages/std/tests/integration/y-unpinned.test.ts',
     'packages/plugins/board/tests/integration/x.test.ts',
   ]);
   // The pin is whatever the config says today: a re-balance moves plugin folders between shards, and this test is about the pin being kept.
   const config = JSON.parse(readFileSync(REAL_CONFIG, 'utf8')) as { int: TestGroup[] };
   const boardPin = config.int.find(group => group.prefixes.includes('packages/plugins/board/'))!.name;
-  const roundSafePin = config.int.find(group =>
-    group.prefixes.includes('packages/app/tests/integration/round-safe-'),
-  )!.name;
   expect(out.trim().split('\n')).toEqual([
-    'packages/app/tests/integration/y-unpinned.test.ts\t',
-    `packages/app/tests/integration/round-safe-x.test.ts\t${roundSafePin}`,
+    'packages/std/tests/integration/y-unpinned.test.ts\t',
     `packages/plugins/board/tests/integration/x.test.ts\t${boardPin}`,
   ]);
 });
@@ -134,7 +129,6 @@ test('the files that bind the same fixed port run in one shard, so no two of the
       'packages/app/tests/integration/durian-worker-dev.test.ts',
     ],
     [
-      'packages/plugins/connections/tests/integration/app/pair-again-card.visual.test.ts',
       'packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts',
       'packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts',
     ],
