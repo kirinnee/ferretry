@@ -2641,31 +2641,32 @@ describe('Permissions through the real flow: time and the last answer', () => {
     view?.container.querySelector<HTMLButtonElement>('[data-permissions-decide-later]') ?? null;
 
   /** One tool whose reads and writes take as long as the test says (by the number of the call), with a log of what was sent. */
-  const timed = async (options: { read?: (n: number) => number; write?: (n: number) => number }) => {
+  const timed = async (options: { read?: (n: number) => number; write?: (n: number) => number; tools?: 1 | 2 }) => {
     const log: string[] = [];
+    const twoTools = options.tools === 2;
     const file = { mode: 'skip', etag: 1 };
+    const second = { mode: 'skip', etag: 1 };
     let reads = 0;
     let writes = 0;
     const chaos = async (route: string, request: unknown): Promise<unknown> => {
-      if (route === 'GET /v1/onboarding') return [CL];
+      if (route === 'GET /v1/onboarding') return twoTools ? [CL, CX] : [CL];
       if (route === 'GET /v1/config/file') {
+        const path = (request as { query: { path: string } }).query.path;
+        const which = path.includes('codex') ? second : file;
         reads += 1;
         const mine = reads;
         log.push(`read${mine}`);
         await new Promise(resolve => setTimeout(resolve, options.read?.(mine) ?? 0));
-        return {
-          text: `permissionMode: ${file.mode}\n`,
-          etag: `e${file.etag}`,
-          absolutePath: '/fy/config/harness-claude-code.yaml',
-        };
+        return { text: `permissionMode: ${which.mode}\n`, etag: `e${which.etag}`, absolutePath: `/fy/config/${path}` };
       }
       writes += 1;
       const mine = writes;
       log.push(`write${mine}`);
-      const body = (request as { body: { text: string } }).body;
+      const body = (request as { body: { path: string; text: string } }).body;
       await new Promise(resolve => setTimeout(resolve, options.write?.(mine) ?? 0));
-      file.mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
-      file.etag += 1;
+      const target = body.path.includes('codex') ? second : file;
+      target.mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
+      target.etag += 1;
       return { outcome: 'applied' };
     };
     const base = fakeDaemon(A, 'Studio');
@@ -2681,13 +2682,15 @@ describe('Permissions through the real flow: time and the last answer', () => {
       state: 'pending' as const,
     };
     const run = setup({
-      machines: [{ ...base, steps: [...steps, permissions], harnesses: [CL] } as unknown as Machine],
+      machines: [
+        { ...base, steps: [...steps, permissions], harnesses: twoTools ? [CL, CX] : [CL] } as unknown as Machine,
+      ],
       configFiles: {},
       chaos,
     });
     view = await mount(run.tree);
     await later(500);
-    return { run, file, log };
+    return { run, file, second, log };
   };
 
   it('W1: Decide later while Next is still reading sends nothing after it: no write is started behind the person', async () => {
@@ -2722,8 +2725,8 @@ describe('Permissions through the real flow: time and the last answer', () => {
     expect(states(run).at(-1)).toBe('done');
   });
 
-  it('W3: a write already out when the person leaves may end, and no second one is sent', async () => {
-    const { run, file, log } = await timed({ write: n => (n === 1 ? 12_000 : 0) });
+  it('W3: a write already out when the person leaves may end, and no second tool is written behind them', async () => {
+    const { run, file, second, log } = await timed({ tools: 2, write: n => (n === 1 ? 12_000 : 0) });
     await pick('auto');
     await next();
     await later(10_500);
@@ -2732,11 +2735,12 @@ describe('Permissions through the real flow: time and the last answer', () => {
     await later(30_000);
     expect(log.filter(entry => entry.startsWith('write'))).toEqual(['write1']);
     expect(file.mode).toBe('auto');
+    expect(second.mode).toBe('skip');
     expect(states(run)[0]).toBe('later');
   });
 
   it('a write has no timer: one that takes 60 s keeps Saving, never says it did not answer, and ends done when it lands', async () => {
-    const { run, file } = await timed({ write: n => (n === 1 ? 60_000 : 0) });
+    const { run, file, second } = await timed({ tools: 2, write: n => (n === 1 ? 60_000 : 0) });
     await pick('auto');
     await next();
     await later(55_000);
@@ -2746,6 +2750,7 @@ describe('Permissions through the real flow: time and the last answer', () => {
     await later(6_000);
     expect(file.mode).toBe('auto');
     await later(500);
+    expect(second.mode).toBe('auto');
     expect(states(run)).toEqual(['done']);
   });
 
