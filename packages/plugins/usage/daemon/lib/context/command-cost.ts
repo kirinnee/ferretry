@@ -7,6 +7,7 @@ import {
   mergeCommandCosts,
 } from '../../../contract/index.ts';
 import { type FerretFold, type FoldSnapshot, INCOMPLETE_USAGE_NOTE, type PendingCall } from './fold-state.ts';
+import { ownRun } from '../run-rule.ts';
 import { isFileRead, isQuestionTool, isShellTool, serverOf } from './tool-kind.ts';
 
 /**
@@ -180,7 +181,7 @@ function endedGroup(state: CommandState, handle: string): number | undefined {
 }
 
 /** The group a tool call belongs to: its command word, `other-command`, `mcp`, `read` for a built-in file read, else `tool`. */
-function groupOf(tool: string, command: ContextCommandKind | undefined, noCommand: boolean): CommandGroup {
+export function groupOf(tool: string, command: ContextCommandKind | undefined, noCommand: boolean): CommandGroup {
   if (serverOf(tool) !== null) return 'mcp';
   if (isFileRead(tool)) return 'read';
   // A script that runs no command (a patch, another tool called from code) is an other tool, not an other command.
@@ -364,19 +365,22 @@ export function resultSeen(
   }
   if (call?.group !== undefined) {
     state.awaiting[call.group] = Math.max(0, (state.awaiting[call.group] as number) - 1);
-    // A session already open that comes back in a call which polled nothing (write_stdin with the session in a variable) is the
-    // same command going on. Only `session:` handles: a `cell:` number starts again after a restart and is a new command.
-    const again = call.polls === undefined ? mine.filter(h => h.startsWith('session:') && openAt(state, h) >= 0) : [];
+    // What the result does to the call's own run is the ONE rule Time counts by too (run-rule.ts).
+    const { run, again, rest } = ownRun({
+      left: mine,
+      polls: call.polls !== undefined,
+      isOpen: handle => openAt(state, handle) >= 0,
+      isError: event.isError,
+    });
     const known = again.length === 0 ? undefined : runOf(state, again[0] as string);
-    const rest = again.length === 0 ? mine : mine.filter(h => !again.includes(h));
-    if (known !== undefined && rest.length === 0 && !event.isError) {
+    if (run === 'goes-on' && known !== undefined) {
       // It is no run (take back the one counted at its start): its output is the output of the command it carried on.
       statsOf(state, call.group).runs -= 1;
       g = known.g;
       if (mineFailed) known.failed = true;
     } else {
       g ??= call.group;
-      if (rest.length > 0 && !event.isError) openRun(state, call.group, call.at ?? null, rest, mineFailed);
+      if (run === 'opens') openRun(state, call.group, call.at ?? null, rest, mineFailed);
       else endRun(state, call.group, call.at ?? null, cut ? null : end, event.isError || mineFailed);
     }
   }

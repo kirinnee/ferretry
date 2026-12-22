@@ -308,6 +308,7 @@ const fieldsToWire = (record: RecordFields): Partial<WireRecord> => ({
   ...(record.clipped === undefined ? {} : { clipped: record.clipped }),
   ...(record.images === undefined ? {} : { images: [...record.images] }),
   ...(record.failed === undefined ? {} : { failed: record.failed }),
+  ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
   ...(record.app === undefined ? {} : { app: record.app as WireRecord['app'] }),
   ...(record.sent === undefined ? {} : { sent: record.sent }),
 });
@@ -319,6 +320,7 @@ const fieldsOfWire = (wire: WireRecord): RecordFields => ({
   ...(wire.clipped === undefined ? {} : { clipped: wire.clipped }),
   ...(wire.images === undefined ? {} : { images: wire.images }),
   ...(wire.failed === undefined ? {} : { failed: wire.failed }),
+  ...(wire.startedAt === undefined ? {} : { startedAt: wire.startedAt as RecordFields['startedAt'] }),
   ...(wire.app === undefined ? {} : { app: wire.app }),
   ...(wire.sent === undefined ? {} : { sent: wire.sent }),
 });

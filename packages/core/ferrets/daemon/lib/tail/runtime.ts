@@ -474,8 +474,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
    */
   const withPlace = (record: UnifiedRecord, identity: string | undefined, fromFile: boolean): UnifiedRecord => {
     // The other fields are checked as the contract spells them (an app's csp over its cap is left off): one that does not fit is left out.
-    const { source: given, by, clipped, images, failed, app, sent: _forged, ...words } = record;
-    const rest: UnifiedRecord = { ...words, ...recordFieldsOf({ by, clipped, images, failed, app }) };
+    const { source: given, by, clipped, images, failed, startedAt, app, sent: _forged, ...words } = record;
+    const rest: UnifiedRecord = { ...words, ...recordFieldsOf({ by, clipped, images, failed, startedAt, app }) };
     if (!fromFile || given === undefined) return rest;
     const parsed = RecordSourceSchema.safeParse({
       via: 'transcript',

@@ -1,0 +1,83 @@
+/** The meter's rows on disk (docs/call-meter.md): numbers only, kept 30 days and 2,000,000 rows, oldest first in steps of 5,000. */
+import type { SqliteHandle } from '@ferretry/kernel/contract';
+import type { CallMeterRow } from '../../../contract/call-meter.ts';
+import type { MeterRow } from './meter.ts';
+
+const KEEP = { days: 30, rows: 2_000_000, step: 5_000, answer: 20_000 } as const;
+const HOW = ['seen', 'shared', 'none'] as const;
+const WHY = [null, 'together', 'other', 'running', 'short'] as const;
+
+interface Stored {
+  off: number;
+  start: number;
+  end: number | null;
+  cpu: number | null;
+  peak: number | null;
+  seen: number | null;
+  how: number;
+  why: number;
+}
+
+export class RowsStore {
+  constructor(
+    private readonly db: SqliteHandle,
+    private readonly keep: { readonly days: number; readonly rows: number; readonly step: number } = KEEP,
+  ) {
+    db.run(
+      'CREATE TABLE IF NOT EXISTS calls (ferret TEXT NOT NULL, file TEXT NOT NULL, off INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER, cpu INTEGER, peak INTEGER, seen INTEGER, how INTEGER NOT NULL, why INTEGER NOT NULL)',
+    );
+    // A call is one row: one heard again (a tail that started over) leaves the first.
+    db.run('CREATE UNIQUE INDEX IF NOT EXISTS calls_one ON calls (ferret, file, off)');
+    db.run('CREATE INDEX IF NOT EXISTS calls_start ON calls (start)');
+  }
+  /** One transaction for a whole batch. */
+  write(rows: readonly MeterRow[]): true {
+    if (rows.length === 0) return true;
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const p = [r.ferret, r.file, r.offset, r.start, r.end, r.cpuMs, r.peakBytes, r.seenMs];
+        this.db.run('INSERT OR IGNORE INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+          ...p,
+          HOW.indexOf(r.how),
+          WHY.indexOf(r.why),
+        ]);
+      }
+    });
+    return true;
+  }
+  rows(ferret: string, file: string): CallMeterRow[] {
+    const sql =
+      'SELECT off, start, end, cpu, peak, seen, how, why FROM calls WHERE ferret = ? AND file = ? ORDER BY off LIMIT ?';
+    return this.db.query<Stored>(sql, [ferret, file, KEEP.answer]).map(r => ({
+      offset: r.off,
+      start: r.start,
+      end: r.end,
+      cpuMs: r.cpu,
+      peakBytes: r.peak,
+      seenMs: r.seen,
+      how: HOW[r.how] ?? 'none',
+      why: WHY[r.why] ?? null,
+    }));
+  }
+  /** Drops a ferret's rows, one step; true while more remain. */
+  removeFerret(ferret: string): boolean {
+    return this.step('DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls WHERE ferret = ? LIMIT ?)', [
+      ferret,
+      this.keep.step,
+    ]);
+  }
+  /** Drops the oldest rows past the age or the count, one step; true while more remain. */
+  trim(now: number): boolean {
+    const old = this.step('DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls WHERE start < ? LIMIT ?)', [
+      now - this.keep.days * 86_400_000,
+      this.keep.step,
+    ]);
+    if (old) return true;
+    // Row ids only grow, so those past the newest `rows` ids are the oldest rows: they go, one step at a time.
+    const over = 'SELECT rowid FROM calls WHERE rowid <= (SELECT MAX(rowid) FROM calls) - ? LIMIT ?';
+    return this.step(`DELETE FROM calls WHERE rowid IN (${over})`, [this.keep.rows, this.keep.step]);
+  }
+  private step(sql: string, params: readonly unknown[]): boolean {
+    return this.db.run(sql, params).changes >= this.keep.step;
+  }
+}

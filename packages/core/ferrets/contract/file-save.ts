@@ -6,6 +6,10 @@
  * SHA-256 of the exact bytes on disk) and a save sends it back; a file that no longer has that version is refused
  * `409 changed` with what is there now. The daemon's route and the app's client read this one module, so the numbers and
  * the words are one fact.
+ *
+ * The same read also answers "has it changed?": `GET .../fs/file?path=&known=<version>` runs in full as ever (the fence, the
+ * grants, the secret check) and only at the end, when the file is not masked and still has `known`, answers
+ * {@link FsUnchangedSchema} instead of the text. A masked file answers as it always does and never a version.
  */
 import { endpoint, endpoints, policyRef } from '@ferretry/kernel/contract';
 import { z } from 'zod';
@@ -22,8 +26,13 @@ export const SAVE_MAX_BODY_BYTES = SAVE_MAX_BYTES * 6 + 1024;
 /** The audit kind of one save: the ferret id and the actor, never a path, a hash or a byte of content. */
 export const FILE_SAVED_AUDIT = policyRef('audit', 'file.saved');
 
-/** A SHA-256 as 64 lowercase hex characters. */
-const VersionSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a version is 64 lowercase hex characters');
+/** A SHA-256 as 64 lowercase hex characters: the shape of a version, wherever one is sent (a save, a `known=` read). */
+export const FS_VERSION_PATTERN = /^[0-9a-f]{64}$/;
+const VersionSchema = z.string().regex(FS_VERSION_PATTERN, 'a version is 64 lowercase hex characters');
+
+/** What `fs/file?known=` answers when the file still has the version the caller holds: the version, and no text. */
+export const FsUnchangedSchema = z.strictObject({ unchanged: z.literal(true), version: VersionSchema });
+export type FsUnchanged = z.infer<typeof FsUnchangedSchema>;
 
 /** Why a text file is shown but not editable: the word an app can show. */
 export const FS_READ_ONLY_REASONS = ['masked', 'not-text', 'too-large', 'linked'] as const;

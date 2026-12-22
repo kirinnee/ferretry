@@ -23,6 +23,7 @@
  */
 import { fsApi } from './files-api.ts';
 import {
+  canFollow,
   type EditEvent,
   type EditState,
   hasUnsaved,
@@ -33,11 +34,30 @@ import {
 } from './file-edit-model.ts';
 import { daemonOfClient, type DraftDoor, draftDoorOfClient } from '@ferretry/app';
 import { RESTORE_DEADLINE_MS, removedWords, restoreVerdict } from './file-draft-restore.ts';
+import type { LineRange, Splice } from './file-follow-merge.ts';
 import type { FilesScope } from './scope.ts';
 
 interface Draft {
   scope: FilesScope;
   state: EditState;
+}
+
+/** A change from disk, made ready for an editor holding the person's text: the splices to dispatch and the lines to mark. */
+export interface EditorChange {
+  readonly splices: readonly Splice[];
+  readonly lines: readonly LineRange[];
+  /** The text the splices were worked out for (the draft's text, as the file's own bytes decode): an editor holding anything else refuses. */
+  readonly mine: string;
+  /** The whole text it makes, as the file's own bytes decode, for an editor that cannot take splices (the plain text box). */
+  readonly text: string;
+}
+
+/** The text area on screen for one draft, as the registry sees it: it is asked, never told. */
+export interface EditorBridge {
+  /** An IME composition is open (or anything else that means the text must not be touched now): the change waits. */
+  readonly busy: () => boolean;
+  /** Puts the change into the editor as one step the undo history does not hold; `false`: nothing was done. */
+  readonly apply: (change: EditorChange) => boolean;
 }
 
 /** A draft the device kept and the machine has confirmed may come back: what the person is offered, until they choose. */
@@ -59,6 +79,7 @@ const KEPT_AT_ONCE: ReadonlySet<EditEvent['type']> = new Set([
   'use-theirs',
   'merged',
   'merge-back',
+  'followed',
 ]);
 
 export interface DraftSnapshot {
@@ -93,6 +114,8 @@ export interface DraftRegistryOptions {
   readonly keepAfterMs?: number;
   /** How long the machine has to answer a restore's read of the file (no answer = wait). */
   readonly restoreDeadlineMs?: number;
+  /** Loads the merge code (a separate chunk, fetched the first time a change meets typed text). A test hands a slow one. */
+  readonly loadMerge?: () => Promise<typeof import('./file-follow-merge.ts')>;
 }
 
 export class DraftRegistry {
@@ -100,6 +123,16 @@ export class DraftRegistry {
   readonly #now: () => number;
   readonly #keepAfterMs: number;
   readonly #restoreDeadlineMs: number;
+  readonly #loadMerge: () => Promise<typeof import('./file-follow-merge.ts')>;
+  /**
+   * The "has it changed?" question out for each path: one at a time per draft. It stops counting as out when the draft is another one
+   * (Discard, then Edit again), the pairing is another (a new client), or it was stopped (the page was hidden): an old question that
+   * never ends must not keep a new one from being asked.
+   */
+  readonly #asking = new Map<
+    string,
+    { readonly draft: Draft; readonly epoch: number; readonly signal: AbortSignal | undefined }
+  >();
 
   constructor(options: DraftRegistryOptions | number = {}) {
     const given = typeof options === 'number' ? { deadlineMs: options } : options;
@@ -107,6 +140,7 @@ export class DraftRegistry {
     this.#now = given.now ?? Date.now;
     this.#keepAfterMs = given.keepAfterMs ?? KEEP_AFTER_MS;
     this.#restoreDeadlineMs = given.restoreDeadlineMs ?? RESTORE_DEADLINE_MS;
+    this.#loadMerge = given.loadMerge ?? (() => import('./file-follow-merge.ts'));
   }
 
   #scope: FilesScope | undefined;
@@ -130,6 +164,7 @@ export class DraftRegistry {
   }
 
   #drafts = new Map<string, Draft>();
+  #editors = new Map<string, EditorBridge>();
   #generations = new Map<string, number>();
   #listeners = new Set<() => void>();
   #snapshot: DraftSnapshot = EMPTY;
@@ -233,6 +268,118 @@ export class DraftRegistry {
     this.#drafts.set(path, { scope: this.#scope, state });
     this.#publish();
     return state;
+  }
+
+  /**
+   * The text area on screen for this path says so, so a change from disk can be put into it. Answers how to say it is gone (a
+   * newer one that took its place is left alone).
+   */
+  attachEditor(path: string, bridge: EditorBridge): () => void {
+    this.#editors.set(path, bridge);
+    return () => {
+      if (this.#editors.get(path) === bridge) this.#editors.delete(path);
+    };
+  }
+
+  /**
+   * ONE QUESTION TO THE MACHINE ABOUT AN OPEN DRAFT'S FILE ("has it changed?"), and what follows from the answer. It never
+   * saves, and it changes nothing the person typed except by the three-way (`file-follow-merge.ts`):
+   *  - nothing typed: the draft takes the new text and version;
+   *  - typed text on different lines: the change is merged into the text (one step the undo history does not hold) and the
+   *    draft's base and version become the disk's;
+   *  - the same or touching lines, a file whose line endings changed, or a file that cannot be merged: nothing is touched;
+   *    the draft says so and the person chooses (`see-overlap`).
+   *
+   * WHAT THE PERSON CAN DO WHILE IT WAITS (each await below). The question itself may take seconds, and the merge code may be
+   * a download. So: while it waits they may type (the merge is worked out from the text as it is AFTER the answer), save (the
+   * draft is "saving", then its version moves), choose in a conflict, merge by hand, discard, or switch the pane (the editor on
+   * screen is looked up AFTER the last await). An answer is therefore used only if the draft is still the same one, still
+   * stands on the version the question was asked for, and may still follow; otherwise it is dropped, and the next question
+   * says it again. After the last await nothing awaits until the editor has taken the change: no turn of the loop can come
+   * between reading the draft and putting the change in.
+   *
+   * It does not ask at all while an IME composition is open (the answer could not be used, and a long composition would
+   * bring the whole file every time), and not while a question of this draft is still out. A failure throws, and so does a file
+   * that is no longer text this page can follow (masked now, gone, binary): the caller backs off, so it is not asked again at
+   * once; the next save says why.
+   */
+  async follow(path: string, signal?: AbortSignal): Promise<void> {
+    const draft = this.#drafts.get(path);
+    if (draft === undefined || !canFollow(draft.state)) return;
+    const out = this.#asking.get(path);
+    if (out !== undefined && out.draft === draft && out.epoch === this.#epoch && out.signal?.aborted !== true) return;
+    if (this.#editors.get(path)?.busy() === true) return;
+    const asked = draft.state.version;
+    const epoch = this.#epoch;
+    // While a change on the same lines waits for a choice, the question is about THAT version: nothing new to say until it moves.
+    const known = draft.state.phase === 'dirty' ? (draft.state.incoming?.version ?? asked) : asked;
+    let answer: Awaited<ReturnType<typeof fsApi.follow>>;
+    const mark = { draft, epoch, signal };
+    this.#asking.set(path, mark);
+    try {
+      answer = await fsApi.follow(draft.scope, path, known, signal);
+    } finally {
+      if (this.#asking.get(path) === mark) this.#asking.delete(path);
+    }
+    // A new pairing (another client) or a stopped asking: the answer is for what is no longer there.
+    if (signal?.aborted === true || epoch !== this.#epoch) return;
+    if (this.#drafts.get(path) !== draft || draft.state.version !== asked) return;
+    if ('unchanged' in answer) return;
+    if (answer.version === undefined || answer.content === undefined || answer.redacted === true)
+      throw new Error('the file is not text this page can follow now');
+    await this.#take(path, draft, { asked, epoch }, { content: answer.content, version: answer.version });
+  }
+
+  async #take(
+    path: string,
+    draft: Draft,
+    since: { readonly asked: string; readonly epoch: number },
+    theirs: { readonly content: string; readonly version: string },
+  ): Promise<void> {
+    // The only await. The merge code is a download the first time; everything below runs in one turn.
+    const { mergeDiskChange } = await this.#loadMerge();
+    const state = draft.state;
+    if (this.#drafts.get(path) !== draft || state.version !== since.asked || since.epoch !== this.#epoch) return;
+    if (!canFollow(state)) return;
+    if (theirs.version === state.version) {
+      // The disk went back to what the draft was made from: a change on the same lines is gone with it.
+      this.#apply(path, { type: 'overlap-gone' });
+      return;
+    }
+    if (state.incoming?.version === theirs.version) return;
+    // Read NOW, after the download: the editor that is on screen, and whether a composition is open in it.
+    const bridge = this.#editors.get(path);
+    if (bridge?.busy() === true) return;
+    const merge = mergeDiskChange(state.base, state.text, theirs.content);
+    if (merge.kind === 'overlap') {
+      // Nothing typed and still no merge: the file's line endings changed. The editor cannot join its lines the new way, so it
+      // goes, and the reading view shows the file as it is.
+      if (state.text === state.base) this.drop(path);
+      else this.#apply(path, { type: 'overlapped', theirs });
+      return;
+    }
+    if (
+      bridge !== undefined &&
+      !bridge.apply({
+        splices: merge.splices,
+        lines: state.text === state.base ? [] : merge.lines,
+        mine: state.text,
+        text: merge.text,
+      })
+    )
+      return;
+    this.#apply(path, {
+      type: 'followed',
+      theirs,
+      text: merge.text,
+      at: this.#now(),
+      kind: state.text === state.base ? 'updated' : 'merged',
+    });
+  }
+
+  /** The person pressed to choose between their text and a change on the same lines: the conflict choices open. */
+  seeOverlap(path: string): void {
+    this.#apply(path, { type: 'see-overlap' });
   }
 
   /** The editor's text changed. */
