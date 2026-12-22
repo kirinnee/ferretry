@@ -1529,6 +1529,7 @@ async function bootLocked(
       doctorReport([
         ...bootNotes,
         ...stateCheck.lines(),
+        ...hosted.lines(),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1797,6 +1798,7 @@ async function bootLocked(
     doctor: async () => [
       ...bootNotes,
       ...stateCheck.lines(),
+      ...hosted.lines(),
       ...pastBudgetLines(home, pastBudget.current),
       ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
