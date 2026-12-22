@@ -275,7 +275,14 @@ export class OutagePickup {
           stopped = true;
           return false;
         }
-        return open();
+        // A cut can begin or end while this admission waited: never send into an open one, and name a closed one.
+        const seen = this.ports.recentCut();
+        if (!open() || (seen !== undefined && seen.until === undefined)) return false;
+        if (seen !== undefined)
+          this.records = this.records.map(row =>
+            row.sendId === intent.sendId ? { ...row, cuts: [...new Set([...row.cuts, seen.since])] } : row,
+          );
+        return true;
       };
       if (!(await confirm())) return;
       await this.ports.deliver(candidate, intent.sendId, { confirm, open });

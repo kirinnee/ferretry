@@ -638,6 +638,39 @@ describe('flapping outages with a clock step never cause a second continue', () 
     await at(pickup, 660);
     should(w.calls).eql(['f']);
   });
+  it('P5: an outage that opens and closes while the send waits for the lane owes the ferret nothing more', async () => {
+    const { w, pickup, at } = world2();
+    w.cut(closed(0, 600));
+    w.reads.set('f', turn('f', 598));
+    const lane = w.ports.exclusive;
+    w.ports.exclusive = async work => {
+      w.cut(closed(605, 641));
+      return await lane(work);
+    };
+    await at(pickup, 600);
+    w.ports.exclusive = lane;
+    // The clock is corrected backward, so the continued turn "ended" inside the outage that was over before the send.
+    w.reads.set('f', turn('f', 615));
+    await at(pickup, 670);
+    should(w.calls).eql(['f']);
+  });
+  it('P6: an outage that opens while the send waits for the lane holds it, and its close sends it once', async () => {
+    const { w, pickup, at } = world2();
+    w.cut(closed(0, 600));
+    w.reads.set('f', turn('f', 598));
+    const lane = w.ports.exclusive;
+    w.ports.exclusive = async work => {
+      w.cut({ since: B + 605_000 });
+      return await lane(work);
+    };
+    should(await at(pickup, 600)).equal(0);
+    should(w.calls).eql([]);
+    w.ports.exclusive = lane;
+    w.cut(closed(605, 641));
+    should(await at(pickup, 641)).equal(1);
+    should(await at(pickup, 670)).equal(0);
+    should(w.calls).eql(['f']);
+  });
 });
 
 describe('one overall admission deadline', () => {
