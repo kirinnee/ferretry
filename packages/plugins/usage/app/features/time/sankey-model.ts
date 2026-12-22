@@ -204,6 +204,9 @@ export interface SankeyRow {
   readonly parent: string;
   /** Set on a "N more" row: how many nodes it stands for. */
   readonly more?: number;
+  /** How many nodes are under it, and whether they are shown now. A row with none is a plain line. */
+  readonly children: number;
+  readonly expanded: boolean;
 }
 
 /**
@@ -215,6 +218,7 @@ export function buildSankeyTree(
   inputs: readonly SankeyInput[],
   left: Filters,
   open: ReadonlySet<string> = new Set(),
+  toggled: ReadonlySet<string> = new Set(),
 ): readonly SankeyRow[] {
   interface Draft {
     id: string;
@@ -250,6 +254,12 @@ export function buildSankeyTree(
       });
     }
   }
+  // A long list folds: the biggest ferret starts open one level (its kinds), every other row starts closed, and a tap opens the next
+  // level. `toggled` holds the rows whose state is the opposite of that start.
+  const biggest = [...roots.values()].sort(
+    (a, b) => b.ms - a.ms || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+  )[0];
+  const isOpen = (draft: Draft): boolean => (draft.id === biggest?.id) !== toggled.has(draft.id);
   const out: SankeyRow[] = [];
   const walk = (level: ReadonlyMap<string, Draft>, parent: string): void => {
     const list = [...level.values()].sort(
@@ -265,8 +275,10 @@ export function buildSankeyTree(
         ms: draft.ms,
         waiting: draft.ms > 0 && draft.waitingMs >= draft.ms,
         parent,
+        children: draft.children.size,
+        expanded: draft.children.size > 0 && isOpen(draft),
       });
-      walk(draft.children, draft.id);
+      if (draft.children.size > 0 && isOpen(draft)) walk(draft.children, draft.id);
     }
     const rest = list.slice(shown.length);
     if (rest.length > 0)
@@ -279,6 +291,8 @@ export function buildSankeyTree(
         waiting: false,
         parent,
         more: rest.length,
+        children: 0,
+        expanded: false,
       });
   };
   walk(roots, '');

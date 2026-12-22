@@ -8,6 +8,7 @@
  * than the clock, and says that too.
  */
 import { useId, useMemo, useRef, useState } from 'react';
+import { SegmentedChoice } from '@ferretry/app/ui';
 import { useBoxWidth } from './use-box-width.ts';
 import { formatDuration } from './format.ts';
 import { percentOf } from './flame-model.ts';
@@ -31,6 +32,20 @@ const FLOW_PHONE = 560;
 
 export type SankeyLook = 'diagram' | 'list';
 
+const LOOKS = [
+  { value: 'list', label: 'List' },
+  { value: 'diagram', label: 'Diagram' },
+] as const;
+
+/** What a label may take: the room to the next node in its column, in pixels; a name is cut with "…" before it reaches the next. */
+const GLYPH_PX = 6;
+const labelFits = (name: string, room: number, down: boolean): string => {
+  const chars = Math.floor((room - 2) / GLYPH_PX);
+  if (chars < (down ? 3 : 2) || (!down && room < 12)) return '';
+  const limit = Math.min(chars, 22);
+  return name.length <= limit ? name : `${name.slice(0, Math.max(1, limit - 1))}…`;
+};
+
 /** The words for one node: its name, its column, its time and its share of all the time drawn. */
 export const nodeReadout = (graph: SankeyGraph, node: SankeyNode): string => {
   const column = COLUMN_WORDS[node.column].toLowerCase();
@@ -45,6 +60,7 @@ export function SankeyView({
   graph,
   rows,
   onOpenParent,
+  onToggleRow,
   onOpen,
   look,
   onLook,
@@ -54,6 +70,8 @@ export function SankeyView({
   /** The same sum as a tree, for the list. */
   readonly rows: readonly SankeyRow[];
   readonly onOpenParent: (parent: string) => void;
+  /** Opens or closes one row of the list. */
+  readonly onToggleRow: (id: string) => void;
   readonly onOpen: (column: number) => void;
   /** `undefined` chooses by width: the list on a phone (the diagram is one tap away), the diagram with the list under it elsewhere. */
   readonly look: SankeyLook | undefined;
@@ -75,6 +93,18 @@ export function SankeyView({
     [graph, down, measured],
   );
   const shown = active === undefined ? undefined : layout.byId.get(active)?.node;
+  // the room each label has: up to the next node of its column (or the end), so a name is cut before it runs into the next one
+  const rooms = useMemo(() => {
+    const out = new Map<string, number>();
+    for (let column = 0; column < 4; column += 1) {
+      const nodes = layout.nodes.filter(placed => placed.node.column === column).sort((a, b) => a.b - b.b);
+      nodes.forEach((placed, index) => {
+        const next = nodes[index + 1];
+        out.set(placed.node.id, (next === undefined ? across : next.b) - placed.b - 2);
+      });
+    }
+    return out;
+  }, [layout, across]);
   const chosen: SankeyLook = look ?? (phone ? 'list' : 'diagram');
   const empty = graph.total <= 0;
   if (empty)
@@ -90,21 +120,18 @@ export function SankeyView({
       </p>
       {phone ? (
         <div className="fy-fl-modes">
-          <button aria-pressed={chosen === 'list'} className="tm-btn" onClick={() => onLook('list')} type="button">
-            List
-          </button>
-          <button
-            aria-pressed={chosen === 'diagram'}
-            className="tm-btn"
-            onClick={() => onLook('diagram')}
-            type="button"
-          >
-            Diagram
-          </button>
+          <SegmentedChoice
+            label="How to show the flows"
+            layout="fit"
+            onChange={onLook}
+            options={LOOKS}
+            size="sm"
+            value={chosen}
+          />
         </div>
       ) : null}
       {phone && chosen === 'list' ? (
-        <SankeyTree graph={graph} onOpenParent={onOpenParent} rows={rows} />
+        <SankeyTree graph={graph} onOpenParent={onOpenParent} onToggleRow={onToggleRow} rows={rows} />
       ) : (
         <>
           {down ? (
@@ -152,6 +179,7 @@ export function SankeyView({
                   onActive={setActive}
                   onOpen={onOpen}
                   placed={placed}
+                  room={rooms.get(placed.node.id) ?? 0}
                   stripe={`fy-sk-stripe-${id}`}
                 />
               ))}
@@ -178,13 +206,16 @@ export function SankeyView({
           Left out: {formatDuration(graph.leftOutMs)}.
         </p>
       ) : null}
-      {phone ? null : <SankeyTree collapsed graph={graph} onOpenParent={onOpenParent} rows={rows} />}
+      {phone ? null : (
+        <SankeyTree collapsed graph={graph} onOpenParent={onOpenParent} onToggleRow={onToggleRow} rows={rows} />
+      )}
     </div>
   );
 }
 
 function Node({
   placed,
+  room,
   graph,
   down,
   active,
@@ -193,6 +224,8 @@ function Node({
   stripe,
 }: {
   readonly placed: PlacedNode;
+  /** Pixels to the next node of the column: what its label may take. */
+  readonly room: number;
   readonly graph: SankeyGraph;
   readonly down: boolean;
   readonly active: boolean;
@@ -205,6 +238,7 @@ function Node({
   const y = down ? placed.a : placed.b;
   const w = down ? placed.thickness : NODE_BAR_PX;
   const h = down ? NODE_BAR_PX : placed.thickness;
+  const label = labelFits(node.name, room, down);
   return (
     <g
       aria-label={nodeReadout(graph, node)}
@@ -239,7 +273,7 @@ function Node({
       {node.waiting ? (
         <rect fill={`url(#${stripe})`} height={h} pointerEvents="none" rx={2} width={w} x={x} y={y} />
       ) : null}
-      {placed.thickness >= 14 ? (
+      {label !== '' ? (
         <text
           className="fy-sk-label"
           dominantBaseline="central"
@@ -247,7 +281,7 @@ function Node({
           x={down ? x + 4 : node.column === 3 ? x - 4 : x + w + 4}
           y={down ? y + h + 10 : y + Math.min(h / 2, 12)}
         >
-          {node.name.length > 22 ? `${node.name.slice(0, 21)}…` : node.name}
+          {label}
         </text>
       ) : null}
     </g>
@@ -259,11 +293,13 @@ function SankeyTree({
   graph,
   rows,
   onOpenParent,
+  onToggleRow,
   collapsed = false,
 }: {
   readonly graph: SankeyGraph;
   readonly rows: readonly SankeyRow[];
   readonly onOpenParent: (parent: string) => void;
+  readonly onToggleRow: (id: string) => void;
   /** Under the diagram it is a closed table, for a screen reader and for anyone who wants figures. */
   readonly collapsed?: boolean;
 }) {
@@ -279,7 +315,30 @@ function SankeyTree({
             key={row.id}
             style={{ ['--depth' as string]: row.depth }}
           >
-            {row.more === undefined ? (
+            {row.more !== undefined ? (
+              <button className="tm-link fy-sk-row" onClick={() => onOpenParent(row.parent)} type="button">
+                {row.name} · {formatDuration(row.ms)} · open
+              </button>
+            ) : row.children > 0 ? (
+              <button
+                aria-expanded={row.expanded}
+                className="fy-sk-row fy-sk-fold"
+                data-sankey-toggle={row.id}
+                onClick={() => onToggleRow(row.id)}
+                type="button"
+              >
+                <span className="fy-sk-name">
+                  <span aria-hidden="true" className="fy-sk-chevron">
+                    {row.expanded ? '▾' : '▸'}
+                  </span>
+                  <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: rowTone(row) }} />
+                  {row.name}
+                </span>
+                <span className="fy-sk-figures">
+                  {formatDuration(row.ms)} · {String(share)}%
+                </span>
+              </button>
+            ) : (
               <span className="fy-sk-row">
                 <span className="fy-sk-name">
                   <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: rowTone(row) }} />
@@ -289,10 +348,6 @@ function SankeyTree({
                   {formatDuration(row.ms)} · {String(share)}%
                 </span>
               </span>
-            ) : (
-              <button className="tm-link fy-sk-row" onClick={() => onOpenParent(row.parent)} type="button">
-                {row.name} · {formatDuration(row.ms)} · open
-              </button>
             )}
             <span aria-hidden="true" className="fy-sk-track">
               <span

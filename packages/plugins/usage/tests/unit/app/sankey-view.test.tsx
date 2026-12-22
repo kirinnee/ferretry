@@ -40,11 +40,13 @@ const render = async (
     from?: readonly SankeyInput[];
     left?: Filters;
     openParents?: ReadonlySet<string>;
+    toggled?: ReadonlySet<string>;
   } = {},
 ) => {
   const looks: SankeyLook[] = [];
   const opened: number[] = [];
   const parents: string[] = [];
+  const toggles: string[] = [];
   const from = props.from ?? inputs;
   const left = props.left ?? startFilters();
   const view = await mount(
@@ -54,11 +56,12 @@ const render = async (
       onLook={look => looks.push(look)}
       onOpen={column => opened.push(column)}
       onOpenParent={parent => parents.push(parent)}
-      rows={buildSankeyTree(from, left, props.openParents)}
+      onToggleRow={id => toggles.push(id)}
+      rows={buildSankeyTree(from, left, props.openParents, props.toggled)}
       scope="Covers the whole time."
     />,
   );
-  return { view, looks, opened, parents };
+  return { view, looks, opened, parents, toggles };
 };
 
 describe('the sankey view', () => {
@@ -126,7 +129,7 @@ describe('the sankey view', () => {
         })),
       },
     ];
-    const { view, opened, parents } = await render({ from: crowded });
+    const { view, opened, parents } = await render({ from: crowded, toggled: new Set(['/f:self/k:command']) });
     const more = view.container.querySelector('[data-node="more:2"]') as Element;
     expect(more.getAttribute('aria-label')).toContain('9 more');
     await interact(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
@@ -144,8 +147,56 @@ describe('the sankey view', () => {
       details.open = true;
       details.dispatchEvent(new Event('toggle'));
     });
-    await interact(() => (view.container.querySelector('[data-sankey-list] button') as HTMLElement).click());
+    await interact(() => (view.container.querySelector('[data-sankey-list] button.tm-link') as HTMLElement).click());
     expect(parents).toEqual(['/f:self/k:command']);
+    await view.unmount();
+  });
+
+  it('folds the list: the biggest ferret starts open one level, the others closed, and a tap opens the next level', async () => {
+    const pack: SankeyInput[] = [
+      { ferret: 'a', name: 'Small', rows: rows.map(row => ({ ...row, ms: Math.max(1, Math.round(row.ms / 10)) })) },
+      { ferret: 'b', name: 'Big', rows },
+      { ferret: 'c', name: 'Middle', rows: rows.map(row => ({ ...row, ms: Math.max(1, Math.round(row.ms / 3)) })) },
+    ];
+    const start = buildSankeyTree(pack, startFilters());
+    // three ferrets, then only the biggest one's kinds
+    expect(start.filter(row => row.depth === 0).map(row => row.name)).toEqual(['Big', 'Middle', 'Small']);
+    expect(start.filter(row => row.depth === 1).every(row => row.id.startsWith('/f:b/'))).toBe(true);
+    expect(start.some(row => row.depth === 2)).toBe(false);
+    expect(start.find(row => row.name === 'Big')?.expanded).toBe(true);
+    expect(start.find(row => row.name === 'Middle')?.expanded).toBe(false);
+    expect(start.length).toBeLessThan(20);
+    // a tap on a closed ferret opens it, a tap on the open one closes it
+    const middle = start.find(row => row.name === 'Middle')?.id as string;
+    const big = start.find(row => row.name === 'Big')?.id as string;
+    const next = buildSankeyTree(pack, startFilters(), new Set(), new Set([middle, big]));
+    expect(next.find(row => row.name === 'Middle')?.expanded).toBe(true);
+    expect(next.find(row => row.name === 'Big')?.expanded).toBe(false);
+    expect(next.filter(row => row.depth === 1).every(row => row.id.startsWith('/f:c/'))).toBe(true);
+    // a command row opens the programs under it
+    const kind = start.find(row => row.depth === 1 && row.children > 0) as { id: string };
+    const deeper = buildSankeyTree(pack, startFilters(), new Set(), new Set([kind.id]));
+    expect(deeper.some(row => row.depth === 2)).toBe(true);
+
+    widthOf(390);
+    const { view, toggles } = await render({ from: pack, look: 'list' });
+    const button = view.container.querySelector('[data-sankey-toggle]') as HTMLElement;
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await interact(() => button.click());
+    expect(toggles).toEqual([button.getAttribute('data-sankey-toggle') as string]);
+    const closed = view.container.querySelector('[data-sankey-list] li[data-depth="0"] [aria-expanded="false"]');
+    expect(closed).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('cuts a label before the next one, and gives the thin last level its words when there is room', async () => {
+    widthOf(390);
+    const { view } = await render({ look: 'diagram' });
+    const labels = [...view.container.querySelectorAll('.fy-sk-label')].map(label => label.textContent ?? '');
+    expect(labels.length).toBeGreaterThan(2);
+    expect(labels.every(label => label.length <= 22)).toBe(true);
+    // a name cut short ends in an ellipsis, never in the middle of the next label
+    for (const label of labels) if (label.endsWith('…')) expect(label.length).toBeGreaterThan(1);
     await view.unmount();
   });
 
@@ -154,10 +205,13 @@ describe('the sankey view', () => {
     const first = await render();
     expect(first.view.container.querySelector('[data-sankey-list]')).not.toBeNull();
     expect(first.view.container.querySelector('svg')).toBeNull();
-    const buttons = [...first.view.container.querySelectorAll('.fy-fl-modes button')] as HTMLElement[];
-    expect(buttons.map(button => button.textContent)).toEqual(['List', 'Diagram']);
-    await interact(() => buttons[1]?.click());
-    await interact(() => buttons[0]?.click());
+    // which one is on is shown like the other switches: the chosen segment is checked
+    const list = first.view.container.querySelector('[data-segment="list"]') as HTMLElement;
+    const diagram = first.view.container.querySelector('[data-segment="diagram"]') as HTMLElement;
+    expect(list.getAttribute('aria-checked')).toBe('true');
+    expect(diagram.getAttribute('aria-checked')).toBe('false');
+    await interact(() => diagram.click());
+    await interact(() => list.click());
     expect(first.looks).toEqual(['diagram', 'list']);
     await first.view.unmount();
 

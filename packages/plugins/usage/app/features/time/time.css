@@ -803,3 +803,25 @@
 .tm-vt {
   margin-top: var(--gap-sm);
 }
+
+/* A row of the list that opens: the whole row is the button (at least 44 px high on a phone), with an arrow that turns. */
+.fy-sk-fold {
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.fy-sk-chevron {
+  display: inline-block;
+  width: 1em;
+  color: var(--fg-soft);
+}
+@media (pointer: coarse) {
+  .fy-sk-fold,
+  button.fy-sk-row {
+    min-height: 44px;
+  }
+}

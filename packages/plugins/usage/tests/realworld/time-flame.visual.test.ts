@@ -78,7 +78,7 @@ describe('Time flame chart', () => {
           expect(await fits()).toBe(0);
           await tall(run, page, `${String(width)}-${look.name}-sankey`);
           if (width < 560) {
-            await page.locator('[data-sankey] .fy-fl-modes button').nth(1).click();
+            await page.locator('[data-sankey] [data-segment="diagram"]').click();
             await settled(page);
             await tall(run, page, `${String(width)}-${look.name}-sankey-diagram`);
           }
@@ -103,7 +103,7 @@ describe('Time flame chart', () => {
           await settled(page);
           await tall(run, page, `pack-${String(width)}-${look.name}-sankey`);
           if (width < 560) {
-            await page.locator('[data-sankey] .fy-fl-modes button').nth(1).click();
+            await page.locator('[data-sankey] [data-segment="diagram"]').click();
             await settled(page);
             await tall(run, page, `pack-${String(width)}-${look.name}-sankey-diagram`);
           }

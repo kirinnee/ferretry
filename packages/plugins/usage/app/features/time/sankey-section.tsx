@@ -53,7 +53,15 @@ function Body({
   const [look, setLook] = useState<SankeyLook | undefined>(undefined);
   const [openParents, setOpenParents] = useState<ReadonlySet<string>>(new Set());
   const graph = useMemo(() => buildSankey(inputs, left, open), [inputs, left, open]);
-  const rows = useMemo(() => buildSankeyTree(inputs, left, openParents), [inputs, left, openParents]);
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const rows = useMemo(() => buildSankeyTree(inputs, left, openParents, toggled), [inputs, left, openParents, toggled]);
+  const toggleRow = (id: string): void =>
+    setToggled(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const openParent = (parent: string): void => setOpenParents(previous => new Set(previous).add(parent));
   const toggle = (column: number): void =>
     setOpen(previous => {
@@ -69,6 +77,7 @@ function Body({
       onLook={setLook}
       onOpen={toggle}
       onOpenParent={openParent}
+      onToggleRow={toggleRow}
       rows={rows}
       scope={scope}
     />
