@@ -245,7 +245,11 @@ async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
   await p.page.evaluate(f => {
     window.location.hash = f;
   }, fragment);
-  await p.page.getByRole("button", { name: "Connect", exact: true }).first().click({ timeout: 60_000 });
+  await p.page.getByText("Connect this device?").waitFor({ timeout: 60_000 });
+  await sleep(1000);
+  await p.page.locator("[data-step-next]").click({ timeout: 30_000 });
+  await sleep(4000);
+  log(`[${p.tag}] after Connect the page says: ${(await pageText(p)).slice(0, 300)}`);
   await sleep(1500);
   const confirmButton = p.page.getByRole("dialog").getByRole("button", { name: "Connect", exact: true });
   if (await confirmButton.isVisible().catch(() => false)) await confirmButton.click();
