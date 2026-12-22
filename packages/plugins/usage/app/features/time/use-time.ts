@@ -1,8 +1,8 @@
 import { useDocumentVisible } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { TimeAnalysis, TimePack } from '../../../contract/index.ts';
+import type { TimeAnalysis, TimeCalls, TimePack } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
-import { fetchPack, fetchTime, type TimeWindowQuery } from './time-api.ts';
+import { fetchCalls, fetchPack, fetchTime, type TimeWindowQuery } from './time-api.ts';
 
 type Read<T> =
   | { readonly kind: 'loading'; readonly previous: T | undefined }
@@ -89,6 +89,14 @@ function useLiveRead<T>(
 
 const timeLive = (analysis: TimeAnalysis): boolean => analysis.live;
 const packLive = (pack: TimePack): boolean => pack.lanes.some(lane => lane.live);
+/** The daemon says whether the ferret is still running; a stopped one is read rarely, as Time is. */
+const callsLive = (calls: TimeCalls): boolean => calls.live;
+
+/** The calls of one ferret, read only while the Calls view is shown. A ferret still running is read again as Time is. */
+export function useCallsAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {
+  const load = useCallback(async (signal: AbortSignal) => await fetchCalls(client, ferret, signal), [client, ferret]);
+  return useLiveRead(ferret, load, callsLive, shown, pollMs);
+}
 
 /** The whole timeline of one ferret. */
 export function useTimeAnalysis(
