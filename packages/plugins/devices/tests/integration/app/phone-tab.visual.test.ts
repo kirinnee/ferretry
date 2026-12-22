@@ -153,13 +153,15 @@ describe('the phone tab', () => {
       }
     });
 
-    it(`${variant.name}: an iPhone has Home, Rotate, Shake and a Watch its Crown and side button`, async () => {
+    it(`${variant.name}: an iPhone has Home, Side button, Rotate, Shake and a Watch its Crown and side button`, async () => {
       const ios = await open(variant, 'kind=ios&holder=person');
       try {
         if (variant.phone) await ios.tab.getByRole('button', { name: 'Phone controls' }).click();
         const where = variant.phone ? '[data-phone-menu] button' : '[data-phone-toolbar] button';
         expect((await ios.tab.locator(where).allTextContents()).filter(Boolean)).toEqual(
-          variant.phone ? ['Home', 'Rotate', 'Shake'] : ['Home', 'Rotate', 'Shake', 'Hand back'],
+          variant.phone
+            ? ['Home', 'Side button', 'Rotate', 'Shake']
+            : ['Home', 'Side button', 'Rotate', 'Shake', 'Hand back'],
         );
         await shot(ios.tab, variant, 'ios');
       } finally {
@@ -175,6 +177,40 @@ describe('the phone tab', () => {
         await shot(watch.tab, variant, 'watch');
       } finally {
         await watch.close();
+      }
+    });
+
+    it(`${variant.name}: a button the phone cannot press is grey with its reason in words, and the empty panel says what to do`, async () => {
+      const live = await open(variant, 'kind=android&holder=person');
+      try {
+        if (variant.phone) await live.tab.getByRole('button', { name: 'Phone controls' }).click();
+        const rotate = live.tab.getByRole('button', { name: 'Rotate' });
+        expect(await rotate.isDisabled()).toBe(true);
+        const why = (await rotate.getAttribute('title')) ?? '';
+        expect(why).toMatch(/Rotate is not built yet/);
+        expect(why).not.toMatch(/`|adb|driver/i);
+        if (variant.phone) {
+          // The menu shows Rotate greyed; it is closed again so it does not cover the explanation below the toolbar.
+          await shot(live.tab, variant, 'grey-menu');
+          await live.tab.getByRole('button', { name: 'Phone controls' }).click();
+        }
+        await live.tab.getByText('Why are some buttons grey?').click();
+        await shot(live.tab, variant, 'grey');
+      } finally {
+        await live.close();
+      }
+      const empty = await open(variant, 'empty=1', '[data-phones-state="empty"]');
+      try {
+        const words = (await empty.tab.locator('[data-phones-state="empty"]').textContent()) ?? '';
+        expect(words).toContain('No phones yet');
+        expect(words).toContain('start the worker (fyw run) again');
+        expect(words).not.toMatch(/`|within about ten seconds/);
+        expect(
+          await empty.tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+        ).toBeLessThanOrEqual(0);
+        await shot(empty.tab, variant, 'empty');
+      } finally {
+        await empty.close();
       }
     });
 
