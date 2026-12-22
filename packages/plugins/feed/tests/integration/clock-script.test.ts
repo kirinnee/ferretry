@@ -3,7 +3,9 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-// packages/plugins/feed/scripts/clock.sh: the feed's own hourly clock. `gh` and `curl` are fakes on PATH, so nothing here
+// packages/plugins/feed/scripts/clock.sh: the feed's own hourly clock, RUN. Every case starts the script in a real `bash`,
+// so the file lives in the integration tier (it was tests/unit/clock-script.test.ts): a unit test starts no process.
+// `gh` and `curl` are fakes on PATH, so nothing here
 // reaches GitHub or the feed: `curl` answers FAKE_STATUS; `gh api` answers this run's start (FAKE_STARTED), the waiting runs
 // (FAKE_WAITING) and the recently created dispatched runs (FAKE_RECENT); `gh workflow run` is logged (and fails
 // FAKE_DISPATCH_FAILS times).
