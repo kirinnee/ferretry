@@ -4,8 +4,7 @@ set -euo pipefail
 # A keyboard focus ring is drawn INSIDE its control, never outside it (britnee F, r11 S13: "focus rings clipped app-wide").
 # An `outline-offset` that pushes the ring outward is painted past the element's border box, so any ancestor with an
 # `overflow` other than visible (a scrolling list, a card, a sheet) cuts it. The rule is `outline-offset: calc(-1 *
-# var(--focus-width))` (packages/app/src/styles/index.css); the real-browser measure is
-# packages/app/tests/integration/focus-ring.visual.test.ts.
+# var(--focus-width))` (packages/app/src/styles/index.css).
 #
 # WHAT IS MATCHED. An `outline-offset:` declaration in any `*.css` under `packages/` whose value pushes OUTWARD: a positive
 # length (`2px`, `0.25rem`), or `var(--focus-offset ...)` (that token is positive in every style). A bare `0` is reported
