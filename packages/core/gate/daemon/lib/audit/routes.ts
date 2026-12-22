@@ -325,6 +325,19 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     detail: { action: 'keep' },
   },
   // Accounts and sign-ins (docs/secrets.md) are the same store: every change is kept, by handle or sign-in id only.
+  {
+    method: 'POST',
+    path: '/v1/accounts/imports/:id/commit',
+    event: 'secrets.changed',
+    subject: 'id',
+    detail: { action: 'account-import' },
+    responseFields: {
+      created: ['created', '*'],
+      replaced: ['replaced', '*'],
+      seeds: ['seeds'],
+      skippedDuplicates: ['skippedDuplicates'],
+    },
+  },
   // The default account for a place: the subject is the file, never the place or the account (a place can be a folder).
   {
     method: 'PUT',
@@ -499,7 +512,16 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'registry.changed',
     subject: 'id',
     detail: { action: 'update' },
-    responseFields: { revision: ['revision'], role: ['role'] },
+    responseFields: { revision: ['revision'], role: ['role'], visibility: ['visibility'] },
+  },
+  // Making a registry public (or private) names the device that did it: the kernel records it after the handler
+  // answers, so the actor is the admitted caller. Ids and the visibility only.
+  {
+    method: 'PUT',
+    path: '/v1/registries/:id/visibility',
+    event: 'registry.public.changed',
+    subject: 'id',
+    responseFields: { visibility: ['visibility'] },
   },
   {
     method: 'DELETE',
@@ -631,6 +653,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     responseFields: { memberId: ['memberId'] },
   },
   { method: 'DELETE', path: '/v1/registry-shares/:shareId', event: 'registry.share.ended', subject: 'shareId' },
+  // "Remove all" of one sharing code: the people it made are removed as members are, so the same event, named by the code.
+  {
+    method: 'DELETE',
+    path: '/v1/registry-shares/:shareId/members',
+    event: 'registry.member.revoked',
+    subject: 'shareId',
+    detail: { action: 'remove-all-of-code' },
+    responseFields: { removed: ['removed'] },
+  },
   // Links (docs/registry.md § Links). The mint's answer carries the URL, which holds the key; the copy's answer is the
   // URL alone. Neither rule names a field that could hold one: ids, the kind and the end only, never the URL, the key,
   // the token or the store's name for the bundle.

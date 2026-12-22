@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { TerminalsEndpoints } from '../../../contract/index.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
 import { DaemonCallError, FY_REQUEST_ID_HEADER } from '@ferretry/app';
 import {
@@ -11,7 +12,6 @@ import {
   liveProcessCount,
   PROCESS_CHANGED_TEXT,
   PROCESS_OUTPUT_HELD_MAX,
-  PROCESS_ROUTES,
   PROCESSES_FORBIDDEN_TEXT,
   processElapsedText,
   processErrorText,
@@ -176,14 +176,15 @@ describe('the client', () => {
     const { calls, client } = answering(ALL_PROCESSES);
     const list = await listSessionProcesses(client, daemon, scope);
     expect(calls).toEqual([
-      { route: PROCESS_ROUTES.list, init: { params: { ferretId: 'agent-session' }, quiet: true } },
+      { route: TerminalsEndpoints.processes.key, init: { params: { ferretId: 'agent-session' }, quiet: true } },
     ]);
     expect(list.processes).toHaveLength(6);
   });
 
   it('calls only routes the terminals manifest declares', () => {
     const declared = new Set((manifest.actions?.routes ?? []).map(each => each.key));
-    for (const route of Object.values(PROCESS_ROUTES)) expect(declared.has(route)).toBe(true);
+    for (const row of [TerminalsEndpoints.processes, TerminalsEndpoints.processOutput, TerminalsEndpoints.stopProcess])
+      expect(declared.has(row.key)).toBe(true);
   });
 
   it('refuses an answer for another session or one that does not parse', async () => {
@@ -226,11 +227,11 @@ describe('the client', () => {
     await readSessionProcessOutput(client, daemon, scope, '100.1', 4096);
     expect(calls).toEqual([
       {
-        route: PROCESS_ROUTES.output,
+        route: TerminalsEndpoints.processOutput.key,
         init: { params: { ferretId: 'agent-session', processId: '100.1' }, query: {} },
       },
       {
-        route: PROCESS_ROUTES.output,
+        route: TerminalsEndpoints.processOutput.key,
         init: { params: { ferretId: 'agent-session', processId: '100.1' }, query: { after: '4096' } },
       },
     ]);
@@ -240,7 +241,7 @@ describe('the client', () => {
     const { calls, client } = answering({ processId: '100.1', signalled: 3 });
     const result = await stopSessionProcess(client, daemon, scope, '100.1');
     expect(result.signalled).toBe(3);
-    expect(calls[0]?.route).toBe(PROCESS_ROUTES.stop);
+    expect(calls[0]?.route).toBe(TerminalsEndpoints.stopProcess.key);
     expect(calls[0]?.init.params).toEqual({ ferretId: 'agent-session', processId: '100.1' });
     expect(calls[0]?.init.body).toBeUndefined();
     expect(calls[0]?.init.headers?.[FY_REQUEST_ID_HEADER]).toBeDefined();

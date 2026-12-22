@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 const LOGIN = 'harness: claude-code\nstore: ferretry\n';
-const RUNTIME = 'login: claude-you\nprofile: default\nagent: true\n';
+const RUNTIME = 'login: claude-you\nprofile: default\n';
 const PROFILE = 'contents:\n  - mcp/acme\n';
 const ACME = 'command: npx\nargs:\n  - acme-mcp\n';
 

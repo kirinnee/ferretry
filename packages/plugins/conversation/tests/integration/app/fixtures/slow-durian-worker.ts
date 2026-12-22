@@ -29,7 +29,7 @@ scope.onmessage = event => {
   scope.postMessage(
     answer(event.data, (source, prefix, arriving) =>
       source.includes(SLOW)
-        ? readMessage(source, prefix, arriving, false, neverReturns)
+        ? readMessage(source, prefix, arriving, neverReturns)
         : readMessage(source, prefix, arriving),
     ),
   );

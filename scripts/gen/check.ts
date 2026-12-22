@@ -27,7 +27,7 @@ import { check as contractConsumes } from '../validate/contract-consumes.ts';
 import { check as contractGraph } from '../validate/contract-graph.ts';
 import { check as chatSetClosed } from '../validate/chat-set-closed.ts';
 import { check as coreClosed } from '../validate/core-closed.ts';
-import { check as descriptorParity } from '../validate/descriptor-parity.ts';
+import { check as routeSecurity } from '../validate/route-security.ts';
 import { check as glossary } from '../validate/glossary.ts';
 import { check as guarantees, ownerCheck as guaranteeOwner } from '../validate/guarantees.ts';
 import { check as hostFiles } from '../validate/host-files.ts';
@@ -35,7 +35,6 @@ import { check as manifestMatch } from '../validate/manifest-match.ts';
 import { check as noCompat } from '../validate/no-compat.ts';
 import { check as noMacros } from '../validate/no-macros.ts';
 import { check as oneFormat } from '../validate/one-format.ts';
-import { check as parityTicks } from '../validate/parity-ticks.ts';
 import { check as pins } from '../validate/pins.ts';
 import { check as privateFiles } from '../validate/private-files.ts';
 import { check as pluginGraph } from '../validate/plugin-graph.ts';
@@ -69,8 +68,7 @@ export const CHECKS: readonly Check[] = [
   portsPending,
   unwiredSeams,
   afterMerge,
-  descriptorParity,
-  parityTicks,
+  routeSecurity,
   readScoped,
   actRunner,
   bannedGlobals,

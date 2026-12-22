@@ -9,7 +9,7 @@
  * draws the same as another draws the same picture here.
  *   - the navigation form: `dock-icons` / `dock-words` are the drawer with its places docked at its foot (a row of icons, or
  *     icon + word cells); `list` is the list at the drawer's top; `bottom` is the bar of places under the page, and the drawer
- *     then holds no places of its own. (`right`, `top` and `bar` are not offered: they draw what the default draws.)
+ *     then holds no places of its own.
  *   - on a phone the drawer is shut behind a menu button, so a phone's side `left` draws the menu button alone;
  *     only side `bottom` adds the bar of places. A phone has no style row.
  */

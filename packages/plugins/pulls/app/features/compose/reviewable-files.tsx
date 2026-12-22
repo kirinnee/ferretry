@@ -5,7 +5,7 @@ import { type LineExtras, PullFilesView } from '../diff/index.ts';
 import { usePullFiles } from '../diff/use-pull-files.ts';
 import { OutdatedThreads, placeThreads, ThreadCard, threadsAt, useThreads } from '../threads/index.ts';
 import type { DiffRows } from '../threads/index.ts';
-import type { PullAddress, PullsClient } from './api.ts';
+import type { PullAddress, PullsClient } from '../../lib/client.ts';
 import { useMaybeCompose } from './context.tsx';
 import { DiffSelectionScope } from './scopes.tsx';
 import { ReplyBox } from './reply-box.tsx';

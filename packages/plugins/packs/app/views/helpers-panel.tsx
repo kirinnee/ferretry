@@ -1,6 +1,6 @@
-import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
+import { type AppComponent, type PanelProps, endpointsClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useState } from 'react';
-import { type PackRow, type PackTable, PackTableSchema } from '../../contract/index.ts';
+import { type PackRow, PacksEndpoints } from '../../contract/index.ts';
 import { HelpersPack } from '../components/helpers.tsx';
 import { type PacksClient, refusalSentence } from '../lib/client.ts';
 import { helpersOf } from '../lib/helper-state.ts';
@@ -20,16 +20,15 @@ type Read =
  * list, the finished ones behind "Show finished (n)". The rows are the daemon's pack table for this ferret
  * (`GET /v1/ferrets/:ferretId/pack`), read again every few seconds, so a card or a list never keeps a copy.
  */
-export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
-  function HelpersPanel({ subject }: PanelProps) {
+export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
+  const api = endpointsClient(PacksEndpoints, client);
+  return function HelpersPanel({ subject }: PanelProps) {
     const clock = useShellClock();
     const [read, setRead] = useState<Read>({ kind: 'loading' });
     const load = useCallback(async (): Promise<Read> => {
       if (subject === undefined) return { kind: 'ready', rows: [] };
       try {
-        const table: PackTable = PackTableSchema.parse(
-          await client.call('GET /v1/ferrets/:ferretId/pack', { params: { ferretId: subject } }),
-        );
+        const table = await api.table({ params: { ferretId: subject } });
         return { kind: 'ready', rows: helpersOf(subject, table.rows) };
       } catch (cause) {
         return { kind: 'failed', message: refusalSentence(cause) };
@@ -65,3 +64,4 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
       </section>
     );
   };
+};

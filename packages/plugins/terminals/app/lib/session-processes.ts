@@ -6,18 +6,16 @@
  */
 
 import { DaemonCallError, FY_REQUEST_ID_HEADER } from '@ferretry/app';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
+  type JobView,
   type SessionProcess,
   SessionProcessIdSchema,
   type SessionProcessList,
-  SessionProcessListSchema,
   type SessionProcessOutput,
-  SessionProcessOutputSchema,
   type SessionProcessStopResult,
-  SessionProcessStopResultSchema,
-} from './protocol/session-processes.ts';
-import { type JobView, JobViewSchema } from '../../contract/index.ts';
+  TerminalsEndpoints,
+} from '../../contract/index.ts';
 import {
   assertScopeDaemon,
   type DaemonConnection,
@@ -36,12 +34,8 @@ export const PROCESS_CHANGED_TEXT = 'That process already ended or was replaced 
 /** What every process call needs of the shell's per-daemon client: a route by its manifest key. */
 export type ProcessCalls = Pick<PluginClient, 'call'>;
 
-/** The process routes, by manifest key. */
-export const PROCESS_ROUTES = {
-  list: 'GET /v1/ferrets/:ferretId/processes',
-  output: 'GET /v1/ferrets/:ferretId/processes/:processId/output',
-  stop: 'POST /v1/ferrets/:ferretId/processes/:processId/stop',
-} as const;
+/** The table as calls, over the daemon this client belongs to. */
+const rows = (client: ProcessCalls) => endpointsClient(TerminalsEndpoints, client);
 
 const mismatch = (message: string): DaemonCallError => new DaemonCallError(502, 'daemon_mismatch', message);
 
@@ -60,9 +54,7 @@ export const listSessionProcesses = async (
 ): Promise<SessionProcessList> => {
   assertScopeDaemon(daemon, scope);
   signal?.throwIfAborted();
-  const list = SessionProcessListSchema.parse(
-    settled(await client.call(PROCESS_ROUTES.list, { params: { ferretId: scope.sessionId }, quiet: true }), signal),
-  );
+  const list = settled(await rows(client).processes({ params: { ferretId: scope.sessionId }, quiet: true }), signal);
   if (list.sessionId !== scope.sessionId) throw mismatch('daemon listed another session');
   return list;
 };
@@ -83,9 +75,7 @@ export const readSessionProcessOutput = async (
   signal?.throwIfAborted();
   const params = { ferretId: scope.sessionId, processId: SessionProcessIdSchema.parse(processId) };
   const query: Record<string, string> = after === undefined ? {} : { after: String(Math.max(0, Math.trunc(after))) };
-  const output = SessionProcessOutputSchema.parse(
-    settled(await client.call(PROCESS_ROUTES.output, { params, query }), signal),
-  );
+  const output = settled(await rows(client).processOutput({ params, query }), signal);
   if (output.processId !== processId) throw mismatch('daemon read another process');
   return output;
 };
@@ -98,12 +88,10 @@ export const stopSessionProcess = async (
   processId: string,
 ): Promise<SessionProcessStopResult> => {
   assertScopeDaemon(daemon, scope);
-  const stopped = SessionProcessStopResultSchema.parse(
-    await client.call(PROCESS_ROUTES.stop, {
-      params: { ferretId: scope.sessionId, processId: SessionProcessIdSchema.parse(processId) },
-      headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() } as { readonly 'x-fy-request-id': string },
-    }),
-  );
+  const stopped = await rows(client).stopProcess({
+    params: { ferretId: scope.sessionId, processId: SessionProcessIdSchema.parse(processId) },
+    headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() } as { readonly 'x-fy-request-id': string },
+  });
   if (stopped.processId !== processId) throw mismatch('daemon stopped another process');
   return stopped;
 };
@@ -275,17 +263,12 @@ export const applyOutput = (held: HeldOutput, answer: SessionProcessOutput): Hel
   return { ...base, text: joined.slice(joined.length - PROCESS_OUTPUT_HELD_MAX), skipped: true };
 };
 
-/** The job stop route, by manifest key (the daemon records who asked from the credential, never from this call). */
-const JOB_STOP_ROUTE = 'POST /v1/ferrets/:ferretId/jobs/:jobId/stop' as const;
-
 /** Asks the daemon to stop one background job and its whole tree; answers the job as it stands after (`stoppedBy` set). */
 export const stopJob = async (client: ProcessCalls, scope: DaemonSessionScope, jobId: string): Promise<JobView> => {
-  const stopped = JobViewSchema.parse(
-    await client.call(JOB_STOP_ROUTE, {
-      params: { ferretId: scope.sessionId, jobId },
-      headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() } as { readonly 'x-fy-request-id': string },
-    }),
-  );
+  const stopped = await rows(client).stopJob({
+    params: { ferretId: scope.sessionId, jobId },
+    headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() } as { readonly 'x-fy-request-id': string },
+  });
   if (stopped.id !== jobId) throw mismatch('daemon stopped another job');
   return stopped;
 };

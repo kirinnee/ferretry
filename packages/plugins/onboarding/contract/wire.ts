@@ -34,7 +34,8 @@ export const StepViewSchema = z.strictObject({
   plugin: StepPluginSchema,
   id: StepIdSchema,
   title: z.string().min(1),
-  order: z.number().int(),
+  /** As a manifest declares it: any number, so a step can be placed between two others. */
+  order: z.number(),
   side: StepSideSchema.optional(),
   /** The progress bar's segment title; absent means the plugin's own title. */
   group: z.string().min(1).optional(),
@@ -146,3 +147,7 @@ export const ProgressSchema = z.strictObject({
 export type Progress = z.infer<typeof ProgressSchema>;
 
 export const ONBOARDING_CODES = { unknownStep: 'onboarding_unknown_step' } as const;
+
+/** The daemon refused an answer because it knows no such step (its plugin was turned off meanwhile). */
+export const isUnknownStep = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === ONBOARDING_CODES.unknownStep;

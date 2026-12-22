@@ -77,7 +77,7 @@ Every text a ferret wrote is masked inside ONE `Redaction.read` before Packs kee
 fails withholds it — never the raw text:
 
 - **A finished ferret's result** (`FerretsApi.summary` is NOT masked): masked in the daemon half's one result read,
-  which `GET /v1/ferrets/:ferretId/result` (503 when masking fails), `PacksApi.result` (rejects) and Clean up all use.
+  which `PacksApi.result` (rejects when masking fails) and Clean up both use.
 - **Clean up's rewrite**: masked before it is checked and kept with the run; a run whose rewrite could not be masked
   fails and keeps nothing. `GET /v1/pack/routing/jobs/:jobId` (`guard: 'secrets'`) masks the before and after again as
   it serves them.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { ListClient } from '../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
 import { REPOS_OPEN, PAGE } from '../../../app/features/list/model.ts';
 import { WatchOverviewSchema, type WatchOverview } from '../../../contract/index.ts';
@@ -10,7 +10,7 @@ import { mixed, NOW, overview, PROJECT, pull, view } from '../../fixtures/pulls-
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
   `/d/${plugin}/${screen}/${params.repo ?? ''}/${params.number ?? ''}`;
 
-const screen = (client: ListClient) => (
+const screen = (client: PullsClient) => (
   <RouterProvider>
     <ScreenHrefProvider href={href}>
       <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={() => undefined} />
@@ -53,7 +53,7 @@ interface Read {
 const slow = (projects: unknown = [{ id: PROJECT, name: 'Demo project' }]) => {
   const reads: Read[] = [];
   const wake: Array<() => void> = [];
-  const client: ListClient = {
+  const client: PullsClient = {
     call: (async (route: string, init?: { signal?: AbortSignal }) => {
       if (route === 'GET /v1/projects') return projects;
       // P16: the webhook switches read their own route; this daemon has none, so they draw nothing.
@@ -65,11 +65,11 @@ const slow = (projects: unknown = [{ id: PROJECT, name: 'Demo project' }]) => {
       const answer = deferred<WatchOverview>();
       reads.push({ answer, signal: init?.signal });
       return await answer.promise;
-    }) as ListClient['call'],
+    }) as PullsClient['call'],
     subscribe: ((_event: unknown, listener: (change: { project: string }) => void) => {
       wake.push(() => listener({ project: PROJECT }));
       return () => undefined;
-    }) as NonNullable<ListClient['subscribe']>,
+    }) as NonNullable<PullsClient['subscribe']>,
   };
   return {
     client,

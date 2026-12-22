@@ -12,14 +12,9 @@
  *     only fail is worse than no row.
  */
 
-import { ArrowLeftRight, Copy, History, KeyRound, Pencil, Pin, PinOff, Play, RotateCw, Square } from 'lucide-react';
+import { Copy, History, KeyRound, Pencil, Pin, PinOff, Play, RotateCw, Square } from 'lucide-react';
 import type { ReactNode } from 'react';
-import {
-  conversionTargetOf,
-  type FerretSummary,
-  harnessShortName,
-  isConvertibleHarness,
-} from '../../../contract/index.ts';
+import type { FerretSummary } from '../../../contract/index.ts';
 import type { FerretActionContribution, FerretActionFormHost } from './registry.ts';
 import { reviveOffer } from './revive-offer.ts';
 
@@ -32,11 +27,6 @@ export interface CoreActionContext {
   readonly copyId: () => void;
   /** Opens the move page: "Move to another login…". */
   readonly openMove: () => void;
-  /**
-   * Opens "Move to Codex… / Move to Claude…". Absent where this host cannot offer it, or when the machine has no
-   * account of the other harness to move onto; the menu then has no such row.
-   */
-  readonly openConvert?: () => void;
   readonly restart: () => Promise<void>;
   /**
    * Restart on the conversation an earlier Restart left behind. Absent where a host offers no repair; the menu then
@@ -56,7 +46,6 @@ export const FERRET_ACTION_IDS = {
   copyId: 'copy-id',
   pin: 'pin',
   move: 'move-login',
-  convert: 'move-harness',
   restart: 'restart',
   earlierConversation: 'earlier-conversation',
   resume: 'resume',
@@ -120,20 +109,6 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
             icon: KeyRound,
             ...(context.ferret.runtime === undefined ? {} : { detail: context.ferret.runtime }),
             run: context.openMove,
-          }
-        : null,
-  },
-  {
-    group: 'move',
-    order: 20,
-    build: context =>
-      context.canControl && context.openConvert !== undefined && isConvertibleHarness(context.ferret.harness)
-        ? {
-            kind: 'run',
-            id: FERRET_ACTION_IDS.convert,
-            label: `Move to ${harnessShortName(conversionTargetOf(context.ferret.harness))}…`,
-            icon: ArrowLeftRight,
-            run: context.openConvert,
           }
         : null,
   },

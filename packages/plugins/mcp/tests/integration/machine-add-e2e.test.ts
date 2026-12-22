@@ -43,7 +43,7 @@ beforeAll(async () => {
     ],
     {
       'config/logins/claude-you.yaml': 'harness: claude-code\nstore: ferretry\n',
-      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\nagent: true\n',
+      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\n',
       'config/profiles/default.yaml': PROFILE,
     },
   );

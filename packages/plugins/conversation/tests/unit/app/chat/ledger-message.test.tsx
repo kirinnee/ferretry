@@ -480,111 +480,29 @@ describe('LedgerMessage', () => {
     );
   });
 
-  test('a send left unconfirmed by the 5.0 update says to check the chat, in a plain sentence', async () => {
-    const migrated = record({ fate: 'unaccounted', unaccountedReason: 'update_unconfirmed' });
-    const badge = sendBadge(migrated);
-    expect(badge.label).toBe('unconfirmed');
-    expect(badge.detail).toBe(
-      'unconfirmed — check the chat. This was sent before the update, so Ferretry can’t tell whether the agent got it.',
+  test('a held row says it will not be sent on its own and promises nothing about a revive', () => {
+    // Whether a revive really leaves such a row held is proved against the composed host (harness-seam.test.ts,
+    // "an ordinary held row stays held when a revive happens"); this only pins the words.
+    const held = record({ fate: 'accepted', held: true });
+    expect(sendBadge(held).label).toBe('held');
+    expect(sendBadge(held).detail).toBe(
+      'held from before the update. Ferretry will not send this message on its own. If it is missing from the chat, send it again yourself.',
     );
-    expect(badge.detail).not.toContain('update_unconfirmed');
-    expect(textOf(render(<LedgerMessage onRetry={async () => true} record={migrated} />))).not.toContain(
-      'update_unconfirmed',
-    );
+    for (const promise of ['kept safely', 'delivered', 'revived', 'Retry'])
+      expect(sendBadge(held).detail).not.toContain(promise);
+    const drawn = render(<LedgerMessage onRetry={async () => true} record={held} />);
+    expect(textOf(drawn)).toContain('Ferretry will not send this message on its own.');
+    expect(textOf(drawn)).not.toContain('revived');
   });
 
-  describe('every row the update marked explains itself, whatever else it is', () => {
-    const marked = { unaccountedReason: 'update_unconfirmed' } as const;
-    const MIGRATION = 'unconfirmed — check the chat (sent before the update)';
-    const cases: readonly [string, Partial<LedgerSendRecord>, string][] = [
-      ['an ordinary one', { fate: 'unaccounted' }, 'unconfirmed — check the chat. This was sent before the update'],
-      [
-        'one held for a revive',
-        { fate: 'accepted', held: true },
-        'unconfirmed — check the chat (sent before the update). Ferretry will not send this message on its own. If it is missing from the chat, send it again yourself.',
-      ],
-      [
-        'a cancelled one',
-        { fate: 'cancelled' },
-        `taken back; what that did on the agent’s screen is not known; ${MIGRATION}`,
-      ],
-      [
-        'a cancelled one that cleared the composer',
-        { fate: 'cancelled', cancelEffect: 'cleared' },
-        `removed, and erased from the agent’s composer; ${MIGRATION}`,
-      ],
-    ];
-    for (const [name, patch, detail] of cases)
-      test(`${name} says so in its detail and draws the same words, visibly, on the mounted row`, () => {
-        const row = record({ ...patch, ...marked });
-        expect(sendBadge(row).detail).toContain(detail);
-        const drawn = render(<LedgerMessage onRetry={async () => true} record={row} />);
-        const note = drawn.root.findAll(node => node.props['data-migration-note'] === '');
-        expect(note).toHaveLength(1);
-        // The visible note carries the row's OWN context and the migration sentence, not only "check the chat".
-        expect(textOfNode(note[0] as ReactTestInstance)).toContain(detail);
-        expect(textOf(drawn)).not.toContain('update_unconfirmed');
-      });
-
-    test('a held marked row says plainly that it will not be sent, and never promises a revive delivers it', () => {
-      const held = record({ fate: 'accepted', held: true, ...marked });
-      const drawn = render(<LedgerMessage onRetry={async () => true} record={held} />);
-      const note = drawn.root.find(node => node.props['data-migration-note'] === '');
-      const said = textOfNode(note);
-      expect(said).toContain('Ferretry will not send this message on its own.');
-      expect(said).toContain('If it is missing from the chat, send it again yourself.');
-      expect(said).toContain('(sent before the update)');
-      expect(said).not.toContain('kept safely');
-      expect(said).not.toContain('revived');
-      expect(said).not.toContain('Retry');
-      expect(sendBadge(held).label).toBe('unconfirmed');
-    });
-
-    test('an UNmarked held row says it will not be sent on its own and promises nothing about a revive', () => {
-      // Whether a revive really leaves such a row held is proved against the composed host (harness-seam.test.ts,
-      // "an ordinary held row stays held when a revive happens"); this only pins the words.
-      const held = record({ fate: 'accepted', held: true });
-      expect(sendBadge(held).label).toBe('held');
-      expect(sendBadge(held).detail).toBe(
-        'held from before the update. Ferretry will not send this message on its own. If it is missing from the chat, send it again yourself.',
-      );
-      for (const promise of ['kept safely', 'delivered', 'revived', 'Retry'])
-        expect(sendBadge(held).detail).not.toContain(promise);
-      // Each kind stays distinct: the unmarked row never carries the marked row's suffix, and the marked row's own note is unchanged.
-      expect(sendBadge(held).detail).not.toContain('sent before the update');
-      const drawn = render(<LedgerMessage onRetry={async () => true} record={held} />);
-      expect(textOf(drawn)).toContain('Ferretry will not send this message on its own.');
-      expect(textOf(drawn)).not.toContain('revived');
-    });
-
-    test('a plain marked row says it once: the amber note, with no grey “unconfirmed” chip beside it', () => {
-      const drawn = render(
-        <LedgerMessage onRetry={async () => true} record={record({ fate: 'unaccounted', ...marked })} />,
-      );
-      expect(drawn.root.findAll(node => node.props['data-send-chip'] !== undefined)).toHaveLength(0);
-      expect(drawn.root.findAll(node => node.props['data-migration-note'] === '')).toHaveLength(1);
-    });
-
-    test('an unmarked unconfirmed row keeps its chip', () => {
-      const drawn = render(
-        <LedgerMessage
-          onRetry={async () => true}
-          record={record({ fate: 'unaccounted', unaccountedReason: 'timeout' })}
-        />,
-      );
-      expect(drawn.root.findAll(node => node.props['data-send-chip'] === 'unconfirmed')).toHaveLength(1);
-    });
-
-    test('a row the update did not mark draws no such note', () => {
-      for (const patch of [
-        { fate: 'unaccounted', unaccountedReason: 'timeout' },
-        { held: true },
-        { fate: 'cancelled' },
-      ] as const) {
-        const drawn = render(<LedgerMessage onRetry={async () => true} record={record(patch)} />);
-        expect(drawn.root.findAll(node => node.props['data-migration-note'] === '')).toHaveLength(0);
-      }
-    });
+  test('an unmarked unconfirmed row keeps its chip', () => {
+    const drawn = render(
+      <LedgerMessage
+        onRetry={async () => true}
+        record={record({ fate: 'unaccounted', unaccountedReason: 'timeout' })}
+      />,
+    );
+    expect(drawn.root.findAll(node => node.props['data-send-chip'] === 'unconfirmed')).toHaveLength(1);
   });
 
   describe('the time of a row that is not from today names its day', () => {

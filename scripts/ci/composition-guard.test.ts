@@ -667,7 +667,7 @@ suite("the repository's declarations", () => {
     for (const file of [
       'scripts/ci/composition-guard.ts',
       'scripts/ci/lib/composition.ts',
-      '.github/workflows/one-folder.yaml',
+      'scripts/ci/node-proof-folder.sh',
     ]) {
       expect(realGuarded.get(file)?.kind).toBe('composition');
       expect(realGuarded.get(file)?.owner).toBe('');

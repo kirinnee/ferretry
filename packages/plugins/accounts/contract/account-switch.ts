@@ -1,4 +1,4 @@
-import { type AccountDefaultsFile, type AccountDefaultsRepoint, accountDefaultLines } from './routes/accounts.ts';
+import { type AccountDefaultsFile, type AccountDefaultsRepoint } from './routes/accounts.ts';
 import { type AccountId, type AccountSwitch } from './wire.ts';
 
 /**
@@ -7,8 +7,7 @@ import { type AccountId, type AccountSwitch } from './wire.ts';
  *
  * - {@link accountSwitchOf}: the switch in effect. It is the owner's entry and nothing else: no entry reads as Ask
  *   first. A default line grants NOTHING by itself, so removing an entry or moving a line can never produce Use
- *   automatically. An account the owner had already marked "always use" before this switch existed is carried over ONCE
- *   by {@link upgradedSwitches}, which writes the explicit entry (boot step, guarded by a marker in `state/`).
+ *   automatically.
  * - Turning an account to `auto` is the loosening ({@link accountSwitchDifferences}); turning it down never is.
  */
 
@@ -39,44 +38,6 @@ export const withoutAccountSwitch = (file: AccountDefaultsFile, handle: AccountI
   const { switches: _was, ...rest } = file;
   return Object.keys(kept).length === 0 ? rest : { ...rest, switches: kept };
 };
-
-/**
- * The accounts a default line names that have no entry of their own: what the one-time upgrade turns to Use
- * automatically (the owner proved each line with a passkey when they marked it "always use").
- */
-export const accountsToUpgrade = (file: AccountDefaultsFile): readonly AccountId[] => [
-  ...new Set(
-    accountDefaultLines(file)
-      .map(line => line.account)
-      .filter(handle => file.switches?.[handle] === undefined),
-  ),
-];
-
-/** The file after the one-time upgrade: an explicit `auto` for each account {@link accountsToUpgrade} names. */
-export const upgradedSwitches = (file: AccountDefaultsFile): AccountDefaultsFile => {
-  const handles = accountsToUpgrade(file);
-  return handles.length === 0
-    ? file
-    : {
-        ...file,
-        switches: { ...file.switches, ...Object.fromEntries(handles.map(handle => [handle, 'auto' as const])) },
-      };
-};
-
-/**
- * The accounts the upgrade is turning to `auto` RIGHT NOW. An upgrade carries over a choice the owner already proved, so
- * it is no new loosening; the judge skips exactly these handles, for the one write, like a line that only follows a rename.
- */
-const upgrading: AccountId[] = [];
-
-/** Announces `handles` as the upgrade's, until the returned release runs. */
-export function announceUpgradedSwitches(handles: readonly AccountId[]): () => void {
-  const mine = [...handles];
-  upgrading.push(...mine);
-  return () => {
-    for (const handle of mine) upgrading.splice(upgrading.indexOf(handle), 1);
-  };
-}
 
 /**
  * The file after an account's handle changed hands. A switch is a lasting choice made for ONE account, so none is ever
@@ -118,8 +79,7 @@ export function repointAccountSwitches(
 
 /**
  * What a write of the file loosens: every account whose switch IN EFFECT was not `auto` and now is. The comparison is of
- * the reading, not of the entries, so a ferret that deletes an entry or rewrites the file cannot slip one through; the
- * accounts of an announced upgrade are the only ones skipped.
+ * the reading, not of the entries, so a ferret that deletes an entry or rewrites the file cannot slip one through.
  */
 export function accountSwitchDifferences(
   before: AccountDefaultsFile,
@@ -127,11 +87,6 @@ export function accountSwitchDifferences(
 ): readonly string[] {
   const handles = new Set([...Object.keys(before.switches ?? {}), ...Object.keys(after?.switches ?? {})]);
   return [...handles]
-    .filter(
-      handle =>
-        accountSwitchOf(before, handle) !== 'auto' &&
-        accountSwitchOf(after, handle) === 'auto' &&
-        !upgrading.includes(handle),
-    )
+    .filter(handle => accountSwitchOf(before, handle) !== 'auto' && accountSwitchOf(after, handle) === 'auto')
     .map(handle => `lets ferrets use ${handle} with no ask`);
 }

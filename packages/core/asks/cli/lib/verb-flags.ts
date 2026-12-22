@@ -115,14 +115,7 @@ const EXTRA: readonly Flag[] = [
   on('dryRun', 'dry-run'),
 ];
 
-/** The one flag whose spelling changed (O18: card → task): the old long name still reads, for one release. */
-const FORMER_LONG: ReadonlyMap<string, string> = new Map([['move-cards', 'move-tasks']]);
-
 const BY_LONG = new Map<string, Flag>([...FLAGS, ...EXTRA].map(flag => [flag.long, flag]));
-for (const [formerName, current] of FORMER_LONG) {
-  const flag = BY_LONG.get(current);
-  if (flag !== undefined) BY_LONG.set(formerName, flag);
-}
 const BY_SHORT = new Map<string, Flag>(
   [...FLAGS, ...EXTRA].flatMap(flag => (flag.short === undefined ? [] : [[flag.short, flag] as const])),
 );

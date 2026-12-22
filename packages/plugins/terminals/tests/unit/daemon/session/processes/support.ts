@@ -1,4 +1,4 @@
-import type { SessionAttachTarget } from '../../../../../daemon/lib/protocol/session-processes.ts';
+import type { SessionAttachTarget } from '../../../../../contract/index.ts';
 import { ProcessHistory } from '../../../../../daemon/lib/session/processes/history.ts';
 import { readWindow } from '../../../../../daemon/lib/session/processes/output.ts';
 import type {

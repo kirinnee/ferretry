@@ -198,6 +198,19 @@ export async function openHarness(
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
+    ...(openedHarness?.deliveryChannel === undefined
+      ? {}
+      : {
+          deliveryChannel: async () => {
+            const record = registry.get(ferret);
+            const harness = record === undefined ? undefined : ports.harness(record.harness);
+            try {
+              return await harness?.deliveryChannel?.(ferret);
+            } catch {
+              return undefined;
+            }
+          },
+        }),
     ...(ports.runner(ferret)?.identify === undefined
       ? {}
       : {

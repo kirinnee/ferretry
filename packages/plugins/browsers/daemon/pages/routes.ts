@@ -1,19 +1,22 @@
 import {
   ApiError,
-  type ApiResponse,
   type CallContext,
   type KernelPorts,
-  jsonResponse,
   queryValue,
   type Redaction,
-  type RouteHandler,
   type SocketAccept,
   type SocketDownstream,
   type SocketHandler,
 } from '@ferretry/kernel/contract';
 import { ferretOf, isFerretCall, isHumanAdminActor } from '@ferretry/core-gate/contract';
+import { type EndpointHandlers, serveEndpoints } from '@ferretry/kernel/manifest';
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
-import { BrowserIdentityKeySchema, BrowserLoginActionSchema, DEFAULT_BROWSER_IDENTITY } from '../../contract/index.ts';
+import {
+  BrowserIdentityKeySchema,
+  type BrowserLoginAction,
+  BrowsersEndpoints,
+  DEFAULT_BROWSER_IDENTITY,
+} from '../../contract/index.ts';
 import { mapStrings } from '../address-rule.ts';
 import { maskedPageText } from '../masked-text.ts';
 import { hostOfOrigin } from '../sealed/page-guards.ts';
@@ -29,8 +32,7 @@ import {
 } from '../sealed/gate.ts';
 import { BrowserControlError, type BrowserLoginLifecycle, type BrowserLoginStatus } from '../worker/control/index.ts';
 import { acted, maskedSnapshot, maskedStatus, opOfAction, targetOfAction, writeAct } from './acts.ts';
-import { parseBody } from './body.ts';
-import { ferretAnswer, ferretStatus } from './agent-view.ts';
+import { ferretAnswer, ferretStatus, withoutFavicon } from './agent-view.ts';
 import { type ProtectionWindows, pairingScreenGuard } from './pairing-screen-guard.ts';
 import {
   type BrowserActGuard,
@@ -43,7 +45,6 @@ import type { ViewerRef } from '../stream/viewer-contracts.ts';
 import {
   type BrowserAction,
   type BrowserActionResult,
-  BrowserActionSchema,
   BrowserViewerIdSchema,
   BROWSER_VIEWER_QUERY,
   type BrowserStatus,
@@ -202,7 +203,7 @@ async function withholdStatus(
   const active = (status as { readonly activePageId?: string }).activePageId;
   const top = status.pages.find(page => page.id === active) ?? status.pages.find(page => page.url === status.url);
   const shown = <T extends { readonly url: string; readonly title: string }>(page: T, covered: boolean): T =>
-    covered ? { ...page, url: originOnly(page.url), title: sealedWithheld.title } : page;
+    covered ? { ...withoutFavicon(page), url: originOnly(page.url), title: sealedWithheld.title } : page;
   return {
     ...shown(
       status as typeof status & { readonly url: string; readonly title: string },
@@ -220,9 +221,9 @@ function refusal(error: BrowserControlError): ApiError {
 }
 
 /** Runs one lifecycle call, translating the domain's refusals and letting a genuine defect surface as the 500 it is. */
-async function answer(work: () => Promise<BrowserLoginStatus>): Promise<ApiResponse> {
+async function answer(work: () => Promise<BrowserLoginStatus>): Promise<BrowserLoginStatus> {
   try {
-    return jsonResponse(await work());
+    return await work();
   } catch (error) {
     if (error instanceof BrowserControlError) throw refusal(error);
     throw error;
@@ -230,9 +231,12 @@ async function answer(work: () => Promise<BrowserLoginStatus>): Promise<ApiRespo
 }
 
 /** Carries out the one intent the body names. */
-async function loginAct(window: BrowserLoginLifecycle, call: CallContext): Promise<ApiResponse> {
+async function loginAct(
+  window: BrowserLoginLifecycle,
+  call: CallContext,
+  action: BrowserLoginAction,
+): Promise<BrowserLoginStatus> {
   const identity = loginIdentity(call);
-  const action = await parseBody(call.request, BrowserLoginActionSchema);
   return await answer(async () => {
     if (action.action === 'start')
       return await window.start({ identity, ...(action.minutes === undefined ? {} : { minutes: action.minutes }) });
@@ -320,12 +324,15 @@ export function guarded<Call, Answer>(
   };
 }
 
-export function sessionIdOf(call: CallContext): string {
-  const id = call.params.get('ferretId') ?? '';
+/** The ferret a path names, refused when it could name anything but one ferret. */
+export function ferretIdOf(id: string): string {
   if (id === '' || id.includes('/') || id.includes('\\'))
     throw new ApiError(400, 'the ferret id in the path is not usable', 'bad_request');
   return id;
 }
+
+/** The ferret a socket's path names. */
+const sessionIdOf = (call: CallContext): string => ferretIdOf(call.params.get('ferretId') ?? '');
 
 /** `GET /v1/ferrets/:ferretId/browser`: the status, every page's address and title masked (S16). */
 async function browserStatus(
@@ -334,8 +341,8 @@ async function browserStatus(
   guard: FerretBrowserGuard,
   gate: SealedGate | undefined,
   call: CallContext,
-): Promise<ApiResponse> {
-  const sessionId = sessionIdOf(call);
+  sessionId: string,
+): Promise<BrowserStatus> {
   const caller = ferretOf(call);
   if (caller !== undefined) await guard.check(caller, sessionId, undefined);
   const agent = gate !== undefined && isFerretCall(call);
@@ -344,7 +351,7 @@ async function browserStatus(
   // A ferret is shown its own pages and nothing of a person's; then what a sealed value covers is withheld from that.
   const raw = caller === undefined ? all : ferretStatus(all, await guard.owned(caller, sessionId, all.pages));
   const status = isFerretCall(call) ? await withholdStatus(gate, browser, sessionId, raw) : raw;
-  const answer = jsonResponse(await kernel.redaction.read(scope => maskedStatus(scope, status)));
+  const answer = await kernel.redaction.read(scope => maskedStatus(scope, status));
   // The final check, right before the answer leaves: a value sealed while it was being made withholds it.
   if (agent && since !== undefined && !gate.mayDeliver('agent', since))
     throw sealedRefusal(new SealedRefusal(SEALED_ANSWER_WITHHELD));
@@ -391,12 +398,12 @@ async function browserAction(
   protection: ProtectionWindows,
   gate: SealedGate | undefined,
   call: CallContext,
-): Promise<ApiResponse> {
-  const sessionId = sessionIdOf(call);
+  sessionId: string,
+  action: BrowserAction,
+): Promise<BrowserActionResult> {
   const caller = ferretOf(call);
   // A ferret's own browser and the switch first, before anything about it is read.
   if (caller !== undefined) await guard.check(caller, sessionId, undefined);
-  const action = await parseBody(call.request, BrowserActionSchema);
   // An AGENT's address must be a web page, before the status is read, the gate asked or anything dispatched.
   if (isFerretCall(call) && nonWebUrl(action) !== undefined) throw new ApiError(400, WEB_URL_ONLY, 'bad_request');
   // What a FERRET is handed of a page (its words, its markup, a picture) is refused while the page shows a pairing code,
@@ -517,7 +524,7 @@ async function browserAction(
         });
       }),
     );
-    return leaves(jsonResponse(content.data as BrowserActionResult));
+    return leaves(content.data as BrowserActionResult);
   }
   if (op === 'picture') {
     let answerBody: BrowserActionResult | undefined;
@@ -547,7 +554,7 @@ async function browserAction(
         return { kind: 'picture' as const, mime: 'image/png' as const, bytes: Buffer.from(shot, 'base64') };
       }),
     );
-    return leaves(jsonResponse(answerBody));
+    return leaves(answerBody as BrowserActionResult);
   }
   await writeAct(kernel.act, target, op, async () => await act());
   const afterAll = await browser.status(sessionId, viewer).catch(browserFailure);
@@ -555,8 +562,16 @@ async function browserAction(
     caller === undefined ? afterAll : ferretStatus(afterAll, await guard.owned(caller, sessionId, afterAll.pages));
   const shownAfter = await answerStatus(after);
   const status = await kernel.redaction.read(scope => maskedStatus(scope, shownAfter));
-  return leaves(jsonResponse({ status }));
+  return leaves({ status });
 }
+
+/** The rows this file serves. */
+const rows = {
+  loginStatus: BrowsersEndpoints.loginStatus,
+  login: BrowsersEndpoints.login,
+  status: BrowsersEndpoints.status,
+  act: BrowsersEndpoints.act,
+};
 
 /** The routes this file serves, keyed as the manifest declares them. */
 export function pageRoutes(
@@ -567,17 +582,19 @@ export function pageRoutes(
   protection: ProtectionWindows,
   gate?: SealedGate,
 ) {
-  const guard = (handler: RouteHandler): RouteHandler => guarded(kernel.redaction, handler);
-  return {
-    'GET /v1/browser/login': guard(async call => await answer(async () => await window.status(loginIdentity(call)))),
-    'POST /v1/browser/login': guard(async call => await loginAct(window, call)),
-    'GET /v1/ferrets/:ferretId/browser': guard(
-      async call => await browserStatus(kernel, browser, ferretGuard, gate, call),
-    ),
-    'POST /v1/ferrets/:ferretId/browser': guard(
-      async call => await browserAction(kernel, browser, ferretGuard, protection, gate, call),
-    ),
-  } as const;
+  const handlers: EndpointHandlers<typeof rows> = {
+    loginStatus: async ({ call }) => await answer(async () => await window.status(loginIdentity(call))),
+    login: async ({ call, body }) => await loginAct(window, call, body),
+    status: async ({ call, params }) =>
+      await browserStatus(kernel, browser, ferretGuard, gate, call, ferretIdOf(params.ferretId)),
+    act: async ({ call, params, body }) =>
+      await browserAction(kernel, browser, ferretGuard, protection, gate, call, ferretIdOf(params.ferretId), body),
+  };
+  // Every failure leaves by one exit, translated and masked (see {@link guarded}), a refused body's sentence included.
+  const served = serveEndpoints(rows, handlers);
+  return Object.fromEntries(
+    Object.entries(served).map(([key, handler]) => [key, guarded(kernel.redaction, handler)]),
+  ) as typeof served;
 }
 
 /** `GET /v1/ferrets/:ferretId/browser/stream`: proves the session, then hands the socket to the viewer stream. */
