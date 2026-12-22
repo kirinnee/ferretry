@@ -371,7 +371,11 @@ describe('the settings masking rule: a place cannot be added without being walke
   const repo = join(import.meta.dir, '../../../../../..');
   const ASKS = /\b(?:hiddenValue|valueSaid|shownWords|shownLine|writtenWithheld|commandWithheld)\(/u;
   /** The owners of the rule and of its command-line wrappers: they define it, they are not places that show text. */
-  const OWNERS = new Set([`${SERVICE}/command-line.ts`]);
+  const OWNERS = new Set([
+    `${SERVICE}/command-line.ts`,
+    // The kernel's own read mask has its own cutter; the sibling kernel change registers it where it is routed.
+    'packages/core/kernel/host/config/shown-text.ts',
+  ]);
 
   it('every production file that asks the rule is registered in the walk', () => {
     // Arrange
