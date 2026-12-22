@@ -2,6 +2,7 @@
  * THE FLEET THE CHAT PROVES `:agent` AGAINST: read once per client, kept live by Ferrets' change event, and the SAME value
  * until a fact the proof reads changes — so a status tick never rebuilds the reference surface.
  */
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -11,6 +12,8 @@ import { type ChatFleet, chatFleetKey, chatFleetOf, useChatFleet } from '../../.
 ensureDom();
 
 const ROW = { id: 'f1', name: 'aniya', state: 'working', folder: '/repo' };
+
+const clock = pageClock();
 
 describe('chatFleetOf', () => {
   test('should read candidates and folders from a ferret list, leaving out a row of another shape', () => {
@@ -72,7 +75,7 @@ function Probe({ client }: { readonly client: Pick<PluginClient, 'call'> & Parti
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let spin = 0; spin < 5; spin += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let spin = 0; spin < 5; spin += 1) await nextTurn();
   });
 };
 
@@ -129,7 +132,7 @@ describe('useChatFleet', () => {
 
     // Act
     notify();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 1_100)));
+    await clock.wait(1_100);
 
     // Assert
     should(reads).equal(2);
@@ -160,15 +163,15 @@ describe('useChatFleet', () => {
 
     // Act — a change that moves nothing the proof reads, then one that does
     notify();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 1_100)));
+    await clock.wait(1_100);
     const same = seen.at(-1);
     state = 'idle';
     notify();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 1_100)));
+    await clock.wait(1_100);
     const idle = seen.at(-1);
     state = 'stopped';
     notify();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 1_100)));
+    await clock.wait(1_100);
     await view.unmount();
     view = null;
 

@@ -4,6 +4,7 @@
  * hands the bridge — the sheets, the daemon call, the draft, the link, the context — runs here. Confinement is the
  * browser file; this file proves the host's wiring.
  */
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterAll, afterEach, beforeAll, describe, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { act } from 'react';
@@ -45,10 +46,7 @@ beforeAll(() => {
 });
 afterAll(() => restoreSrc?.());
 
-const wait = (ms: number) =>
-  act(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
-  });
+const wait = (ms: number): Promise<void> => clock.wait(ms);
 
 interface Rig {
   readonly root: Root;
@@ -176,10 +174,12 @@ const press = async (selector: string): Promise<void> => {
     // A real press: the pointer goes down, then the click.
     target.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     target.click();
-    await new Promise(resolve => setTimeout(resolve, 25));
+    await clock.wait(25);
   });
 };
 const textOf = (rig: Rig, id: number): string => JSON.stringify(rig.reply(id));
+
+const clock = pageClock();
 
 describe('McpAppHost through its frame', () => {
   test('should answer the handshake with the host context, tell the app its input and result, and un-hide the frame once drawn', async () => {
@@ -258,7 +258,7 @@ describe('McpAppHost through its frame', () => {
     should(sheetOf('call')).be.ok();
     await act(async () => {
       rig.port.postMessage({ kind: 'error', message: 'boom' });
-      await new Promise(resolve => setTimeout(resolve, 700));
+      await clock.wait(700);
     });
     should(sheetOf('call')).be.null();
     should(rig.container.textContent).match(/could not be shown/);

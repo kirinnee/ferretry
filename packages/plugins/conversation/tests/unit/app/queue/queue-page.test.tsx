@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { clockOfInstant } from '@ferretry/app';
@@ -82,6 +83,8 @@ const view = (props: Partial<Parameters<typeof QueuePageView>[0]> = {}) =>
 const text = (node: ReactTestInstance): string =>
   node.children.map(child => (typeof child === 'string' ? child : text(child))).join('');
 const buttons = (root: ReactTestInstance, label: string) => root.findAll(n => n.type === 'button' && text(n) === label);
+
+const clock = pageClock();
 
 describe('QueuePageView', () => {
   test('lists each message with its tick count and reason, and counts what waits', () => {
@@ -499,7 +502,7 @@ for (const fail of [false, true]) {
       cancel.props.onClick();
     });
     await runAsync(async () => {
-      await new Promise(resolve => setTimeout(resolve, 170));
+      await clock.wait(170);
     });
     expect(calls).toBe(1);
     const busy = buttons(row(), 'Cancelling…')[0]!;
