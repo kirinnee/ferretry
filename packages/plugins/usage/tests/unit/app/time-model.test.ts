@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'bun:test';
+import { formatDuration } from '../../../app/features/time/format.ts';
+import {
+  costHeadline,
+  costRows,
+  costTimeline,
+  durationHeadline,
+  sharesOf,
+  spanLabel,
+  timeLanes,
+  timeRows,
+} from '../../../app/features/time/time-model.ts';
+import { timeAnalysis } from './support/time-analysis.ts';
+
+const clock = (offset: number): string => `@${String(Math.round(offset / 60_000))}`;
+
+describe('usage#0 Time page words and numbers', () => {
+  it('spells durations as 1 h 37 min, 8.6 min and 40 s, never 60 s or 1 h 60 min', () => {
+    expect(formatDuration(40_000)).toBe('40 s');
+    expect(formatDuration(59_700)).toBe('1 min');
+    expect(formatDuration(8.6 * 60_000)).toBe('8.6 min');
+    expect(formatDuration(9.97 * 60_000)).toBe('10 min');
+    expect(formatDuration(97 * 60_000)).toBe('1 h 37 min');
+    expect(formatDuration(5 * 3_600_000)).toBe('5 h');
+    expect(formatDuration(119.6 * 60_000)).toBe('2 h');
+  });
+
+  it('makes shares that add up to 100, with no non-zero part shown as 0%', () => {
+    for (const values of [
+      [1, 1, 1],
+      [97.4, 2.5, 0.1],
+      [5, 0, 5],
+      [1, 1_000_000],
+    ]) {
+      const shares = sharesOf(values);
+      expect(shares.reduce((sum, share) => sum + share, 0)).toBe(100);
+      for (const [index, value] of values.entries()) if (value > 0) expect(shares[index]).toBeGreaterThanOrEqual(1);
+    }
+    expect(sharesOf([0, 0])).toEqual([0, 0]);
+  });
+
+  it('names builds, tests and CI when they are the largest group, and otherwise the honest largest', () => {
+    const base = timeAnalysis();
+    expect(durationHeadline(base).say).toBe('57 min of 2 h 5 min went on builds, tests and CI.');
+    const quiet = {
+      ...base,
+      totals: [
+        { kind: 'ferret' as const, waiting: true, ms: 190 * 60_000 },
+        { kind: 'ci' as const, waiting: true, ms: 60 * 60_000 },
+      ],
+      wallMs: 300 * 60_000,
+    };
+    expect(durationHeadline(quiet).say).toBe('3 h 10 min of 5 h was spent waiting for another ferret.');
+    expect(durationHeadline(quiet).sub).toContain('Builds, tests and CI took 1 h');
+    expect(durationHeadline({ ...base, wallMs: 0, totals: [] }).say).toBe('No time has been recorded yet.');
+  });
+
+  it('says a cost with its turns and what long waits made it pay, and says when nothing could be priced', () => {
+    const base = timeAnalysis();
+    expect(costHeadline(base).say).toBe('$3.35 in 4 turns. $0.68 of it was paid because of long waits.');
+    const unpriced = {
+      ...base,
+      cost: {
+        usdMicros: 0,
+        parts: { cached: 0, rebuilt: 0, fresh: 0, output: 0 },
+        unpricedCalls: 9,
+        why: 'no rate for this model',
+      },
+    };
+    expect(costHeadline(unpriced)).toEqual({
+      say: 'No price is known for what this ferret used.',
+      sub: 'no rate for this model',
+    });
+    const noWaits = { ...base, cost: { ...base.cost, parts: { ...base.cost.parts, rebuilt: 0 } } };
+    expect(costHeadline(noWaits).say).toBe('$3.35 in 4 turns.');
+  });
+
+  it('lists where it went largest first with shares that add up, waiting rows striped', () => {
+    const rows = timeRows(timeAnalysis());
+    expect(rows.map(row => row.word)).toEqual([
+      'Waiting for CI',
+      'Waiting for you',
+      'Model thinking',
+      'Builds and tests here',
+      'Other commands and tools',
+    ]);
+    expect(rows.reduce((sum, row) => sum + row.share, 0)).toBe(100);
+    expect(rows.map(row => row.striped)).toEqual([true, true, false, false, false]);
+    expect(costRows(timeAnalysis()).reduce((sum, row) => sum + row.share, 0)).toBe(100);
+  });
+
+  it('puts words on bars, never a command line', () => {
+    expect(spanLabel({ kind: 'model', turn: 8 })).toBe('Turn 8');
+    expect(spanLabel({ kind: 'build', tool: 'Bash', target: 'bun', command: 'test' })).toBe('Tests (bun)');
+    expect(spanLabel({ kind: 'command', tool: 'Bash', target: 'git', command: 'git' })).toBe('git');
+    expect(spanLabel({ kind: 'command', tool: 'Read', target: 'time.ts' })).toBe('Read time.ts');
+    expect(spanLabel({ kind: 'command', tool: 'Bash', target: 'rg', command: 'search' as never })).toBe('Search (rg)');
+    expect(spanLabel({ kind: 'you' })).toBe('Waiting for you');
+    expect(spanLabel({ kind: 'command', folded: 40 })).toBe('40 short stretches');
+  });
+
+  it('draws background commands in their own lane only when there are some, and says an unknown end', () => {
+    const base = timeAnalysis();
+    const lanes = timeLanes(base, clock);
+    expect(lanes.map(lane => lane.label)).toEqual(['What it was doing', 'In the background']);
+    expect(lanes[1]?.bars[0]?.readout).toContain('end not recorded');
+    expect(timeLanes({ ...base, beside: [], besideTotal: 0 }, clock)).toHaveLength(1);
+    const failed = lanes[0]?.bars.find(bar => bar.failed === true);
+    expect(failed?.readout).toContain('failed');
+    expect(failed?.readout).not.toMatch(/bun test/);
+  });
+
+  it('lays the cost on a money axis: a bar per turn and its parts under it, adding up to the turn', () => {
+    const base = timeAnalysis();
+    const { lanes, length, start } = costTimeline(base, clock);
+    expect([length, start]).toEqual([base.cost.usdMicros, 0]);
+    const [turns, parts] = lanes;
+    expect(turns?.bars).toHaveLength(4);
+    const first = turns?.bars[0];
+    const own = parts?.bars.filter(bar => bar.key.startsWith('p:1:')) ?? [];
+    expect(own.reduce((sum, bar) => sum + bar.to - bar.from, 0)).toBe((first?.to ?? 0) - (first?.from ?? 0));
+  });
+});

@@ -249,6 +249,9 @@ export default definePlugin({
       // Context: where a ferret's, or its pack's, tokens went, turn by turn; an instance tab from "+" and the ferret menu's "Open Context".
       panel('ferret.side', { id: 'context', order: 66 }),
       panel(ACTIONS_ROW_SLOT, { id: 'context-row', order: 66 }),
+      // Time: where one ferret's time and token cost went, as a timeline; opened like Context (from "+" and the ferret menu's "Open Time").
+      panel('ferret.side', { id: 'time', order: 67 }),
+      panel(ACTIONS_ROW_SLOT, { id: 'time-row', order: 67 }),
       panel('daemon.status', { id: 'spend-today', order: 70 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),

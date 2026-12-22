@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'bun:test';
+import { interact, mount } from '@ferretry/app/testing';
+import { TimePanel } from '../../../app/features/time/time-panel.tsx';
+import type { TimeAnalysis } from '../../../contract/index.ts';
+import { DaemonCallError } from '../../../app/shell.ts';
+import { fakeClient, type RecordedCall, refusingClient } from './support/client.ts';
+import { FERRET, timeAnalysis } from './support/time-analysis.ts';
+
+const ROUTE = 'GET /v1/ferrets/:ferretId/time';
+const text = (container: HTMLElement): string => container.textContent ?? '';
+const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+
+const open = async (answer: (call: RecordedCall) => unknown) => {
+  const client = fakeClient({ [ROUTE]: answer });
+  const view = await mount(<TimePanel client={client} subject={FERRET} />);
+  await pause(20);
+  return { client, view };
+};
+const click = (container: HTMLElement, selector: string) =>
+  interact(() => (container.querySelector(selector) as HTMLElement).click());
+
+describe('usage#0 Time page (ferret.side)', () => {
+  it('says the headline, where it went, the timeline and the longest waits, with the bars in words', async () => {
+    const { view } = await open(() => timeAnalysis());
+    const shown = text(view.container);
+    expect(shown).toContain('57 min of 2 h 5 min went on builds, tests and CI.');
+    expect(shown).toContain('The model itself worked for 28 min.');
+    for (const part of ['Where it went', 'Timeline', 'Longest waits', 'Waiting for CI', 'Builds and tests here'])
+      expect(shown.toLowerCase()).toContain(part.toLowerCase());
+    expect(view.container.querySelectorAll('[data-time-row]')).toHaveLength(5);
+    const bars = [...view.container.querySelectorAll('[data-tl-bar]')].map(bar => bar.textContent);
+    expect(bars).toContain('Turn 1');
+    expect(bars).toContain('✕ Tests (bun)');
+    expect(bars).toContain('Read time.ts');
+    expect(view.container.querySelector('[data-tl-lane="beside"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('dims every other bar when a row is tapped, and brings them back when it is tapped again', async () => {
+    const { view } = await open(() => timeAnalysis());
+    await click(view.container, '[data-time-row="ci"]');
+    const dim = [...view.container.querySelectorAll('[data-tl-bar]')].filter(bar => bar.hasAttribute('data-dim'));
+    const lit = [...view.container.querySelectorAll('[data-tl-bar]')].filter(bar => !bar.hasAttribute('data-dim'));
+    expect(lit.length).toBeGreaterThan(0);
+    expect(
+      lit.every(bar => bar.textContent === 'CI' || bar.getAttribute('aria-label')?.includes('Waiting for CI')),
+    ).toBe(true);
+    expect(dim.length).toBeGreaterThan(5);
+    await click(view.container, '[data-time-row="ci"]');
+    expect(view.container.querySelectorAll('[data-dim]')).toHaveLength(0);
+    await view.unmount();
+  });
+
+  it('reads the narrower window from the daemon after a zoom, and keeps the old picture until the answer comes', async () => {
+    const whole = timeAnalysis();
+    const finer: TimeAnalysis = {
+      ...whole,
+      window: { from: 0, to: whole.wallMs },
+      main: [
+        { kind: 'command', waiting: false, from: 0, to: 2_000, tool: 'Read', target: 'finer.ts' },
+        ...whole.main.slice(1),
+      ],
+    };
+    let held: ((value: unknown) => void) | undefined;
+    const { client, view } = await open(call => {
+      if (call.query?.from === undefined) return whole;
+      return new Promise(resolve => (held = resolve));
+    });
+    expect(client.calls).toHaveLength(1);
+    await click(view.container, '[data-time-waits] button');
+    await pause(450);
+    const asked = client.calls.at(-1)?.query;
+    expect(Number(asked?.from)).toBeGreaterThanOrEqual(0);
+    expect(Number(asked?.to)).toBeLessThan(whole.wallMs);
+    // The question is out and unanswered: the whole picture is still drawn.
+    expect(view.container.querySelectorAll('[data-tl-bar]').length).toBeGreaterThan(5);
+    const narrow = { ...finer, window: { from: Number(asked?.from), to: Number(asked?.to) } };
+    await interact(() => held?.(narrow));
+    await pause(20);
+    expect(view.container.querySelector('[data-tl-bar$="0-2000"]')?.textContent).toBe('Read finer.ts');
+    await view.unmount();
+  });
+
+  it('switches to Token cost: the total, the turns and what long waits cost, then the dearest turns', async () => {
+    const { view } = await open(() => timeAnalysis());
+    await click(view.container, '[data-segment="cost"]');
+    const shown = text(view.container);
+    expect(shown).toContain('$3.35 in 4 turns. $0.68 of it was paid because of long waits.');
+    expect(shown).toContain('Cache rebuilt after a long wait');
+    expect(shown).toContain('Dearest turns');
+    const first = view.container.querySelector('[data-time-turns] li')?.textContent ?? '';
+    expect(first).toContain('Turn 4');
+    expect(first).toContain('$1.08');
+    expect(view.container.querySelector('[data-tl-lane="parts"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('adds Cool: the ring beside the same figures', async () => {
+    const { view } = await open(() => timeAnalysis());
+    try {
+      await click(view.container, '[data-segment="cool"]');
+      expect(view.container.querySelector('[data-donut]')).not.toBeNull();
+      expect(text(view.container)).toContain('Waiting for CI');
+      await click(view.container, '[data-donut-row="ci"]');
+      expect(view.container.querySelectorAll('[data-dim]').length).toBeGreaterThan(5);
+    } finally {
+      await click(view.container, '[data-segment="practical"]');
+      await view.unmount();
+    }
+  });
+
+  it('has a sentence for every state: reading, partial, unreadable, no events yet and refused', async () => {
+    const reading = await mount(
+      <TimePanel client={fakeClient({ [ROUTE]: () => new Promise(() => undefined) })} subject={FERRET} />,
+    );
+    expect(text(reading.container)).toContain('Reading the transcript…');
+    await reading.unmount();
+
+    const partial = await open(() => timeAnalysis({ status: 'partial', note: 'the first 3 hours were not read' }));
+    expect(text(partial.view.container)).toContain('Partial: the first 3 hours were not read');
+    expect(text(partial.view.container)).toContain('went on builds');
+    await partial.view.unmount();
+
+    const unreadable = await open(() =>
+      timeAnalysis({ status: 'unreadable', note: 'this harness keeps no transcript' }),
+    );
+    expect(text(unreadable.view.container)).toContain(
+      'Time cannot be read for this ferret: this harness keeps no transcript',
+    );
+    expect(unreadable.view.container.querySelector('[data-timeline]')).toBeNull();
+    await unreadable.view.unmount();
+
+    const empty = await open(() =>
+      timeAnalysis({
+        startedAt: null,
+        wallMs: 0,
+        main: [],
+        beside: [],
+        besideTotal: 0,
+        totals: [],
+        longestWaits: [],
+        window: { from: 0, to: 0 },
+      }),
+    );
+    expect(text(empty.view.container)).toContain('No events yet');
+    await empty.view.unmount();
+
+    const refused = await mount(
+      <TimePanel client={refusingClient(403, 'forbidden', 'This device may not read time.')} subject={FERRET} />,
+    );
+    await pause(20);
+    expect(text(refused.container)).toContain('This device may not read time.');
+    expect(refused.container.querySelector('[role="alert"] button')?.textContent).toBe('Try again');
+    await refused.unmount();
+    expect(new DaemonCallError(409, 'time_busy', 'busy').code).toBe('time_busy');
+  });
+});

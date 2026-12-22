@@ -42,6 +42,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
       'ferret-runtime',
       'usage',
       'context',
+      'time',
       'insights',
     ],
   },

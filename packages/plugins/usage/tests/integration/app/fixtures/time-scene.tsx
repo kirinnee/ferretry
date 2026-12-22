@@ -1,0 +1,153 @@
+/**
+ * The browser entry for the Time view over INVENTED data and the REAL panel:
+ *
+ *   ?scene=normal | big | cost | partial | empty      what the fake daemon answers (big: 1,500 spans and 300 background commands)
+ *   &theme=<family>-<mode>   &look=practical|cool   &pane=<px> the width of the side pane the panel sits in
+ *   &measure=1               instead of the panel, time the bare chart over 1,500 bars and write the numbers into #measure
+ */
+import * as React from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { TimelineChart, type TimelineBar } from '@ferretry/app/ui';
+import { TimePanel } from '../../../../app/features/time/time-panel.tsx';
+import type { UsageClient } from '../../../../app/shell.ts';
+import { bigTimeAnalysis, FERRET, timeAnalysis } from '../../../unit/app/support/time-analysis.ts';
+
+const params = new URLSearchParams(window.location.search);
+document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+const scene = params.get('scene') ?? 'normal';
+const root = document.getElementById('root');
+
+const answer = () => {
+  if (scene === 'big') return bigTimeAnalysis();
+  if (scene === 'partial') return timeAnalysis({ status: 'partial', note: 'the first 3 hours were not read' });
+  if (scene === 'empty')
+    return timeAnalysis({
+      startedAt: null,
+      wallMs: 0,
+      main: [],
+      beside: [],
+      besideTotal: 0,
+      totals: [],
+      longestWaits: [],
+      window: { from: 0, to: 0 },
+    });
+  return timeAnalysis();
+};
+const client = { call: async () => answer() } as unknown as UsageClient;
+
+const nextFrame = (): Promise<number> => new Promise(resolve => requestAnimationFrame(resolve));
+const stats = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return {
+    runs: values.length,
+    mean: Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(2)),
+    p95: Number((sorted[Math.floor(sorted.length * 0.95)] ?? 0).toFixed(2)),
+    max: Number((sorted.at(-1) ?? 0).toFixed(2)),
+  };
+};
+
+async function measure(): Promise<void> {
+  const big = bigTimeAnalysis();
+  const bar = (key: string, from: number, to: number, striped: boolean, tone: string): TimelineBar => ({
+    key,
+    from,
+    to,
+    label: key,
+    tone,
+    striped,
+    readout: `${key}\nsecond line`,
+  });
+  const main = big.main.map((span, index) =>
+    bar(`m${String(index)}`, span.from, span.to, span.waiting, `var(--viz-${String((index % 6) + 1)})`),
+  );
+  const beside = big.beside.map((span, index) => bar(`b${String(index)}`, span.from, span.to, false, 'var(--viz-2)'));
+  const lanes = [
+    { key: 'main', label: 'What it was doing', bars: main },
+    { key: 'beside', label: 'In the background', bars: beside },
+  ];
+  const length = big.wallMs;
+  let setWindow: (from: number, to: number) => void = () => undefined;
+  function Harness() {
+    const [window, set] = React.useState({ from: 0, to: length });
+    setWindow = (from, to) => set({ from, to });
+    return (
+      <TimelineChart
+        formatAxis={String}
+        formatSpan={String}
+        lanes={lanes}
+        length={length}
+        onWindow={set}
+        title="measure"
+        window={window}
+      />
+    );
+  }
+  const container = document.createElement('div');
+  container.style.width = '720px';
+  document.body.append(container);
+  const mounted = createRoot(container);
+  const first = performance.now();
+  flushSync(() => mounted.render(<Harness />));
+  const firstCommit = performance.now() - first;
+  await nextFrame();
+  const bars = document.querySelectorAll('[data-tl-bar]').length;
+  const commit: number[] = [];
+  const frame: number[] = [];
+  const run = async (from: number, to: number): Promise<void> => {
+    const begin = performance.now();
+    flushSync(() => setWindow(from, to));
+    commit.push(performance.now() - begin);
+    await nextFrame();
+    frame.push(performance.now() - begin);
+  };
+  // Pan a tenth of the length across the whole ferret, then zoom in and out about its middle.
+  const span = length / 10;
+  for (let step = 0; step < 40; step += 1)
+    await run((length - span) * (step / 39), (length - span) * (step / 39) + span);
+  for (let step = 0; step < 20; step += 1)
+    await run(length / 2 - (length / 2) * 0.9 ** step, length / 2 + (length / 2) * 0.9 ** step);
+  for (let step = 20; step > 0; step -= 1)
+    await run(length / 2 - (length / 2) * 0.9 ** step, length / 2 + (length / 2) * 0.9 ** step);
+  const hover: number[] = [];
+  const lane = document.querySelector('[data-tl-lane="main"] [role="listbox"]') as HTMLElement;
+  const targets = [...document.querySelectorAll('[data-tl-bar]')].slice(0, 40);
+  for (const target of targets) {
+    const begin = performance.now();
+    flushSync(() => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+    hover.push(performance.now() - begin);
+  }
+  void lane;
+  const out = {
+    bars,
+    firstCommitMs: Number(firstCommit.toFixed(1)),
+    windowChangeCommit: stats(commit),
+    windowChangeToNextFrame: stats(frame),
+    readoutChange: stats(hover),
+  };
+  const pre = document.createElement('pre');
+  pre.id = 'measure';
+  pre.textContent = JSON.stringify(out);
+  document.body.prepend(pre);
+}
+
+if (root !== null && params.get('measure') === '1') void measure();
+else if (root !== null) {
+  const pane = Number(params.get('pane') ?? 0);
+  createRoot(root).render(
+    <main style={{ maxWidth: pane === 0 ? 1_056 : pane, margin: pane === 0 ? '0 auto' : '0', background: 'var(--bg)' }}>
+      <TimePanel client={client} subject={FERRET} />
+    </main>,
+  );
+  // Practical or Cool is this browser's own choice and Duration is the page's first view: both are chosen with the controls.
+  const choose = (value: string): void => {
+    const timer = setInterval(() => {
+      const segment = document.querySelector<HTMLElement>(`[data-segment="${value}"]`);
+      if (segment === null) return;
+      clearInterval(timer);
+      segment.click();
+    }, 50);
+  };
+  choose(params.get('look') === 'cool' ? 'cool' : 'practical');
+  if (params.get('unit') === 'cost') choose('cost');
+}
