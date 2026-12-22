@@ -17,10 +17,10 @@
  */
 import type { FsFile } from './wire.ts';
 
-export type EditPhase = 'clean' | 'dirty' | 'saving' | 'saved' | 'conflict' | 'gone' | 'refused' | 'offline';
+type EditPhase = 'clean' | 'dirty' | 'saving' | 'saved' | 'conflict' | 'gone' | 'refused' | 'offline';
 
 /** The file as the daemon has it now, shown in a conflict. */
-export interface Theirs {
+interface Theirs {
   readonly content: string;
   readonly version: string;
 }
