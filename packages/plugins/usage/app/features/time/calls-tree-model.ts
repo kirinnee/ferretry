@@ -138,7 +138,7 @@ export function treeSentence(tree: CommandTree, filter: TreeFilter = NO_FILTER):
   // "12 measured type checks took 48 min" when some runs have no numbers, "12 type checks took ..." when all have
   const what = count > 1 ? `${String(count)} ${partial ? 'measured ' : ''}${kinds}` : kinds;
   const head = `${count > 1 ? what : `${what.slice(0, 1).toUpperCase()}${what.slice(1)}`} took ${time}`;
-  // The same minute once per run and program (calls-tree.ts did it): what stacks side by side held counts as the run's own time.
+  // Never more than the run's own time per run and program (calls-tree.ts did it): stacks side by side are limited by it.
   const own = new Map<CallWord, number>();
   for (const group of groups) for (const { word, ms } of group.alone) own.set(word, (own.get(word) ?? 0) + ms);
   const named = [...own]
@@ -318,7 +318,20 @@ export function treeTable(
   for (const group of groups) {
     const kept = match === undefined ? group.nodes : related(group.nodes, match);
     if (kept.length === 0) continue; // a program typed: only the kinds it ran in
-    const built = buildTree(kept);
+    // The tree is built from ALL the kind's stacks and the rows are hidden after: a row above a hit keeps the numbers it has without the filter.
+    const keep = new Set<string>();
+    for (const node of kept) for (let n = 1; n <= node.words.length; n++) keep.add(node.words.slice(0, n).join('>'));
+    const only = (items: readonly Built[]): Built[] =>
+      items.filter(item => keep.has(item.words.join('>'))).map(item => ({ ...item, kids: only(item.kids) }));
+    const built = match === undefined ? buildTree(group.nodes) : only(buildTree(group.nodes));
+    // A hit, and a row above one, is never joined into "N more, under 1%": the program typed is always on screen.
+    const isHit = (item: Built): boolean =>
+      match !== undefined &&
+      kept.some(
+        node =>
+          match(lastWord(node)) &&
+          (stackId(node) === item.words.join('>') || stackId(node).startsWith(`${item.words.join('>')}>`)),
+      );
     const id = groupId(group.group);
     // Rows above a hit stay open so the hit shows in its place.
     const above = new Set<string>();
@@ -352,7 +365,8 @@ export function treeTable(
     const key = (item: Built): number => by(item.seenMs, item.cpuMs + item.underCpuMs);
     const walk = (items: readonly Built[], depth: number, parent: string): void => {
       const sorted = [...items].sort((a, b) => key(b) - key(a) || a.words.join('>').localeCompare(b.words.join('>')));
-      const small = (item: Built): boolean => !REST.has(item.words.at(-1) as CallWord) && key(item) < kindValue / 100;
+      const small = (item: Built): boolean =>
+        !REST.has(item.words.at(-1) as CallWord) && !isHit(item) && key(item) < kindValue / 100;
       const folded = sorted.filter(small);
       const shown = folded.length >= 2 ? sorted.filter(item => !small(item)) : sorted;
       const barOf = (selfMs: number, seenMs: number, cpu: number, under: number) =>
@@ -459,7 +473,7 @@ export function programTable(
       acc.kinds.set(group.group, kind);
       words.set(word, acc);
     }
-  // The time with nothing under it, once per run and program: calls-tree.ts counted it (stacks side by side are one minute).
+  // The time with nothing under it, never more than the run's own time per run and program (calls-tree.ts did it).
   for (const group of tree.groups)
     for (const { word, ms } of group.alone) {
       const kind = words.get(word)?.kinds.get(group.group);

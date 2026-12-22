@@ -23,7 +23,7 @@ interface Acc {
   wallMs: number;
   cpuMs: number;
   away: number;
-  /** Per program, the time with nothing running under it, once per run (see the contract's `alone`). */
+  /** Per program, the time with nothing running under it, limited by the run's own time (see the contract's `alone`). */
   alone: Map<CallWord, number>;
   nodes: Map<string, Item>;
 }
@@ -95,7 +95,7 @@ export function commandTree(runs: RunsFold, readings: Readings): CommandTree {
       const word = stack.words.at(-1) as CallWord;
       here.set(word, (here.get(word) ?? 0) + stack.selfMs);
     }
-    for (const [word, ms] of here) acc.alone.set(word, (acc.alone.get(word) ?? 0) + Math.min(ms, run.ms)); // stacks side by side count once
+    for (const [word, ms] of here) acc.alone.set(word, (acc.alone.get(word) ?? 0) + Math.min(ms, run.ms)); // stacks side by side: never more than the run's own time
     for (const stack of found.tree)
       add(acc, stack.words, {
         cpuMs: stack.cpuMs,

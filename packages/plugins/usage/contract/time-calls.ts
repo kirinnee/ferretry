@@ -104,8 +104,9 @@ export const TreeGroupSchema = z.strictObject({
   /** Of the runs, those that ran a program that may have worked elsewhere (nix, docker, ssh, aws): what it built there is NOT measured. */
   away: Count,
   /**
-   * For each program (the closed word), the time it ran with nothing running under it, counted ONCE per run: stacks that ran side by
-   * side add up to no more than the run's own time. Added over the runs. A word with no such time is absent.
+   * For each program (the closed word), the time it ran with nothing running under it, NEVER MORE THAN THE RUN'S OWN TIME per run: stacks
+   * that ran side by side add up to no more than that. It is a limit, not exact (three of one program side by side for only the last
+   * 2 of 5 minutes still say 5). Added over the runs. A word with no such time is absent.
    */
   alone: z
     .array(z.strictObject({ word: z.enum(CALL_WORDS), ms: Ms }))

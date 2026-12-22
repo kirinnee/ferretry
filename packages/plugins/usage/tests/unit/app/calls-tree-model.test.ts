@@ -155,7 +155,7 @@ describe('the words over the table', () => {
     expect(nbsp(treeSentence(TREE, filter({ program: 'nix' })))).toBe(
       'nix itself: about 8 min of the 48 min type checks took.',
     );
-    expect(nbsp(treeSentence(TREE, filter({ program: 'zzz' })))).toBeUndefined();
+    expect(treeSentence(TREE, filter({ program: 'zzz' }))).toBeUndefined();
     expect(nbsp(treeSentence(TREE, filter({ program: 'quick' })))).toBe('12 measured type checks took 48 min.'); // the meter's own words are never named
     expect(treeSentence(treeOf())).toBeUndefined();
     const waiting = treeOf(
@@ -509,6 +509,44 @@ describe('the table of kinds', () => {
     // a hit on a stack at the top: no ancestor, and a word that is a hit twice
     const top = treeTable(TREE, 'time', new Set(), false, programMatch(filter({ program: 'direnv' })));
     expect(row(top, 'typecheck|direnv')).toMatchObject({ forced: false });
+  });
+
+  it('gives a row above a hit the numbers it has without the filter, and never joins a hit or a row above one into "N more"', () => {
+    const plain = treeTable(TREE, 'cpu', open('typecheck|direnv', 'typecheck|direnv>bash', 'kind:typecheck'));
+    for (const program of ['git', 'nix', 'bun']) {
+      const rows = treeTable(TREE, 'cpu', new Set(), false, programMatch(filter({ program })));
+      for (const each of rows) {
+        const same = plain.find(other => other.id === each.id);
+        if (same !== undefined)
+          expect([each.id, each.cpu, each.time, each.runs, each.memory, each.ownFrac, each.waitFrac]).toEqual([
+            same.id,
+            same.cpu,
+            same.time,
+            same.runs,
+            same.memory,
+            same.ownFrac,
+            same.waitFrac,
+          ]);
+      }
+    }
+    // a hit under 1% sits in its place, not inside "2 more, under 1%"
+    const small = treeTable(
+      treeOf(
+        group(
+          [
+            node(['bash'], { seenMs: 9_000_000, cpuMs: 100_000 }),
+            node(['bash', 'git'], { seenMs: 50_000, cpuMs: 50 }),
+            node(['bash', 'rg'], { seenMs: 40_000, cpuMs: 30 }),
+          ],
+          { wallMs: 10_000_000, cpuMs: 100_080 },
+        ),
+      ),
+      'time',
+      new Set(),
+      false,
+      programMatch(filter({ program: 'git' })),
+    );
+    expect(ids(small)).toEqual(['kind:build', 'build|bash', 'build|bash>git']);
   });
 
   it('holds on random trees: the programs under a kind plus "not told apart" add up to the kind’s row, and a child is never above its parent', () => {
