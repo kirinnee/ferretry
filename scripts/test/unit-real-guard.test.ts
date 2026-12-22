@@ -22,7 +22,7 @@ const run = (body: string, allow: 'process' | 'server' | 'wait' | '' = '', env: 
   writeFileSync(join(directory, 'allow.txt'), `# a list\n${allow === '' ? '' : `${allow}\t${relative(ROOT, file)}\n`}`);
   const child = Bun.spawnSync(['bun', 'test'], {
     cwd: directory,
-    env: { ...process.env, FY_UNIT_REAL_RECORD: '', FY_UNIT_REAL_ALLOW: join(directory, 'allow.txt'), ...env },
+    env: { ...process.env, UNIT_REAL_RECORD: '', UNIT_REAL_ALLOW: join(directory, 'allow.txt'), ...env },
     stderr: 'pipe',
     stdout: 'pipe',
   });
@@ -107,7 +107,7 @@ describe('unit-real-guard', () => {
     made.push(directory);
     const file = join(directory, 'record.tsv');
     const body = one(`Bun.spawnSync(['true', 'secret-argument']); await Bun.sleep(60);`);
-    expect(run(body, '', { FY_UNIT_REAL_RECORD: file }).status).toBe(0);
+    expect(run(body, '', { UNIT_REAL_RECORD: file }).status).toBe(0);
     const recorded = readFileSync(file, 'utf8');
     expect(recorded).toMatch(
       /^process\t.*planted\.test\.ts\tBun\.spawnSync\(true\)\t0\nwait\t.*\tBun\.sleep of 60 ms\t60\n$/u,

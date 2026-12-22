@@ -15,8 +15,9 @@
  * process or socket IS what the test proves, put that one case in the package's integration tier.
  *
  * `config/unit-real-allow.txt` lists the files that did this before the guard (`<kinds><TAB><file>`). The list only shrinks:
- * `scripts/ci/unit-real-allow.ts` refuses a line the base branch does not have. `FY_UNIT_REAL_RECORD=<file>` refuses nothing
- * and appends `<kind><TAB><test file><TAB><what><TAB><ms>` to that file instead, which is how the list was made.
+ * `scripts/ci/unit-real-allow.ts` refuses a line the base branch does not have. `UNIT_REAL_RECORD=<file>` refuses nothing
+ * and appends `<kind><TAB><test file><TAB><what><TAB><ms>` to that file instead, which is how the list was made
+ * (no `FY_` in the name: `scripts/test/swept.sh` seals those out of a test run).
  */
 import { afterEach } from 'bun:test';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -36,9 +37,9 @@ const ADVICE: Record<Kind, string> = {
 };
 
 const root = resolve(import.meta.dir, '../..');
-const record = process.env.FY_UNIT_REAL_RECORD ?? '';
+const record = process.env.UNIT_REAL_RECORD ?? '';
 const listed = new Map<string, readonly string[]>(
-  readFileSync(process.env.FY_UNIT_REAL_ALLOW ?? resolve(root, 'config/unit-real-allow.txt'), 'utf8')
+  readFileSync(process.env.UNIT_REAL_ALLOW ?? resolve(root, 'config/unit-real-allow.txt'), 'utf8')
     .split('\n')
     .filter(line => line !== '' && !line.startsWith('#'))
     .map(line => line.split('\t'))
