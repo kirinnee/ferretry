@@ -6,14 +6,20 @@
  * lowered past: it is listed in {@link KNOWN} by its exact identity, and the ledger is compared BOTH ways like the theme matrix's.
  */
 import { describe, expect, it } from 'bun:test';
-import { PALETTE_IDS, STYLE_IDS } from '../../../../app/src/theme/catalog.ts';
-import { readPaletteCss, readStyleFile, readStylePackCss } from '../../../../app/src/testing/theme-css.ts';
-import { resolveColour, tokenMap, type Rgba, type ThemeMode } from '../../../../app/tests/support/theme-tokens.ts';
+import { PALETTE_IDS, STYLE_IDS } from '../../../../../app/src/theme/catalog.ts';
+import { readPaletteCss, readStyleFile, readStylePackCss } from '../../../../../app/src/testing/theme-css.ts';
+import { resolveColour, tokenMap, type Rgba, type ThemeMode } from '../../../../../app/tests/support/theme-tokens.ts';
 import type { TimeKind } from '../../../contract/index.ts';
-import { KIND_TONE } from '../../../app/features/time/time-model.ts';
+import { HOLLOW_KINDS, KIND_TONE } from '../../../app/features/time/time-model.ts';
 
 /** OKLab distance below which two colours count as "the same or nearly": twice the ~0.02 an eye can just tell apart. */
 const MIN_DISTANCE = 0.04;
+/**
+ * The kinds that are not work (idle, nothing recorded) are drawn as an outline, a different FORM, and still must not LOOK like a
+ * kind of work in the same hue: held to a stricter bar against every kind of work, so a dark-blue "idle" beside a dark-blue "model"
+ * (the owner's own complaint, in Paint with Watercolour colours) fails here.
+ */
+const HOLLOW_DISTANCE = 0.08;
 const MODES: readonly ThemeMode[] = ['light', 'dark'];
 const KINDS = Object.keys(KIND_TONE) as TimeKind[];
 
@@ -70,6 +76,7 @@ describe('the colours of the kinds of time', () => {
   it('are all different from each other, in every palette and both modes', () => {
     const missed = new Set<string>();
     const worst: string[] = [];
+    const nearest = new Map<string, number>();
     for (const palette of PALETTE_IDS) {
       const map = (mode: ThemeMode) =>
         tokenMap(
@@ -89,13 +96,18 @@ describe('the colours of the kinds of time', () => {
         for (let i = 0; i < KINDS.length; i += 1)
           for (let j = i + 1; j < KINDS.length; j += 1) {
             const apart = distance(colours[i] as Rgba, colours[j] as Rgba);
-            if (apart < MIN_DISTANCE) {
+            const hollow = HOLLOW_KINDS.has(KINDS[i] as TimeKind) !== HOLLOW_KINDS.has(KINDS[j] as TimeKind);
+            nearest.set(hollow ? 'hollow' : 'filled', Math.min(nearest.get(hollow ? 'hollow' : 'filled') ?? 1, apart));
+            if (apart < (hollow ? HOLLOW_DISTANCE : MIN_DISTANCE)) {
               missed.add(`${palette} ${mode} ${String(KINDS[i])}|${String(KINDS[j])}`);
               worst.push(`${palette} ${mode} ${String(KINDS[i])}|${String(KINDS[j])} = ${apart.toFixed(3)}`);
             }
           }
       }
     }
+    console.log(
+      `nearest pair of kinds over every palette and mode: hollow against filled ${(nearest.get('hollow') ?? 0).toFixed(3)} (bar ${String(HOLLOW_DISTANCE)}), filled against filled ${(nearest.get('filled') ?? 0).toFixed(3)} (bar ${String(MIN_DISTANCE)})`,
+    );
     // Both ways: a miss nobody pinned fails, and a pin whose miss is gone fails.
     expect(
       [...missed].filter(id => !KNOWN.has(id)),

@@ -9,7 +9,7 @@ import type { OverviewBar, TimelineBar, TimelineLane } from '@ferretry/app/ui';
 import type { TimeAnalysis, TimeBeside, TimeCostParts, TimeKind, TimeSpan, TimeTurn } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { formatDuration } from './format.ts';
-import { countedMs, type LeftOut, NOTHING_LEFT_OUT } from './left-out.ts';
+import { countedMs, type LeftOut, NOTHING_LEFT_OUT, notCounted } from './left-out.ts';
 
 export type TimeUnit = 'time' | 'cost';
 
@@ -39,7 +39,7 @@ export const KIND_TONE: Readonly<Record<TimeKind, string>> = {
   ferret: 'var(--viz-5)',
   you: 'var(--viz-6)',
   sleep: 'var(--viz-7)',
-  idle: 'var(--faint)',
+  idle: 'var(--fg-soft)',
   none: 'var(--border-strong)',
 };
 
@@ -64,7 +64,12 @@ export interface BreakdownRow {
   readonly value: number;
   /** Whole percent; the rows add up to 100. */
   readonly share: number;
+  /** Drawn as an outline only (idle and nothing recorded are not work): a different FORM, so no colour has to carry the difference. */
+  readonly hollow?: boolean;
 }
+
+/** The kinds that are not work: idle and "Nothing recorded" are drawn hollow, in every theme. */
+export const HOLLOW_KINDS: ReadonlySet<TimeKind> = new Set<TimeKind>(['idle', 'none']);
 
 /**
  * Whole-percent shares that add up to exactly 100 (the largest remainders take the spare points), where a part that is not
@@ -142,9 +147,24 @@ export function timeRows(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT
       striped: row.working === 0,
       value: row.ms,
       failed: failures.get(kind) ?? 0,
+      hollow: HOLLOW_KINDS.has(kind),
     }))
     .sort((a, b) => b.value - a.value);
   return withShares(rows);
+}
+
+/** The kinds left out that have time, largest first, as rows with no share: they sit at the end of the list, dimmed. */
+export function leftOutRows(analysis: TimeAnalysis, leftOut: LeftOut): readonly BreakdownRow[] {
+  return notCounted(analysis, leftOut).map(each => ({
+    key: each.kind,
+    word: KIND_WORD[each.kind],
+    tone: KIND_TONE[each.kind],
+    striped: false,
+    value: each.ms,
+    failed: 0,
+    share: 0,
+    hollow: HOLLOW_KINDS.has(each.kind),
+  }));
 }
 
 /** Where the money went: the four parts of the cost, largest first. */
@@ -183,6 +203,17 @@ const LARGEST_SENTENCE: Readonly<Record<Exclude<TimeKind, 'build' | 'ci'>, (spen
   none: (spent, wall) => `No record explains ${spent} of ${wall}.`,
 };
 
+/** What the builds-and-CI group is called when one of its two kinds is left out: only what is counted is named. */
+const buildsGroup = (
+  leftOut: LeftOut,
+): { readonly name: string; readonly went: (spent: string, wall: string) => string } => {
+  if (leftOut.has('ci'))
+    return { name: 'Builds and tests', went: (spent, wall) => `${spent} of ${wall} went on builds and tests.` };
+  if (leftOut.has('build'))
+    return { name: 'Waiting for CI', went: (spent, wall) => `${spent} of ${wall} was spent waiting for CI.` };
+  return { name: 'Builds, tests and CI', went: (spent, wall) => `${spent} of ${wall} went on builds, tests and CI.` };
+};
+
 /** The one sentence over the page for a duration: builds, tests and CI when they are the largest group, else the honest largest. */
 export function durationHeadline(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT_OUT): Headline {
   if (analysis.wallMs <= 0) return { say: 'No time has been recorded yet.', sub: '' };
@@ -198,15 +229,17 @@ export function durationHeadline(analysis: TimeAnalysis, leftOut: LeftOut = NOTH
   const top = others[0];
   const wallText = formatDuration(wall);
   const eachOnce = 'Each minute is counted once.';
+  const group = buildsGroup(leftOut);
   if (builds > 0 && (top === undefined || builds >= top.ms))
     return {
-      say: `${formatDuration(builds)} of ${wallText} went on builds, tests and CI.`,
-      sub: `The model itself worked for ${formatDuration(model)}. ${eachOnce}`,
+      say: group.went(formatDuration(builds), wallText),
+      // A kind left out is not told as 0: its sentence is simply not said.
+      sub: leftOut.has('model') ? eachOnce : `The model itself worked for ${formatDuration(model)}. ${eachOnce}`,
     };
   if (top === undefined) return { say: `${wallText} was recorded.`, sub: eachOnce };
   return {
     say: LARGEST_SENTENCE[top.kind](formatDuration(top.ms), wallText),
-    sub: builds > 0 ? `Builds, tests and CI took ${formatDuration(builds)}. ${eachOnce}` : eachOnce,
+    sub: builds > 0 ? `${group.name} took ${formatDuration(builds)}. ${eachOnce}` : eachOnce,
   };
 }
 
@@ -438,13 +471,22 @@ export function whereSummary(rows: readonly BreakdownRow[], leftOutOnly: boolean
 }
 
 /** The closed line of the timeline: how long it is (or what it cost) and how many pieces it has. */
-export function timelineSummary(analysis: TimeAnalysis, unit: TimeUnit): string {
+export function timelineSummary(analysis: TimeAnalysis, unit: TimeUnit, leftOut: LeftOut = NOTHING_LEFT_OUT): string {
   if (unit === 'cost') {
-    const turns = analysis.turnsTotal;
-    return `${usdText(analysis.cost.usdMicros)} over ${String(turns)} ${turns === 1 ? 'turn' : 'turns'}`;
+    const turns = `${String(analysis.turnsTotal)} ${analysis.turnsTotal === 1 ? 'turn' : 'turns'}`;
+    // A cost that is not known is said so, as the headline over the page does: never $0.00.
+    const { cost } = analysis;
+    if (cost.usdMicros === 0 && (cost.why !== undefined || cost.unpricedCalls > 0)) return `Cost not known, ${turns}`;
+    return `${usdText(cost.usdMicros)} over ${turns}`;
   }
-  const stretches = analysis.main.length;
-  return `${formatDuration(analysis.wallMs)} in all, ${String(stretches)} ${stretches === 1 ? 'stretch' : 'stretches'}`;
+  // With a kind left out the line speaks of what is counted, as the shares and the sentence over the page do.
+  const out = notCounted(analysis, leftOut).length > 0;
+  // The daemon folds short neighbours into one span that says how many it holds: a stretch is each of them, not each drawn piece.
+  const stretches = analysis.main
+    .filter(span => !out || !leftOut.has(span.kind))
+    .reduce((sum, span) => sum + (span.folded ?? 1), 0);
+  const length = out ? countedMs(analysis, leftOut) : analysis.wallMs;
+  return `${formatDuration(length)} ${out ? 'counted' : 'in all'}, ${String(stretches)} ${stretches === 1 ? 'stretch' : 'stretches'}`;
 }
 
 /** The closed line of "Longest waits": the longest one, or that there is none. */

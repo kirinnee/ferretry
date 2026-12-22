@@ -14,10 +14,12 @@ import { fakeClient, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import type { CallRow } from '../../../contract/index.ts';
 import { pageClock } from './support/page-clock.ts';
+import { openAllSections, startClosed } from './support/folds.ts';
 import { RUNS, timeCalls } from './support/time-calls.ts';
 
 import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const clock = pageClock();
+startClosed();
 // Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
 beforeEach(() => {
   timeHow.write('order');
@@ -42,6 +44,7 @@ const opened = async (calls: unknown, extra: Record<string, unknown> = {}) => {
   await pause(20);
   await choose(view.container, 'Calls');
   await pause(20);
+  await openAllSections(view.container);
   return { client, view };
 };
 
@@ -116,6 +119,28 @@ describe('usage#0 Time: the calls', () => {
     const zoom = client.calls.find(call => call.route.endsWith('/time') && call.query?.from !== undefined);
     expect(Number(zoom?.query?.from)).toBeLessThanOrEqual(600_000);
     expect(Number(zoom?.query?.to)).toBeGreaterThanOrEqual(600_000 + 12 * 60_000);
+    await view.unmount();
+  });
+
+  it('a tapped call opens the Timeline first, even when the Timeline was hidden and the page was never opened', async () => {
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/time': () => timeAnalysis({ computedAt: new Date(Date.now()).toISOString() as never }),
+      'GET /v1/ferrets/:ferretId/time/calls': () => timeCalls(),
+    });
+    const view = await mount(<TimePanel client={client} subject={FERRET} />);
+    await pause(20);
+    const q = (selector: string) => view.container.querySelector(selector) as HTMLElement | null;
+    // Hide the Timeline from the Show or hide menu, then go to Calls: nothing of Time is open.
+    await interact(() => (q('[data-fold-show]') as HTMLElement).click());
+    await interact(() => (q('[data-fold-tick="timeline"]') as HTMLElement).click());
+    expect(q('[data-fold="timeline"]')).toBeNull();
+    await choose(view.container, 'Calls');
+    await pause(20);
+    await openAllSections(view.container);
+    await interact(() => (q('[data-calls-list="slowest"] button') as HTMLElement).click());
+    await pause(500);
+    expect(q('[data-fold="timeline"]')?.hasAttribute('data-open')).toBe(true);
+    expect(q('[data-tl-bar]')).not.toBeNull();
     await view.unmount();
   });
 

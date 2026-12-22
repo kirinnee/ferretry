@@ -188,3 +188,40 @@ what nobody recorded says "not known" or "none recorded". The lane of a moment i
 - **Gap: proving** is not recorded, so the lane is left out. A ferret that held the task is drawn only for the time it held it; the
   task's owner is drawn only if it was assigned; helpers are in each ferret's Pack.
 - **Gap: the start** is when the task was made; the ask itself has no time.
+
+## Sections that fold, kinds that are left out
+
+Time, its Calls and Pack views, Context and the Insights overview share one fold part (`packages/app/src/ui/fold.tsx`). The
+contract for each page:
+
+- **Every section starts closed** with its title and ONE short line that answers it; the sentence over the page stays. A closed
+  section is not drawn and reads nothing for itself alone (a closed Timeline asks for no finer window).
+- **Open or closed is remembered per device, per section**, not per ferret. A refresh never opens or closes one. One "Open all /
+  Close all" button per page. Tapping a call or a longest wait opens the Timeline first, even when it was hidden. (Context's
+  insights open their evidence in place; they do not jump to a turn, so no section opens for them.) A second tab hears a change at
+  once, even from a page it is not looking at.
+- **A "Show or hide" menu** per page ticks each section ("Show or hide, 2 hidden"), remembered the same way. A page with everything
+  hidden says so and offers "Show all"; the keyboard then lands on the Show or hide button.
+- **Leave kinds of time out.** "Where it went" is ONE list with a tick in each row. Idle ("until you wrote") and "Nothing recorded"
+  are left out at the start, because a ferret that sat idle overnight is 93% idle and every other share would be a sliver. A kind
+  left out sits at the end of the same list, dimmed, with its time and no share; ticking it moves the row and the keyboard stays on
+  the tick. In Cool the ring has the same ticks under it. Shares, the sentence over the page and the timeline use the SAME set
+  (`app/features/time/left-out.ts`, `leftOut: ReadonlySet<TimeKind>`; the flame chart will read it too). A line says what was not
+  counted ("Not counted: idle 43 h 13 min, nothing recorded 1 h 10 min.") with "Count them" to put them back. The timeline dims a
+  left-out kind and does not rebuild; its closed line says "2 h 5 min counted, 14 stretches" (the stretches the daemon folded are
+  counted, not only the pieces drawn). A kind left out is never told as 0: the sentence over the page names only the build kinds that
+  are counted, and says nothing of the model when the model is left out. Choosing a row dims the other bars only while its row can be
+  seen and undone: leaving the kind out or hiding the list clears it.
+- **Colours and form.** No kind of time uses `--accent`. Idle is `--fg-soft` and "Nothing recorded" is `--border-strong`, and both
+  are drawn HOLLOW (an outline, never filled) in every theme, so the difference is a form and not only a colour.
+  `tests/unit/app/time-kind-colours.test.ts` resolves every kind in every palette and both schemes (the colours of the palette; one
+  style is read, because a style changes shapes and type, not the colours of the palette) and fails when two kinds are closer than
+  0.04 in OKLab distance, or when a hollow kind is closer than 0.08 to a kind of work. Measured: the nearest hollow-against-work
+  pair is 0.084 and the nearest pair of work colours is 0.059.
+- **A failed command** is told at the end of the plain closed line ("…, 1 failed"): it is a normal part of a ferret's day, so it
+  does not shout. `summaryTone: 'problem'` of the fold part (the closed line in the problem colour, with a mark) is kept for real
+  problems.
+- **Screen readers.** No page is a live region: a refresh would read it aloud every minute. Only the state sentences (reading, no
+  machine answered, the query is running, a failure) speak.
+
+The refresh and "Running now" of the Insights overview are in [insights-refresh.md](insights-refresh.md).

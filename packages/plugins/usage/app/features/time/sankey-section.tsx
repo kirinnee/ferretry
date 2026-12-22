@@ -9,9 +9,6 @@ import { buildSankey, buildSankeyTree, type SankeyInput } from './sankey-model.t
 import { SankeyView, type SankeyLook } from './sankey-view.tsx';
 import type { Filters } from './flame-model.ts';
 
-/** The page every fold of the Time page is remembered under, on this device. */
-export const TIME_FOLD_PAGE = 'usage-time';
-
 export function SankeySection({
   id,
   title,

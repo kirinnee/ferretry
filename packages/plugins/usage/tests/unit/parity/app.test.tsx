@@ -23,9 +23,13 @@ import { interact, mount, must } from '@ferretry/app/testing';
 import { aggregateResponse, group } from '../app/support/analytics-query-fixtures.ts';
 import { rawResponse, rawRow } from '../app/support/analytics-rows.ts';
 import { daemonConnection } from '../app/support/shell.ts';
+import { openAllSections, startClosed } from '../app/support/folds.ts';
+
+startClosed();
 
 const INSIGHTS = 'GET /v1/usage/insights';
 const COMMANDS = 'GET /v1/usage/insights/commands';
+const COST = 'GET /v1/usage/cost';
 // The overview's Commands section asks the same daemon, beside the session rows.
 const NO_COMMANDS = {
   v: 1,
@@ -89,6 +93,7 @@ describe('usage parity · the app half', () => {
       />,
     );
     await settle();
+    await openAllSections(view.container);
     expect(view.container.textContent).toContain('Last 14 days');
     expect(view.container.textContent).toContain('$12.00');
     expect(view.container.textContent).toContain('Equivalent API cost per day');
@@ -189,7 +194,9 @@ describe('usage parity · the app half', () => {
     expect(view.container.querySelector('[aria-label="Global insights"]')).not.toBeNull();
     expect(view.container.textContent).toContain('this machine');
     expect(client.calls.length).toBeGreaterThan(0);
-    expect(client.calls.every(call => call.route === INSIGHTS || call.route === COMMANDS)).toBe(true);
+    expect(client.calls.every(call => call.route === INSIGHTS || call.route === COMMANDS || call.route === COST)).toBe(
+      true,
+    );
     await view.unmount();
   });
 });

@@ -74,8 +74,9 @@ export const withNoFoldsHidden = (memory: FoldMemory, ids: readonly string[]): F
 export const hiddenFoldCount = (memory: FoldMemory, ids: readonly string[]): number =>
   ids.filter(id => memory.hidden.has(id)).length;
 
-/** The words on the page's "Show" button: it says how many are hidden. */
-export const showButtonWords = (hidden: number): string => (hidden > 0 ? `Show, ${String(hidden)} hidden` : 'Show');
+/** The words on the page's "Show or hide" button: it says how many are hidden. */
+export const showButtonWords = (hidden: number): string =>
+  hidden > 0 ? `Show or hide, ${String(hidden)} hidden` : 'Show or hide';
 
 /** Is every section of `ids` hidden? A page with no sections is not "all hidden": there is nothing to show. */
 export const everyFoldHidden = (memory: FoldMemory, ids: readonly string[]): boolean =>

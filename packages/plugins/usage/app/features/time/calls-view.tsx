@@ -3,7 +3,7 @@
  * a sleep or another ferret is under "This ferret". A tap on a call zooms that timeline to it. Tokens and dollars are Context's.
  * Every CPU and memory number says "at least".
  */
-import { Button, SegmentedChoice } from '@ferretry/app/ui';
+import { Button, Fold, FoldControls, FoldPage, SegmentedChoice } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
 import type { CallRow, TimeCalls } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
@@ -15,11 +15,13 @@ import {
   callTime,
   groupLabel,
   heaviestList,
+  heaviestSummary,
+  slowestSummary,
   toolCells,
   toolName,
+  toolsSummary,
 } from './calls-model.ts';
 import { clockStyle, clockText } from './format.ts';
-import { Section } from './time-section.tsx';
 import { useCallsAnalysis } from './use-time.ts';
 
 const FIRST = 10;
@@ -213,53 +215,66 @@ export function CallsView({
   const clock = (offset: number): string => clockText(startMs + offset, zone, { seconds: false, day });
   const meter = calls.meter.state === 'on';
   return (
-    <div data-time-calls="">
-      {read.kind === 'ready' && read.since !== undefined ? (
-        <p className="tm-mut" data-time-stale="">
-          Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
-        </p>
-      ) : null}
-      <p className="tm-say" data-time-say="">
-        {callsHeadline(calls)}
-      </p>
-      <Section title="Slowest calls">
-        <p className="tm-cap">Tap a call to see it on the timeline.</p>
-        <CallTable clock={clock} kind="slowest" meter={meter} onShow={onShow} rows={calls.slowest} />
-      </Section>
-      {meter && calls.heaviest.length > 0 ? (
-        <Section title="Heaviest commands">
-          <SegmentedChoice label="Order" layout="fit" onChange={setBy} options={BY} size="sm" value={by} />
-          <CallTable clock={clock} kind="heaviest" meter onShow={onShow} rows={heaviestList(calls, by)} />
-        </Section>
-      ) : null}
-      <Section title="By tool">
-        <ToolTable calls={calls} />
-        <p className="tm-cap">
-          Tokens and dollars per tool are in{' '}
-          {openContext === undefined ? (
-            "Context's tool table"
-          ) : (
-            <button className="tm-link" onClick={openContext} type="button">
-              Context's tool table
-            </button>
-          )}
-          .
-        </p>
-      </Section>
-      <div className="tm-notes" data-calls-notes="">
-        {callNotes(calls).map(line => (
-          <p className="tm-cap" key={line}>
-            {line}
+    <FoldPage page="usage-time-calls">
+      <div data-time-calls="">
+        {read.kind === 'ready' && read.since !== undefined ? (
+          <p className="tm-mut" data-time-stale="">
+            Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
           </p>
-        ))}
-        <p className="tm-cap">
-          Waits for CI, sleep or other ferrets are under{' '}
-          <button className="tm-link" onClick={onWaits} type="button">
-            This ferret
-          </button>
-          .
+        ) : null}
+        <p className="tm-say" data-time-say="">
+          {callsHeadline(calls)}
         </p>
+        <FoldControls className="mt-3" />
+        <Fold
+          className="mt-4 border-t border-border"
+          id="slowest"
+          summary={slowestSummary(calls)}
+          title="Slowest calls"
+        >
+          <p className="tm-cap">Tap a call to see it on the timeline.</p>
+          <CallTable clock={clock} kind="slowest" meter={meter} onShow={onShow} rows={calls.slowest} />
+        </Fold>
+        {meter && calls.heaviest.length > 0 ? (
+          <Fold
+            className="mt-2 border-t border-border"
+            id="heaviest"
+            summary={heaviestSummary(calls)}
+            title="Heaviest commands"
+          >
+            <SegmentedChoice label="Order" layout="fit" onChange={setBy} options={BY} size="sm" value={by} />
+            <CallTable clock={clock} kind="heaviest" meter onShow={onShow} rows={heaviestList(calls, by)} />
+          </Fold>
+        ) : null}
+        <Fold className="mt-2 border-t border-border" id="tools" summary={toolsSummary(calls)} title="By tool">
+          <ToolTable calls={calls} />
+          <p className="tm-cap">
+            Tokens and dollars per tool are in{' '}
+            {openContext === undefined ? (
+              "Context's tool table"
+            ) : (
+              <button className="tm-link" onClick={openContext} type="button">
+                Context's tool table
+              </button>
+            )}
+            .
+          </p>
+        </Fold>
+        <div className="tm-notes" data-calls-notes="">
+          {callNotes(calls).map(line => (
+            <p className="tm-cap" key={line}>
+              {line}
+            </p>
+          ))}
+          <p className="tm-cap">
+            Waits for CI, sleep or other ferrets are under{' '}
+            <button className="tm-link" onClick={onWaits} type="button">
+              This ferret
+            </button>
+            .
+          </p>
+        </div>
       </div>
-    </div>
+    </FoldPage>
   );
 }

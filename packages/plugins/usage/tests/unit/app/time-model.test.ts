@@ -54,6 +54,8 @@ describe('usage#0 Time page words and numbers', () => {
       totals: [
         { kind: 'ferret' as const, waiting: true, ms: 190 * 60_000 },
         { kind: 'ci' as const, waiting: true, ms: 60 * 60_000 },
+        // The totals add up to the whole, as the daemon's always do.
+        { kind: 'model' as const, waiting: false, ms: 50 * 60_000 },
       ],
       wallMs: 300 * 60_000,
     };
