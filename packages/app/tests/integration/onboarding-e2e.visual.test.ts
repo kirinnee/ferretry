@@ -56,7 +56,8 @@ const timed = <T extends object>(o: T, name: string): T =>
       if (typeof v !== 'function' || typeof prop !== 'string') return v;
       return (...args: unknown[]) => {
         const t0 = performance.now();
-        const label = `${name}.${prop}(${typeof args[0] === 'string' ? args[0].slice(0, 50) : ''})`;
+        const line = /onboarding-e2e\.visual\.test\.ts:(\d+)/.exec(new Error().stack ?? '')?.[1] ?? '?';
+        const label = `L${line} ${name}.${prop}(${typeof args[0] === 'string' ? args[0].slice(0, 50) : typeof args[0] === 'function' ? args[0].toString().replace(/\s+/g, ' ').slice(0, 70) : ''})`;
         const out = (v as (...x: unknown[]) => unknown).apply(target, args);
         if (out && typeof (out as Promise<unknown>).then === 'function')
           return (out as Promise<unknown>).then(
