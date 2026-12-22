@@ -156,7 +156,7 @@ function mount(
         changeDeviceGrants: async (id, make) => {
           const before = devices.get(id);
           if (before === undefined) return undefined;
-          const after = make(before);
+          const after = make(before, other => devices.get(other));
           devices.set(id, after);
           return { before, after };
         },

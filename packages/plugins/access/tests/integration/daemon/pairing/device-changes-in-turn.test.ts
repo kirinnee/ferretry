@@ -147,6 +147,21 @@ const remote = (id: string): CapabilityPresentation => ({
   deviceGrants: FULL_DEVICE_GRANTS,
 });
 
+/** The owner at the machine. */
+const atHost: CapabilityPresentation = { local: true, adminToken: true, actor: 'fy' as never, stepUp: true };
+
+/** A proof that counts how often it is taken. */
+const proofs = () => {
+  const taken = { count: 0 };
+  return {
+    taken,
+    claim: () => {
+      taken.count += 1;
+      return true;
+    },
+  };
+};
+
 const settle = async (...runs: Promise<unknown>[]) => await Promise.allSettled(runs);
 
 describe('a device’s permissions and unlock are changed one at a time, from what is true then', () => {
@@ -227,5 +242,109 @@ describe('a device’s permissions and unlock are changed one at a time, from wh
     const onDisk = await fileRecord(TARGET);
     should(onDisk?.grants.terminal.use).equal(false);
     should(onDisk?.publicKey).equal(ROTATED_KEY);
+  });
+
+  describe('who asks is judged from what is true then, too', () => {
+    const NONE = { use: false, configure: false };
+
+    it('a device that lost a right while its request waited cannot turn it on again for itself', async () => {
+      const { gate, grants, pairing, fileRecord } = await world();
+      const proof = proofs();
+      gate.hold();
+      const lost = grants.change(OTHER, { terminal: { use: false } }, atHost);
+      const again = grants.change(
+        OTHER,
+        { terminal: { use: true } },
+        { ...remote(OTHER), freshStepUp: true },
+        proof.claim,
+      );
+      gate.release();
+      const [, refused] = await settle(lost, again);
+      should((refused as PromiseRejectedResult).reason).have.property('failure', 'forbidden');
+      should(pairing.deviceGrants(OTHER)?.terminal).deepEqual(NONE);
+      should((await fileRecord(OTHER))?.grants.terminal).deepEqual(NONE);
+      should(proof.taken.count).equal(0);
+    });
+
+    it('a device that lost a right while its request waited cannot give it to another device', async () => {
+      const { gate, grants, pairing, fileRecord } = await world();
+      await grants.change(TARGET, { terminal: { use: false } }, atHost);
+      const proof = proofs();
+      gate.hold();
+      const lost = grants.change(OTHER, { terminal: { use: false } }, atHost);
+      const give = grants.change(
+        TARGET,
+        { terminal: { use: true } },
+        { ...remote(OTHER), freshStepUp: true },
+        proof.claim,
+      );
+      gate.release();
+      const [, refused] = await settle(lost, give);
+      should((refused as PromiseRejectedResult).reason).have.property('failure', 'forbidden');
+      should(pairing.deviceGrants(TARGET)?.terminal).deepEqual(NONE);
+      should((await fileRecord(TARGET))?.grants.terminal).deepEqual(NONE);
+      should(proof.taken.count).equal(0);
+    });
+
+    it('a device that lost the right to manage devices while its request waited changes nothing for others', async () => {
+      const { gate, grants, pairing, fileRecord } = await world();
+      await grants.change(TARGET, { terminal: { use: false } }, atHost);
+      const proof = proofs();
+      gate.hold();
+      const lost = grants.change(OTHER, { pairing: { use: false } }, atHost);
+      const give = grants.change(
+        TARGET,
+        { terminal: { use: true } },
+        { ...remote(OTHER), freshStepUp: true },
+        proof.claim,
+      );
+      gate.release();
+      const [, refused] = await settle(lost, give);
+      should((refused as PromiseRejectedResult).reason).have.property('failure', 'forbidden');
+      should(pairing.deviceGrants(TARGET)?.terminal).deepEqual(NONE);
+      should((await fileRecord(TARGET))?.grants.terminal).deepEqual(NONE);
+      should(proof.taken.count).equal(0);
+    });
+
+    it('a device revoked while its own unlock change waited is not found: nothing written, no proof taken', async () => {
+      const { gate, unlock, pairing, fileRecord } = await world({ form: 'laptop', unlock: true });
+      const proof = proofs();
+      gate.hold();
+      const revoked = pairing.revokeDevice(OTHER);
+      const off = unlock.change(
+        OTHER,
+        { unlock: false },
+        { ...remote(OTHER), freshStepUp: true },
+        { deviceId: OTHER },
+        proof.claim,
+      );
+      gate.release();
+      const [, answer] = await settle(revoked, off);
+      should((answer as PromiseFulfilledResult<string>).value).equal('not-found');
+      should(await fileRecord(OTHER)).equal(undefined);
+      should(pairing.deviceUnlock(OTHER)).equal(undefined);
+      should(proof.taken.count).equal(0);
+    });
+
+    it('a device revoked while its request waited holds nothing: refused, nothing written, no proof taken', async () => {
+      const { gate, grants, pairing, fileRecord } = await world();
+      await grants.change(TARGET, { terminal: { use: false } }, atHost);
+      const proof = proofs();
+      gate.hold();
+      const revoked = pairing.revokeDevice(OTHER);
+      const give = grants.change(
+        TARGET,
+        { terminal: { use: true } },
+        { ...remote(OTHER), freshStepUp: true },
+        proof.claim,
+      );
+      gate.release();
+      const [, refused] = await settle(revoked, give);
+      should((refused as PromiseRejectedResult).reason).have.property('failure', 'forbidden');
+      should(pairing.deviceGrants(TARGET)?.terminal).deepEqual(NONE);
+      should((await fileRecord(TARGET))?.grants.terminal).deepEqual(NONE);
+      should(await fileRecord(OTHER)).equal(undefined);
+      should(proof.taken.count).equal(0);
+    });
   });
 });

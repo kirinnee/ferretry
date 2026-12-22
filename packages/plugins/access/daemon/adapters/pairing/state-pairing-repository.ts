@@ -102,18 +102,22 @@ export class StatePairingRepository implements PairingDeviceStore {
   /**
    * One device's record, changed INSIDE the write chain: `make` is handed the record as it is in THIS turn (every earlier
    * change has landed) and answers the new record, or `undefined` for "no change, nothing written". What it throws is
-   * thrown and nothing is written; the chain goes on. Answers what the record was and what was written, or `undefined`
+   * thrown and nothing is written; the chain goes on. `of` reads ANY device's record as it is in this same turn (who is
+   * asking is judged from it too). Answers what the record was and what was written, or `undefined`
    * for a device that is not there (revoked meanwhile: it never comes back).
    */
   async change(
     id: string,
-    make: (current: PairingDeviceRecord) => PairingDeviceRecord | undefined,
+    make: (
+      current: PairingDeviceRecord,
+      of: (id: string) => PairingDeviceRecord | undefined,
+    ) => PairingDeviceRecord | undefined,
   ): Promise<{ readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined> {
     let answer: { readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined;
     await this.write(records => {
       const before = records.find(existing => existing.id === id);
       if (before === undefined) return undefined;
-      const made = make(before);
+      const made = make(before, other => records.find(existing => existing.id === other));
       if (made === undefined) {
         answer = { before, after: before };
         return undefined;

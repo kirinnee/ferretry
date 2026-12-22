@@ -102,7 +102,7 @@ function deviceGrantsOver(
       changeDeviceGrants: async (id, make) => {
         const before = devices.get(id);
         if (before === undefined) return undefined;
-        const after = make(before);
+        const after = make(before, other => devices.get(other));
         devices.set(id, after);
         return { before, after };
       },
@@ -515,7 +515,13 @@ describe('the device-grant service on its own', () => {
     // Arrange
     const grants = grantSubsystem({ broken: true });
     await grants.refresh().catch(() => undefined);
-    const service = deviceGrantsOver(grants, new Map([[targetId, LIMITED_DEVICE_GRANTS]]));
+    const service = deviceGrantsOver(
+      grants,
+      new Map([
+        [targetId, LIMITED_DEVICE_GRANTS],
+        [callerId, MANAGER],
+      ]),
+    );
 
     // Act + Assert
     await should(service.change(targetId, { terminal: { use: true } }, presentation())).be.rejectedWith({
@@ -543,7 +549,10 @@ describe('the device-grant service on its own', () => {
     // Arrange
     const grants = grantSubsystem();
     await grants.refresh();
-    const devices = new Map([[targetId, LIMITED_DEVICE_GRANTS]]);
+    const devices = new Map([
+      [targetId, LIMITED_DEVICE_GRANTS],
+      [callerId, MANAGER],
+    ]);
     const service = deviceGrantsOver(grants, devices);
 
     // Act
@@ -561,6 +570,7 @@ describe('the device-grant service on its own', () => {
     const devices = new Map([
       [targetId, LIMITED_DEVICE_GRANTS],
       [otherId, LIMITED_DEVICE_GRANTS],
+      [callerId, MANAGER],
     ]);
     const service = deviceGrantsOver(grants, devices);
     let proofs = 1;
@@ -590,7 +600,13 @@ describe('the device-grant service on its own', () => {
     // Arrange
     const grants = grantSubsystem();
     await grants.refresh();
-    const service = deviceGrantsOver(grants, new Map([[targetId, LIMITED_DEVICE_GRANTS]]));
+    const service = deviceGrantsOver(
+      grants,
+      new Map([
+        [targetId, LIMITED_DEVICE_GRANTS],
+        [callerId, MANAGER],
+      ]),
+    );
     let claimed = 0;
 
     // Act + Assert

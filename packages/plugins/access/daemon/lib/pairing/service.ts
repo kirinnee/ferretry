@@ -155,7 +155,10 @@ export interface PairingDeviceStore {
    */
   change(
     id: string,
-    make: (current: PairingDeviceRecord) => PairingDeviceRecord | undefined,
+    make: (
+      current: PairingDeviceRecord,
+      of: (id: string) => PairingDeviceRecord | undefined,
+    ) => PairingDeviceRecord | undefined,
   ): Promise<{ readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined>;
 }
 
@@ -895,10 +898,10 @@ export class PairingService {
    */
   async changeDeviceGrants(
     id: string,
-    make: (current: CapabilityGrants) => CapabilityGrants,
+    make: (current: CapabilityGrants, of: (id: string) => CapabilityGrants | undefined) => CapabilityGrants,
   ): Promise<{ readonly before: CapabilityGrants; readonly after: CapabilityGrants } | undefined> {
-    const changed = await this.options.devices.change(id, record => {
-      const grants = make(record.grants);
+    const changed = await this.options.devices.change(id, (record, of) => {
+      const grants = make(record.grants, other => of(other)?.grants);
       return grants === record.grants ? undefined : { ...record, grants };
     });
     if (changed === undefined) return undefined;

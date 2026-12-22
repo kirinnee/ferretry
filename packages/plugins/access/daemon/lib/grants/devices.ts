@@ -1,3 +1,4 @@
+import { DEVICE_ACTOR_PREFIX } from '../wire.ts';
 import type { CapabilityGrants, DeviceGrantsPatch } from '../wire.ts';
 import type { CapabilityPresentation } from '../wire.ts';
 import {
@@ -23,7 +24,7 @@ interface DeviceGrantStore {
    */
   changeDeviceGrants(
     deviceId: string,
-    make: (current: CapabilityGrants) => CapabilityGrants,
+    make: (current: CapabilityGrants, of: (id: string) => CapabilityGrants | undefined) => CapabilityGrants,
   ): Promise<{ readonly before: CapabilityGrants; readonly after: CapabilityGrants } | undefined>;
   /** Whether this grant is a worker machine, which holds no grants and may be given none. */
   isWorker(deviceId: string): boolean;
@@ -80,7 +81,10 @@ export class DeviceGrantService {
    */
   mayWiden(presentation: CapabilityPresentation): CapabilityGrants {
     const hostLocal = !isGovernedCaller({ loopback: presentation.local });
-    return widenableBy(hostLocal, hostLocal ? undefined : this.holder(presentation));
+    return widenableBy(
+      hostLocal,
+      hostLocal ? undefined : this.holder(presentation, id => this.deps.devices.deviceGrants(id)),
+    );
   }
 
   /**
@@ -104,7 +108,7 @@ export class DeviceGrantService {
         'a worker machine holds no grants and cannot be given any. Remove it and register it again if it should be something else.',
       );
     const hostLocal = !isGovernedCaller({ loopback: presentation.local });
-    const written = await this.deps.devices.changeDeviceGrants(deviceId, current => {
+    const written = await this.deps.devices.changeDeviceGrants(deviceId, (current, of) => {
       const next = applyDeviceGrantPatch(current, patch);
       const verdict = judgeDeviceGrantChange({
         current,
@@ -112,7 +116,7 @@ export class DeviceGrantService {
         hostLocal,
         stepUp: presentation.stepUp,
         freshStepUp: presentation.freshStepUp === true,
-        holder: hostLocal ? undefined : this.holder(presentation),
+        holder: hostLocal ? undefined : this.holder(presentation, of),
       });
       if (verdict.kind === 'forbidden') {
         const [capability, axis] = (verdict.widened[0] ?? 'fleet.use').split('.');
@@ -154,13 +158,24 @@ export class DeviceGrantService {
   }
 
   /**
-   * What a governed caller holds, effective: the daemon-wide answer AND its own device's. `undefined`
+   * What a governed caller holds, effective: the daemon-wide answer AND its own device's, from the admission AND from its
+   * record as it is in this turn (`of`): a caller that lost a right while it waited no longer holds it, and one that is
+   * not there any more holds nothing. `undefined`
    * for a caller that is not a device, which holds nothing it could pass on. An unreadable daemon-wide
    * document refuses the change rather than guessing.
    */
-  private holder(presentation: CapabilityPresentation): CapabilityGrants | undefined {
-    const own = presentation.deviceGrants;
-    if (own === undefined || own === null) return undefined;
+  private holder(
+    presentation: CapabilityPresentation,
+    of: (id: string) => CapabilityGrants | undefined,
+  ): CapabilityGrants | undefined {
+    const admitted = presentation.deviceGrants;
+    if (admitted === undefined || admitted === null) return undefined;
+    const callerId = presentation.actor.startsWith(DEVICE_ACTOR_PREFIX)
+      ? presentation.actor.slice(DEVICE_ACTOR_PREFIX.length)
+      : undefined;
+    const record = callerId === undefined ? undefined : of(callerId);
+    if (record === undefined) return undefined;
+    const own = intersectGrants(admitted, record);
     const daemonWide = this.deps.daemonWide();
     if (daemonWide === undefined)
       throw new GrantError(
