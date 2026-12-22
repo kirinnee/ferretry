@@ -30,6 +30,14 @@ with one plain sentence and starts nothing; a relaunch on the runtime and login 
 The 256 MB bound applies only to a copy (an ordinary resume reads the owner records in windows, whatever the size); the transcript is found under the logical or the physical (linked-folder) spelling Claude keys it by, the copy is written beside it, the launch record names that folder (`project`) so Ferretry's own transcript reader (the mailbox's proof of a send) opens the file Claude resumes, and a conversation found under neither is said, not skipped. Nobody ever chooses
 "Change login".
 
+That copy is written BEFORE the launch, so the launch already names it. Claude can also make such a copy by itself while a ferret
+runs (its "Copy and continue" screen) or start another conversation (`/clear`); Ferretry then follows the conversation Claude
+reports when the new file's own lineage line (`derived-from`) proves it came from the held one (an older Claude without it: a copy whose
+carried records name the held conversation), so messages are read in it and a Restart resumes it ([launch-settings.md › The
+conversation](launch-settings.md#the-conversation)). Gaps: `/resume` onto an older conversation inside Claude is not followed,
+because nothing proves it was this ferret's, and an older Claude's `/clear` (no lineage line) is not followed either. A background `/fork` is
+never followed and never reports (`CLAUDE_JOB_DIR`).
+
 ## Who moved it, and a relaunch that fails
 
 - **Who.** `session.migrating` and `session.migrated` (and `session.migrate_failed`) carry `by`: `owner` (the CLI

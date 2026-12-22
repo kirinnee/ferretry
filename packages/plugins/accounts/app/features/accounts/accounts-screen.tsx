@@ -34,6 +34,7 @@ import { SettingGroup } from '@ferretry/app';
 import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { AccountDetail, type AccountTab } from './account-detail.tsx';
 import { type AccountOps, INPUT as FULL_INPUT, Refusal, SelectField, useSubmitAction } from './accounts-parts.tsx';
+import { DockerSignInPanel } from './docker-sign-in-panel.tsx';
 import { ImportPanel } from './import-panel.tsx';
 import { SiteDetail, type SiteTab } from './site-detail.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
@@ -290,6 +291,7 @@ function ListView({
       )}
       <Refusal error={error} />
       <AddAccountForm accounts={list.accounts} busy={busy} ops={ops} onOpen={onOpen} />
+      <DockerSignInPanel client={client} />
       <ImportPanel client={client} onSaved={onRefresh} />
     </div>
   );
