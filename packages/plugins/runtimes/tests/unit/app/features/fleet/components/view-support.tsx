@@ -69,7 +69,7 @@ export const tabProps = (machine: Machine, overrides: Partial<MachineTabProps> =
 });
 
 const drain = async (): Promise<void> => {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 /** Runs an action and lets every read and write it started finish, all inside one `act`. */
