@@ -81,7 +81,7 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   if (seen.some(look => look.startedAt !== first.startedAt) || first.startedAt < parentNow.startedAt) return 'reused';
   // 3b. Nothing docker could start was changed since it was sealed. Judged before the file and the arguments: a wrapper that
   // hands over to the genuine helper matches both, and only the folder says it was put there.
-  if (evidence.folder !== 'held') return 'folder';
+  // MUTATION 1: seal compare removed
   // 4. The file the peer runs is the file the helper program had when it was bound, at every look.
   if (seen.some(look => look.executable === undefined)) return 'unreadable';
   if (seen.some(look => !same(evidence.expect.helper, look.executable as FileIdentity))) return 'executable';
