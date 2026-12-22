@@ -30,6 +30,12 @@ export class SweepPulse {
   private lastStepMs: number;
   private waitUntilMs = 0;
   private completed = 0;
+  /** When the sweep loop was armed, and the interval its timer was armed with (read-only beats for the silence watch). */
+  private armedAt: number | undefined;
+  private armedEvery: number | undefined;
+  private lastEndedAt: number | undefined;
+  private failures = 0;
+  private firstFailureAt = 0;
 
   constructor(private readonly monotonicMs: () => number) {
     this.lastStepMs = monotonicMs();
@@ -44,8 +50,52 @@ export class SweepPulse {
 
   /** A sweep ends; only one that ended without failing counts as a finished sweep. */
   end(succeeded: boolean): void {
+    const now = this.monotonicMs();
     this.sweeping = false;
-    if (succeeded) this.completed += 1;
+    this.lastEndedAt = now;
+    if (succeeded) {
+      this.completed += 1;
+      this.failures = 0;
+      return;
+    }
+    if (this.failures === 0) this.firstFailureAt = now;
+    this.failures += 1;
+  }
+
+  /** The sweep loop was armed (asked once; a second ask changes nothing): the silence clock starts here, so a slow boot counts. */
+  armed(): void {
+    this.armedAt ??= this.monotonicMs();
+  }
+
+  /** The interval the sweep timer was really armed with. */
+  armedWith(intervalMs: number): void {
+    this.armedEvery = intervalMs;
+  }
+
+  /** Whether the loop was armed. */
+  isArmed(): boolean {
+    return this.armedAt !== undefined;
+  }
+
+  /** The interval the timer was armed with; `undefined` when it never got that far. */
+  cadenceMs(): number | undefined {
+    return this.armedEvery;
+  }
+
+  /** How long since the loop was armed or the last sweep ended, when armed and no sweep is running; else `undefined`. */
+  idleMs(): number | undefined {
+    if (this.armedAt === undefined || this.sweeping) return undefined;
+    return Math.max(0, this.monotonicMs() - Math.max(this.armedAt, this.lastEndedAt ?? 0));
+  }
+
+  /** How many sweeps in a row ended in failure. */
+  failedInARow(): number {
+    return this.failures;
+  }
+
+  /** How long the failures in a row have gone on, from the first of them. */
+  failingForMs(): number {
+    return this.failures === 0 ? 0 : Math.max(0, this.monotonicMs() - this.firstFailureAt);
   }
 
   /** A step completed. */

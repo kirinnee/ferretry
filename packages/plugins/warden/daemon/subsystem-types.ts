@@ -18,6 +18,7 @@ import type { HostLoad } from './lib/sus.ts';
 import type { WardenSaveOptions } from './lib/save-options.ts';
 import type { WardenSweepService } from './lib/sweep.ts';
 import type { WardenReadScope } from './lib/ferret-view.ts';
+import type { SelfWatchRead } from './lib/sweep-silence.ts';
 import type { WardenDecisions } from './lib/decisions.ts';
 import type {
   WardenAgendaView,
@@ -105,6 +106,8 @@ export interface WardenSubsystem {
   launched(ferret: string): void;
   /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
+  /** Whether Warden's own sweep is running as it should (the silence watch), for the status and the doctor. */
+  selfWatch(): Promise<SelfWatchRead>;
   arm(): () => void;
 }
 

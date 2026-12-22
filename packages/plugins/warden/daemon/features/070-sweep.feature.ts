@@ -59,6 +59,7 @@ function register({
   readonly late: Pick<
     WardenBindings,
     | 'investigationsHeld'
+    | 'selfWatch'
     | 'stuckPorts'
     | 'waitingForReset'
     | 'monitorOn'
@@ -189,7 +190,19 @@ function register({
     status: async scope => {
       const due = late.loop.nextDueAtMs();
       const status = await service.status(due === undefined ? undefined : isoFromMs(due), scope);
-      return scope === undefined ? { ...status, mcpOutdated: [...(await late.mcpOutdated())] } : status;
+      const view = scope === undefined ? { ...status, mcpOutdated: [...(await late.mcpOutdated())] } : status;
+      // The owner's view says whether Warden's own sweep is healthy; a ferret's view is built field by field and never carries it.
+      const { armed, state, since, sentence } = await late.selfWatch.read();
+      return armed
+        ? {
+            ...view,
+            selfWatch: {
+              state,
+              ...(since === undefined ? {} : { since }),
+              ...(sentence === undefined ? {} : { sentence }),
+            },
+          }
+        : view;
     },
 
     run: async spawn => await late.loop.run(spawn),

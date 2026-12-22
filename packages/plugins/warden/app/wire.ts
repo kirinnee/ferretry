@@ -36,6 +36,7 @@ import {
   type WardenDayStatsSchema,
   type WardenJevCheckSchema,
   type WardenLadderStepSchema,
+  type WardenSelfWatchSchema,
   type WardenJevCheckWhySchema,
   type WardenJevPathStepSchema,
   type WardenReviveResultsSchema,
@@ -252,6 +253,7 @@ type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 /** One check Jev made of a flag (the contract's: it names the ferret). */
 export type WardenJevCheck = z.infer<typeof WardenJevCheckSchema>;
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
+type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
 
 /** What Jev did about a flag before an investigation (or an act) that followed it. */
 export interface WardenJevBefore {
@@ -399,6 +401,8 @@ export interface WardenStatusView {
   readonly jevChecks?: readonly WardenJevCheck[];
   /** The live ladder step of each ferret that is on one; absent from an older daemon. */
   readonly ladder?: readonly WardenLadderStep[];
+  /** Whether Warden's own sweep is running as it should; absent from an older daemon. */
+  readonly selfWatch?: WardenSelfWatch;
 }
 
 // ─── pure helpers ────────────────────────────────────────────────────────────────────────────────────────────────

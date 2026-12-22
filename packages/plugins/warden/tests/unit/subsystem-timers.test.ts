@@ -28,7 +28,7 @@ test('the feature timers preserve their order, including the wait list, each can
     usage: () => undefined,
     board: () => undefined,
   }).arm();
-  const order = [30, 30, 15, 5, 10, 60, 120, 30, 30, 15, 600, 10, 30];
+  const order = [30, 30, 15, 5, 10, 60, 120, 30, 30, 15, 600, 15, 10, 30];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
   disarm();

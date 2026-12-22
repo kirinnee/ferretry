@@ -41,6 +41,7 @@ import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { SweepPulse } from '../lib/sweep-watch.ts';
+import type { SweepSilence } from '../lib/sweep-silence.ts';
 import { MachineReadingNotice } from '../lib/machine-load-notice.ts';
 import type { WardenHost } from '../subsystem-types.ts';
 
@@ -109,6 +110,8 @@ export interface WardenBindings {
   dialogProposals: StateMachineMembers;
   dialogLearn: ReturnType<typeof dialogLearnService>;
   loop: WardenSweepLoop<WardenRunView>;
+  /** The silence watch, read by the status and the doctor (`225-sweep-silence.feature.ts`). */
+  selfWatch: SweepSilence;
   stopCheck: WardenStopCheck;
   syncMachineReading: () => Promise<void>;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */

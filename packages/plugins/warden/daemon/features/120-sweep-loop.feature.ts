@@ -62,7 +62,11 @@ function register({
           throw error;
         }
       },
-      intervalMs: async () => await late.service.intervalMs(),
+      intervalMs: async () => {
+        const intervalMs = await late.service.intervalMs();
+        pulse.armedWith(intervalMs);
+        return intervalMs;
+      },
     },
     {
       every: (intervalMs, tick) => kernel.clock.every(milliseconds(intervalMs), tick),
@@ -76,6 +80,8 @@ function register({
     lifecycleOrder: 6,
     arm: (stopped: () => boolean) => {
       let disarm: (() => void) | undefined;
+      // The silence watch counts from here, so a slow boot or an arm that rejects below is counted too.
+      pulse.armed();
       void loop.arm().then(
         off => {
           if (stopped()) off();
