@@ -4,7 +4,7 @@
  * (including a work tree outside the project folder). The private half is never in an environment, an argument or a file.
  */
 import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
@@ -31,6 +31,14 @@ import { lentAgents, tmpRunFolder } from './run-folder.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 
 const folders: Array<ReturnType<typeof tmpRunFolder>> = [];
+/** True once the running test is over: a wait for a condition stops there (it ends with the test, never with a count of turns). */
+let testOver = false;
+beforeEach(() => {
+  testOver = false;
+});
+afterEach(() => {
+  testOver = true;
+});
 afterAll(() => {
   for (const folder of folders) folder.destroy();
 });
@@ -235,9 +243,9 @@ async function boot(
   };
   const read = async (): Promise<GitProjectKeysAnswer> =>
     GitProjectKeysAnswerSchema.parse((await request('GET', '/v1/git-accounts/project-keys')).json());
-  /** The reconcile after an event runs on its own; wait until `done` says it has landed. */
+  /** The reconcile after an event runs on its own; wait until `done` says it has landed (no count of turns: a busy server only makes it later). */
   const until = async (done: (answer: GitProjectKeysAnswer) => boolean): Promise<GitProjectKeysAnswer> => {
-    for (let round = 0; round < 400; round += 1) {
+    while (!testOver) {
       await host.settle();
       const answer = await read();
       if (done(answer) && answer.keys.every(key => key.complete)) return answer;
@@ -245,10 +253,10 @@ async function boot(
     }
     throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);
   };
-  /** The sealed halves once they are exactly `expected`. The list drops a key a moment before its sealed half is gone, so this waits for the end of the retire; a half that stays is returned, and fails the caller. */
+  /** The sealed halves once they are exactly `expected`. The list drops a key a moment before its sealed half is gone, so this waits for the end of the retire; a half that stays holds the wait until the test ends (its own time limit), and then fails the caller. */
   const sealedNames = async (expected: readonly string[]): Promise<readonly string[]> => {
     let names = (await sealed.keys?.names()) ?? [];
-    for (let round = 0; round < 400 && !Bun.deepEquals(names, expected); round += 1) {
+    while (!testOver && !Bun.deepEquals(names, expected)) {
       await host.settle();
       await new Promise(resolve => setTimeout(resolve, 1));
       names = (await sealed.keys?.names()) ?? [];
@@ -540,7 +548,7 @@ describe('a launch gets the project’s key', () => {
     // NO hook: the daemon runs exactly as in production, where nobody watches the boot. Only its own boot can sweep or warm.
     const world = await boot(github, [app({ accounts: [A] })], new StickySealed(), { watch: false, table });
     const until = async (done: () => boolean): Promise<boolean> => {
-      for (let round = 0; round < 500; round += 1) {
+      while (!testOver) {
         await world.host.settle();
         if (done()) return true;
         await new Promise(resolve => setTimeout(resolve, 1));
