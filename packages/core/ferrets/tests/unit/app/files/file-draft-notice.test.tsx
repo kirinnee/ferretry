@@ -231,15 +231,12 @@ describe('what the person does while the machine is slow to answer', () => {
       if (ofA && state.mode === 'fail') throw new TypeError('Failed to fetch');
       if (ofA && state.mode === 'hang') await new Promise(() => undefined);
       if (ofA && state.mode === 'gate') await gate;
-      const out = call(route, init);
-      if (ofA)
-        void out.then(
-          () => {
+      // The call's own promise is returned (not awaited), so its answer keeps the type the caller asked for.
+      return ofA
+        ? call(route, init).finally(() => {
             state.answered += 1;
-          },
-          () => undefined,
-        );
-      return out;
+          })
+        : call(route, init);
     };
     const scope = scopeOf(client, 'work');
     scopes.push(scope);
