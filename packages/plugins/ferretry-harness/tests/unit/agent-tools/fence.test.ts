@@ -141,7 +141,9 @@ describe('reads', () => {
   });
 
   test('grep and glob refuse a search root outside; neither follows a symlinked folder out', async () => {
-    const rig = makeRig();
+    // The JavaScript fallback engine: a unit test starts no process. The same case on the ripgrep engine, a real child, is
+    // tests/integration/agent-tools/search.test.ts.
+    const rig = makeRig({ ripgrep: false });
     writeFileSync(join(rig.outside, 'needle.txt'), 'needle\n');
     symlinkSync(rig.outside, join(rig.cwd, 'dir'));
     writeFileSync(join(rig.cwd, 'here.txt'), 'nothing\n');
@@ -156,7 +158,11 @@ describe('reads', () => {
 
   test('the spill folder is readable (a truncated output points at it)', async () => {
     const rig = makeRig();
-    const big = await rig.call('bash', { command: 'seq 1 5000' });
+    // A spilled file with no process: a list too long to show is spilled by the bound every tool passes through, and the
+    // fence judges a path, not who wrote the file. bash's own spill needs the real shell, so it is the integration tier's
+    // (tests/integration/agent-tools/bash.test.ts).
+    const todos = Array.from({ length: 800 }, (_, i) => ({ content: `todo ${i}`, status: 'pending', priority: 'low' }));
+    const big = await rig.call('todowrite', { todos });
     const file = /Full output saved to: (\S+)/.exec(big.text)?.[1];
     expect(file).toBeDefined();
     expect((await rig.call('read', { filePath: file as string, limit: 5 })).ok).toBe(true);

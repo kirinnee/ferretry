@@ -475,7 +475,7 @@ describe('quota reaches a runtime through its login', () => {
     'GET /v1/logins': loginList(loginView('claude-work'), loginView('codex-you'), loginView('codex-other')),
   };
   const feed = (accounts: unknown[]) =>
-    UsageFeedViewSchema.parse({ stale: false, at: new Date().toISOString(), accounts });
+    UsageFeedViewSchema.parse({ stale: false, at: new Date(Date.now()).toISOString(), accounts });
   const tile = (container: HTMLElement, wrapper: string): HTMLButtonElement =>
     must(container.querySelector<HTMLButtonElement>(`[data-runtime-tile="${wrapper}"]`), wrapper);
 
