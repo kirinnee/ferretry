@@ -36,11 +36,19 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
   of its own and the latest before it, so time never runs backwards and no span is negative.
 - **Long files.** A fold keeps at most 6,000 spans and folds the shortest neighbours of one kind past that; the totals
   stay exact. An answer folds what is narrower than 1/1500 of its window.
+- **A window** (`from`, `to`) returns every span, background command and turn that touches it, uncut: the chart clips. Only the
+  totals are cut to the window and add up to it (exact unless the fold had to merge spans of different kinds).
+- **Calls nobody answered.** A call still open when a person writes, or a turn starts or ends (an interrupt, a crash, a
+  resume), ends at the last event before that, its end not known; a Codex command still running then moves beside.
+- **A read the limit stopped** ends at the last event it read; time it did not read is counted as no kind, and the answer says so.
+- **Turns.** Only the newest 300 turns are kept; when some were cut the answer is `partial` and says so (the totals count all).
 
 ## Gaps, said out loud
 
 - Other harnesses than Claude Code and Codex give no conversation file: no timeline.
 - A **permission wait** happens inside a call and sits in the call's time (the harness does not record it).
+- A background command's end that Claude queues while busy (an attachment record) is read for the timeline only: it closes the
+  command beside and counts once, at the first report; the chat never shows it and Context's numbers ignore it.
 - A background command whose end report did not reach the transcript, or a poll of one Claude's `TaskOutput` answers, is
   `endKnown: false`; a subagent's end report is not matched to anything.
 - Before a file moved (a conversation replaced), only the current file is read.

@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
+import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
 import { messageFrom } from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
@@ -40,8 +41,11 @@ describe('what a shell command is for', () => {
     ['git grep -n foo', 'search'],
     ['git status && rg foo', 'git'],
     ['bun test | grep fail', 'test'],
-    // the most waiting kind of a chain wins: ci > ferret > test > build > typecheck > lint > install > git > sleep
+    // the most waiting kind of a chain wins: ci > ferret > test > build > typecheck > lint > sleep > install > git > search
     ['bun test && git push && sleep 1', 'test'],
+    ['sleep 600; git log', 'sleep'],
+    ['until git ls-remote origin main | rg abc; do sleep 20; done', 'sleep'],
+    ['sleep 5 && bun run build', 'build'],
     ['bun run build; bun run typecheck; git status', 'build'],
     ['git pull && bun install && sleep 5 && gh run watch 1', 'ci'],
     ['bash -lc "cd x && bun test"', 'test'],
@@ -164,6 +168,46 @@ describe('through the real reader', () => {
       'harness',
       'ferret',
     ]);
+  });
+
+  test('Claude: an end report queued while Claude was busy reaches the timeline as a queued end, once, with no text', async () => {
+    const line = (n: number, type: string, message: object, extra: object = {}): string =>
+      JSON.stringify({ type, uuid: `${type}-${String(n)}`, timestamp: stamp(n), sessionId: 's1', message, ...extra });
+    const lines = [
+      line(1, 'user', { role: 'user', content: 'build it' }),
+      line(2, 'assistant', {
+        id: 'm-1',
+        role: 'assistant',
+        model: 'claude-sonnet-5-5',
+        content: [
+          { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bun run build', run_in_background: true } },
+        ],
+      }),
+      line(3, 'user', {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Command running in background with ID: bx9f.' }],
+      }),
+      JSON.stringify({
+        type: 'attachment',
+        uuid: 'a-1',
+        timestamp: stamp(30),
+        sessionId: 's1',
+        attachment: {
+          type: 'queued_command',
+          commandMode: 'task-notification',
+          prompt:
+            '<task-notification>\n<task-id>bx9f</task-id>\n<status>failed</status>\n<summary>Background command "build" failed (exit code 2)</summary>\n</task-notification>',
+        },
+      }),
+    ];
+    const page = await readerOver('claude', lines).page('lead', {});
+    const queued = page.events.filter(event => event.kind === 'message' && event.ended !== undefined);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ from: 'harness', ended: { failed: true, queued: true } });
+    expect(JSON.stringify(page)).not.toContain('bx9f');
+    // the chat's own parser never sees it
+    const chat = new ClaudeTranscriptParser().parseRecord(JSON.parse(lines[3] as string));
+    expect(chat.events).toEqual([]);
   });
 
   test('Codex: one command from its first call to the poll that ended it', async () => {

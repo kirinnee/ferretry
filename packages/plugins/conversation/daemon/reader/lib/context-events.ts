@@ -456,8 +456,21 @@ export class ContextEventReads {
             ...kept,
             event: {
               ...kept.event,
-              ...(item.role === 'user' ? { from: messageFrom({ text: item.text, harness: kept.event.harness }) } : {}),
-              ...(report === undefined ? {} : { ended: { task: handle(report.handle), failed: report.failed } }),
+              ...(item.role === 'user'
+                ? {
+                    from:
+                      report === undefined ? messageFrom({ text: item.text, harness: kept.event.harness }) : 'harness',
+                  }
+                : {}),
+              ...(report === undefined
+                ? {}
+                : {
+                    ended: {
+                      task: handle(report.handle),
+                      failed: report.failed,
+                      ...(item.inputSource === 'native-queue' ? { queued: true as const } : {}),
+                    },
+                  }),
             },
           };
         }
