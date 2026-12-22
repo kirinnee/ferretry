@@ -105,7 +105,7 @@ export function loopRoutes(deps: LoopRouteDeps) {
         if (!id.ok) throw new ApiError(400, 'the loop id in the path is not usable', 'invalid');
         const page = await deps.runs(
           id.value,
-          queried(call, 'cursor'),
+          queryValue(call.request, 'cursor'),
           limit === undefined ? undefined : Number(limit),
         );
         return { rows: [...page.rows], nextCursor: page.nextCursor };

@@ -218,6 +218,34 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.textContent).toContain('7 in a row');
   });
 
+  test('the mounted panel reads the SAME task again as time passes (a quiet watch check shows), and stops when it is unmounted', async () => {
+    let reads = 0;
+    let detail: RoundDetail = empty();
+    const Panel = createRoundsPanel(
+      fakeClient(() => {
+        reads++;
+        return detail;
+      }),
+      5,
+    );
+    const until = async (done: () => boolean) => {
+      for (let waited = 0; !done() && waited < 2000; waited += 10)
+        await interact(() => new Promise(r => setTimeout(r, 10)));
+    };
+    mounted = await mount(<Panel subject="F12" />);
+    await until(() => reads >= 2);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(mounted.container.textContent).toBe('');
+    detail = { ...detail, watch: { ...WATCH, stats: { ...WATCH.stats, checks: 7, quietRun: 7 } } };
+    await until(() => (mounted?.container.textContent ?? '').includes('7 in a row'));
+    expect(mounted.container.textContent).toContain('7 in a row');
+    await mounted.unmount();
+    mounted = null;
+    const stopped = reads;
+    await new Promise(r => setTimeout(r, 60));
+    expect(reads).toBe(stopped);
+  });
+
   test('no subject starts no read, an unavailable read shows an error, and so does an answer that is not a detail', async () => {
     let reads = 0;
     let answer: () => unknown = () => {
