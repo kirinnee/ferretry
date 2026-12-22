@@ -22,6 +22,8 @@ export interface TimelineBar {
   readonly label: string;
   /** The words when only a few letters fit; `label` is cut with an ellipsis when this is absent. */
   readonly short?: string;
+  /** A name is shown whole or not at all (never cut with "…"): what does not fit is left out. */
+  readonly whole?: boolean;
   /** A CSS colour, from the theme's tokens. */
   readonly tone: string;
   /** Drawn with stripes: the bar stands for waiting, not working. */
@@ -39,7 +41,13 @@ export interface TimelineLane {
   readonly label: string;
   /** The name where the lane's name sits above its bars on a narrow chart, when the full one is too long for the width. */
   readonly short?: string;
+  /** The full name for a hover and a screen reader, when `label` is a cut one. */
+  readonly title?: string;
   readonly bars: readonly TimelineBar[];
+  /** How many steps the name is set in, for a lane that sits under another (a helper under its lead). */
+  readonly indent?: number;
+  /** Makes the name a button that does this (open the thing the lane is of). */
+  readonly onOpen?: () => void;
 }
 
 const inside = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
@@ -188,6 +196,28 @@ export function overviewBlocks(bars: readonly OverviewBar[], length: number): re
   }));
 }
 
+/**
+ * Which axis labels to leave out so no two touch: `boxes` are the labels as drawn (left and right edge in pixels, in order),
+ * `gap` the clear space wanted between two. The first and the last always stay; the others are kept from the left while they
+ * clear the one before and the last. Measured widths, not a fixed "every other".
+ */
+export function droppedTicks(
+  boxes: readonly { readonly left: number; readonly right: number }[],
+  gap: number,
+): readonly number[] {
+  const last = boxes.at(-1);
+  const first = boxes[0];
+  if (first === undefined || last === undefined || boxes.length < 3) return [];
+  const dropped: number[] = [];
+  let end = first.right;
+  boxes.forEach((box, index) => {
+    if (index === 0 || index === boxes.length - 1) return;
+    if (box.left >= end + gap && box.right + gap <= last.left) end = box.right;
+    else dropped.push(index);
+  });
+  return dropped;
+}
+
 /** The offsets the axis labels, spread evenly across the window, `count + 1` of them. */
 export const axisTicks = (window: TimelineWindow, count: number): readonly number[] =>
   Array.from({ length: count + 1 }, (_, index) => window.from + (windowSpan(window) * index) / count);
@@ -196,9 +226,22 @@ export const axisTicks = (window: TimelineWindow, count: number): readonly numbe
 const MIN_LABEL_PX = 44;
 const MIN_MARK_PX = 14;
 
-/** What a bar of `px` pixels says on itself: its words, a ✕ alone, or nothing. `0` means "not measured yet": the words. */
-export function barText(bar: Pick<TimelineBar, 'label' | 'short' | 'failed'>, px: number): string {
+/** About how wide a character is, for a bar that shows a name whole or not at all (a pessimistic figure, plus the bar's padding). */
+const CHAR_PX = 7;
+const PAD_PX = 12;
+
+/**
+ * What a bar of `px` pixels says on itself: its words, a ✕ alone, or nothing. `0` means "not measured yet": the words. A `whole`
+ * bar never says a cut name: what does not fit by that estimate is left out (its readout and the table name it).
+ */
+export function barText(bar: Pick<TimelineBar, 'label' | 'short' | 'failed' | 'whole'>, px: number): string {
   const mark = bar.failed === true ? '✕ ' : '';
+  if (bar.whole === true && px > 0) {
+    const fits = (text: string): boolean => (mark + text).length * CHAR_PX + PAD_PX <= px;
+    if (fits(bar.label)) return `${mark}${bar.label}`;
+    if (bar.short !== undefined && fits(bar.short)) return `${mark}${bar.short}`;
+    return bar.failed === true && px >= MIN_MARK_PX ? '✕' : '';
+  }
   if (px <= 0 || px >= 110) return `${mark}${bar.label}`;
   if (px >= MIN_LABEL_PX) return `${mark}${bar.short ?? bar.label}`;
   return bar.failed === true && px >= MIN_MARK_PX ? '✕' : '';
@@ -252,15 +295,16 @@ export function revealBar(
  * length). The same numbers are in the lists on the page, so nothing is said here that is not written there.
  */
 export function laneSummary(
-  lane: Pick<TimelineLane, 'label' | 'bars'>,
+  lane: Pick<TimelineLane, 'label' | 'title' | 'bars'>,
   formatSpan: (length: number) => string,
   top = 3,
 ): string {
   const count = lane.bars.length;
-  if (count === 0) return `${lane.label}: no bars.`;
+  const name = lane.title ?? lane.label;
+  if (count === 0) return `${name}: no bars.`;
   const longest = [...lane.bars]
     .sort((a, b) => b.to - b.from - (a.to - a.from))
     .slice(0, top)
     .map(bar => `${bar.label}, ${formatSpan(bar.to - bar.from)}`);
-  return `${lane.label}: ${String(count)} ${count === 1 ? 'bar' : 'bars'}. Longest: ${longest.join('; ')}. Arrow keys walk the bars, Enter zooms to one.`;
+  return `${name}: ${String(count)} ${count === 1 ? 'bar' : 'bars'}. Longest: ${longest.join('; ')}. Arrow keys walk the bars, Enter zooms to one.`;
 }

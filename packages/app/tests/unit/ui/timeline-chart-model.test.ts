@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   barText,
+  droppedTicks,
   clampWindow,
   crowding,
   dragOverview,
@@ -97,6 +98,24 @@ describe('timeline chart maths', () => {
     expect(barText(wide, 20)).toBe('');
     expect(barText({ ...wide, failed: true }, 60)).toBe('✕ Tests');
     expect(barText({ ...wide, failed: true }, 14)).toBe('✕');
+  });
+
+  it('a whole-name bar says its name whole or leaves it out, and the Time page bars are cut as before', () => {
+    const cost = { label: 'milo and helpers $17.56', short: 'milo', whole: true };
+    expect([barText(cost, 300), barText(cost, 80), barText(cost, 38), barText(cost, 20)]).toEqual([
+      'milo and helpers $17.56',
+      'milo',
+      '',
+      '',
+    ]);
+    expect(barText({ label: 'milo and helpers $17.56', short: 'milo' }, 50)).toBe('milo');
+  });
+
+  it('drops the axis labels that would touch, by their measured widths, keeping the first and the last', () => {
+    const box = (left: number, width: number) => ({ left, right: left + width });
+    expect(droppedTicks([box(0, 60), box(100, 60), box(200, 60), box(300, 70)], 10)).toEqual([]);
+    expect(droppedTicks([box(0, 60), box(70, 60), box(150, 60), box(200, 70)], 10)).toEqual([2]);
+    expect(droppedTicks([box(0, 60), box(65, 60), box(215, 60)], 10)).toEqual([1]);
   });
 
   it('says when most bars on screen are too thin to read', () => {

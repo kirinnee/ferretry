@@ -21,7 +21,6 @@ import { CORE_FERRET_ACTIONS, type CoreActionContext } from './core-actions.ts';
 import {
   newRestartRequestId,
   renameFerret,
-  restartOnEarlierConversation,
   restartWithResume,
   resumeFerret,
   setFerretPinned,
@@ -151,8 +150,6 @@ export function useFerretActions(
       else router.navigate(movePath(daemon, ferret.id));
     },
     restart: async () => await restart(async () => await restartWithResume(client, ferret, newRestartRequestId())),
-    restartOnEarlierConversation: async () =>
-      await restart(async () => await restartOnEarlierConversation(client, ferret, newRestartRequestId())),
     setPinned: async pinned => await act(async () => await setFerretPinned(client, ferret.id, pinned)),
     stop: async () => await act(async () => await stopFerret(client, ferret.id)),
     resume: async () =>

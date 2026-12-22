@@ -28,7 +28,7 @@ export function quarantineMethods<S>(
     (act: typeof forward): NonNullable<RootHandle['quarantineRename']> =>
     async (from, to, identity, veto, requireExclusive, permit) => {
       writable();
-      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
+      if (name !== 'work' && name !== 'worktrees' && name !== 'scratch') return refuse('read_only');
       gate(from, 'remove');
       gate(to, 'remove');
       const source = await parent(from);

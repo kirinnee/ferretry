@@ -7,6 +7,7 @@
  * Pure.
  */
 import type { z } from 'zod';
+import { countConfigProblems } from '../../contract/ports/config.ts';
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
 import { findFlagSecrets, findRawSecrets, HIDDEN_VALUE_TEXT, rawTextSecretLine } from '@ferretry/std/credential-words';
 import { RAW_SECRET_KEY_MESSAGE, RAW_SECRET_MESSAGE, RAW_TEXT_SECRET_MESSAGE, rawSecretFix } from './secrets.ts';
@@ -67,13 +68,8 @@ export const moreIssues = (path: string, count: number): ConfigIssue => ({
   fix: 'fix the problems listed, then check the file again to see the rest',
 });
 
-/** {@link moreIssues}'s sentence, read back for its count. */
-const MORE_ISSUES = /^and (\d{1,9}) more problems? not listed here$/u;
-
-/** How many problems `issues` stand for: one each, and a {@link moreIssues} for the count it carries. */
-export function countProblems(issues: readonly { readonly message: string }[]): number {
-  return issues.reduce((count, issue) => count + Number(MORE_ISSUES.exec(issue.message)?.[1] ?? 1), 0);
-}
+/** How many problems `issues` stand for: one each, and a {@link moreIssues} for the count it carries (read back by the contract's `countConfigProblems`). */
+export const countProblems = countConfigProblems;
 
 /**
  * The first {@link MAX_CONFIG_ISSUES} of `found`, each made an issue by `issueOf` — the rest are never looked at, only
