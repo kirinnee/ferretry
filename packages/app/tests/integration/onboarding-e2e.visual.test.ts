@@ -25,7 +25,80 @@ import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
-import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
+import {
+  settled as settled0,
+  sharedChromium,
+  visualScene,
+  pageSettled as pageSettled0,
+} from '../support/browser/index.ts';
+const REC: { k: string; label: string; ms: number }[] = [];
+const rec = (k: string, label: string, t0: number) => REC.push({ k, label, ms: Math.round(performance.now() - t0) });
+const settled = async (...a: Parameters<typeof settled0>) => {
+  const t = performance.now();
+  try {
+    return await settled0(...a);
+  } finally {
+    rec('settled', 'settled', t);
+  }
+};
+const pageSettled = async (...a: Parameters<typeof pageSettled0>) => {
+  const t = performance.now();
+  try {
+    return await pageSettled0(...a);
+  } finally {
+    rec('pageSettled', 'pageSettled', t);
+  }
+};
+const timed = <T extends object>(o: T, name: string): T =>
+  new Proxy(o, {
+    get(target, prop, receiver) {
+      const v = Reflect.get(target, prop, receiver);
+      if (typeof v !== 'function' || typeof prop !== 'string') return v;
+      return (...args: unknown[]) => {
+        const t0 = performance.now();
+        const label = `${name}.${prop}(${typeof args[0] === 'string' ? args[0].slice(0, 50) : ''})`;
+        const out = (v as (...x: unknown[]) => unknown).apply(target, args);
+        if (out && typeof (out as Promise<unknown>).then === 'function')
+          return (out as Promise<unknown>).then(
+            x => {
+              rec(prop, label, t0);
+              return x;
+            },
+            e => {
+              rec(prop, label, t0);
+              throw e;
+            },
+          );
+        if (out && typeof out === 'object' && typeof (out as { waitFor?: unknown }).waitFor === 'function')
+          return timed(out as object, label);
+        return out;
+      };
+    },
+  });
+const dumpRec = (): void => {
+  const by = new Map<string, { n: number; ms: number }>();
+  for (const r of REC) {
+    const e = by.get(r.k) ?? { n: 0, ms: 0 };
+    e.n += 1;
+    e.ms += r.ms;
+    by.set(r.k, e);
+  }
+  console.error(
+    'STEPS by method (calls, total ms):\n' +
+      [...by]
+        .sort((a, b) => b[1].ms - a[1].ms)
+        .map(([k, v]) => `  ${k} n=${v.n} ${v.ms}`)
+        .join('\n'),
+  );
+  console.error(
+    'STEPS top individual:\n' +
+      [...REC]
+        .sort((a, b) => b.ms - a.ms)
+        .slice(0, 25)
+        .map(r => `  ${r.ms} ${r.label}`)
+        .join('\n'),
+  );
+};
 import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 import { IDLE_FRAME_MS, keyOf, loadAware, reach, VARIANTS, type Variant } from './fixtures/onboarding-e2e-support.ts';
@@ -224,7 +297,7 @@ describe('the first run, end to end', () => {
         await context.route('**/*', async route =>
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
-        const tab = await context.newPage();
+        const tab = timed(await context.newPage(), 'tab');
         tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
         const problems = watchPageProblems(tab);
         const A = MACHINE_A.id;
@@ -725,6 +798,7 @@ describe('the first run, end to end', () => {
 
         seen.unanswered = [...(await daemonOf(tab, A)).unanswered, ...(await daemonOf(tab, B)).unanswered];
         expect(problems, 'the journey threw, logged an error or had a request refused').toEqual([]);
+        dumpRec();
         await context.close();
       });
 });
