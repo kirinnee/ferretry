@@ -1176,4 +1176,36 @@ describe('copying accounts with the secrets', () => {
       });
     });
   });
+
+  describe('what the route asks before it claims the target passkey', () => {
+    it('names the source of an open import, and nothing for one that is unknown, spent or out of time', async () => {
+      const { source, target, offer, clock } = await withAccounts();
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+      const unknown = 'fy_secret_import_AAAAAAAAAAAAAAAAAAAAAA' as typeof offer.importId;
+
+      should(target.imports.pending(offer.importId)).deepEqual({ sourceDaemonId: offer.sourceDaemonId });
+      should(target.imports.pending(unknown)).equal(undefined);
+      await target.imports.complete(offer.importId, bundle);
+      should(target.imports.pending(offer.importId)).equal(undefined);
+      const again = await target.imports.open(request());
+      clock.ms += 10 * 60 * 1000;
+      should(target.imports.pending(again.importId)).equal(undefined);
+    });
+
+    it('lets a failure of the room check that is not a store failure through as itself, filing nothing', async () => {
+      const filing = new FakeAccounts();
+      const { source, target, offer } = await withAccounts({ target: filing });
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+      Object.assign(target.directory, {
+        roomFor: async () => {
+          throw new TypeError('boom');
+        },
+      });
+
+      const failure = await target.imports.complete(offer.importId, bundle).catch((error: unknown) => error);
+
+      should(failure).be.instanceOf(TypeError);
+      should(filing.filed).deepEqual([]);
+    });
+  });
 });
