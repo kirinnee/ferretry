@@ -82,7 +82,8 @@ export function holdProgram(
   identity: { readonly device: bigint; readonly inode: bigint },
   sys: HeldCalls = calls(),
 ): HeldDescriptor {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | O_CLOEXEC);
+  // O_NONBLOCK: a name that became a named pipe opens at once (and `isFile()` below refuses it), instead of stopping the daemon until a writer comes.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_CLOEXEC);
   const file = fstatSync(fd, { bigint: true });
   if (!file.isFile() || file.dev !== identity.device || file.ino !== identity.inode) {
     closeSync(fd);
