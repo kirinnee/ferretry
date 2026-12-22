@@ -73,11 +73,25 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
 
+/** Waits in short real steps (the unit guard refuses a long wait) until `done` is true, at most 1.5 s. */
+const until = async (done: () => boolean): Promise<void> => {
+  for (let i = 0; i < 150 && !done(); i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+};
+
 const FIRST_RUN = { plugin: 'onboarding', id: 'onboarding', path: '/onboarding', label: 'Onboarding' } as const;
 const FLOW = { plugin: 'onboarding', id: 'flow', path: 'onboarding/setup', label: 'Setup' } as const;
 
 let view: Mounted | null = null;
+/** Moves the page's performance clock on (the notice's press guard reads it), instead of waiting that long for real. */
+let skipped = 0;
+const realNow = performance.now.bind(performance);
+const pass = (ms: number): void => {
+  skipped += ms;
+  performance.now = () => realNow() + skipped;
+};
 afterEach(async () => {
+  skipped = 0;
+  performance.now = realNow;
   await view?.unmount();
   view = null;
   window.history.replaceState(null, '', '/');
@@ -218,7 +232,7 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
       const b = machineClient(B, state);
       const { harness, went } = await open([], '/', false, 30);
       await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
-      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      await until(() => notice() !== null);
       expect(went).toEqual([]);
       const said = must(notice(), 'the notice');
       expect(said.textContent).toContain('Could not read the setup of');
@@ -262,7 +276,7 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
 
   it('while Try again reads it says so, the button is busy, a second press reads nothing, and it comes back when no answer came', async () => {
     const b = machineClient(B, 'fails');
-    const { harness } = await open([], '/', false, 150);
+    const { harness } = await open([], '/', false, 45);
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
     b.answer('silent');
     const retry = (): HTMLButtonElement =>
@@ -276,7 +290,7 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     expect(retry().getAttribute('aria-disabled')).toBe('true');
     await interact(() => retry().click());
     expect(b.calls).toEqual(['GET /v1/onboarding', 'GET /v1/onboarding']);
-    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await until(() => notice()?.querySelector('[data-setup-unread-trying]') === null);
     expect(notice()?.querySelector('[data-setup-unread-trying]')).toBeNull();
     expect(retry().textContent).toBe('Try again');
     expect(retry().disabled).toBe(false);
@@ -467,7 +481,7 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
     await pressRetry();
     await interact(async () => {
-      window.history.replaceState(null, '', '/onboarding');
+      window.history.replaceState(window.history.state, '', '/onboarding');
       window.dispatchEvent(new window.PopStateEvent('popstate'));
     });
     b.answer();
@@ -491,13 +505,13 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
       interact(() => {
         dismiss()?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
       });
-    await interact(() => new Promise(resolve => setTimeout(resolve, 600)));
+    pass(600);
     await tap();
     // The next machine's notice is in the same place; a second tap straight after is the one meant for the first.
     expect(notice()).not.toBeNull();
     await tap();
     expect(notice()).not.toBeNull();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 600)));
+    pass(600);
     await tap();
     expect(notice()).toBeNull();
   });
@@ -508,7 +522,7 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: slow.client })]);
     await pressRetry();
     // No answer inside the wait: the read failed, the notice is back; the answer that comes later is ignored.
-    await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+    await until(() => notice() !== null && notice()?.querySelector('[data-setup-unread-trying]') === null);
     expect(notice()?.querySelector('[data-setup-unread-retry]')).not.toBeNull();
     slow.answer();
     await settle();
