@@ -200,6 +200,16 @@ describe('the plain docker client behind the Nix wrapper (location only: never r
     expect(await used(w)).toMatchObject({ path: real });
     expect(w.bound).toEqual([real]);
   });
+  test('a lookup that throws (the kernel cannot be asked) finds no docker: nothing runs, nothing is guessed', async () => {
+    const broken = {
+      ...world(WRAPPER, WRAPPER).ports,
+      which: async () => {
+        throw new Error('the kernel could not be asked');
+      },
+    };
+    expect(await locateDocker(broken as never)).toBeUndefined();
+    expect(await dockerProgramView(broken as never)).toEqual({ found: false, why: DOCKER_SIGN_IN_WORDS.noDocker });
+  });
   test('the screen is told which docker would run, the plain client behind the wrapper, found without starting anything', async () => {
     const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'ok' });
     expect(await dockerProgramView(w.ports as never)).toEqual({ found: true, path: CLIENT });
