@@ -236,6 +236,8 @@ interface Row {
   readonly mine?: unknown;
   readonly theirs?: unknown;
   readonly loosens?: boolean;
+  /** The sentences taking this key would loosen, the same ones the owner's confirmation of the change shows. */
+  readonly loosenings?: readonly string[];
 }
 
 interface FileAnalysis {
@@ -532,7 +534,9 @@ function withLoosening(
     if (!KEY_CHOICES[row.outcome].includes('take')) return row;
     const taken = new Map([[row.key, { value: theirs.get(row.key), present: theirs.has(row.key) }]]);
     const sentences = looseningOf(config, path, input.effective, mergedText(config, path, input, root, taken));
-    return sentences === undefined ? row : { ...row, loosens: [...sentences].some(sentence => !already.has(sentence)) };
+    if (sentences === undefined) return row;
+    const added = [...sentences].filter(sentence => !already.has(sentence));
+    return { ...row, loosens: added.length > 0, ...(added.length > 0 ? { loosenings: added } : {}) };
   });
 }
 
@@ -586,6 +590,7 @@ export function reviewCloneSettings(analysis: CloneSettingsAnalysis): CloneRevie
       ...(row.mine === undefined ? {} : { mine: display(row.mine) }),
       ...(row.theirs === undefined ? {} : { theirs: display(row.theirs) }),
       ...(row.loosens === true ? { loosens: true } : {}),
+      ...(row.loosenings === undefined ? {} : { loosenings: [...row.loosenings] }),
     })),
   }));
 }

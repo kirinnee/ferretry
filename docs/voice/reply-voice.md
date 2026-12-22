@@ -145,6 +145,11 @@ model, dailyChars }`). It is read **at each line**, so a change is heard from th
 - **What loosens is held for the owner** (docs/config-files.md rule 2): moving the lines to ElevenLabs (they leave this machine
   and are billed per character), a different model, and a higher `dailyChars`. The page says "Saved, but not in effect until you
   confirm it" and keeps speaking in Kokoro (and keeps Kokoro's Hear it) until then.
+- **The cost is said before the first paid use, in one sentence with one owner.** `ELEVENLABS_COST_SENTENCE` (voice contract,
+  `reply-elevenlabs.ts`) is the held change `voiceLoosens` names for a move to ElevenLabs, so the Settings confirmation, `fy config
+confirm`, the agenda's Allow, a ferret's `config.write` answer and a copied setup's review all show the same words. Settings
+  asks for one clear yes with the sentence on screen BEFORE it saves (going back to the free voice asks nothing); a copied
+  setup's review row lists the sentences taking that key would loosen (`loosenings`) instead of one general line.
 - **What leaves the machine:** the text of each `<voice>` line, to ElevenLabs. Never audio, never the chat. Nothing is sent
   unless the provider is `elevenlabs`, a key is in the store and a voice is chosen; otherwise the stream says `absent` and the
   device reads.

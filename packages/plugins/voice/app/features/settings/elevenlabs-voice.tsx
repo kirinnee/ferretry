@@ -2,7 +2,8 @@
  * Settings › Voice › Voice mode › Reply voice source: whether a ferret's spoken lines are read by Kokoro on the machine (the
  * default, free) or by an ElevenLabs voice on the owner's own account. ElevenLabs is optional and OFF until chosen here:
  *
- *   source → "On this machine" | "Phone's own voice" | "ElevenLabs"
+ *   source → "On this machine" | "Phone's own voice" | "ElevenLabs"  (choosing ElevenLabs first SHOWS the cost sentence and
+ *                                                         waits for one clear yes; nothing is saved before it. Going back asks nothing)
  *                                                        (the machine's two write `replyVoice.provider` in voice.yaml; the daemon HOLDS
  *                                                         the move to ElevenLabs until the owner confirms it, and this says so. The
  *                                                         phone's own voice is this DEVICE's choice, kept in this browser, and needs no
@@ -17,6 +18,7 @@
 import { AlertTriangle, ListMusic } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ELEVENLABS_COST_SENTENCE,
   ELEVENLABS_PATH,
   type ElevenLabsStatus,
   ElevenLabsStatusSchema,
@@ -107,7 +109,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
           written.outcome === 'pending'
             ? {
                 kind: 'pending',
-                message: `Saved, but not in effect until you confirm it: ${(written.pending?.changes ?? []).join('; ')}.`,
+                message: `Saved, but not in effect until you confirm it: ${(written.pending?.changes ?? []).join('; ').replace(/\.$/u, '')}.`,
               }
             : { kind: 'applied' };
         setPending(saved.kind === 'pending' ? saved.message : null);
@@ -209,15 +211,27 @@ export function ReplyVoiceSourceRow({
   const { choice, status, busy, error, pending } = state;
   const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   const onPhone = device.settings.replyOnPhone;
+  // ElevenLabs was picked and the cost is on screen: nothing is saved until the person says yes to it.
+  const [asking, setAsking] = useState(false);
   const source: SourceId = onPhone ? 'phone' : choice.provider;
   const eleven = !onPhone && choice.provider === 'elevenlabs';
   const choose = (next: SourceId): void => {
+    if (next === 'elevenlabs' && (onPhone || choice.provider !== 'elevenlabs')) {
+      setAsking(true);
+      return;
+    }
+    setAsking(false);
     if (next === 'phone') {
       device.update({ replyOnPhone: true });
       return;
     }
     device.update({ replyOnPhone: false });
     if (next !== choice.provider) void state.save({ provider: next });
+  };
+  const accept = (): void => {
+    setAsking(false);
+    device.update({ replyOnPhone: false });
+    void state.save({ provider: 'elevenlabs' });
   };
   const usage = status?.usage;
   // A move the machine is holding is not in effect, so the machine would still speak in Kokoro: there is nothing to hear yet.
@@ -234,9 +248,7 @@ export function ReplyVoiceSourceRow({
           <p className="m-0">
             Who reads a ferret&apos;s spoken lines. The default is the free voice on {machine}. {PHONE_VOICE_NAME} is
             the voice already on this device: nothing to download, nothing leaves it, and only this device uses it.
-            ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be
-            turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the
-            rest of the chat.
+            {ELEVENLABS_COST_SENTENCE}
           </p>
           <p className="m-0">
             If ElevenLabs is not ready or its limit for the day is reached, this device&apos;s own voice reads the line.
@@ -252,6 +264,34 @@ export function ReplyVoiceSourceRow({
           options={SOURCES.map(option => ({ id: option.id, label: option.label }))}
           onChange={choose}
         />
+        {asking && (
+          <section
+            className="fy-vs-note flex flex-col gap-2 text-fg"
+            aria-label="Use ElevenLabs?"
+            data-voice-eleven-ask=""
+          >
+            <p className="m-0">{ELEVENLABS_COST_SENTENCE}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="kt-btn max-md:min-h-[44px]"
+                data-variant="primary"
+                onClick={accept}
+                data-voice-eleven-yes=""
+              >
+                Use ElevenLabs
+              </button>
+              <button
+                type="button"
+                className="kt-btn max-md:min-h-[44px]"
+                onClick={() => setAsking(false)}
+                data-voice-eleven-no=""
+              >
+                Not now
+              </button>
+            </div>
+          </section>
+        )}
         {onPhone && (
           <>
             <p className="fy-vs-note text-fg" data-voice-phone-note="">

@@ -338,6 +338,16 @@ describe('clone settings: loosening is flagged per key', () => {
     should(by).eql({ 'layers.jev': true, intervalMinutes: false });
   });
 
+  it('says what a loosening key would loosen, in the judge’s own sentences, and only for a key that does', () => {
+    const theirs = MINE.replace('jev: false # off on purpose', 'jev: true').replace(
+      'intervalMinutes: 5',
+      'intervalMinutes: 10',
+    );
+    const { review } = rowsOf(warden({ theirs }), BASE_OF_MINE);
+    const by = Object.fromEntries(review.keys.map(row => [row.key, row.loosenings]));
+    should(by).eql({ 'layers.jev': ['Jev may now spend'], intervalMinutes: undefined });
+  });
+
   it('flags a raised cap, not a lowered one', () => {
     const raised = rowsOf(warden({ theirs: MINE.replace('jevUsdPerDay: 1', 'jevUsdPerDay: 5') }), BASE_OF_MINE);
     should(raised.review.keys[0]?.loosens).equal(true);
@@ -468,10 +478,10 @@ describe('clone settings: a document that cannot be copied', () => {
     should(() => planCloneSettings(analysis, undefined)).throw(/Nothing was changed/);
   });
 
-  it('a ${secret:NAME} reference stays a reference in the review', () => {
+  it(`a \${secret:NAME} reference stays a reference in the review`, () => {
     const theirs = `${MINE}investigation:\n  token: \${secret:JEV_API_KEY}\n`;
     const text = JSON.stringify(reviewCloneSettings(analyseCloneSettings([warden({ theirs })], undefined)));
-    should(text).containEql('${secret:JEV_API_KEY}');
+    should(text).containEql(`\${secret:JEV_API_KEY}`);
   });
 
   it('a document sent twice is refused', () => {

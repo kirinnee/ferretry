@@ -151,6 +151,8 @@ export const CloneReviewSettingsSchema = z.strictObject({
         theirs: z.string().optional(),
         /** Taking this key would loosen what this machine may spend or what its agents may do. */
         loosens: z.boolean().optional(),
+        /** What taking it would loosen, in the words the owner's confirmation of that change shows (one sentence each). */
+        loosenings: z.array(NonEmptyStringSchema).max(8).optional(),
       }),
     )
     .max(CLONE_SETTINGS_KEYS_LIMIT),

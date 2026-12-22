@@ -109,7 +109,59 @@ describe("the reply voice source offers the phone's own voice", () => {
     expect(store.get().replyOnPhone).toBe(false);
     expect(saved).toEqual([]);
     await interact(() => radio('ElevenLabs').click());
+    // ElevenLabs asks first: nothing is saved until the person says yes to the cost.
+    expect(saved).toEqual([]);
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
     expect(saved).toEqual([{ provider: 'elevenlabs' }]);
+  });
+});
+
+/** The cost sentence the owner decided on 2026-12-21, word for word: shown before the first paid use. */
+const COST =
+  'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.';
+
+describe('choosing ElevenLabs shows what it costs and waits for one yes', () => {
+  test('the sentence is on screen, in the open, and nothing is saved while it waits', async () => {
+    const { state, saved } = source('kokoro');
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+    await interact(() => radio('ElevenLabs').click());
+    expect(q('[data-voice-eleven-ask]')?.textContent).toContain(COST);
+    expect(saved).toEqual([]);
+  });
+
+  test('"Not now" saves nothing and puts the question away; the machine voice stays chosen', async () => {
+    const { state, saved } = source('kokoro');
+    const store = new LiveVoiceSettingsStore(null);
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-no]') as HTMLButtonElement).click());
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+    expect(saved).toEqual([]);
+    expect(q('[data-voice-reply-source]')?.getAttribute('data-voice-reply-source')).toBe('kokoro');
+  });
+
+  test('a yes saves the provider once and turns the phone voice off', async () => {
+    const { state, saved } = source('kokoro');
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    expect(store.get().replyOnPhone).toBe(true);
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    expect(saved).toEqual([{ provider: 'elevenlabs' }]);
+    expect(store.get().replyOnPhone).toBe(false);
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+  });
+
+  test('going back to the free voice, or to the phone voice, asks nothing', async () => {
+    const { state, saved } = source('elevenlabs');
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    await interact(() => radio('On this machine').click());
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+    expect(saved).toEqual([{ provider: 'kokoro' }]);
+    await interact(() => radio("Phone's own voice").click());
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
   });
 });
 

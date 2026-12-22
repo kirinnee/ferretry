@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AuthorizedOutcome, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 import { ferret, owner, warden } from '@ferretry/kernel/testing';
 import {
+  ELEVENLABS_COST_SENTENCE,
   ElevenLabsStatusSchema,
   ElevenLabsVoicesSchema,
   SpeedupTestResultSchema,
@@ -126,9 +127,12 @@ describe('what loosens in the reply voice is held for the owner', () => {
 
   test('moving the spoken lines to ElevenLabs is held; moving back, or choosing another voice, is not', () => {
     const on = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE } });
+    // The held change says the one cost sentence, word for word: what the confirmation, the agenda's Allow and
+    // `fy config confirm` show is exactly what Settings showed.
     expect(voiceLoosens(undefined, on)).toEqual([
-      'a ferret’s spoken lines now go to ElevenLabs to be read aloud, billed per character',
+      'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.',
     ]);
+    expect(voiceLoosens(undefined, on)).toEqual([ELEVENLABS_COST_SENTENCE]);
     expect(voiceLoosens(on, undefined)).toEqual([]);
     expect(voiceLoosens(on, voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: 'a'.repeat(20) } }))).toEqual(
       [],

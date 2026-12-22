@@ -3,6 +3,7 @@ import { NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { VoiceGoogleChoiceSchema } from './engine.ts';
 import {
+  ELEVENLABS_COST_SENTENCE,
   ELEVENLABS_DEFAULT_DAILY_CHARS,
   ELEVENLABS_DEFAULT_MODEL,
   ELEVENLABS_MAX_DAILY_CHARS,
@@ -162,7 +163,7 @@ export function voiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig
 }
 
 /**
- * The reply voice's loosenings: a ferret's spoken lines newly sent to ElevenLabs (they leave this machine and are billed
+ * The reply voice's loosenings: a ferret's spoken lines newly sent to ElevenLabs, said in the one {@link ELEVENLABS_COST_SENTENCE} (they leave this machine and are billed
  * per character), a different model (priced differently), and a higher daily character cap. Moving back to Kokoro, picking
  * another voice and a lower cap never loosen.
  */
@@ -172,7 +173,7 @@ function replyVoiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig |
   if (to.provider !== 'elevenlabs') return [];
   const moved = from.provider !== 'elevenlabs';
   return [
-    ...(moved ? ['a ferret’s spoken lines now go to ElevenLabs to be read aloud, billed per character'] : []),
+    ...(moved ? [ELEVENLABS_COST_SENTENCE] : []),
     ...(!moved && to.elevenlabs.model !== from.elevenlabs.model
       ? [`spoken lines now use the ElevenLabs model ${to.elevenlabs.model}`]
       : []),

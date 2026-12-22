@@ -371,6 +371,53 @@ describe('copy settings: a repeat copy brings in nothing the person has not tick
     );
     expect(root.querySelector<HTMLButtonElement>('[data-copy-stage]')?.disabled).toBe(false);
   });
+
+  it('a key that loosens says in the daemon’s own words what taking it loosens, not a general line', async () => {
+    const cost =
+      'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.';
+    const { root } = await toReview(
+      review({
+        ...REPEAT,
+        settings: [
+          {
+            path: 'voice.yaml',
+            keys: [
+              {
+                key: 'replyVoice.provider',
+                outcome: 'theirs',
+                choice: 'take',
+                mine: 'kokoro',
+                theirs: 'elevenlabs',
+                loosens: true,
+                loosenings: [cost],
+              },
+            ],
+          },
+        ],
+      }),
+      SOURCE_FILE,
+    );
+    const row = must(root.querySelector('[data-copy-settings-key="replyVoice.provider"]'), 'the row');
+    expect(row.textContent).toContain(cost);
+    expect(row.textContent).not.toContain('(loosens what this machine may spend or its agents may do)');
+  });
+
+  it('a key judged loosening with no words keeps the general line', async () => {
+    const { root } = await toReview(
+      review({
+        ...REPEAT,
+        settings: [
+          {
+            path: 'voice.yaml',
+            keys: [{ key: 'engine', outcome: 'theirs', choice: 'take', mine: 'a', theirs: 'b', loosens: true }],
+          },
+        ],
+      }),
+      SOURCE_FILE,
+    );
+    const row = must(root.querySelector('[data-copy-settings-key="engine"]'), 'the row');
+    expect(row.textContent).toContain('(loosens what this machine may spend or its agents may do)');
+  });
 });
 
 const click = async (root: HTMLElement, selector: string): Promise<void> =>
