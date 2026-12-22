@@ -13,7 +13,8 @@ export const commandRow = (group: CommandGroup, patch: Partial<CommandGroupRow> 
   totalMs: 60_000,
   slowestMs: 20_000,
   endUnknown: 0,
-  outputTokens: { tokens: 10_000, estimated: true },
+  // A different size for every group, so a picture can show a figure in the wrong column.
+  outputTokens: { tokens: 3_100 + COMMAND_GROUPS.indexOf(group) * 4_700, estimated: true },
   usdFirst: 1_000_000,
   usdCarried: 2_000_000,
   unpricedRequests: 0,
@@ -32,13 +33,56 @@ export const commandCost = (
 
 /** The made-up pack: tests dearest, then builds and git, with a 41-run, 1 h 12 min test group. */
 export const SEVEN_KINDS: readonly CommandGroupRow[] = [
-  commandRow('test', { runs: 41, failed: 3, totalMs: 72 * 60_000, usdFirst: 900_000, usdCarried: 2_300_000 }),
-  commandRow('build', { runs: 12, totalMs: 9 * 60_000, usdFirst: 500_000, usdCarried: 1_100_000 }),
-  commandRow('git', { runs: 88, totalMs: 3 * 60_000, usdFirst: 300_000, usdCarried: 900_000 }),
-  commandRow('read', { runs: 120, totalMs: 40_000, usdFirst: 250_000, usdCarried: 700_000 }),
-  commandRow('search', { runs: 60, totalMs: 20_000, usdFirst: 100_000, usdCarried: 500_000 }),
-  commandRow('typecheck', { runs: 9, totalMs: 4 * 60_000, usdFirst: 100_000, usdCarried: 300_000 }),
-  commandRow('mcp', { runs: 4, totalMs: 10_000, usdFirst: 20_000, usdCarried: 60_000 }),
+  commandRow('test', {
+    outputTokens: { tokens: 214_000, estimated: true },
+    runs: 41,
+    failed: 3,
+    totalMs: 72 * 60_000,
+    usdFirst: 900_000,
+    usdCarried: 2_300_000,
+  }),
+  commandRow('build', {
+    outputTokens: { tokens: 96_000, estimated: true },
+    runs: 12,
+    totalMs: 9 * 60_000,
+    usdFirst: 500_000,
+    usdCarried: 1_100_000,
+  }),
+  commandRow('git', {
+    outputTokens: { tokens: 31_400, estimated: true },
+    runs: 88,
+    totalMs: 3 * 60_000,
+    usdFirst: 300_000,
+    usdCarried: 900_000,
+  }),
+  commandRow('read', {
+    outputTokens: { tokens: 152_000, estimated: true },
+    runs: 120,
+    totalMs: 40_000,
+    usdFirst: 250_000,
+    usdCarried: 700_000,
+  }),
+  commandRow('search', {
+    outputTokens: { tokens: 18_200, estimated: true },
+    runs: 60,
+    totalMs: 20_000,
+    usdFirst: 100_000,
+    usdCarried: 500_000,
+  }),
+  commandRow('typecheck', {
+    outputTokens: { tokens: 22_800, estimated: true },
+    runs: 9,
+    totalMs: 4 * 60_000,
+    usdFirst: 100_000,
+    usdCarried: 300_000,
+  }),
+  commandRow('mcp', {
+    outputTokens: { tokens: 1_900, estimated: true },
+    runs: 4,
+    totalMs: 10_000,
+    usdFirst: 20_000,
+    usdCarried: 60_000,
+  }),
 ];
 
 export const KNOWN_GROUPS = COMMAND_GROUPS;

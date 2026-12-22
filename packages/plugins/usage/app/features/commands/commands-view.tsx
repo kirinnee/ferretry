@@ -3,6 +3,7 @@ import type { CommandCost } from '../../../contract/index.ts';
 import { durationText, usdText } from '../context/format.ts';
 import {
   type CommandLine,
+  type CommandChart,
   commandChart,
   commandSentence,
   commandSheet,
@@ -47,36 +48,12 @@ function Detail({ line, share }: { readonly line: CommandLine; readonly share: n
   );
 }
 
-function CostBars({ cost }: { readonly cost: CommandCost }) {
-  const { lines } = commandSheet(cost);
-  const top = Math.max(1, ...lines.map(line => line.cost.micros ?? 0));
-  return (
-    <ul className="cmd-bars" data-command-bars="">
-      {lines.map(line => (
-        <li key={line.group}>
-          <span className="cmd-bar-name">{line.label}</span>
-          <span className="cmd-bar-track">
-            {line.cost.micros === null ? null : <Bar share={line.cost.micros / top} />}
-          </span>
-          <span className="cmd-bar-val">
-            <MoneyText money={line.cost} why={line.why} />
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function CostChart({ cost }: { readonly cost: CommandCost }) {
-  const chart = commandChart(cost, vizTone);
+function CostChart({ chart }: { readonly chart: CommandChart }) {
   if (chart.kind === 'bars')
     return (
-      <div className="cmd-fig">
-        <CostBars cost={cost} />
-        <p className="cmd-cap" data-command-why="">
-          {chart.why}
-        </p>
-      </div>
+      <p className="cmd-cap" data-command-why="">
+        {chart.why}
+      </p>
     );
   return (
     <div className="cmd-fig">
@@ -103,8 +80,10 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
   const cool = useDataView() === 'cool';
   if (cost.rows.length === 0) return <p className="cmd-cap">No command was run in the transcripts read.</p>;
   const sheet = commandSheet(cost);
+  // The ring already shows the shares, so beside it the table has no bars; bars are the picture when there is no ring.
+  const chart = cool ? commandChart(cost, vizTone) : undefined;
+  const bars = chart?.kind !== 'donut';
   const top = Math.max(1, ...sheet.lines.map(line => line.cost.micros ?? 0));
-  const reasons = [...new Set(sheet.lines.flatMap(line => (line.why === undefined ? [] : [line.why])))];
   return (
     <div className="cmd" data-commands="">
       <p className="cmd-answer" data-command-answer="">
@@ -115,12 +94,7 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
           Partial: {sheet.partial} Every figure is at least what is shown.
         </p>
       )}
-      {reasons.map(reason => (
-        <p className="cmd-cap" key={reason}>
-          {reason}
-        </p>
-      ))}
-      {cool ? <CostChart cost={cost} /> : null}
+      {chart === undefined ? null : <CostChart chart={chart} />}
       <table className="cmd-t" data-commands-table="">
         <thead>
           <tr>
@@ -131,12 +105,12 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
             <th className="r cmd-wide">First ~</th>
             <th className="r cmd-wide">Carried ~</th>
             <th className="r">Cost ~</th>
-            <th className="cmd-wide">Relative</th>
+            {bars ? <th className="cmd-wide">Relative</th> : null}
           </tr>
         </thead>
         <tbody>
           {sheet.lines.flatMap(line => {
-            const share = line.cost.micros === null ? null : line.cost.micros / top;
+            const share = !bars || line.cost.micros === null ? null : line.cost.micros / top;
             return [
               <tr data-command-row={line.group} key={line.group}>
                 <td className="cmd-name">
@@ -163,10 +137,13 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
                 </td>
                 <td className="r" data-cell="cost">
                   <MoneyText money={line.cost} why={line.why} />
+                  {line.why === undefined ? null : <span className="cmd-mut cmd-sub">{line.why}</span>}
                 </td>
-                <td className="cmd-wide" data-cell="bar">
-                  {share === null ? null : <Bar share={share} />}
-                </td>
+                {bars ? (
+                  <td className="cmd-wide" data-cell="bar">
+                    {share === null ? null : <Bar share={share} />}
+                  </td>
+                ) : null}
               </tr>,
               <tr className="cmd-more" data-command-more={line.group} key={`${line.group}:more`}>
                 <td colSpan={3}>
@@ -185,7 +162,7 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
             <td className="r" data-cell="cost">
               {estimatedUsd(sheet.elseMicros)}
             </td>
-            <td className="cmd-wide" />
+            {bars ? <td className="cmd-wide" /> : null}
           </tr>
           <tr className="tot" data-command-row="billed-input">
             <td className="cmd-name">Billed input</td>
@@ -195,9 +172,10 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
             <td className="cmd-wide" />
             <td className="cmd-wide" />
             <td className="r" data-cell="cost">
+              {sheet.inputAtLeast ? <span className="cmd-mut">at least </span> : null}
               {usdText(sheet.inputMicros)}
             </td>
-            <td className="cmd-wide" />
+            {bars ? <td className="cmd-wide" /> : null}
           </tr>
         </tbody>
       </table>

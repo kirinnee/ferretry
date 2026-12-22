@@ -7,7 +7,7 @@
  * never $0, and a figure with an unpriced request or a cut transcript behind it is "at least".
  */
 import { type CommandCost, type CommandGroup, type CommandGroupRow, commandGroupUsd } from '../../../contract/index.ts';
-import { tokensText, usdText } from '../context/format.ts';
+import { durationText, tokensText, usdText } from '../context/format.ts';
 
 /** The words for each group; the contract carries only the fixed ids. */
 export const GROUP_LABELS: Readonly<Record<CommandGroup, string>> = {
@@ -35,19 +35,6 @@ const RING_KINDS = 5;
 
 export const estimatedUsd = (micros: number): string => `~${usdText(micros)}`;
 
-/** `under 1 s`, `45 s`, `4 min 10 s`, `1 h 12 min`: the words the sentence uses. */
-export function durationWords(ms: number): string {
-  const seconds = Math.round(ms / 1_000);
-  if (seconds < 1) return 'under 1 s';
-  if (seconds < 60) return `${String(seconds)} s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60)
-    return seconds % 60 === 0 ? `${String(minutes)} min` : `${String(minutes)} min ${String(seconds % 60)} s`;
-  return minutes % 60 === 0
-    ? `${String(minutes / 60)} h`
-    : `${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} min`;
-}
-
 const runsText = (runs: number): string => `${String(runs)} ${runs === 1 ? 'run' : 'runs'}`;
 
 /** A dollar figure that may be unknown (`micros: null`, unpriced) or a floor (`atLeast`). */
@@ -73,6 +60,8 @@ export interface CommandLine {
 
 export interface CommandSheet {
   readonly lines: readonly CommandLine[];
+  /** The billed input is a floor too: a request had no price, or a figure was cut short. */
+  readonly inputAtLeast: boolean;
   /** The input no command explains. */
   readonly elseMicros: number;
   readonly inputMicros: number;
@@ -102,11 +91,16 @@ export function commandSheet(cost: CommandCost): CommandSheet {
         why: row.why,
       };
     }),
+    inputAtLeast: inputIsFloor(cost),
     elseMicros: cost.otherInputUsdMicros,
     inputMicros: cost.inputUsdMicros,
     partial: cost.partial?.why ?? null,
   };
 }
+
+/** Billed input is measured; but a request that had no price leaves it short, so then it is "at least". */
+const inputIsFloor = (cost: CommandCost): boolean =>
+  cost.partial !== null || cost.rows.some(row => row.unpricedRequests > 0 || commandGroupUsd(row) === null);
 
 const isFloor = (cost: CommandCost, row: CommandGroupRow): boolean => cost.partial !== null || row.unpricedRequests > 0;
 
@@ -117,7 +111,7 @@ const listed = (labels: readonly string[]): string =>
 function overText(row: CommandGroupRow): string {
   if (row.totalMs === 0 && row.endUnknown > 0)
     return `over ${runsText(row.runs)} (no end recorded for ${String(row.endUnknown)})`;
-  return `over ${runsText(row.runs)} and ${durationWords(row.totalMs)}`;
+  return `over ${runsText(row.runs)} and ${durationText(row.totalMs)}`;
 }
 
 /**
@@ -135,7 +129,10 @@ export function commandSentence(cost: CommandCost): string {
     const leaders = priced.filter(entry => entry.usd === top);
     const first = leaders[0]!;
     const amount = `${isFloor(cost, first.row) ? 'at least ' : ''}${estimatedUsd(top)}`;
-    const input = cost.inputUsdMicros > 0 ? ` of ${estimatedUsd(cost.inputUsdMicros)} input` : '';
+    const input =
+      cost.inputUsdMicros > 0
+        ? ` of ${inputIsFloor(cost) ? 'at least ' : ''}${usdText(cost.inputUsdMicros)} input`
+        : '';
     if (leaders.length > 1)
       return `${listed(leaders.map(entry => GROUP_LABELS[entry.row.group]))} tie for the most: ${amount} each${input}.`;
     const verb = SINGULAR.has(first.row.group) ? 'costs' : 'cost';
@@ -146,7 +143,7 @@ export function commandSentence(cost: CommandCost): string {
     undefined,
   );
   if (longest === undefined) return 'No command was run in the transcripts read.';
-  const took = longest.totalMs === 0 ? 'no end was recorded' : `${durationWords(longest.totalMs)}`;
+  const took = longest.totalMs === 0 ? 'no end was recorded' : `${durationText(longest.totalMs)}`;
   return `Nothing could be priced. ${GROUP_LABELS[longest.group]} took the longest: ${took} over ${runsText(longest.runs)}.`;
 }
 
@@ -175,7 +172,7 @@ export function commandChart(cost: CommandCost, tone: (index: number) => string 
   if (cost.partial !== null)
     return {
       kind: 'bars',
-      why: `Bars, not a ring: ${cost.partial.why} Every figure is at least what is shown, so the parts are not a whole.`,
+      why: 'Bars, not a ring: every figure is a floor, so the parts do not add up to a whole.',
     };
   if (unpriced.length > 0 || floors.length > 0) {
     const named = listed(
