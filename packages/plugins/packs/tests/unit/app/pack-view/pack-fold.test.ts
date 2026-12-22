@@ -1,0 +1,121 @@
+/** The order and the folding of the one Pack page, as pure functions: no DOM, no clock. */
+import { describe, expect, it } from 'bun:test';
+import type { PackRow, PackSelfRow } from '../../../../contract/index.ts';
+import { branchesOf, EACH_LINE_MAX, lineModeOf, withToggled } from '../../../../app/lib/pack-fold.ts';
+
+const lead: PackSelfRow = {
+  id: 'lead',
+  name: 'mara',
+  depth: 0,
+  model: 'claude-opus-5-5',
+  state: 'running',
+  ferretState: 'working',
+};
+const row = (id: string, parent: string, state: PackRow['state'] = 'running'): PackRow => ({
+  id,
+  name: id,
+  depth: 1,
+  parent,
+  model: 'claude-sonnet-5-5',
+  state,
+  ferretState: state === 'ended' ? 'stopped' : 'working',
+});
+const names = (branches: readonly { member: { id: string } }[]) => branches.map(b => b.member.id);
+
+describe('the first row under this ferret', () => {
+  it('lists only the ferrets it started itself, needs-you first, then working, waiting, ended, each in table order', () => {
+    const rows = [
+      row('e1', 'lead', 'ended'),
+      row('w1', 'lead', 'waiting'),
+      row('r1', 'lead'),
+      row('n1', 'lead', 'needs-you'),
+      row('r2', 'lead'),
+      row('n2', 'lead', 'needs-you'),
+      row('deep', 'r1'),
+    ];
+    const { here, first } = branchesOf([lead, ...rows], new Set());
+    expect(here?.id).toBe('lead');
+    expect(names(first)).toEqual(['n1', 'n2', 'r1', 'r2', 'w1', 'e1']);
+  });
+  it('shows no deeper ferret while nothing is open, and says how many are below each card', () => {
+    const { first } = branchesOf([lead, row('a', 'lead'), row('b', 'a'), row('c', 'a')], new Set());
+    expect(first[0]?.kids).toEqual([]);
+    expect(first[0]?.count).toBe(2);
+    expect(first[0]?.open).toBe(false);
+  });
+  it('marks a folded branch when ANY ferret below it needs you, however deep', () => {
+    const { first } = branchesOf(
+      [lead, row('a', 'lead'), row('b', 'a'), row('c', 'b', 'needs-you'), row('d', 'lead')],
+      new Set(),
+    );
+    expect(first.map(b => [b.member.id, b.needsBelow])).toEqual([
+      ['a', true],
+      ['d', false],
+    ]);
+  });
+  it('an ended branch with a live ferret below it keeps the live one reachable (the fold shows it)', () => {
+    const { first } = branchesOf([lead, row('a', 'lead', 'ended'), row('b', 'a')], new Set(['a']));
+    expect(names(first[0]?.kids ?? [])).toEqual(['b']);
+  });
+});
+
+describe('opening a branch', () => {
+  const rows = [lead, row('a', 'lead'), row('b', 'a'), row('c', 'a', 'needs-you'), row('d', 'b'), row('e', 'b')];
+  it('shows the ones it started, in the same order, and a third level folds the same way', () => {
+    const open = withToggled(new Set(), 'a');
+    const { first } = branchesOf(rows, open);
+    expect(names(first[0]?.kids ?? [])).toEqual(['c', 'b']);
+    expect(first[0]?.open).toBe(true);
+    const b = first[0]?.kids.find(k => k.member.id === 'b');
+    expect(b?.kids).toEqual([]);
+    expect(b?.count).toBe(2);
+    const deeper = branchesOf(rows, withToggled(open, 'b'));
+    expect(names(deeper.first[0]?.kids.find(k => k.member.id === 'b')?.kids ?? [])).toEqual(['d', 'e']);
+  });
+  it('toggling twice closes it again, and never changes the set it was given', () => {
+    const start: ReadonlySet<string> = new Set();
+    const opened = withToggled(start, 'a');
+    expect(opened.has('a')).toBe(true);
+    expect(start.size).toBe(0);
+    expect(withToggled(opened, 'a').has('a')).toBe(false);
+  });
+  it('an open branch stays open when the same ferrets are read again with new figures', () => {
+    const open = withToggled(new Set(), 'a');
+    const again = rows.map(member => ({ ...member, name: `${member.name}!` }));
+    expect(branchesOf(again, open).first[0]?.open).toBe(true);
+    expect(branchesOf(again, open).first[0]?.kids.length).toBe(2);
+  });
+  it('an open id that is no longer in the pack is ignored, not an error', () => {
+    expect(branchesOf(rows, withToggled(new Set(), 'gone')).first.length).toBe(1);
+  });
+});
+
+describe('the lines to the first row', () => {
+  it('draws one arrow to each card up to the limit, and one line to the frame beyond it', () => {
+    expect(lineModeOf(0)).toBe('none');
+    expect(lineModeOf(1)).toBe('each');
+    expect(lineModeOf(EACH_LINE_MAX)).toBe('each');
+    expect(lineModeOf(EACH_LINE_MAX + 1)).toBe('frame');
+    expect(lineModeOf(20)).toBe('frame');
+  });
+});
+
+describe('a table that is not a tidy tree', () => {
+  it('cuts a ferret that names itself as its parent, and hangs one whose lead is missing from the lead', () => {
+    const { first } = branchesOf([lead, row('x', 'x'), row('y', 'nobody')], new Set());
+    expect(names(first)).toEqual(['x', 'y']);
+  });
+  it('a pack of only the lead has an empty first row', () => {
+    expect(branchesOf([lead], new Set()).first).toEqual([]);
+  });
+  it('150 ferrets are one pass: folded branches are not walked into branch objects', () => {
+    const many = [
+      lead,
+      ...Array.from({ length: 10 }, (_, i) => row(`h${i}`, 'lead')),
+      ...Array.from({ length: 140 }, (_, i) => row(`k${i}`, `h${i % 10}`)),
+    ];
+    const { first } = branchesOf(many, new Set());
+    expect(first.length).toBe(10);
+    expect(first.every(b => b.kids.length === 0 && b.count === 14)).toBe(true);
+  });
+});
