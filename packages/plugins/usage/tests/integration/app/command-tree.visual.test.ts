@@ -26,55 +26,73 @@ const reveal = async (page: Page) => {
   await settled(page);
 };
 const dir = process.env.FY_CMDTREE_SHOTS_DIR;
-const picture = async (page: Page, name: string) => {
+/** A picture is never over 1,900 px on a side: a phone is drawn at 2x, a desktop at 1.5x, and a tall section is cut at the bottom. */
+const MAX_PX = 1_900;
+const SCALE = { 390: 2, 1_280: 1.5 } as const;
+const picture = async (page: Page, name: string, scale: number) => {
   if (dir === undefined) return;
-  await page.locator(SECTION).screenshot({ path: `${dir}/${name}.png` });
+  const rect = await page.locator(SECTION).evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return { x: box.left + window.scrollX, y: box.top + window.scrollY, width: box.width, height: box.height };
+  });
+  const clip = { ...rect, width: Math.min(rect.width, MAX_PX / scale), height: Math.min(rect.height, MAX_PX / scale) };
+  await page.screenshot({ path: `${dir}/${name}.png`, clip, fullPage: true });
 };
 
-for (const width of [390, 1_280])
+for (const width of [390, 1_280] as const)
   describe(`Command tree (${width})`, () => {
+    const scale = SCALE[width];
+    const context = { context: { deviceScaleFactor: scale } };
     for (const look of LOOKS)
       it(`closed, open, three levels, by program, a filter, and empty (${look})`, () =>
-        scene.open({ width, scheme: look.endsWith('dark') ? 'dark' : 'light' }, async (page, run) => {
-          const name = (state: string) => `${width}-${look}-${state}`;
-          await open(page, run, `scene=more&look=${look}`);
-          await picture(page, name('1-closed'));
-          expect(await page.locator('[data-command-tree]').count()).toBe(0);
-          await reveal(page);
-          expect(await sideways(page)).toBe(0);
-          await picture(page, name('2-biggest-open'));
-          await page.locator('[data-tree-row="typecheck|direnv"] button').click();
-          await page.locator('[data-tree-row="typecheck|direnv>bash"] button').click();
-          await page.locator('[data-tree-row="typecheck|direnv>bash>nix"] button').click();
-          await settled(page);
-          expect(await sideways(page)).toBe(0);
-          await picture(page, name('3-three-levels'));
-          await page.locator('[data-tree-row="typecheck|direnv>bash#more"] button').click();
-          await settled(page);
-          await picture(page, name('4-more-open'));
-          await page.getByRole('radio', { name: 'By program' }).click();
-          await page.locator('[data-tree-row="word:bun"] button').click();
-          await settled(page);
-          expect(await sideways(page)).toBe(0);
-          await picture(page, name('5-by-program'));
-          await page.getByRole('radio', { name: 'By kind of work' }).click();
-          await page.locator('[data-tree-filter] button:has-text("Tests")').click();
-          await settled(page);
-          await picture(page, name('6-filter-kind'));
-          await page.locator('[data-tree-filter] button:has-text("Tests")').click();
-          await page.locator('[data-tree-filter] input').fill('nix');
-          await settled(page);
-          expect(await sideways(page)).toBe(0);
-          await picture(page, name('7-filter-program'));
-          expect(run.errors).toEqual([]);
-        }));
+        scene.open(
+          { width, scheme: look.endsWith('dark') ? 'dark' : 'light' },
+          async (page, run) => {
+            const name = (state: string) => `${width}-${look}-${state}`;
+            await open(page, run, `scene=more&look=${look}`);
+            await picture(page, name('1-closed'), scale);
+            expect(await page.locator('[data-command-tree]').count()).toBe(0);
+            await reveal(page);
+            expect(await sideways(page)).toBe(0);
+            await picture(page, name('2-biggest-open'), scale);
+            await page.locator('[data-tree-row="typecheck|direnv"] button').click();
+            await page.locator('[data-tree-row="typecheck|direnv>bash"] button').click();
+            await page.locator('[data-tree-row="typecheck|direnv>bash>nix"] button').click();
+            await settled(page);
+            expect(await sideways(page)).toBe(0);
+            await picture(page, name('3-three-levels'), scale);
+            await page.locator('[data-tree-row="typecheck|direnv>bash#more"] button').click();
+            await settled(page);
+            await picture(page, name('4-more-open'), scale);
+            await page.getByRole('radio', { name: 'By program' }).click();
+            await page.locator('[data-tree-row="word:bun"] button').click();
+            await settled(page);
+            expect(await sideways(page)).toBe(0);
+            await picture(page, name('5-by-program'), scale);
+            await page.getByRole('radio', { name: 'By kind of work' }).click();
+            await page.locator('[data-tree-filter] button:has-text("Tests")').click();
+            await settled(page);
+            await picture(page, name('6-filter-kind'), scale);
+            await page.locator('[data-tree-filter] button:has-text("Tests")').click();
+            await page.locator('[data-tree-filter] input').fill('nix');
+            await settled(page);
+            expect(await sideways(page)).toBe(0);
+            await picture(page, name('7-filter-program'), scale);
+            expect(run.errors).toEqual([]);
+          },
+          context,
+        ));
     it('says "measured from now on" when there is nothing yet', () =>
-      scene.open({ width, scheme: 'light' }, async (page, run) => {
-        await open(page, run, 'scene=empty');
-        await reveal(page);
-        expect(await page.locator('[data-tree-say]').textContent()).toContain('Measured from now on.');
-        expect(await sideways(page)).toBe(0);
-        await picture(page, `${width}-studio-default-light-8-empty`);
-        expect(run.errors).toEqual([]);
-      }));
+      scene.open(
+        { width, scheme: 'light' },
+        async (page, run) => {
+          await open(page, run, 'scene=empty');
+          await reveal(page);
+          expect(await page.locator('[data-tree-say]').textContent()).toContain('Measured from now on.');
+          expect(await sideways(page)).toBe(0);
+          await picture(page, `${width}-studio-default-light-8-empty`, scale);
+          expect(run.errors).toEqual([]);
+        },
+        context,
+      ));
   });
