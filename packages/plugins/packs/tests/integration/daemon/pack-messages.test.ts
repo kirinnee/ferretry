@@ -14,12 +14,21 @@ import daemon from '../../../daemon/index.ts';
 
 const iso = (minutesAgo: number): Instant => new Date(Date.now() - minutesAgo * 60_000).toISOString() as Instant;
 
-function pack() {
+function pack(endedHoursAgo?: number) {
   const ferrets = new FakeFerrets();
   const base = { harness: 'claude-code', runner: 'tmux', folder: '/work', createdAt: iso(200) } as const;
   ferrets.add({ ...base, id: ferretId('lead'), name: 'lead', role: 'lead', state: 'working', stateAt: iso(1) });
   for (const name of ['tobi', 'odo'])
     ferrets.add({ ...base, id: ferretId(name), name, parent: ferretId('lead'), state: 'working', stateAt: iso(5) });
+  if (endedHoursAgo !== undefined)
+    ferrets.add({
+      ...base,
+      id: ferretId('old'),
+      name: 'old',
+      parent: ferretId('lead'),
+      state: 'stopped',
+      stateAt: iso(endedHoursAgo * 60),
+    });
   return ferrets;
 }
 
@@ -81,6 +90,52 @@ describe('the pack messages route', () => {
       );
       expect(withNotices.messages.map(m => m.from.kind)).toContain('ferretry');
       expect(withNotices.ferretryTotal).toBe(0);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('a helper that ended three hours ago is still in the pack: what it wrote is drawn under its name and what was sent to it is read', async () => {
+    const mailbox = new LedgerMailbox();
+    mailbox.seed(ferretId('lead'), queued('a', 200, { from: 'old', fromName: 'old' }));
+    mailbox.seed(ferretId('old'), queued('b', 210, { from: 'lead', fromName: 'lead' }));
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack(3) }, uses: { mailbox } });
+    try {
+      const read = PackMessagesSchema.parse((await h.request('GET', '/v1/ferrets/lead/pack/messages')).json());
+      expect(read.members.map(member => member.name)).toContain('old');
+      expect(read.fromOutsideTotal).toBe(0);
+      expect(read.notRead).toBe(0);
+      expect(read.messages.map(m => [m.from.kind === 'ferret' ? m.from.name : m.from.kind, m.to.name])).toEqual([
+        ['old', 'lead'],
+        ['lead', 'old'],
+      ]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('past the member cap the live ferrets are read first, the rest are counted, and every ferret still names its messages', async () => {
+    const ferrets = pack();
+    const base = { harness: 'claude-code', runner: 'tmux', folder: '/work', createdAt: iso(200) } as const;
+    for (let n = 0; n < 70; n += 1)
+      ferrets.add({
+        ...base,
+        id: ferretId(`h${n}`),
+        name: `h${n}`,
+        parent: ferretId('lead'),
+        state: n < 62 ? 'working' : 'stopped',
+        stateAt: iso(1),
+      });
+    const mailbox = new LedgerMailbox();
+    mailbox.seed(ferretId('lead'), queued('late', 2, { from: 'h69' }));
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets }, uses: { mailbox } });
+    try {
+      const read = PackMessagesSchema.parse((await h.request('GET', '/v1/ferrets/lead/pack/messages')).json());
+      expect(mailbox.reads).toBe(64);
+      expect(read.notRead).toBe(3 + 70 - 64);
+      expect(read.members).toHaveLength(73);
+      expect(read.fromOutsideTotal).toBe(0);
+      expect(read.messages.map(m => (m.from.kind === 'ferret' ? m.from.name : m.from.kind))).toEqual(['h69']);
     } finally {
       await h.stop();
     }

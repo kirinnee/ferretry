@@ -67,12 +67,15 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   a helper may write to another helper with `fy send <name>` (it cannot stop or read one), and the message is recorded at the
   receiver like any other. It reads each member's **delivery queue** (every message, one row per sender) and then the **send
   ledger** for rows the queue lacks (a direct send to an interactive ferret); the ledger alone would keep only the first sender
-  of a combined delivery. A member's two stores are read once for the pack (four members at a time, at most 64 members, shared by
-  concurrent viewers and kept for 30 s), so a pack of dozens costs a whole store per member, not per refresh. The senders are a
+  of a combined delivery. The pack is its whole **lineage**: ended helpers count however long ago they stopped (a helper that finished three hours ago
+  is still drawn, and what it wrote is shown under its name). A member's two stores are read once for the pack (four members at a
+  time, at most 64 members — the live ones first, the longest-ended left out and counted in `notRead` — shared by concurrent
+  viewers and kept for 30 s, as rows of id, time, sender and outcome only: no message text is ever kept), so a pack of dozens
+  costs a whole store per member, not per refresh. The senders are a
   ferret of the pack, **You** (a person writing in a ferret's chat) and **Ferretry** (the daemon's own notices: the Warden,
   Agenda, Board…), which are left out unless `ferretry=1` and counted in `ferretryTotal`. The answer states what it cannot see:
   `unreadable` (a member whose store would not open), `notRead` (members past the 64) and `fromOutsideTotal` (sent to the pack by
-  a ferret outside it, not drawn). It does **not** count messages from a pack member to someone outside the pack — they sit in
+  a ferret the registry does not list as part of it — from outside, or archived — not drawn). It does **not** count messages from a pack member to someone outside the pack — they sit in
   that other ferret's store, which is never opened — and a send refused at the route (a name nobody has, a ferret out of reach)
   was never accepted, so it has no record at all. The page says both in words. The diagram (`MessagesSection` in `packages/plugins/packs/app/features/pack-messages/`, one self-contained element
   the Pack page hosts: it owns its read, its styles (`fy-pm-*`) and its state, **closed until opened and remembered on this device**;

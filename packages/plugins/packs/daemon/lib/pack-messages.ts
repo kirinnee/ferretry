@@ -1,12 +1,17 @@
 /**
  * THE PACK'S MESSAGES (`GET /v1/ferrets/:ferretId/pack/messages`; docs/pack-mode.md): a pure fold of what each member's
- * Mailbox stores say was sent TO it. Names, times and an outcome word — never a message's text, which is read here only so a
- * row can be told apart and is dropped at once.
+ * Mailbox stores say was sent TO it. Names, times and an outcome word — never a message's text: {@link reduceMail} keeps one
+ * small row per message (id, time, who, outcome) the moment a store is read and drops the rest, so nothing downstream, a cache
+ * included, ever holds a word anyone wrote.
  *
  * TWO STORES, ONE MESSAGE. The delivery queue holds EVERY message a ferret was sent (each sender of a combined delivery
  * separately); the send ledger holds what was typed, under the FIRST sender's id alone. A ledger row whose id the queue
  * already holds is the same message; one the queue lacks (a direct send to an interactive ferret) is added. So the queue
  * decides the outcome and the ledger only fills gaps.
+ *
+ * WHO IS IN THE PACK is the whole LINEAGE the Ferrets registry lists, ended helpers included: a helper that stopped three hours
+ * ago is still one of this pack's ferrets, so what it wrote is drawn under its name. A ferret the registry does not list (one
+ * archived, or from another pack) is the only kind counted as "outside".
  */
 import type { QueuedMessage, SendRecord } from '@ferretry/core-mailbox/contract';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -20,12 +25,22 @@ import {
   type PackSender,
 } from '../../contract/index.ts';
 
-/** What was read of one member's stores; a store that could not be read is `undefined`. */
+/** One message as the fold keeps it: no text, only who, when and what became of it. */
+export interface MailRow {
+  readonly id: string;
+  readonly at: string;
+  readonly kind: 'human' | 'agent' | 'daemon' | undefined;
+  readonly from: string | undefined;
+  readonly feature: string | undefined;
+  readonly outcome: PackMessageOutcome;
+}
+
+/** What was read of one member's stores. `unreadable` is set when either store would not open (what WAS read is still here). */
 export interface MemberMail {
   readonly id: string;
   readonly name: string;
-  readonly queue: readonly QueuedMessage[] | undefined;
-  readonly sends: readonly SendRecord[] | undefined;
+  readonly rows: readonly MailRow[];
+  readonly unreadable: boolean;
 }
 
 /** The limit a request asked for, clamped to what a read may return; anything unreadable is the default. */
@@ -55,23 +70,61 @@ const LEDGER_OUTCOME: Readonly<Record<SendRecord['fate'], PackMessageOutcome>> =
   cancelled: 'not-delivered',
 };
 
-/** Who sent it, as one of the three kinds of sender; `undefined` for a ferret outside the pack. */
-function senderOf(
-  kind: 'human' | 'agent' | 'daemon' | undefined,
-  from: string | undefined,
-  feature: string | undefined,
-  names: ReadonlyMap<string, string>,
-): PackSender | 'outside' {
-  if (kind === 'daemon') return { kind: 'ferretry', ...(feature === undefined ? {} : { feature }) };
-  if (from === undefined || from.trim() === '') return { kind: 'owner' };
-  const name = names.get(from);
-  return name === undefined ? 'outside' : { kind: 'ferret', id: from, name };
+/**
+ * One member's two stores, reduced to rows (the queue's first, then the ledger's rows the queue lacks). `undefined` is a store
+ * that would not open. The text of every message is dropped here.
+ */
+export function reduceMail(
+  queue: readonly QueuedMessage[] | undefined,
+  sends: readonly SendRecord[] | undefined,
+): { readonly rows: readonly MailRow[]; readonly unreadable: boolean } {
+  const rows: MailRow[] = [];
+  const queued = new Set<string>();
+  for (const message of queue ?? []) {
+    queued.add(message.id);
+    rows.push({
+      id: message.id,
+      at: message.enqueuedAt,
+      kind: message.sender,
+      from: message.from,
+      feature: message.by?.feature,
+      outcome: QUEUE_OUTCOME[message.state],
+    });
+  }
+  const seen = new Set(queued);
+  for (const send of sends ?? []) {
+    if (seen.has(send.sendId)) continue;
+    seen.add(send.sendId);
+    rows.push({
+      id: send.sendId,
+      at: send.acceptedAt,
+      kind: send.senderKind,
+      from: send.from,
+      feature: send.by?.feature,
+      outcome: send.withdrawn === true ? 'not-delivered' : LEDGER_OUTCOME[send.fate],
+    });
+  }
+  return { rows, unreadable: queue === undefined || sends === undefined };
 }
 
-/** The messages to the pack's members, newest first, cut to `limit`; `total` is how many there were before the cut. */
+/** Who sent it, as one of the three kinds of sender; `'outside'` for a ferret the lineage does not list. */
+function senderOf(row: MailRow, names: ReadonlyMap<string, string>): PackSender | 'outside' {
+  if (row.kind === 'daemon')
+    return { kind: 'ferretry', ...(row.feature === undefined ? {} : { feature: row.feature }) };
+  if (row.from === undefined || row.from.trim() === '') return { kind: 'owner' };
+  const name = names.get(row.from);
+  return name === undefined ? 'outside' : { kind: 'ferret', id: row.from, name };
+}
+
+/**
+ * The messages to the pack's members, newest first, cut to `limit`; `total` is how many there were before the cut.
+ * `lineage` is every ferret of the pack (the lead first, then its helpers in tree order, ended ones too): they name the senders
+ * and are the diagram's lifelines. `read` is the members whose stores were opened; `notRead` counts the rest.
+ */
 export function buildPackMessages(
   root: { readonly id: string; readonly name: string },
-  members: readonly MemberMail[],
+  lineage: readonly PackLifeline[],
+  read: readonly MemberMail[],
   options: {
     readonly limit: number;
     readonly includeFerretry: boolean;
@@ -79,53 +132,33 @@ export function buildPackMessages(
     readonly nowMs: number;
   },
 ): PackMessages {
-  const names = new Map(members.map(member => [member.id, member.name] as const));
-  const lifelines: PackLifeline[] = members.map(({ id, name }) => ({ id, name }));
+  const names = new Map(lineage.map(member => [member.id, member.name] as const));
   const found: PackMessage[] = [];
   let ferretryTotal = 0;
   let fromOutsideTotal = 0;
   let unreadable = 0;
-  for (const member of members) {
-    // One store that would not open leaves the answer for this member incomplete: it is counted, and what WAS read is still used.
-    if (member.queue === undefined || member.sends === undefined) unreadable += 1;
+  for (const member of read) {
+    if (member.unreadable) unreadable += 1;
     const to = { id: member.id, name: member.name };
-    const seen = new Set<string>();
-    const add = (id: string, at: string, sender: PackSender | 'outside', outcome: PackMessageOutcome): void => {
-      if (seen.has(id)) return;
-      seen.add(id);
-      if (sender === 'outside') {
-        fromOutsideTotal += 1;
-        return;
-      }
-      if (sender.kind === 'ferretry' && !options.includeFerretry) {
-        ferretryTotal += 1;
-        return;
-      }
-      found.push({ id: `${member.id}/${id}`, at: at as PackMessage['at'], from: sender, to, outcome });
-    };
-    for (const message of member.queue ?? [])
-      add(
-        message.id,
-        message.enqueuedAt,
-        senderOf(message.sender, message.from, message.by?.feature, names),
-        QUEUE_OUTCOME[message.state],
-      );
-    // The ledger's own rows: a combined delivery's row carries only the first sender, whose queue row is already seen.
-    const queued = new Set((member.queue ?? []).map(message => message.id));
-    for (const send of member.sends ?? [])
-      if (!queued.has(send.sendId))
-        add(
-          send.sendId,
-          send.acceptedAt,
-          senderOf(send.senderKind, send.from, send.by?.feature, names),
-          send.withdrawn === true ? 'not-delivered' : LEDGER_OUTCOME[send.fate],
-        );
+    for (const row of member.rows) {
+      const sender = senderOf(row, names);
+      if (sender === 'outside') fromOutsideTotal += 1;
+      else if (sender.kind === 'ferretry' && !options.includeFerretry) ferretryTotal += 1;
+      else
+        found.push({
+          id: `${member.id}/${row.id}`,
+          at: row.at as PackMessage['at'],
+          from: sender,
+          to,
+          outcome: row.outcome,
+        });
+    }
   }
   found.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return {
     root: { id: root.id, name: root.name },
     at: instantFromEpochMs(options.nowMs),
-    members: lifelines,
+    members: lineage.map(({ id, name }) => ({ id, name })),
     total: found.length,
     messages: found.slice(0, options.limit),
     ferretryTotal,

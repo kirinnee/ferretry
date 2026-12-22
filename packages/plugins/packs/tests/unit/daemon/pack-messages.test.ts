@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import type { QueuedMessage, SendRecord } from '@ferretry/core-mailbox/contract';
 import should from 'should';
 import { PackMessagesSchema } from '../../../contract/index.ts';
-import { buildPackMessages, type MemberMail, messagesLimit } from '../../../daemon/lib/pack-messages.ts';
+import { buildPackMessages, type MemberMail, messagesLimit, reduceMail } from '../../../daemon/lib/pack-messages.ts';
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
 const at = (minutesAgo: number): string => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -36,13 +36,15 @@ const sent = (sendId: string, minutesAgo: number, extra: Partial<SendRecord> = {
 const mail = (id: string, queue: readonly QueuedMessage[] = [], sends: readonly SendRecord[] = []): MemberMail => ({
   id,
   name: id,
-  queue,
-  sends,
+  ...reduceMail(queue, sends),
 });
 /** A member whose stores would not open. */
-const unread = (id: string): MemberMail => ({ id, name: id, queue: undefined, sends: undefined });
-const build = (members: readonly MemberMail[], over: Partial<Parameters<typeof buildPackMessages>[2]> = {}) =>
-  buildPackMessages(ROOT, members, { limit: 50, includeFerretry: false, notRead: 0, nowMs: NOW, ...over });
+const unread = (id: string): MemberMail => ({ id, name: id, ...reduceMail(undefined, undefined) });
+const build = (
+  members: readonly MemberMail[],
+  over: Partial<Parameters<typeof buildPackMessages>[3]> = {},
+  lineage: readonly { id: string; name: string }[] = members.map(({ id, name }) => ({ id, name })),
+) => buildPackMessages(ROOT, lineage, members, { limit: 50, includeFerretry: false, notRead: 0, nowMs: NOW, ...over });
 
 describe('messagesLimit', () => {
   it('should default, clamp and ignore junk', () => {
@@ -169,5 +171,40 @@ describe('buildPackMessages', () => {
     should(out.unreadable).equal(1);
     should(out.notRead).equal(4);
     should(out.members.map(m => m.id)).eql(['lead', 'tobi']);
+  });
+});
+
+describe('the whole lineage names the senders', () => {
+  it('should draw what a helper that ended long ago wrote, under its name, and not call it outside', () => {
+    // 'odo' ended three hours ago: it is in the lineage but its stores were not read.
+    const lineage = [
+      { id: 'lead', name: 'lead' },
+      { id: 'tobi', name: 'tobi' },
+      { id: 'odo', name: 'odo' },
+    ];
+    const out = build([mail('lead', [queued('x', 30, { from: 'odo' })]), mail('tobi')], { notRead: 1 }, lineage);
+    should(out.fromOutsideTotal).equal(0);
+    should(out.messages.map(m => (m.from.kind === 'ferret' ? m.from.name : m.from.kind))).eql(['odo']);
+    should(out.members.map(m => m.id)).eql(['lead', 'tobi', 'odo']);
+    should(out.notRead).equal(1);
+  });
+  it('should count a sender the lineage does not list as outside, and nothing else', () => {
+    const out = build([mail('lead', [queued('x', 3, { from: 'archived-one' })])]);
+    should(out.fromOutsideTotal).equal(1);
+  });
+});
+
+describe('reduceMail', () => {
+  it('should keep id, time, sender and outcome and no word anyone wrote', () => {
+    const { rows } = reduceMail([queued('a', 5, { from: 'tobi' })], [sent('b', 4)]);
+    should(JSON.stringify(rows)).not.containEql('SECRET');
+    should(rows.map(row => Object.keys(row).sort())).eql(
+      rows.map(() => ['at', 'feature', 'from', 'id', 'kind', 'outcome']),
+    );
+  });
+  it('should say a store that would not open, keeping what the other gave', () => {
+    const { rows, unreadable } = reduceMail([queued('a', 5, { from: 'tobi' })], undefined);
+    should(unreadable).equal(true);
+    should(rows).have.length(1);
   });
 });

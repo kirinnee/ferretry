@@ -93,11 +93,11 @@ export interface DiagramScale {
 }
 export const ZOOM_STEPS: readonly DiagramScale[] = [
   { column: 84, row: 26 },
-  { column: 120, row: 34 },
-  { column: 168, row: 44 },
+  { column: 140, row: 44 },
+  { column: 190, row: 56 },
 ];
 export const DEFAULT_ZOOM = 1;
-export const DEFAULT_SCALE: DiagramScale = { column: 120, row: 34 };
+export const DEFAULT_SCALE: DiagramScale = { column: 140, row: 44 };
 /** Room above the lifelines for their names. */
 export const HEADER_HEIGHT = 44;
 
@@ -108,6 +108,8 @@ export interface Arrow {
   readonly y: number;
   readonly x1: number;
   readonly x2: number;
+  /** Where its words sit: the middle of a GAP between two lifelines, never on one. */
+  readonly labelX: number;
   readonly dashed: boolean;
 }
 
@@ -131,6 +133,9 @@ export function arrowsOf(
         y: HEADER_HEIGHT + row * scale.row + scale.row / 2,
         x1: centre(from),
         x2: centre(to),
+        labelX:
+          Math.min(centre(from), centre(to)) +
+          (Math.floor((Math.abs(from.index - to.index) - 1) / 2) + 0.5) * scale.column,
         dashed: message.outcome === 'not-delivered' || message.outcome === 'unsure',
       },
     ];
@@ -150,6 +155,15 @@ const OUTCOME_WORDS: Readonly<Record<PackMessageOutcome, string>> = {
   'not-delivered': 'not delivered',
 };
 export const outcomeWord = (outcome: PackMessageOutcome): string => OUTCOME_WORDS[outcome];
+
+/** The few words that fit in one gap of the diagram, under the arrow; a delivered message needs none. */
+const SHORT_WORDS: Readonly<Record<PackMessageOutcome, string>> = {
+  delivered: '',
+  waiting: 'waiting',
+  unsure: 'may have landed',
+  'not-delivered': 'not delivered',
+};
+export const shortOutcomeWord = (outcome: PackMessageOutcome): string => SHORT_WORDS[outcome];
 
 /** `10:42` for today, `Dec 21, 10:42` for another day, in the reader's own zone (or `timeZone`, for a test). */
 export function clockWords(at: string, nowMs: number, timeZone?: string): string {
@@ -182,13 +196,15 @@ export function limitNotes(read: PackMessages): readonly string[] {
   const notes: string[] = [];
   if (read.unreadable > 0)
     notes.push(
-      `${read.unreadable === 1 ? '1 ferret’s' : `${read.unreadable} ferrets’`} messages could not be read, so what was sent to ${read.unreadable === 1 ? 'it is' : 'them are'} missing.`,
+      `${read.unreadable === 1 ? '1 ferret’s' : `${read.unreadable} ferrets’`} messages could not be read, so what was sent to ${read.unreadable === 1 ? 'it is' : 'them is'} missing.`,
     );
   if (read.notRead > 0)
-    notes.push(`${read.notRead} more ferrets are in this pack than one read opens: what was sent to them is missing.`);
+    notes.push(
+      `${read.notRead} more ${read.notRead === 1 ? 'ferret is' : 'ferrets are'} in this pack than one read opens (the ones that ended longest ago are left out): what was sent to ${read.notRead === 1 ? 'it is' : 'them is'} missing.`,
+    );
   if (read.fromOutsideTotal > 0)
     notes.push(
-      `${read.fromOutsideTotal} ${read.fromOutsideTotal === 1 ? 'message was' : 'messages were'} sent to this pack by a ferret outside it and ${read.fromOutsideTotal === 1 ? 'is' : 'are'} not drawn.`,
+      `${read.fromOutsideTotal} ${read.fromOutsideTotal === 1 ? 'message was' : 'messages were'} sent to this pack by a ferret this machine does not list as part of it (from outside, or archived) and ${read.fromOutsideTotal === 1 ? 'is' : 'are'} not drawn.`,
     );
   notes.push(
     'Messages from a pack member to someone outside the pack are not drawn. A message the daemon refused before it was accepted leaves no record, so it is not drawn either.',

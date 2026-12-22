@@ -50,6 +50,20 @@ describe('Who wrote to whom on the Pack page', () => {
           );
           expect(colours).toHaveLength(6);
           for (const [index, colour] of colours.entries()) expect(colour).not.toBe(colours[index + 1]);
+          // Every time and outcome word sits inside ONE gap between two lifelines, so no word lies on a line.
+          const crossing = await page.evaluate(() => {
+            const lines = [...document.querySelectorAll('.fy-pm-body > line')].map(line =>
+              Number(line.getAttribute('x1')),
+            );
+            const body = document.querySelector('.fy-pm-body') as SVGElement;
+            const scaleX = body.getBoundingClientRect().width / Number(body.getAttribute('width'));
+            const left = body.getBoundingClientRect().left;
+            return [...document.querySelectorAll('.fy-pm-body text')].filter(text => {
+              const box = text.getBoundingClientRect();
+              return lines.some(x => left + x * scaleX > box.left + 1 && left + x * scaleX < box.right - 1);
+            }).length;
+          });
+          expect(crossing).toBe(0);
           // A dashed arrow, and its words beside it, for what did not arrive.
           expect(
             await page.locator('[data-outcome="not-delivered"] line').first().getAttribute('stroke-dasharray'),
@@ -96,6 +110,21 @@ describe('Who wrote to whom on the Pack page', () => {
       expect(await page.locator('[data-pack-messages-cap]').innerText()).toBe(
         'Showing the newest 100 of 120 messages.',
       );
+      // It opens on the NEWEST message (scrolled to the bottom), and the names stay at the top as the messages scroll under them.
+      const scrolled = await page.evaluate(
+        () => (document.querySelector('[data-pack-messages-board]') as HTMLElement).scrollTop,
+      );
+      expect(scrolled).toBeGreaterThan(0);
+      await run.shot(page, '1280-light-long-newest', { fullPage: true });
+      await page.evaluate(() => {
+        const board = document.querySelector('[data-pack-messages-board]') as HTMLElement;
+        board.scrollTop = board.scrollTop - 700;
+      });
+      await settled(page);
+      const board = await page.locator('[data-pack-messages-board]').boundingBox();
+      const head = await page.locator('.fy-pm-head').boundingBox();
+      expect(Math.abs((head?.y ?? -1) - (board?.y ?? -2))).toBeLessThan(2);
+      await run.shot(page, '1280-light-long-scrolled', { fullPage: true });
       await page.click('[aria-label="Zoom in"]');
       await settled(page);
       await run.shot(page, '1280-light-long', { fullPage: true });

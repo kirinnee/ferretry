@@ -24,7 +24,20 @@ const MESSAGES_ASKED = 200;
 /** The one route this section reads: the Packs endpoints client, narrowed to it. */
 export type MessagesApi = Pick<ReturnType<typeof endpointsClient<typeof PacksEndpoints>>, 'messages'>;
 
-export function MessagesSection({
+/**
+ * The section for one ferret's pack. Everything it holds (the answer, the notices switch) belongs to THAT pack, so the section is
+ * keyed by `subject`: another ferret's page starts with nothing of this one's.
+ */
+export function MessagesSection(props: {
+  readonly api: MessagesApi;
+  readonly subject: string | undefined;
+  readonly live: boolean;
+  readonly phone: boolean;
+}) {
+  return <PackMessagesOf key={props.subject ?? ''} {...props} />;
+}
+
+function PackMessagesOf({
   api,
   subject,
   live,

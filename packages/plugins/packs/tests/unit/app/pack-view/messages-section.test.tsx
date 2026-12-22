@@ -105,6 +105,25 @@ describe('the Pack page’s messages section', () => {
     await settle();
     expect(fake.calls.at(-1)?.query).toEqual({ limit: '200', ferretry: '1' });
   });
+  it('starts clean for another ferret: its page shows nothing of the first one’s answer', async () => {
+    messagesOpenPreference.write('open');
+    const fake = port();
+    view = await mount(<MessagesSection api={fake.api as never} live phone={false} subject="f-mara" />);
+    await settle();
+    expect(view.container.querySelectorAll('[data-pack-message]')).toHaveLength(7);
+    const hold: { release: () => void } = { release: () => {} };
+    const slow = {
+      messages: async () =>
+        await new Promise(done => {
+          hold.release = () => done({ ...mockupMessages(), messages: [], total: 0 });
+        }),
+    };
+    await view.render(<MessagesSection api={slow as never} live phone={false} subject="f-other" />);
+    await settle();
+    expect(view.container.querySelectorAll('[data-pack-message]')).toHaveLength(0);
+    expect(view.container.textContent).toContain('Reading the messages');
+    hold.release();
+  });
   it('draws a list on a phone', async () => {
     messagesOpenPreference.write('open');
     view = await draw(port(), true, true);

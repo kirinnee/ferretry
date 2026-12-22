@@ -79,6 +79,21 @@ describe('the message model', () => {
       expect(arrow.x2).toBeLessThan(size.width);
     }
   });
+  it('should put each arrow’s words in the middle of a gap between lifelines, never on one', () => {
+    const lines = model.lifelinesOf(read, read.messages, {});
+    const arrows = model.arrowsOf(model.inTimeOrder(read.messages), lines, model.DEFAULT_SCALE);
+    const centres = new Set(
+      lines.map(line => line.index * model.DEFAULT_SCALE.column + model.DEFAULT_SCALE.column / 2),
+    );
+    for (const arrow of arrows) {
+      expect(centres.has(arrow.labelX)).toBe(false);
+      expect(arrow.labelX).toBeGreaterThan(Math.min(arrow.x1, arrow.x2));
+      expect(arrow.labelX).toBeLessThan(Math.max(arrow.x1, arrow.x2));
+    }
+    // mara → odo crosses four gaps: its words sit in the second, between tobi and ines, not on a line.
+    const long = arrows.find(arrow => arrow.message.id === 'f-odo/m1');
+    expect(long?.labelX).toBe(model.DEFAULT_SCALE.column * 2);
+  });
   it('should say the cap, the clock and the limits in words', () => {
     expect(model.capWords(200, 612)).toBe('Showing the newest 200 of 612 messages');
     expect(model.capWords(5, 5)).toBeUndefined();
@@ -87,7 +102,9 @@ describe('the message model', () => {
     expect(model.lineWords(read.messages[0] as (typeof read.messages)[number], NOW, 'UTC')).toBe('ines → wren, 11:55');
     const notes = model.limitNotes({ ...read, unreadable: 2, notRead: 3, fromOutsideTotal: 1 });
     expect(notes.join(' ')).toContain('2 ferrets’ messages could not be read');
-    expect(notes.join(' ')).toContain('3 more ferrets');
+    expect(notes.join(' ')).toContain('3 more ferrets are in this pack than one read opens');
+    expect(notes.join(' ')).toContain('what was sent to them is missing');
+    expect(notes.join(' ')).toContain('ended longest ago');
     expect(model.limitNotes(read).join(' ')).toContain(
       'Messages from a pack member to someone outside the pack are not drawn.',
     );
@@ -158,6 +175,17 @@ describe('the message diagram', () => {
     expect(rows).toHaveLength(7);
     expect(rows[0]?.textContent).toContain('ines → wren');
     expect(rows[0]?.textContent).toContain('waiting to be typed');
+  });
+  it('should keep the names in a sticky row and open scrolled to the newest message', async () => {
+    const mounted = await draw();
+    expect(mounted.container.querySelector('.fy-pm-head')).not.toBeNull();
+    expect(mounted.container.querySelectorAll('.fy-pm-head [data-pack-messages-line]')).toHaveLength(6);
+  });
+  it('should not say nobody wrote when part of the answer could not be read', async () => {
+    const mounted = await draw({}, { ...mockupMessages(), messages: [], total: 0, unreadable: 2 });
+    const words = mounted.container.querySelector('[data-pack-messages-empty]')?.textContent ?? '';
+    expect(words).not.toContain('No one in this pack has written');
+    expect(words).toContain('not proof that no one wrote');
   });
   it('should say when the read failed', async () => {
     const mounted = await draw({ read: { kind: 'failed', message: 'down' } });

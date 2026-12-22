@@ -129,6 +129,13 @@
   color: var(--fg);
   display: block;
 }
+/* The names stay at the top while the messages scroll under them; their solid background hides the lifelines' tops. */
+.fy-pm-board .fy-pm-head {
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
 .fy-pm-name {
   font-size: var(--text-xs);
   font-weight: 600;
