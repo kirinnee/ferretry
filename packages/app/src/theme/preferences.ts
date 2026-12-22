@@ -235,14 +235,16 @@ export class ThemePreferenceStore {
 
   /** "Don't change my colours when I change style". */
   setKeepPalette(keepPalette: boolean): ThemePreference {
+    const current = this.snapshot();
     this.#lookChosen = true;
-    return this.#commit({ ...this.snapshot(), keepPalette }, true);
+    return this.#commit({ ...current, keepPalette }, true);
   }
 
   /** An explicit pick: the palette is the person's from now on, so a later style change keeps it. */
   setPalette(palette: PaletteId): ThemePreference {
+    const current = this.snapshot();
     this.#lookChosen = true;
-    return this.#commit({ ...this.snapshot(), palette, keepPalette: true }, true);
+    return this.#commit({ ...current, palette, keepPalette: true }, true);
   }
 
   setMode(mode: ThemeMode): ThemePreference {

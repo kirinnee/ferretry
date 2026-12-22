@@ -30,8 +30,11 @@ default look; `tests/unit/pre-paint.test.ts` fails if the two ever differ.
 - **Studio is named, not inherited.** Anything that wants the plain look says `studio` by name (a palette no style brings,
   `lookOfPalette`'s fallback; a test about something other than the default look). The accessibility look, High contrast, comes
   with the Accessible style and is untouched.
-- **No flash.** The first frame is Paint already: `pre-paint.js` sets the attributes before the stylesheet paints, and
-  the manifest's launch colour is Watercolour's.
+- **The bare stylesheet is Studio's, by its own flag.** What a page with no `data-palette` draws in dark mode is one more
+  fact, so it has its own flag: the palette pack marked `baseline: true` (Studio) supplies the unqualified dark block, and the
+  generator checks there is exactly one. Moving the default look moves none of the bare tokens.
+- **No flash.** The first frame is Paint already: `pre-paint.js` sets the attributes before the stylesheet paints, the
+  manifest's launch colour is Watercolour's night sky, and the page preloads the heading font so no heading jumps when it arrives.
 
 ## The rule
 

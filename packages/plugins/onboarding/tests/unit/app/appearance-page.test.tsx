@@ -105,8 +105,8 @@ describe('the look a person starts with', () => {
       />,
     );
     const checked = (label: string): string[] =>
-      [...(view?.container.querySelectorAll(`[aria-label="${label}"] [data-checked="true"]`) ?? [])].map(
-        card => card.getAttribute('data-setup-choice') ?? '',
+      [...(view?.container.querySelectorAll(`[aria-label="${label}"] [data-selected="true"]`) ?? [])].map(
+        card => card.getAttribute('data-choice') ?? '',
       );
     expect(checked('Style')).toEqual(['paint']);
     expect(checked('Palette')).toEqual(['watercolour']);

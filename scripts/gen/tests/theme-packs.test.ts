@@ -48,7 +48,7 @@ const font = (id: string, extra: Record<string, unknown> = {}): Record<string, u
 
 /** A valid tree: one default palette, one default style on it, one font. */
 const GOOD: Record<string, string> = {
-  'palette/ink/palette.ts': data(palette('ink', { default: true, order: 1 })),
+  'palette/ink/palette.ts': data(palette('ink', { default: true, baseline: true, order: 1 })),
   'palette/dawn/palette.ts': data(palette('dawn', { order: 5 })),
   'style/studio/style.ts': data(style('studio', { default: true, order: 1 })),
   'style/studio/style.css': "[data-style='studio'] { --radius-xs: 2px; }\n",
@@ -95,7 +95,7 @@ describe('theme pack generation', () => {
     expect(ts).toContain('export const STYLE_IDS = [\n  "studio",\n] as const;');
     expect(ts).toContain('export const FONT_IDS = [\n  "inter",\n] as const;');
     const css = files.get(THEME_PACKS_CSS) ?? '';
-    // @import first, then fonts, the default palette's dark baseline, then every palette in order.
+    // @import first, then fonts, the baseline palette's dark block, then every palette in order.
     // The ids script pre-paint reads: the same ids, in the same order, as the lists above.
     expect(files.get(THEME_IDS_JS)).toContain('window.fyThemeIds = {"style":["studio"],"palette":["ink","dawn"]};');
     expect(css.indexOf("@import '../theme/packs/style/studio/style.css';")).toBeLessThan(css.indexOf('@font-face'));
@@ -261,6 +261,14 @@ describe('a broken pack fails generation and names the pack path', () => {
     );
     const noDefault = { ...GOOD, 'palette/ink/palette.ts': data(palette('ink')) };
     expect(fail(noDefault)).toContain('exactly one palette pack must be `default: true`, found 0');
+  });
+
+  test('two baselines, or none', () => {
+    expect(fail({ ...GOOD, 'palette/dawn/palette.ts': data(palette('dawn', { baseline: true })) })).toContain(
+      `${PACKS}/palette: exactly one palette pack must be \`baseline: true\`, found 2`,
+    );
+    const noBaseline = { ...GOOD, 'palette/ink/palette.ts': data(palette('ink', { default: true })) };
+    expect(fail(noBaseline)).toContain('exactly one palette pack must be `baseline: true`, found 0');
   });
 
   test('a font a style names that is not a pack', () => {

@@ -241,6 +241,6 @@ describe('the pre-paint bootstrap and the theme module resolve identically', () 
         },
       },
     );
-    expect(attributes['data-theme']).toBe('studio-light');
+    expect(attributes['data-theme']).toBe('watercolour-light');
   });
 });
