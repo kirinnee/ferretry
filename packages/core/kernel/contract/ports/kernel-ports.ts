@@ -11,6 +11,7 @@ import type { DelegatePort } from './delegate.ts';
 import type { EventsPort } from './events.ts';
 import type { FetchPort } from './fetch.ts';
 import type { FileEventsPort } from './file-events.ts';
+import type { HelperChannelPort } from './helper-channel.ts';
 import type { HostFactsPort } from './host-facts.ts';
 import type { HostedPort } from './hosted.ts';
 import type { IdentityPort } from './identity.ts';
@@ -77,6 +78,11 @@ export interface KernelPorts {
   readonly hosted: HostedPort;
   /** Read-only facts about this machine from `/proc` and `/sys`; only for a manifest with `permissions.hostFacts`. */
   readonly hostFacts: HostFactsPort;
+  /**
+   * A one-shot, peer-attested socket to ONE helper program a child of ours starts (docker's credential helper); only for a
+   * manifest with `permissions.helperChannel`, which only Accounts may hold ({@link HelperChannelPort}).
+   */
+  readonly helperChannel: HelperChannelPort;
   /** THIS process's own `/proc/self/io` and `/proc/self/stat` counters and nothing else; only for a manifest with `permissions.selfCounters`. */
   readonly selfCounters: SelfCountersPort;
   /** Which directories the host polls instead of watching for file events; only for a manifest with `permissions.fileEvents`. */

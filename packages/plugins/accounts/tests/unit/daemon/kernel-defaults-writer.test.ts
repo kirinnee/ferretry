@@ -124,3 +124,22 @@ describe('the accounts defaults writer says why the kernel refused a write', () 
     should(error.message).equal('accounts.yaml does not check, so it was not changed; fix it first');
   });
 });
+
+describe('the docker sign-in line through the writer', () => {
+  it('should send the line only when this edit changed it, beside a held edit and not', async () => {
+    for (const held of [false, true]) {
+      const { writer, calls } = portNoting(held, BEFORE);
+      await writer.amend(file => ({ ...file, dockerSignIn: true }), 'refuse');
+      const edit = calls[0]!.edit as { patch: Record<string, unknown> };
+      should(edit.patch.dockerSignIn).equal(true);
+    }
+    const { writer, calls } = portNoting(false, { ...BEFORE, dockerSignIn: true });
+    await writer.amend(file => ({ ...file, sites: { 'a.example': 'three' } }), 'refuse');
+    should(Object.keys((calls[0]!.edit as { patch: object }).patch)).not.containEql('dockerSignIn');
+  });
+  it('should write an explicit false when it is turned off', async () => {
+    const { writer, calls } = portNoting(false, { ...BEFORE, dockerSignIn: true });
+    await writer.amend(file => ({ ...file, dockerSignIn: false }), 'refuse');
+    should((calls[0]!.edit as { patch: Record<string, unknown> }).patch.dockerSignIn).equal(false);
+  });
+});

@@ -211,7 +211,9 @@ export default implementDaemon(manifest, {
     const programProof = new KernelProgramProof(kernel.paths);
     const uses = new SecretUseService(
       vault,
-      new KernelSecretChildRunner(kernel.spawn, kernel.clock),
+      new KernelSecretChildRunner(kernel.spawn, kernel.clock, undefined, false, {
+        log: code => kernel.log.warn('vault: a killed boundary run was not seen to end in time', { code }),
+      }),
       environments,
       recipes,
       masks,

@@ -28,6 +28,16 @@ const issuesOf = (outcome: Extract<ConfigWriteOutcome, { kind: 'refused' }>): re
     message: issue.message,
   }));
 
+/** A held-beside edit: the changed lines merged section by section, and the docker line (a scalar, never merged) when it moved. */
+function held(
+  before: AccountDefaultsFile,
+  after: AccountDefaultsFile,
+  dockerChanged: boolean,
+): { readonly patch: Record<string, unknown>; readonly within: readonly string[] } {
+  const lines = changedLines(before, after);
+  return dockerChanged ? { ...lines, patch: { ...lines.patch, dockerSignIn: after.dockerSignIn } } : lines;
+}
+
 const SECTIONS = ['sites', 'projects', 'folders', 'switches'] as const;
 
 /**
@@ -82,9 +92,11 @@ export class KernelAccountDefaultsWriter implements AccountDefaultsWriter {
     // version keeps its own lines.
     // A write that only FOLLOWS an account act (a rename, a merge) names the lines it moves, so the judge does not take
     // them for a new choice: only an added line, or one the owner pointed at another account, needs its own proof.
+    // The docker switch is one top-level line; it is sent only when this edit changed it (a lines-only edit never touches it).
+    const dockerChanged = before.dockerSignIn !== after.dockerSignIn;
     const release = follows === true ? announceFollowedDefaults(before, after) : undefined;
     const outcome = await this.config
-      .writeAsOwner(this.def, undefined, changedLines(before, after))
+      .writeAsOwner(this.def, undefined, held(before, after, dockerChanged))
       .finally(() => release?.());
     switch (outcome.kind) {
       case 'written':
