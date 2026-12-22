@@ -190,7 +190,6 @@ the new ask there.
   questions or more, or its `-q` questions are wanted at different paces (one "now", one "next week"). The warning
   says both rules: independent decisions belong in two agendas, dependent ones share one. The heuristic is
   `twoDecisionSignals` in `packages/core/asks/cli/lib/two-decisions.ts`.
-- **A held configuration change** (`--confirms`) is its own item.
 
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
@@ -343,7 +342,7 @@ fields every item already carries, so an item from any daemon reads as exactly o
 says what that field cannot: the sub-state, what the ferret is doing, and the nudge clock. `parked` is what says
 the item rests; a `resting` with nothing parked is dropped on the next write.
 
-**Who is exempt.** An answer still CLOSES what the daemon acts on: a held configuration change (`--confirms`), an
+**Who is exempt.** An answer still CLOSES what the daemon acts on: an
 input, an old gate item read before the migration, and every item the daemon raised for itself
 (`restsOnAnswer`). A task ask is no exception to resting: its agenda rests on the answer ([Task asks](#task-asks)).
 
@@ -847,63 +846,29 @@ answer moves a task. So the grammars the daemon writes `sourceRef` in — `lanes
 ## Confirming a configuration change
 
 An edit that loosens what the machine may spend or do is **held** until the owner confirms it
-([config-files.md](config-files.md#how-a-file-is-read)). A ferret must not confirm, so it raises an item whose
-**Allow is the confirmation** — the owner answers it and nothing else has to be run:
+([config-files.md](config-files.md#how-a-file-is-read)). In 5.0 **only the owner confirms it**, and only in two
+places, both by the held edit's etag so nobody confirms an edit they did not see:
+
+- in the app, **Settings › Files**, with a passkey proved for that act (`loosen-config`);
+- at the machine, `fy config confirm <file>`.
+
+Both are `POST /v1/config/confirm`, judged by Gate. **No agenda answer confirms anything.** The 4.x
+`fy agenda add --confirms <file>`, whose Allow was the confirmation, is gone: the CLI has no such flag, and the
+agenda route answers `410 gone` to a request that still names `confirms`.
+
+**A ferret's held edit.** `config.write` answers that the edit is held, names the owner's two places above, and
+says that nothing the ferret runs confirms it. A ferret that needs the change asks the owner to look with a
+plain to-do, never an item whose answer reads as an approval:
 
 ```
-fy agenda add "Allow the Jev price correction?" --title "Jev price correction" \
-  --context "The Warden overcharges every run until it is on" --confirms warden.yaml
+fy agenda add "Please review the held change to warden.yaml" --kind todo \
+  --context "It turns on the Jev price correction; the Warden overcharges every run until it is on"
 ```
 
-- **Raising.** `--confirms <file>` names the file; the daemon looks up its held edit and records on the item
-  (`confirms`) the edit's digest — its etag, the same one `fy config confirm` confirms by — and each loosening
-  in the daemon's words. The caller never supplies either. A file with no held change is refused and nothing
-  is raised. The daemon writes the item: a choice of **Allow** (swipe right), **Deny** (left) and **Discard
-  change** (up), and a premise that is the change itself followed by "Allow applies this change to
-  warden.yaml." (the raiser's own `--premise` follows, when it fits). `--kind`, `--option`, `--question` and
-  `--up` are refused beside `--confirms`.
-- **Allow** puts the held edit into effect **only if it still has the recorded digest**. If the file was edited
-  after the item was raised, nothing is confirmed: the item is restated with the change as it is now
-  (`confirms.restated`, the new premise kept as a daemon revision, the owner's turn again) and the answer is
-  refused `409 config_changed` so the owner reads it again. If no change waits any more (confirmed elsewhere,
-  reverted), the item is closed and the answer refused `409` saying so.
-- **Deny** closes the item and touches nothing: the held edit stays held, the tighter version in effect.
-- **Discard change** drops the held edit — the file goes back to the version in effect (a new file that was
-  never in effect is removed) — under the same digest rule.
-- The ferret reads the outcome with the owner's answer: `confirmed warden.yaml: the change is in effect`,
-  `denied: …`, `discarded …`, then the owner's own note.
-
-**Who may answer.** Only the owner, enforced in the daemon, never in the app:
-
-| Caller                                                       | Allow / Discard change                                                                                                                                                     |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fy` at the machine (admin token, ungoverned)                | yes, as `fy config confirm` is                                                                                                                                             |
-| a paired device (the app), relayed or not                    | the file's grant on `configure`; Allow also a fresh passkey proof that already existed when the request was admitted (the app asks for one as `loosen-config` and resends) |
-| a ferret's own `fy agenda done --choice Allow` (its session) | refused `403`, before the file or the item is touched                                                                                                                      |
-| an agent token (a warden, any `peer:`/`warden:` caller)      | refused `403`                                                                                                                                                              |
-| a caller nothing can say the grants of                       | refused `403`                                                                                                                                                              |
-
-The rule is the config files' own (`heldEditRefusal`, shared with `POST /v1/config/confirm`): the fleet's `use`
-grant, the file's grant on `configure`, and for Allow from a governed device the passkey. Allow and Discard
-change are written to the security log as `fleet.configured` (`config-confirm` / `config-discard`,
-`via: agenda`) naming the caller — a paired device by its id — and the file's `kind` (`warden`, `pack`, `accountDefaults` …; never its name or path), exactly as a confirmation in Settings is
-([audit.md](audit.md)); Deny changes nothing and is not recorded. The state
-machine refuses any non-owner answer to such an item a second time. A ferret may still close its own item
-unanswered (`fy agenda dismiss`). A ferret on its own session credential is always itself here, whatever
-header it sends. As for every admin-token caller WITHOUT one, telling the owner's shell from a ferret's
-rests on the session header the CLI sends ([grants.md](grants.md)): an honest-client boundary, not a
-cryptographic one — the same boundary `fy config confirm` has.
-
-**Declared gap: the agenda does not yet say "admin token".** The board and the lane sets record a call on the
-admin token with no session credential as `admin-token` ([agent-tools.md](agent-tools.md#who-a-ferret-may-be-every-route-says)).
-The agenda still records that caller as the person, so an item a ferret closed with `fy` and no session reads
-"done by you". Its authority is right (the token is the owner's at the machine); only the label is not. Since a
-ferret's `fy` and MCP server present its own credential ([secrets.md](secrets.md#what-a-ferrets-fy-presents)),
-a current ferret on this machine's loopback is recorded as itself. "Done by you" still appears for an admin-token
-act with no session header from: a pane whose credential is from before the `fys_` prefix; an MCP server
-started before that change, until its pane restarts; a daemon on a wildcard, LAN or tailscale bind, which does
-not take ferret credentials; `fy --as-owner`; `FY_TOKEN` set in a pane; and any process that reads
-`api-token` itself. It closes only with an `admin-token` label beside the agenda's own `resolvedBy`.
+**Declared GAP: the daemon does not tell the owner by itself yet.** The intended path is a Request the daemon
+raises per held edit (Allow confirms that edit with the same proof as Settings, Refuse discards it, closed when the
+edit is confirmed, discarded or changed). No producer is built: until it is, a held edit shows in Settings › Files
+and in `fy config status`, and the owner learns of it only from there or from the ferret's to-do.
 
 ## Verbs
 
@@ -987,7 +952,7 @@ a standing escalation is never cleared as "recovered" for sitting on a board tha
 about a ferret whose own board could not be read is neither judged nor cleared.
 
 **Hands-on items stay on the sub-ferret** because only that session can consume the answer: a request with `input`,
-`phoneApproval`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item), `twoFactorSeed` or `confirms`, and any raise with
+`phoneApproval`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item) or `twoFactorSeed`, and any raise with
 the cause `harness-prompt`, `input-request`, `phone-approval`, `secure-copy` or `login-recipe`. A password, a code or an
 approval the daemon asks for is the only thing that reaches the owner from a sub-ferret.
 
@@ -1078,8 +1043,7 @@ the facts around it — so every NEW item a ferret raises must carry both:
   skips the CLI cannot skip the rule (`agendaBriefRequiredProblems` in `@ferretry/protocol`).
 - **Exempt:** a notice (`fy notify`, read rather than answered); an item the daemon or the Warden raises (a
   lane proposal, a harness prompt, a handover, a Warden escalation), which writes its own words; an item the
-  owner raises in the app, which is only warned about. A confirmation (`--confirms`) needs only
-  `--context`: its premise is the held change, in the daemon's words.
+  owner raises in the app, which is only warned about.
 - **Only new items.** It is checked when an item is raised, never when one is read or edited: an item already
   on a board keeps working without them.
 

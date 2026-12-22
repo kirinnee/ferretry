@@ -353,8 +353,13 @@ describe('config_read / config_validate / config_write', () => {
     expect(answer.summary).toContain(
       'waits for the owner to confirm it; the earlier version stays in effect until then',
     );
-    expect(answer.summary).toContain('fy agenda add');
-    expect(answer.summary).toContain('--confirms voice.yaml');
+    // It names only what works: the owner's two confirm paths, and a to-do that asks them to look (never --confirms,
+    // which the agenda refuses as gone, and never an item whose answer reads as an approval).
+    expect(answer.summary).toContain(
+      'in Settings › Files with a passkey, or with fy config confirm voice.yaml at the machine',
+    );
+    expect(answer.summary).toContain('fy agenda add "Please review the held change to voice.yaml" --kind todo');
+    expect(answer.summary).not.toContain('--confirms');
     expect(files.held()).toHaveLength(1);
     // The version in effect is still 5.
     expect(files.port('voice').file(voiceDef)).toMatchObject({ limit: 5 });
