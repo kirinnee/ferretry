@@ -2730,7 +2730,9 @@ scoped handle:
   INCREMENTALLY: the index remembers every folder it looked at with what was in it, each check looks at those folders
   again (one identity per folder, never a file, all in one parallel batch) and re-reads only the folders that changed,
   so a write into one ferret's session folder costs that folder, not the whole tree. **The cost is flat in how many
-  sessions a machine has ever made** (they are kept for ever): a look that finds nothing changed re-reads nothing, and a
+  sessions a machine has ever made** (they are kept for ever): a look that finds nothing changed re-reads nothing
+  (until what a folder holds is 60 s old, or the clock stepped back: a bind mount over one file moves no folder stamp, so
+  the kept identities and listing are then read again), and a
   snapshot that came out the same is the same snapshot, so what is built from it (every root's guard, an owner's fence)
   is built once; a session folder (a member of a `*` collection) whose last change is older than a minute is
   **resting**, and a look does not touch it — resting folders are looked at in rotating slices of 512, so one look
