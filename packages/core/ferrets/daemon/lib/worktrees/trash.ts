@@ -1,7 +1,7 @@
-import type { TrashWorktreeRequest, TrashedWorktree } from '../../../contract/worktree-trash.ts';
+import type { TrashAuthorization, TrashWorktreeRequest, TrashedWorktree } from '../../../contract/worktree-trash.ts';
 import type { ManagedWorktreeRegistry } from './registry.ts';
 import type { WorktreeClock } from './ports.ts';
-import type { ManagedWorktree, WorktreeRemovalIdentity } from './types.ts';
+import type { ManagedWorktree, RecordRemovalIdentity } from './types.ts';
 import type { ManagedWorktreeOperations, WorktreeTerminalEvidence } from './service.ts';
 import { managedWorktreeRemovalContext } from './service.ts';
 import { isWithinDirectory } from './policy.ts';
@@ -11,12 +11,18 @@ import { WorktreeError } from './errors.ts';
 import { WORKTREE_TRASH_KEEP_MS } from './trash-policy.ts';
 
 interface TrashDisk {
+  /** Pending deletion can have lost files even when its receipt could not be journalled. */
+  restorable(entry: ManagedWorktree): Promise<void>;
+  /** Refuses when the held checkout is not exactly what was recorded when the move began (head, branch, files). */
+  unchanged(entry: ManagedWorktree): Promise<void>;
   location(entry: ManagedWorktree, check: () => Promise<void>): Promise<'held' | 'original'>;
   restore(entry: ManagedWorktree, check: () => Promise<void>): Promise<void>;
   purge(
     entry: ManagedWorktree,
     check: () => Promise<void>,
-    record: (identity: WorktreeRemovalIdentity) => Promise<void>,
+    record: RecordRemovalIdentity,
+    /** The last thing before each unlink and rmdir; throws when the caller no longer says yes. */
+    permit: () => void,
     cooperate?: () => Promise<void>,
   ): Promise<void>;
 }
@@ -33,9 +39,20 @@ interface TrashNeeds {
   readonly processInUse: (folder: string) => Promise<boolean | undefined>;
   readonly exclusive: <T>(act: (cooperate?: () => Promise<void>) => Promise<T>) => Promise<T>;
 }
+const refuseUnauthorized = (): never => refuse('no longer authorized; nothing was done');
 const refuse = (message: string): never => {
   throw new WorktreeError('unsafe_remove', message);
 };
+/** The caller's two answers; anything but a clear yes, a throw included, is a no. */
+const stillAuthorized = (authorization: TrashAuthorization): boolean => {
+  try {
+    return authorization.authorized() === true;
+  } catch {
+    return false;
+  }
+};
+const confirmed = async (authorization: TrashAuthorization): Promise<boolean> =>
+  (await (async () => await authorization.confirm())().catch(() => false)) === true && stillAuthorized(authorization);
 const view = (entry: ManagedWorktree): TrashedWorktree => ({
   path: entry.path,
   branch: entry.branch,
@@ -70,8 +87,21 @@ export class WorktreeTrash {
     });
   }
 
-  trash(request: TrashWorktreeRequest): Promise<TrashedWorktree> {
+  trash(request: TrashWorktreeRequest, authorization: TrashAuthorization): Promise<TrashedWorktree> {
+    let unauthorized = false;
+    const deny = () => {
+      unauthorized = true;
+      refuseUnauthorized();
+    };
+    // Synchronous and last: nothing is awaited between this and the system call it guards.
+    const permit = () => {
+      if (!stillAuthorized(authorization)) deny();
+    };
+    const allowed = async () => {
+      if (!(await confirmed(authorization))) deny();
+    };
     return this.needs.exclusive(async () => {
+      await allowed();
       const state = await this.needs.registry.read();
       const matches = state.worktrees.filter(row => row.path === request.path);
       const entry = matches.length === 1 ? matches[0] : undefined;
@@ -96,6 +126,8 @@ export class WorktreeTrash {
         return refuse('the reviewed worktree changed');
       const held = async () => {
         const refreshEvidence = async () => {
+          // Asked again with every proof, so also before the identity is recorded and immediately before the rename.
+          await allowed();
           const [sessions, terminalRoots, inUse] = await Promise.all([
             this.needs.sessions.sessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId]),
             this.needs.terminals.roots(),
@@ -117,20 +149,28 @@ export class WorktreeTrash {
         };
         const context = await refreshEvidence();
         const trashedAt = this.needs.clock.nowIso();
-        await this.needs.operations.remove({
-          ...context,
-          ...request,
-          overrides: [],
-          deleteBranch: false,
-          automaticTrash: true,
-          retainQuarantine: true,
-          refreshEvidence,
-          recordRemovalIdentity: async identity =>
-            await this.save(entry, { phase: 'moving', trashedAt, head: request.expectedHead, identity }),
-        });
+        await this.needs.operations
+          .remove({
+            ...context,
+            ...request,
+            overrides: [],
+            deleteBranch: false,
+            automaticTrash: true,
+            retainQuarantine: true,
+            permit,
+            refreshEvidence,
+            recordRemovalIdentity: async identity =>
+              await this.save(entry, { phase: 'moving', trashedAt, head: request.expectedHead, identity }),
+          })
+          .catch(async error => {
+            // Only an authorization that turned to no is settled here; any other failure may be a crash, left to the next settle.
+            if (unauthorized) await this.settleAfterRefusal(entry.path);
+            throw error;
+          });
         const moving = await this.row(entry.path);
         await this.settle(moving);
-        return view(await this.row(entry.path));
+        const current = await this.row(entry.path);
+        return current.trash ? view(current) : refuse('the checkout changed during the move; it was put back and kept');
       };
       const guarded = async () =>
         this.needs.terminals.withRemoval === undefined
@@ -155,6 +195,7 @@ export class WorktreeTrash {
       const at = await this.needs.disk.location(entry, async () => await this.check(entry));
       if (entry.trash.phase !== 'restoring' && at !== 'held')
         return refuse('the original name is not free; trash kept');
+      if (entry.trash.phase === 'purge-pending') await this.needs.disk.restorable(entry);
       await this.save(entry, { ...entry.trash, phase: 'restoring' });
       entry = await this.row(path);
       try {
@@ -173,31 +214,47 @@ export class WorktreeTrash {
     });
   }
 
-  purge(): Promise<void> {
-    this.purging ??= this.purgeOnce().finally(() => {
+  purge(authorization: TrashAuthorization): Promise<void> {
+    this.purging ??= this.purgeOnce(authorization).finally(() => {
       this.purging = undefined;
     });
     return this.purging;
   }
 
-  private purgeOnce(): Promise<void> {
+  private purgeOnce(authorization: TrashAuthorization): Promise<void> {
+    const ok = async () => await confirmed(authorization);
+    const allowed = async () => {
+      if (!(await ok())) refuseUnauthorized();
+    };
+    const permit = () => {
+      if (!stillAuthorized(authorization)) refuseUnauthorized();
+    };
     return this.needs.exclusive(async cooperate => {
       const now = Date.parse(this.needs.clock.nowIso());
+      // Right after the queue admits the purge, and before each folder: no longer authorized means nothing is done.
+      if (!(await ok())) return;
       for (let entry of (await this.needs.registry.read()).worktrees.filter(row => row.trash)) {
+        if (!(await ok())) return;
         await (async () => {
           await this.settle(entry);
           entry = await this.row(entry.path);
           if (!entry.trash) return;
           const elapsed = now - Date.parse(entry.trash.trashedAt);
-          if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS) return;
-          if (entry.trash.phase !== 'held' && entry.trash.phase !== 'purging') return;
+          // Only a checkout that is positively held (or already being purged) can be purged; settle has resolved the rest.
+          const purgeable = ['held', 'purge-pending', 'purging'].includes(entry.trash.phase);
+          if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS || !purgeable) return;
           await this.needs.disk.purge(
             entry,
-            async () => await this.check(entry),
-            async identity => {
-              await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
+            // Every proof of a chunk (the first unlink of each reopened walk included) asks again.
+            async () => {
+              await allowed();
+              await this.check(entry);
+            },
+            async (identity, phase) => {
+              await this.save(entry, { ...entry.trash!, phase: phase ?? 'purging', identity });
               entry = await this.row(entry.path);
             },
+            permit,
             cooperate,
           );
           await this.needs.registry.write(state => ({
@@ -218,9 +275,31 @@ export class WorktreeTrash {
     });
   }
 
+  /**
+   * A refusal after the journal because the authorization turned to no leaves the row saying "moving". Settle it now,
+   * as the next call would: a checkout still at its own name is put back (git's lock released) and the row cleared, so the
+   * folder is not wedged until a later purge; one that did move is recorded held. Unproved: the row stays for the next settle.
+   */
+  private async settleAfterRefusal(path: string): Promise<void> {
+    try {
+      const row = await this.row(path);
+      if (row.trash?.phase === 'moving') await this.settle(row);
+    } catch {
+      // Unproved: the journal stays, and the next settle decides.
+    }
+  }
+
   private async settle(entry: ManagedWorktree): Promise<void> {
     if (entry.trash?.phase === 'moving') {
-      if ((await this.needs.disk.location(entry, async () => await this.check(entry))) === 'held')
+      // After the rename, look again at what the rename moved: a commit or file that landed after the last look before it
+      // sends the checkout back to its own name (a crash between the two is settled the same way by the next look).
+      if (
+        (await this.needs.disk.location(entry, async () => await this.check(entry))) === 'held' &&
+        (await this.needs.disk.unchanged(entry).then(
+          () => true,
+          () => false,
+        ))
+      )
         await this.save(entry, { ...entry.trash, phase: 'held' });
       else {
         await this.needs.disk.restore(entry, async () => await this.check(entry));

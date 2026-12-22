@@ -15,6 +15,9 @@ export const SWITCH_OF_KIND: Readonly<Record<AgentControlKind, keyof AgentContro
  * control): it answers from `FerretsPort.agentControl`, which reads `limits.yaml` fresh on every call, so a change
  * applies to the ferret's very next action and no plugin reads that configuration itself.
  */
-export function agentControlReader(agentControl: (ferret: FerretId) => Promise<AgentControl>): AgentControlReader {
-  return { allows: async (ferret, kind) => (await agentControl(ferret))[SWITCH_OF_KIND[kind]] === true };
+export function agentControlReader(
+  agentControl: (ferret: FerretId) => Promise<AgentControl>,
+  callsignOf: (ferret: FerretId) => string | undefined = () => undefined,
+): AgentControlReader {
+  return { allows: async (ferret, kind) => (await agentControl(ferret))[SWITCH_OF_KIND[kind]] === true, callsignOf };
 }

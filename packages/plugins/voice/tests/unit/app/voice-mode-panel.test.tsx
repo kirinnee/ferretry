@@ -17,6 +17,7 @@ import { PANEL_CLASS, downUnit, micUnit, sentUnit, unitValue } from '../../suppo
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
 
 /**
  * Voice mode's runner beside the composer (`conversation.composer`), against a fake machine: there is NO panel (the composer
@@ -138,7 +139,7 @@ const tree = (
 );
 
 const settle = async (): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
 const text = (selector: string): string => q(selector)?.textContent ?? '';
@@ -150,6 +151,8 @@ const start = async (r: ReturnType<typeof rig>): Promise<void> => {
   await interact(() => r.listeners().onOpen?.());
   await settle();
 };
+
+const clockOf = pageClock();
 
 describe('voice mode in front of the composer', () => {
   test('off: the composer is drawn as it was and nothing opens', async () => {
@@ -430,7 +433,7 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     expect(q('[data-voice-mode-resume]')).toBeNull();
     expect(said(r).sentence).toContain('Mic back.');
     expect(said(r).sentence).toContain('Listening');
-    await interact(() => new Promise(resolve => setTimeout(resolve, 3_100)));
+    await clockOf.wait(3_100);
     expect(said(r).sentence).not.toContain('Mic back');
   }, 10_000);
 

@@ -1,16 +1,10 @@
 import { describe, it } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import should from 'should';
-import {
-  JobAttachmentListViewSchema,
-  JobListViewSchema,
-  JobOutputViewSchema,
-  JobViewSchema,
-} from '../../../../../contract/index.ts';
-import { fileIdentity } from '../../../../../daemon/adapters/jobs/executable-identity.ts';
+import { type JobSubsystem, jobRouteHandlers } from '../../../../../daemon/lib/runtime/mounts/jobs.ts';
+import { JobListViewSchema, JobOutputViewSchema, JobViewSchema } from '../../../../../contract/index.ts';
 import { MemoryFiles, MemoryRuntime } from '../../../../support/daemon/job-fakes.ts';
+import { answer } from './processes-support.ts';
 import { FERRET, jsonBody, type MountHalf, mountHalf } from './support.ts';
 
 /** The real half over in-memory job files and a keeper the test controls (the test host's state is not on disk). */
@@ -31,7 +25,6 @@ const mount = async (trusted: readonly string[] = []) => {
  */
 
 const JOBS = `/v1/ferrets/${FERRET}/jobs`;
-const ATTACH = `/v1/ferrets/${FERRET}/job-attachments`;
 const start = async (
   half: MountHalf,
   body: unknown = { command: 'echo hi', cwd: tmpdir() },
@@ -132,38 +125,78 @@ describe('the job mount', () => {
     should(files.stops.size).equal(2);
   });
 
-  it('should register, list, detach and unregister an attachment', async () => {
-    // A real process whose command line is `fy job attach …` and that runs the trusted executable (the keeper registers nothing
-    // else): a bun script stands in for `fy`, trusted as the runtime plus that script, the source-checkout shape.
-    const folder = mkdtempSync(join(tmpdir(), 'fy-attach-'));
-    writeFileSync(join(folder, 'fy.ts'), 'setInterval(() => undefined, 1000);');
-    const { half } = await mount([
-      `${await fileIdentity(Bun.which('bun') ?? 'bun')}#${realpathSync(join(folder, 'fy.ts'))}`,
-    ]);
+  // The attach cases that need a REAL process (a forged pid, a registered attachment) are in
+  // tests/integration/daemon/jobs/job-attachments.test.ts; these are the routes' own words with no process at all.
+  it('should answer the attachment routes: a pid that is no process is refused, none are listed, detach finds nothing, a bad id is refused', async () => {
+    const { half } = await mount();
     const job = JobViewSchema.parse(jsonBody(await start(half)));
-    const attacher = Bun.spawn(['bun', join(folder, 'fy.ts'), 'job', 'attach', job.id]);
-    const stranger = Bun.spawn(['sleep', '30']);
-    let id = '';
-    try {
-      const bad = await half.call('POST', ATTACH, { jobId: job.id, pid: 2_000_000_000 });
-      const forged = await half.call('POST', ATTACH, { jobId: job.id, pid: stranger.pid });
-      const made = await half.call('POST', ATTACH, { jobId: job.id, pid: attacher.pid, claudeTaskId: 'task9' });
-      should(bad.status).equal(400);
-      should(forged.status).equal(400);
-      should(made.status).equal(200);
-      id = (jsonBody(made) as { id: string }).id;
-      should(JobAttachmentListViewSchema.parse(jsonBody(await half.call('GET', ATTACH))).attachments).have.length(1);
+    const ATTACH = `/v1/ferrets/${FERRET}/job-attachments`;
 
-      const detached = await half.call('POST', `${ATTACH}/detach`, { jobId: job.id });
-      should(jsonBody(detached)).deepEqual({ detached: 1 });
-      should(jsonBody(await half.call('POST', `${ATTACH}/detach`, {}))).deepEqual({ detached: 0 });
+    should((await half.call('POST', ATTACH, { jobId: job.id, pid: 2_000_000_000 })).status).equal(400);
+    should((await half.call('GET', ATTACH)).status).equal(200);
+    should(jsonBody(await half.call('POST', `${ATTACH}/detach`, { jobId: job.id }))).deepEqual({ detached: 0 });
+    should(jsonBody(await half.call('POST', `${ATTACH}/detach`, {}))).deepEqual({ detached: 0 });
+    should((await half.call('DELETE', `${ATTACH}/%E0%A4%A`)).status).equal(400);
+    should((await half.call('DELETE', `${ATTACH}/nothing-here`)).status).be.within(200, 404);
+  });
+});
 
-      should((await half.call('DELETE', `${ATTACH}/${id}`)).status).equal(200);
-      should(JobAttachmentListViewSchema.parse(jsonBody(await half.call('GET', ATTACH))).attachments).have.length(0);
-    } finally {
-      attacher.kill();
-      stranger.kill();
-      rmSync(folder, { recursive: true, force: true });
-    }
+/** What a real attachment process does is `tests/integration/daemon/jobs/job-attachments.test.ts`; here, what each route asks of the keeper. */
+describe('the job attachment routes', () => {
+  // The row's answer is checked against its schema before it leaves, so the fake keeper answers a whole view.
+  const ATTACHED = {
+    id: 'a1',
+    sessionId: 's1',
+    jobId: 'j1',
+    pid: 7,
+    registeredAt: '2026-11-16T00:00:00.000Z',
+    detaching: false,
+  };
+  const attachments = () => {
+    const asked: unknown[][] = [];
+    const jobs = {
+      listAttachments: async (...args: unknown[]) => (
+        asked.push(['list', ...args]), { sessionId: 's1', attachments: [] }
+      ),
+      registerAttachment: async (...args: unknown[]) => (asked.push(['register', ...args]), ATTACHED),
+      unregisterAttachment: async (...args: unknown[]) => void asked.push(['unregister', ...args]),
+      detachAll: async (...args: unknown[]) => (asked.push(['detach', ...args]), 2),
+    } as unknown as JobSubsystem;
+    return { asked, routes: jobRouteHandlers(jobs) };
+  };
+  const AT = '/v1/ferrets/:ferretId/job-attachments' as const;
+
+  it('should list, register, remove and detach for the ferret in the path only', async () => {
+    const { asked, routes } = attachments();
+    const listed = await answer(routes[`GET ${AT}`]);
+    const plain = await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: 7 }) });
+    await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: 8, claudeTaskId: 't1' }) });
+    const gone = await answer(routes[`DELETE ${AT}/:attachmentId`], { params: { ferretId: 's1', attachmentId: 'a1' } });
+    const one = await answer(routes[`POST ${AT}/detach`], { body: JSON.stringify({ jobId: 'say' }) });
+    await answer(routes[`POST ${AT}/detach`], { body: JSON.stringify({}) });
+
+    should(listed).deepEqual({ status: 200, body: { sessionId: 's1', attachments: [] } });
+    should(plain).deepEqual({ status: 200, body: ATTACHED });
+    should(gone).deepEqual({ status: 200, body: { ok: true } });
+    should(one).deepEqual({ status: 200, body: { detached: 2 } });
+    should(asked).deepEqual([
+      ['list', 's1'],
+      ['register', 's1', { jobId: 'j1', pid: 7 }],
+      ['register', 's1', { jobId: 'j1', pid: 8, claudeTaskId: 't1' }],
+      ['unregister', 's1', 'a1'],
+      ['detach', 's1', 'say'],
+      ['detach', 's1', undefined],
+    ]);
+  });
+
+  it('should refuse an attachment without an id, and a body it cannot read, asking the keeper nothing', async () => {
+    const { asked, routes } = attachments();
+    const nameless = await answer(routes[`DELETE ${AT}/:attachmentId`], {
+      params: { ferretId: 's1', attachmentId: '' },
+    });
+    const wrong = await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: -1 }) });
+    should(nameless).have.properties({ status: 400, code: 'invalid_attachment_id' });
+    should(wrong.status).equal(400);
+    should(asked).deepEqual([]);
   });
 });

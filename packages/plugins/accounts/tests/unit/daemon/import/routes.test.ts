@@ -115,7 +115,7 @@ describe('the import routes', () => {
     const demand = json(asked) as { code: string; demand: { act: string; subject: string } };
     should(demand.code).equal(STEP_UP_REQUIRED_CODE);
     should(demand.demand.act).equal('import-accounts');
-    should(demand.demand.subject).match(/^imp_[0-9a-f]{24}$/u);
+    should(demand.demand.subject).match(/^imp_[0-9a-f]{64}$/u);
     should((await directory.list()).accounts).eql([]);
     // The proof taken for this one selection is what saves it.
     bound = demand.demand.subject;

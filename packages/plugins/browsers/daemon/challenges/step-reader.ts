@@ -26,7 +26,17 @@ export const CONSENT_LINE_MAX = 2000;
 const MAX_ASK_LENGTH = 120;
 const ASK_PREFIX_LENGTH = 100;
 /** Types that are never a sign-in box: a "remember me" tick, a button, a hidden value. */
-const NOT_A_BOX = new Set(['hidden', 'checkbox', 'radio', 'submit', 'button', 'image', 'reset', 'file', 'search']);
+export const NOT_A_BOX = new Set([
+  'hidden',
+  'checkbox',
+  'radio',
+  'submit',
+  'button',
+  'image',
+  'reset',
+  'file',
+  'search',
+]);
 /** A search box (type, role or the word) is never a sign-in box. */
 const SEARCH_WORD = /(?:^|[^a-z])search/iu;
 const USER_WORD = /user|e-?mail|log-?in|account|identifier|phone/iu;

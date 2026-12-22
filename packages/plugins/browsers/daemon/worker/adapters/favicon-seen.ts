@@ -1,4 +1,4 @@
-import { FAVICON_MAX_BYTES, type SeenIcon } from '../favicon.ts';
+import { FAVICON_SVG_MAX_BYTES, type SeenIcon } from '../favicon.ts';
 
 /**
  * WHAT CHROME ALREADY FETCHED FOR A PAGE. Worker-only, like its neighbours.
@@ -16,15 +16,13 @@ import { FAVICON_MAX_BYTES, type SeenIcon } from '../favicon.ts';
  *   in flight is discarded when it ends.
  * - It must answer 200 with an `image/*` type, and its completion counts only after that answer. Its DECODED size is counted as it
  *   arrives (`Network.dataReceived`): none counted at completion and it is dropped (a body of unknown size is never asked for), and
- *   past {@link FAVICON_MAX_BYTES} it is only "too large": its body is never asked for. Chrome is also told to buffer at most
+ *   past {@link FAVICON_SVG_MAX_BYTES} (the most of an SVG that is ever drawn; a raster is held to its own, smaller limit later, `../favicon.ts`) it is only "too large": its body is never asked for. Chrome is also told to buffer at most
  *   {@link BUFFER_LIMITS} of any one response for this watcher (on a DevTools session of its own, `./favicon-watch.ts`, so nothing
  *   else's `Network.enable` can lift that), so a body it can hand over is small whatever was counted.
  * - A body is read only AFTER the document named that address as its icon (the caller asks for it by address), only once
  *   Chrome says the response finished, one read at a time, with at most {@link READS_MAX} waiting.
  * - Entries are keyed by the address the request chain STARTED at (the address the page named, before any redirect).
  *
- * Only icon LINKS are seen this way: Chrome fetches the implicit `/favicon.ico` in the browser process, and no page event reports
- * it (measured), so a page that names no icon link shows its origin's remembered icon (`../icon-memory.ts`) or none.
  * What it holds is still a stranger's data: `../favicon.ts` checks every byte before anything leaves.
  */
 
@@ -39,9 +37,9 @@ export const SEEN_ICONS_MAX = 16;
 /** The most body reads waiting behind the one running. */
 export const READS_MAX = 4;
 /** What this watcher asks Chrome to buffer of any one response, and in all: far more than an icon, far less than a page. */
-export const BUFFER_LIMITS = { maxTotalBufferSize: 1024 * 1024, maxResourceBufferSize: 16 * 1024 } as const;
+export const BUFFER_LIMITS = { maxTotalBufferSize: 1024 * 1024, maxResourceBufferSize: 36 * 1024 } as const;
 
-const MAX_BASE64_CHARS = Math.ceil(FAVICON_MAX_BYTES / 3) * 4;
+const MAX_BASE64_CHARS = Math.ceil(FAVICON_SVG_MAX_BYTES / 3) * 4;
 
 const withoutFragment = (address: string): string | undefined => {
   try {
@@ -62,6 +60,8 @@ interface Candidate {
   answered: boolean;
   phase: 'loading' | 'finished';
   tooLarge: boolean;
+  /** The type Chrome reported for the response, once it did. */
+  mime?: string;
   icon?: SeenIcon;
 }
 
@@ -155,14 +155,17 @@ export class SeenIcons {
     const response = record(params.response);
     const mime = (text(response.mimeType) ?? '').toLowerCase();
     if (params.type !== 'Other' || response.status !== 200 || !mime.startsWith('image/')) this.#candidates.delete(id);
-    else candidate.answered = true;
+    else {
+      candidate.answered = true;
+      candidate.mime = mime.split(';')[0]?.trim();
+    }
   }
 
   #data(params: Record<string, unknown>): void {
     const candidate = this.#candidates.get(text(params.requestId) ?? '');
     if (candidate === undefined) return;
     candidate.decoded += typeof params.dataLength === 'number' && params.dataLength > 0 ? params.dataLength : 0;
-    if (candidate.decoded > FAVICON_MAX_BYTES) candidate.tooLarge = true;
+    if (candidate.decoded > FAVICON_SVG_MAX_BYTES) candidate.tooLarge = true;
   }
 
   /**
@@ -202,9 +205,9 @@ export class SeenIcons {
     const body = text(answer.body);
     if (body === undefined) return undefined;
     const base64 = answer.base64Encoded === true;
-    const tooLarge = base64 ? body.length > MAX_BASE64_CHARS : body.length > FAVICON_MAX_BYTES;
+    const tooLarge = base64 ? body.length > MAX_BASE64_CHARS : body.length > FAVICON_SVG_MAX_BYTES;
     const bytes = tooLarge ? new Uint8Array() : base64 ? Buffer.from(body, 'base64') : new TextEncoder().encode(body);
-    const icon: SeenIcon = { bytes, tooLarge: tooLarge || bytes.length > FAVICON_MAX_BYTES };
+    const icon: SeenIcon = { bytes, tooLarge: tooLarge || bytes.length > FAVICON_SVG_MAX_BYTES, mime: candidate.mime };
     if (icon.tooLarge) return { bytes: new Uint8Array(), tooLarge: true };
     candidate.icon = icon;
     return icon;

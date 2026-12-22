@@ -12,7 +12,7 @@
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { BrowserContext, Page } from 'playwright-core';
-import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
+import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
 
@@ -78,6 +78,7 @@ const intoProjectSetup = async (tab: Page): Promise<void> => {
   await tab.goto(`${origin}${FLOW}`);
   await reach(tab, 'onboarding.name');
   await tab.getByLabel('Machine name').last().fill('harbor-lamp');
+  await pageSettled(tab);
   await tab.locator('[data-step-next]').click();
   await reach(tab, 'projects.first-ferret');
 };
@@ -144,6 +145,7 @@ describe('the first ferret, from the last machine step to its conversation', () 
         await tab.locator('[data-onboarding-step-body="first-ferret"] button.kt-btn').count(),
         'the page draws no button of its own',
       ).toBe(0);
+      await pageSettled(tab);
       await tab.locator('[data-step-next]').click();
       await tab.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
       expect(await tab.locator('[data-flow-end]').count(), 'no end page between the step and the conversation').toBe(0);

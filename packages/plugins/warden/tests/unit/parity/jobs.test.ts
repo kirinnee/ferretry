@@ -6,7 +6,7 @@ import { fakeAsks } from '../../support/asks.ts';
 import { FakeFerrets, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeKernel } from '../../support/kernel.ts';
-import { waitFor } from '../../support/wait-for.ts';
+import { waitForTurns as waitFor } from '../../support/wait-for.ts';
 import { wardenHost } from './host.ts';
 import { FERRET, livenessHost } from './liveness-host.ts';
 
@@ -76,7 +76,7 @@ describe('job parity', () => {
 
     subsystem.nudgeSweep('turnEnd');
     await fake.clock.advance(1_000);
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await new Promise(resolve => setImmediate(resolve));
     const early = await swept();
     await fake.clock.advance(6_000);
     await waitFor(async () => (await swept()) !== boot, 'the sweep a turn ending brought forward');
@@ -87,7 +87,7 @@ describe('job parity', () => {
 
   test('J-0034 the liveness monitor is armed with the sweep, and from then each 30 s tick looks at a ferret through Terminals', async () => {
     const host = livenessHost({ sample: () => ({ paneHash: 'same', pane: '❯ ', subprocessAlive: false }) });
-    await new Promise(resolve => setTimeout(resolve, 15));
+    await new Promise(resolve => setImmediate(resolve));
     expect(host.looks()).toBe(0);
 
     const disarm = host.arm();

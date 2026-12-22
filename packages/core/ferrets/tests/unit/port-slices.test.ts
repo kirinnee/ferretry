@@ -49,6 +49,7 @@ import type {
   StartReservation,
   StopOnly,
 } from '../../contract/port.ts';
+import type { AgentJob } from '../../contract/move.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
 import type { CompactAt } from '../../contract/view/compact-at.ts';
 
@@ -101,7 +102,7 @@ interface FerretsApiAtBase {
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
   causes?(ferret: FerretId): Promise<FerretCausesRead>;
   bootId?(): Promise<string | undefined>;
-  repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
+  repoWorktrees?(commonDir: string, only?: string): Promise<RepoWorktreeListResponse>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
   removeProjectWorktree?(request: ProjectWorktreeRemovalRequest): Promise<RemovedWorktree>;
@@ -123,6 +124,7 @@ interface FerretsApiAtBase {
     caller?: FerretId,
   ): Promise<Result<FerretSummary, MoveFailure>>;
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
+  backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
   compactAt?(ferret: FerretId, caller?: FerretId): Promise<CompactAt | undefined>;
   setCompactAt?(ferret: FerretId, value: CompactAt | undefined, caller?: FerretId): Promise<void>;
   paneLimits?(): Promise<readonly FerretPaneLimit[]>;
@@ -153,6 +155,8 @@ interface FerretsApiAtBase {
   readonly tailProcess?: TailApi['tailProcess'];
   readonly tailHost?: TailApi['tailHost'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
+  archivedFerrets?(): readonly FerretId[] | undefined;
+  foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

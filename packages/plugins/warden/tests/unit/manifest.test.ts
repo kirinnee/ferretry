@@ -62,6 +62,7 @@ describe('warden manifest', () => {
       'voice',
       'mcp',
       'gate',
+      'tidy',
     ]);
   });
   test('state files are format 1 and the blessings file fails narrower, not closed', () => {

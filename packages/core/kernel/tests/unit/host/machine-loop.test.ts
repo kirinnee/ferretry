@@ -56,6 +56,8 @@ test('all plugin ports share one sampler and the same hold decision', () => {
   expect(first.machineHold?.()).toBe(second.machineHold?.());
   expect(first.machineHold?.().holdStarts).toBe(true);
   expect(first.pressure?.()?.loadPerCpu).toBe(3);
+  expect(first.machineStrain?.()).toEqual({ diskUnread: true });
+  expect(second.machineStrain).toBe(first.machineStrain);
   now = 1_000;
   loop.tick();
   expect(reads).toBe(2);
@@ -116,5 +118,21 @@ test('an opted-in observer sees real meter ticks and releases its subscription',
   now = 2_000;
   loop.tick();
   expect(heard).toBe(1);
+  loop.stopMachine();
+});
+
+test('the port names a nearly full disk and low memory with how much is free', async () => {
+  let now = 0;
+  const loop = createMachineLoopMeter({ nowMs: () => now, monoMs: () => now });
+  const port = loop.port(
+    { pressure: () => ({ loadPerCpu: 0, freeMemoryRatio: 0.02, daemonRssBytes: 1 }), disk: async () => 0.03 },
+    { observe: () => () => undefined },
+    log,
+  );
+  await new Promise(resolve => setTimeout(resolve, 5));
+  now = 1_000;
+  loop.tick();
+  expect(port.machineHold?.().holdStarts).toBe(true);
+  expect(port.machineStrain?.()).toEqual({ disk: 0.03, memory: 0.02 });
   loop.stopMachine();
 });

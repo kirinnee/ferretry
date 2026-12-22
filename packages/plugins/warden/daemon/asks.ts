@@ -21,7 +21,13 @@ import type {
   WardenEscalationRaise,
 } from './lib/index.ts';
 import type { AgendaSource } from './lib/protocol.ts';
-import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/machine-notices.ts';
+import type {
+  ListedNoticesStore,
+  MachineAgendaPort,
+  MachineEpisodeCloser,
+  MachineEpisodePort,
+  MachineRaise,
+} from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
@@ -377,15 +383,25 @@ export class AsksWardenAgenda implements WardenAgendaPort {
    * same item while the list changes, nothing written when it is the same, raised again after the owner closed it only
    * when a member JOINED (one not listed before, across restarts: `listed` is kept on disk), and closed when the cause clears. A refusal throws.
    */
-  machineNotices(listed: ListedNoticesStore): MachineAgendaPort {
+  machineNotices(listed: ListedNoticesStore): MachineAgendaPort & MachineEpisodePort & MachineEpisodeCloser {
     return {
       raiseOrUpdate: async (ref: string, request: MachineRaise, members: readonly string[] = []) => {
         const key = RaiseKeySchema.parse(ref);
         const before = await listed.read(ref);
         const announce = members.some(member => !before.has(member));
         if (!announce && (await this.openByKey(key)).length === 0) return;
-        await this.raiseStanding(
-          key,
+        await this.raiseStanding(key, this.machineInput(request));
+        await listed.write(ref, members);
+      },
+      resolve: async (ref: string) => {
+        await this.close(await this.openByKey(RaiseKeySchema.parse(ref)));
+        await listed.forget(ref);
+      },
+      raiseOnce: async (ref: string, request: MachineRaise, episode: string) => {
+        // A PLAIN key (not a standing one) names its ask for life: the second raise of an episode is answered with the ask it
+        // already holds, closed or not, so a dismissal is final for its episode and Asks, not a read, decides it.
+        const key = RaiseKeySchema.parse(`${ref}:${episode}`);
+        await this.asks.raise(
           this.noticeInput(
             { kind: 'machine' },
             {
@@ -398,12 +414,29 @@ export class AsksWardenAgenda implements WardenAgendaPort {
             },
             request.ping === true,
           ),
+          { requestId: requestIdOf('raise-once', key, JSON.stringify(request)), raiseKey: key },
         );
-        await listed.write(ref, members);
       },
-      resolve: async (ref: string) => {
-        await this.close(await this.openByKey(RaiseKeySchema.parse(ref)));
-        await listed.forget(ref);
+      resolveEpisodes: async (ref: string) => {
+        // Every OPEN notice of every episode under the ref, read from Asks now: nothing here remembers what was raised.
+        await this.close(await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse(`${ref}:`), state: ['open'] }));
+      },
+      standing: async (ref: string) => {
+        const rows = await findAll(this.asks, {
+          keyPrefix: RaiseKeySchema.parse(`${ref}:`),
+          state: [...ASK_STATES],
+        });
+        if (rows.length === 0) return { raised: false, open: false };
+        if (rows.some(row => row.state === 'open')) return { raised: true, open: true };
+        // A close time that cannot be read is no time: the caller treats the notice as closed just now.
+        const closed: number[] = [];
+        for (const row of rows) {
+          const closedAt = (await this.asks.show(row.id))?.closedAt;
+          const ms = closedAt === undefined ? Number.NaN : Date.parse(closedAt);
+          if (!Number.isFinite(ms)) return { raised: true, open: false };
+          closed.push(ms);
+        }
+        return { raised: true, open: false, closedAtMs: Math.max(...closed) };
       },
     };
   }
@@ -459,6 +492,33 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   /** Closes the notice standing under `sourceRef` on a ferret's board (none standing is fine). Unlike {@link resolveSource} it THROWS when it cannot. */
   async closeNotice(sessionId: string, sourceRef: string): Promise<void> {
     await this.close(await this.openByKey(this.entries.entryOf(sourceRef, sessionId)));
+  }
+
+  /** The words of a machine notice, from what a feature says. */
+  private machineInput(request: MachineRaise): RaiseInput {
+    return this.noticeInput(
+      { kind: 'machine' },
+      {
+        subject: request.title ?? request.subject,
+        why: request.why,
+        howToResolve: request.howToResolve,
+        context: [request.subject, request.context].filter(part => part !== undefined && part !== '').join('\n\n'),
+      },
+      request.ping === true,
+    );
+  }
+
+  /**
+   * The ONE notice for `ref`, for life (a raise key without `mode: 'standing'`): the key keeps naming the first ask, even after the
+   * owner closed it, so a retry or a restart says nothing a second time. The request id is the key's AND the words', so a retry of the
+   * same words is a replay and a changed wording is never mistaken for one.
+   */
+  async raiseOnce(ref: string, request: MachineRaise): Promise<void> {
+    const key = RaiseKeySchema.parse(ref);
+    await this.asks.raise(this.machineInput(request), {
+      requestId: requestIdOf('raise-once', key, JSON.stringify(request)),
+      raiseKey: key,
+    });
   }
 
   async resolveSource(sessionId: string, source: AgendaSource, sourceRef: string, _note: string): Promise<boolean> {

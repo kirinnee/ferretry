@@ -67,7 +67,7 @@ export interface WorktreeSubsystem {
   remove(request: WorktreeRemovalRequest): Promise<RemovedWorktree>;
   create(request: CreateWorktreeRequest): Promise<CreatedWorktree>;
   /** Every worktree of the repository whose git common directory this is, hand-made ones included. */
-  listRepo(commonDirectory: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse>;
+  listRepo(commonDirectory: string, scope?: RepoListScope, only?: string): Promise<RepoWorktreeListResponse>;
   /** The same list for the repository a REGISTERED project records, named by the project's id. */
   listProjectRepo(project: string, commonDirectory?: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse>;
   /** The folders of the registered projects; absent or unreadable means none, so a path-named listing asks `configure`. */

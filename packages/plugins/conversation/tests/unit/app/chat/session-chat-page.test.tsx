@@ -1,3 +1,4 @@
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   createLiveActivityHub,
@@ -102,6 +103,8 @@ const QUESTION = {
   toolUseId: 'ask-1',
   questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }],
 };
+
+const clock = pageClock();
 
 describe('the account the composer’s tools are given', () => {
   const accountOf = (config: Record<string, unknown>, state: Record<string, unknown> = {}) =>
@@ -334,7 +337,7 @@ describe('SessionChatPage', () => {
       const client = fakeClient({ [FLEET]: () => [row] });
       const page = draw({}, client);
       await runAsync(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
       });
 
       expect(client.callsTo(FLEET)).toHaveLength(1);
@@ -358,7 +361,7 @@ describe('SessionChatPage', () => {
       const embedded = drawWithHook({ embedded: true }, opening, client());
       const full = drawWithHook({}, opening, client());
       await runAsync(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
       });
 
       expect(surfaceOf(without).onCodeReferenceOpen).toBeUndefined();
@@ -371,10 +374,7 @@ describe('SessionChatPage', () => {
       let rows = [{ id: 'shared', name: 'aniya', state: 'working', folder: '/repo' }, row];
       const client = fakeClient({ [FLEET]: () => rows });
       const page = drawWithHook({}, opening, client);
-      const wait = (ms: number) =>
-        runAsync(async () => {
-          await new Promise(resolve => setTimeout(resolve, ms));
-        });
+      const wait = (ms: number): Promise<void> => clock.wait(ms);
       await wait(0);
       const first = surfaceOf(page);
 
@@ -404,7 +404,7 @@ describe('SessionChatPage', () => {
       const client = fakeClient({ [FLEET]: () => [row] });
       const page = drawWithHook({}, refusing, client);
       await runAsync(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await nextTurn();
       });
 
       run(() => surfaceOf(page).onCodeReferenceOpen({ path: 'src/a.ts' }));
@@ -831,7 +831,7 @@ describe('the activity line, from the pane', () => {
   const FRAME = ['some earlier output', '✽ Pontificating… (42s · ↓ 3.1k tokens · esc to interrupt)', '> '].join('\n');
   const working = () =>
     ferretView('shared', { state: { turnState: 'working', turnStateAt: '2026-10-16T08:00:00.000Z' } });
-  const settle = () => runAsync(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+  const settle = (): Promise<void> => clock.wait(20);
 
   test('reads the visible pane through Terminals’ snapshot route while the ferret works, and hands the line what it said', async () => {
     const client = fakeClient({ [SNAPSHOT]: () => FRAME });
@@ -955,7 +955,7 @@ describe('the ferret’s harness reaches the composer', () => {
     // The skills read is asynchronous: wait for the menu (up to ~2 s) rather than one fixed tick, which a slow CI runner misses.
     for (let tries = 0; tries < 100; tries += 1) {
       if (page.root.findAllByProps({ className: 'fy-ac-foot' }).length > 0) break;
-      await runAsync(async () => await new Promise<void>(resolve => setTimeout(resolve, 20)));
+      await clock.wait(20);
     }
     return textOf(page.root.findByProps({ className: 'fy-ac-foot' }));
   };
@@ -980,7 +980,7 @@ describe('the ferret’s harness reaches the composer', () => {
 
 describe('a ferret with no terminal pane (dsh, on the ACP runner)', () => {
   const SNAPSHOT = 'GET /v1/ferrets/:ferretId/snapshot';
-  const settle = () => runAsync(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+  const settle = (): Promise<void> => clock.wait(20);
   const acpWorking = () => ({
     ...ferretView('shared', { state: { turnState: 'working', turnStateAt: '2026-12-02T10:05:00.000Z' } }),
     agentProcess: { startedAt: '2026-12-02T10:00:00.000Z' },

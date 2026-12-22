@@ -13,7 +13,7 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
+import { CommandCostSchema, type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 import { MemoryFoldCache } from '../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../daemon/lib/context/fold-reads.ts';
@@ -817,4 +817,189 @@ test('a validation-only read that saw an append keeps it, so a later same-size e
     await fd.close();
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+describe('what each kind of command cost, through the real reader', () => {
+  const explained = (view: ContextAnalysis): number =>
+    view.commands.otherInputUsdMicros +
+    view.commands.rows.reduce((sum, row) => sum + (row.usdFirst ?? 0) + (row.usdCarried ?? 0), 0);
+
+  test('Claude: a test run and a file read are counted, priced and timed, and say nothing of what they were', async () => {
+    const first = reply(1, 'r1', 100, 0, 900, 10);
+    const result = (n: number, id: string, text: string) => ({
+      type: 'user',
+      uuid: `result-${n}`,
+      sessionId: 'invented-claude',
+      timestamp: stamp(n),
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] },
+    });
+    const { h, id } = await boot(
+      [
+        human(0),
+        {
+          ...first,
+          message: {
+            ...first.message,
+            content: [
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Bash',
+                input: { command: 'cd /invented/dir && bun test invented-secret.test.ts' },
+              },
+              { type: 'tool_use', id: 't2', name: 'Read', input: { file_path: '/invented/dir/private.ts' } },
+            ],
+          },
+        },
+        result(4, 't1', 'x'.repeat(4_000)),
+        result(5, 't2', 'y'.repeat(2_000)),
+        reply(6, 'r2', 50, 1_000, 0, 10),
+      ],
+      'claude',
+    );
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      expect(CommandCostSchema.parse(view.commands)).toEqual(view.commands);
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.totalMs])).toEqual([
+        ['test', 1, 3_000],
+        ['read', 1, 4_000],
+      ]);
+      expect(view.commands.rows.every(row => row.outputTokens.tokens > 0 && (row.usdFirst ?? 0) > 0)).toBe(true);
+      expect(view.commands.inputUsdMicros).toBeGreaterThan(0);
+      expect(view.commands.inputUsdMicros).toBeLessThanOrEqual(view.kpis.cost.usdMicros);
+      expect(explained(view)).toBe(view.commands.inputUsdMicros);
+      const said = JSON.stringify(view.commands);
+      for (const text of ['invented', 'private.ts', 'bun', 'Bash', '/invented']) expect(said).not.toContain(text);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('Codex code mode: one script that starts two commands is ONE run, from its call to the LAST end, failed if any failed', async () => {
+    const script = (body: string): string => body;
+    const parts = (...texts: string[]) => [
+      { type: 'input_text', text: 'Script completed\nWall time 1.0 seconds\nOutput:\n' },
+      ...texts.map(text => ({ type: 'input_text', text })),
+    ];
+    const entry = (extra: object) =>
+      JSON.stringify({ chunk_id: 'ab12cd', wall_time_seconds: 1, original_token_count: 5, output: '…', ...extra });
+    const exec = (n: number, id: string, input: string) =>
+      record(n, 'response_item', { type: 'custom_tool_call', status: 'completed', call_id: id, name: 'exec', input });
+    const out = (n: number, id: string, output: unknown) =>
+      record(n, 'response_item', { type: 'custom_tool_call_output', call_id: id, output });
+    const { h, id } = await boot([
+      record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),
+      record(1, 'turn_context', { model: 'gpt-6.2-sol', effort: 'high' }),
+      record(2, 'event_msg', { type: 'task_started', turn_id: 'turn-one' }),
+      tokens(3, 0, 1_020),
+      exec(
+        4,
+        'c1',
+        script(
+          'tools.exec_command({"cmd":"bun test invented-a.test.ts"});\ntools.exec_command({"cmd":"bun test invented-b.test.ts"});',
+        ),
+      ),
+      out(5, 'c1', parts(entry({ session_id: 1 }), entry({ session_id: 2 }))),
+      exec(6, 'p1', script('tools.write_stdin({"session_id": 1}); tools.write_stdin({"session_id": 2});')),
+      // session 1 ended with a failure, session 2 runs on
+      out(20, 'p1', parts(entry({ exit_code: 1 }), entry({ session_id: 2 }))),
+      exec(21, 'p2', script('tools.write_stdin({"session_id": 2});')),
+      out(30, 'p2', parts(entry({ exit_code: 0 }))),
+      tokens(31, 900, 2_040),
+      record(32, 'event_msg', { type: 'task_complete', turn_id: 'turn-one' }),
+    ]);
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.failed, row.totalMs, row.endUnknown])).toEqual([
+        ['test', 1, 1, 26_000, 0],
+      ]);
+      expect(explained(view)).toBe(view.commands.inputUsdMicros);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('Codex through the real reader: a session that comes back in a script naming no poll is the same command (N); a cell that becomes a session too', async () => {
+    const entry = (extra: object) =>
+      JSON.stringify({ chunk_id: 'ab12cd', wall_time_seconds: 1, original_token_count: 5, output: '…', ...extra });
+    const header = 'Script completed\nWall time 1.0 seconds\nOutput:\n';
+    const parts = (...texts: string[]) => [header, ...texts].map(text => ({ type: 'input_text', text }));
+    const exec = (n: number, id: string, input: string) =>
+      record(n, 'response_item', { type: 'custom_tool_call', status: 'completed', call_id: id, name: 'exec', input });
+    const out = (n: number, id: string, output: unknown) =>
+      record(n, 'response_item', { type: 'custom_tool_call_output', call_id: id, output });
+    const { h, id } = await boot([
+      record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),
+      record(1, 'turn_context', { model: 'gpt-6.2-sol', effort: 'high' }),
+      record(2, 'event_msg', { type: 'task_started', turn_id: 'turn-one' }),
+      tokens(3, 0, 1_020),
+      // 1. a test started in a script: it runs under session 7
+      exec(4, 'c1', 'tools.exec_command({"cmd":"bun test invented-a.test.ts"});'),
+      out(5, 'c1', parts(entry({ session_id: 7 }))),
+      // 2. a script that writes to the session held in a variable: it names no poll, and the session comes back
+      exec(6, 'c2', 'const s = sessionOf(); await tools.write_stdin({session_id: s, chars: ""});'),
+      out(7, 'c2', parts(entry({ session_id: 7 }))),
+      // 3. a second test, left running in a CELL that a wait turns into a session
+      exec(8, 'c3', 'tools.exec_command({"cmd":"bun test invented-b.test.ts"});'),
+      out(9, 'c3', 'Script running with cell ID 5\nWall time 1.0 seconds\nOutput:\n'),
+      exec(10, 'c4', 'await tools.wait({"cell_id": 5});'),
+      out(11, 'c4', parts(entry({ session_id: 9 }))),
+      // 4. both end
+      exec(20, 'c5', 'await tools.write_stdin({"session_id": 7}); await tools.write_stdin({"session_id": 9});'),
+      out(30, 'c5', parts(entry({ exit_code: 0 }), entry({ exit_code: 0 }))),
+      tokens(31, 900, 2_040),
+      record(32, 'event_msg', { type: 'task_complete', turn_id: 'turn-one' }),
+    ]);
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      // two tests, no row for the script that only carried the first one on; the first from 4 to 30, the second from 8 to 30
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.failed, row.totalMs, row.endUnknown])).toEqual([
+        ['test', 2, 0, 26_000 + 22_000, 0],
+      ]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('Codex: a command run through exec_command is a run of its group, from its call to its output', async () => {
+    const { h, id } = await boot([
+      record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),
+      record(1, 'turn_context', { model: 'gpt-6.2-sol', effort: 'high' }),
+      record(2, 'event_msg', { type: 'task_started', turn_id: 'turn-one' }),
+      tokens(3, 0, 1_020),
+      record(4, 'response_item', {
+        type: 'function_call',
+        call_id: 'c1',
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: 'bun test invented-secret.test.ts', workdir: '/invented/dir' }),
+      }),
+      record(9, 'response_item', {
+        type: 'function_call_output',
+        call_id: 'c1',
+        output: `Process exited with code 1\nOutput:\n${'z'.repeat(3_000)}`,
+      }),
+      tokens(10, 900, 2_040),
+      record(11, 'event_msg', { type: 'task_complete', turn_id: 'turn-one' }),
+    ]);
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.failed, row.totalMs])).toEqual([
+        ['test', 1, 1, 5_000],
+      ]);
+      expect(explained(view)).toBe(view.commands.inputUsdMicros);
+      expect(view.commands.inputUsdMicros).toBeGreaterThan(0);
+      const said = JSON.stringify(view.commands);
+      for (const text of ['invented', 'bun', 'exec_command', '/invented']) expect(said).not.toContain(text);
+    } finally {
+      await h.stop();
+    }
+  });
 });

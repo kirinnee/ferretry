@@ -135,7 +135,7 @@ const drawTab = async (client: PluginClient, ready: string, hash = ''): Promise<
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 

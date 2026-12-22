@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
+import { advanceBy, advanceUntil } from '../../support/app/clock-until.ts';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { CLASS_UNIT_SIZES, type OpusNative, UNIT_SAMPLES } from '../../../contract/index.ts';
@@ -226,29 +228,38 @@ describe('WebCodecs first, the worker when it will not do', () => {
   });
 
   test('RED→GREEN (before: a codec made after the deadline was never closed): a support check that answers after the deadline makes no encoder or decoder to leak', async () => {
-    const { api, log } = webCodecs({ size: 80 });
-    const late = (): Promise<boolean> => new Promise(resolve => setTimeout(() => resolve(true), 60));
-    const slow = { ...api, isEncoderSupported: late, isDecoderSupported: late };
-    expect((await createPacketEncoder('a', { webCodecs: slow, openWasm: realWasm() }, 20)).engine).toBe('wasm');
-    expect((await createPacketDecoder({ webCodecs: slow, openWasm: realWasm() }, 20)).engine).toBe('wasm');
-    await new Promise(resolve => setTimeout(resolve, 120)); // the late answers arrive
-    const made = { encoders: 0, decoders: 0 };
-    const counting = {
-      ...slow,
-      createEncoder: (init: Parameters<typeof api.createEncoder>[0]) => {
-        made.encoders += 1;
-        return api.createEncoder(init);
-      },
-      createDecoder: (init: Parameters<typeof api.createDecoder>[0]) => {
-        made.decoders += 1;
-        return api.createDecoder(init);
-      },
-    };
-    await createPacketEncoder('a', { webCodecs: counting, openWasm: realWasm() }, 20);
-    await createPacketDecoder({ webCodecs: counting, openWasm: realWasm() }, 20);
-    await new Promise(resolve => setTimeout(resolve, 120));
-    expect(made).toEqual({ encoders: 0, decoders: 0 });
-    expect(log.filter(line => line.endsWith('closed'))).toEqual([]);
+    const clock = installManualClock();
+    try {
+      const { api, log } = webCodecs({ size: 80 });
+      const late = (): Promise<boolean> => new Promise(resolve => setTimeout(() => resolve(true), 60));
+      const slow = { ...api, isEncoderSupported: late, isDecoderSupported: late };
+      expect(
+        (await advanceUntil(clock, createPacketEncoder('a', { webCodecs: slow, openWasm: realWasm() }, 20))).engine,
+      ).toBe('wasm');
+      expect(
+        (await advanceUntil(clock, createPacketDecoder({ webCodecs: slow, openWasm: realWasm() }, 20))).engine,
+      ).toBe('wasm');
+      await advanceBy(clock, 120); // the late answers arrive
+      const made = { encoders: 0, decoders: 0 };
+      const counting = {
+        ...slow,
+        createEncoder: (init: Parameters<typeof api.createEncoder>[0]) => {
+          made.encoders += 1;
+          return api.createEncoder(init);
+        },
+        createDecoder: (init: Parameters<typeof api.createDecoder>[0]) => {
+          made.decoders += 1;
+          return api.createDecoder(init);
+        },
+      };
+      await advanceUntil(clock, createPacketEncoder('a', { webCodecs: counting, openWasm: realWasm() }, 20));
+      await advanceUntil(clock, createPacketDecoder({ webCodecs: counting, openWasm: realWasm() }, 20));
+      await advanceBy(clock, 120);
+      expect(made).toEqual({ encoders: 0, decoders: 0 });
+      expect(log.filter(line => line.endsWith('closed'))).toEqual([]);
+    } finally {
+      clock.restore();
+    }
   });
 
   test('when neither works the open rejects, so the person is told the microphone could not start', async () => {

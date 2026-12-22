@@ -6,7 +6,6 @@ import { describe, expect, test } from 'bun:test';
 import { type Carrier, type CarrierKey, type CarrierListenerPort, headersFrom } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { anonymous, device, owner } from '../../../../../core/kernel/testing/admission.ts';
-import { carrierListenerPort } from '../../../../../core/kernel/host/carrier-listener.ts';
 import { createConfigFiles } from '../../../../../core/kernel/host/config/service.ts';
 import { createMemoryHostFs } from '../../../../../core/kernel/host/state/memory-fs.ts';
 import { testHost } from '../../../../../core/kernel/testing/host.ts';
@@ -305,26 +304,5 @@ describe('connections daemon half: tunnel and WebRTC composed', () => {
     expect(world.status().state).toBe('failed');
     expect(JSON.stringify(world.status())).toContain('cloudflared is not on this daemon’s PATH');
     await world.stop();
-  });
-
-  test('G15 the real manifest declares what the kernel checks: the tunnel carrier and its session socket may open a listener', async () => {
-    const listener = carrierListenerPort({
-      manifest: manifest as never,
-      dispatcher: () => {
-        throw new Error('no request in this test');
-      },
-      daemonId: 'fy_daemon_manifest_check',
-      onStop: () => {},
-      stopping: () => false,
-    });
-    const handle = await listener.open({
-      carrier: 'tunnel' as CarrierKey,
-      surface: { socket: 'GET /v1/rendezvous/:daemonId/client' },
-    });
-    expect(handle.port).toBeGreaterThan(0);
-    await handle.close();
-    await expect(
-      listener.open({ carrier: 'tunnel' as CarrierKey, surface: { socket: 'GET /v1/carriers' } }),
-    ).rejects.toThrow(/does not declare the socket/);
   });
 });

@@ -544,6 +544,9 @@ export class FakeWorld {
     };
   }
 
+  /** Every millisecond the code under test asked to wait (none of it really passes). */
+  waitedMs = 0;
+
   readonly remembered = new InputFrameSessions();
 
   get subject(): InputSubject {
@@ -552,7 +555,11 @@ export class FakeWorld {
       page: this.page,
       cdp: this.cdp,
       sessions: this.remembered,
-      wait: async ms => await Bun.sleep(ms),
+      // The fake page has no clock of its own: a wait is a turn of the event loop and a note of how long it was asked for.
+      wait: async ms => {
+        this.waitedMs += ms;
+        await new Promise<void>(resolve => setImmediate(resolve));
+      },
     };
   }
 }

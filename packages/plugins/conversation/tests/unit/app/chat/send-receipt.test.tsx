@@ -84,7 +84,14 @@ describe('sendReceipt', () => {
       ['cancelled and held', record({ fate: 'cancelled', held: true }), false, 'cancelled', 'Cancelled', 'cancelled'],
       ['delivered', record({ fate: 'delivered' }), false, 'delivered', 'Delivered', undefined],
       ['delivered, then answered', record({ fate: 'delivered' }), true, 'answered', 'Answered', undefined],
-      ['unaccounted', record({ fate: 'unaccounted' }), false, 'unconfirmed', 'Unconfirmed', 'unconfirmed'],
+      [
+        'unaccounted',
+        record({ fate: 'unaccounted' }),
+        false,
+        'unconfirmed',
+        'Not sure it arrived',
+        'not sure it arrived',
+      ],
       ['timed out', record({ fate: 'timed_out' }), false, 'failed', 'Not delivered', 'not delivered'],
       // A settled fate outranks `held`, exactly as the badge's order has it.
       [
@@ -399,7 +406,11 @@ describe('a message the durable queue holds', () => {
 
   test('a queue message typed and not proven is unconfirmed, never sending and never red; proof still wins', () => {
     const row = queued('unconfirmed', {}, { fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
-    expect(sendReceipt(row)).toMatchObject({ kind: 'unconfirmed', name: 'Unconfirmed', chip: 'unconfirmed' });
+    expect(sendReceipt(row)).toMatchObject({
+      kind: 'unconfirmed',
+      name: 'Not sure it arrived',
+      chip: 'not sure it arrived',
+    });
     expect(sendReceipt(queued('unconfirmed', {}, { fate: 'delivered' })).kind).not.toBe('unconfirmed');
     expect(sendReceipt(queued('unconfirmed', {}, { fate: 'cancelled' })).kind).toBe('cancelled');
   });
@@ -407,8 +418,13 @@ describe('a message the durable queue holds', () => {
   test('a queue failure over an unaccounted ledger row is unconfirmed, never failed, with the failure sentence', () => {
     const maybe = 'nothing proves it reached the agent, though it may have';
     const row = queued('failed', { failure: maybe }, { fate: 'unaccounted' });
-    expect(sendReceipt(row)).toEqual({ kind: 'unconfirmed', name: 'Unconfirmed', detail: maybe, chip: 'unconfirmed' });
-    expect(sendBadge(row)).toMatchObject({ label: 'unconfirmed', detail: maybe });
+    expect(sendReceipt(row)).toEqual({
+      kind: 'unconfirmed',
+      name: 'Not sure it arrived',
+      detail: maybe,
+      chip: 'not sure it arrived',
+    });
+    expect(sendBadge(row)).toMatchObject({ label: 'not sure it arrived', detail: maybe });
     expect(sendBadge(queued('failed', {}, { fate: 'unaccounted' })).detail).toBe(maybe);
     expect(sendBadge(queued('failed', {}, { fate: 'timed_out' })).label).toBe('failed');
   });
@@ -468,8 +484,8 @@ describe('a session that ended is never "not delivered"', () => {
   test('a ledger timeout with session_ended reads unconfirmed, quietly and without the red mark', () => {
     const ended = record({ fate: 'timed_out', unaccountedReason: 'ferret_ended', retryable: true });
     const receipt = sendReceipt(ended);
-    expect(receipt).toMatchObject({ kind: 'unconfirmed', name: 'Unconfirmed', chip: 'unconfirmed' });
-    expect(receipt.detail).toBe('unconfirmed — the session ended before it arrived; it may still have landed');
+    expect(receipt).toMatchObject({ kind: 'unconfirmed', name: 'Not sure it arrived', chip: 'not sure it arrived' });
+    expect(receipt.detail).toBe('not sure it arrived — the session ended before it arrived; it may still have landed');
     expect(sendBadge(ended).tone).not.toContain('err');
   });
 
