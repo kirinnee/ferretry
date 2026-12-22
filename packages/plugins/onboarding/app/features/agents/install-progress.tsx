@@ -30,10 +30,6 @@ export function stepStates(stage: Item['stage']): readonly StepState[] {
   return INSTALL_STEPS.map((_, index) => (index < at ? 'done' : index === at ? 'now' : 'next'));
 }
 
-/** The tools to draw: those still being installed, those that failed, and (while an install runs) those that finished, in the daemon's order. */
-export const shownItems = (progress: ToolInstallProgress | null, installing: boolean): readonly Item[] =>
-  (progress?.items ?? []).filter(item => item.stage === 'failed' || installing || item.stage !== 'done');
-
 const MARK: Readonly<Record<StepState, string>> = { done: '✓', now: '', next: '·' };
 
 export function InstallProgressList({
@@ -41,12 +37,18 @@ export function InstallProgressList({
   labelOf,
   busy,
   onRetry,
+  onGoOn,
+  notes = {},
 }: {
   readonly items: readonly Item[];
   readonly labelOf: (key: string) => string;
   /** An install is running: Retry waits for it. */
   readonly busy: boolean;
   readonly onRetry: (key: string) => void;
+  /** Another ticked tool is here, so a failed one can be left out: the page unticks it and goes on with the rest. */
+  readonly onGoOn?: (key: string) => void;
+  /** One true sentence per tool, said in its card (an install that has stayed on one step: "Still installing. You can go on…"). */
+  readonly notes?: Readonly<Record<string, string>>;
 }): ReactNode {
   if (items.length === 0) return null;
   return (
@@ -71,7 +73,7 @@ export function InstallProgressList({
               <p className="m-0 text-cell leading-base text-warn" role="alert" data-install-failed="">
                 {item.sentence ?? `${labelOf(item.harness)} could not be installed.`}
               </p>
-              <div>
+              <div className="flex min-w-0 flex-wrap gap-2">
                 <Button
                   variant="secondary"
                   disabled={busy}
@@ -80,28 +82,45 @@ export function InstallProgressList({
                 >
                   Retry
                 </Button>
+                {onGoOn === undefined ? null : (
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => onGoOn(item.harness)}
+                    data-install-go-on={item.harness}
+                  >
+                    {`Go on without ${labelOf(item.harness)}`}
+                  </Button>
+                )}
               </div>
             </>
           ) : (
-            <ol className="m-0 flex min-w-0 list-none flex-col gap-1 p-0" role="status" data-install-steps="">
-              {INSTALL_STEPS.map((step, index) => {
-                const state = stepStates(item.stage)[index] ?? 'next';
-                return (
-                  <li
-                    key={step.stage}
-                    className={`flex min-w-0 items-center gap-2 text-cell ${state === 'next' ? 'text-muted' : 'text-fg'}`}
-                    data-install-step={step.stage}
-                    data-step-state={state}
-                    {...(state === 'now' ? { 'aria-current': 'step' as const } : {})}
-                  >
-                    <span className="inline-flex w-4 shrink-0 justify-center" aria-hidden="true">
-                      {state === 'now' ? <Spinner size={14} /> : MARK[state]}
-                    </span>
-                    {step.words}
-                  </li>
-                );
-              })}
-            </ol>
+            <>
+              {notes[item.harness] === undefined ? null : (
+                <p className="m-0 text-cell leading-base text-muted" role="status" data-install-note="">
+                  {notes[item.harness]}
+                </p>
+              )}
+              <ol className="m-0 flex min-w-0 list-none flex-col gap-1 p-0" role="status" data-install-steps="">
+                {INSTALL_STEPS.map((step, index) => {
+                  const state = stepStates(item.stage)[index] ?? 'next';
+                  return (
+                    <li
+                      key={step.stage}
+                      className={`flex min-w-0 items-center gap-2 text-cell ${state === 'next' ? 'text-muted' : 'text-fg'}`}
+                      data-install-step={step.stage}
+                      data-step-state={state}
+                      {...(state === 'now' ? { 'aria-current': 'step' as const } : {})}
+                    >
+                      <span className="inline-flex w-4 shrink-0 justify-center" aria-hidden="true">
+                        {state === 'now' ? <Spinner size={14} /> : MARK[state]}
+                      </span>
+                      {step.words}
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
           )}
         </li>
       ))}

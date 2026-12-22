@@ -42,6 +42,9 @@ export interface OnboardDeps {
   readonly bin: string;
 }
 
+/** Steps `--check` looks at even when they are answered: the machine's own tools. */
+const LOOKED_AT_WHEN_SETTLED: ReadonlySet<string> = new Set(['onboarding:host-tools']);
+
 const EXIT_OK = 0;
 const EXIT_FAILURE = 1;
 
@@ -70,7 +73,12 @@ export class OnboardController {
     const width = titleWidth(view.steps);
     const reports: StepReport[] = [];
     for (const step of view.steps) {
-      const report = step.state === 'pending' ? await this.#settle(step, options, prompt) : settled(step);
+      const report =
+        step.state === 'pending'
+          ? await this.#settle(step, options, prompt)
+          : options.check === true && LOOKED_AT_WHEN_SETTLED.has(`${step.plugin}:${step.id}`)
+            ? await this.#lookAtSettled(step)
+            : settled(step);
       reports.push(report);
       if (!json) this.deps.out.report(row(report.step, reportLine(report), width, report.check));
     }
@@ -141,6 +149,22 @@ export class OnboardController {
       }
       this.deps.out.warn('Answer l, s or d.');
     }
+  }
+
+  /**
+   * `--check` on a step that is already answered (skipped, later, done) still looks at what the machine has, for the steps that
+   * are about the MACHINE (its tools), because the line the closing page prints points here to see what to get. It records nothing,
+   * and what it sees never moves the exit code: the step keeps its answer.
+   */
+  async #lookAtSettled(step: StepView): Promise<StepReport> {
+    const reading = await this.#look(step);
+    if (reading === undefined || reading.kind === 'unreadable') return settled(step);
+    const seen = reportOf(step, reading);
+    return {
+      step,
+      line: seen.remedy === undefined ? seen.line : `${seen.line} ${seen.remedy}`,
+      check: 'settled',
+    };
   }
 
   async #look(step: StepView): Promise<Reading | undefined> {

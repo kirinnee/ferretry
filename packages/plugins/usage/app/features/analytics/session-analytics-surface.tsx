@@ -17,7 +17,7 @@ import { ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useOptionalRouter } from '@ferretry/app';
-import { DataViewSwitch, RouteLink, useDataView } from '@ferretry/app/ui';
+import { DataViewSwitch, Loading, RouteLink, useDataView } from '@ferretry/app/ui';
 
 import {
   type DaemonConnection,
@@ -146,11 +146,7 @@ function SessionCostBody({
         <DataViewSwitch />
       </div>
       <div aria-live="polite" aria-busy={state.status === 'loading'} className="grid min-w-0 gap-md">
-        {state.status === 'loading' && (
-          <p role="status" className="m-0 py-3 text-cell text-muted">
-            Reading this session's cost…
-          </p>
-        )}
+        {state.status === 'loading' && <Loading kind="panel" label="Reading this session's cost…" />}
         {state.status === 'error' && (
           <p role="alert" className="m-0 text-meta text-err">
             Cost could not load: {state.error} Nothing was assumed to be zero.

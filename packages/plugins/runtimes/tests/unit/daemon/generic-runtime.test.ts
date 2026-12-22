@@ -78,6 +78,10 @@ async function fixture(
     installerFails?: string;
     /** The installer says it installed, but nothing is found afterwards (a wrong CPU, a broken archive). */
     installerLies?: true;
+    /** The package manager's run never answers until `release()` (an installer that hangs). */
+    hangSpawn?: true;
+    /** Claude Code and Codex are not on this machine (so installing them runs a manager). */
+    noMainTools?: true;
     optIn?: boolean;
     binary?: string;
     noManagers?: boolean;
@@ -100,6 +104,10 @@ async function fixture(
   let installExit = 0;
   let installThrows = false;
   let installerRuns = 0;
+  let release: () => void = () => undefined;
+  const hanging = new Promise<void>(resolve => {
+    release = resolve;
+  });
   let models: HarnessRuntimeModels = {
     choices: [{ id: 'provider/model', label: 'Real fixture model', context: 123_456, variants: ['native'] }],
     default: 'provider/model',
@@ -229,11 +237,15 @@ async function fixture(
       },
     },
     ownerHome: world.person,
-    executables: [...(options.noManagers ? [] : ['/fixture/bin/npm']), '/fixture/bin/claude', '/fixture/bin/codex'],
+    executables: [
+      ...(options.noManagers ? [] : ['/fixture/bin/npm']),
+      ...(options.noMainTools === true ? [] : ['/fixture/bin/claude', '/fixture/bin/codex']),
+    ],
     searchPath: '/fixture/bin',
-    spawn: program => {
+    spawn: async program => {
       if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
       spawns.push(program);
+      if (options.hangSpawn === true) await hanging;
       if (installThrows) throw new Error('private package-manager error');
       if (installExit === 0) installed = true;
       return {
@@ -292,6 +304,7 @@ async function fixture(
       modelFailure = value;
     },
     installerRuns: () => installerRuns,
+    release: () => release(),
     installExit: (value: number) => {
       installExit = value;
     },
@@ -738,6 +751,130 @@ test('installation comes only from the registered descriptor and verifies the re
   expect(f.spawns).toEqual(['/fixture/bin/npm']);
 });
 
+test('ONE install lock for every tool: while any install runs a second one is refused (409), whichever tool, and only one installer ran', async () => {
+  const f = await fixture({ hangSpawn: true });
+  f.installed(false);
+  const post = (harnesses: string[]) =>
+    f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses } });
+  const first = post(['fourth']);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const second = await post(['fourth']);
+  const codex = await post(['codex']);
+  expect(second.status).toBe(409);
+  expect(codex.status).toBe(409);
+  expect(f.spawns.filter(program => program !== 'uname')).toEqual(['/fixture/bin/npm']);
+  expect((await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json()).toMatchObject({
+    running: true,
+    items: [{ harness: 'fourth', stage: 'installing' }],
+  });
+  f.release();
+  expect((await first).status).toBe(200);
+  expect((await post(['fourth'])).status).toBe(200);
+});
+
+test('a MIXED request (another tool together with Codex): the progress says running over BOTH halves and between them, never "not running" while Codex installs', async () => {
+  const f = await fixture({ hangSpawn: true });
+  f.installed(false);
+  const seen: { when: string; running: boolean }[] = [];
+  let finish: () => void = () => undefined;
+  const second = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  const assembled = f.generic.assembly({
+    ...f.base,
+    setup: {
+      ...f.base.setup,
+      exclusively: async work => await work(),
+      installTools: async (request, _governance, onProgress) => {
+        // The first half is over and the lock is free for this instant: the progress must still say an install is running.
+        seen.push({ when: 'between', running: assembled.installProgress?.().running ?? false });
+        onProgress?.({ harness: 'codex', stage: 'waiting', command: 'npm install -g @openai/codex', pinned: false });
+        onProgress?.({ harness: 'codex', stage: 'running', command: 'npm install -g @openai/codex' });
+        await second;
+        seen.push({ when: 'second half', running: assembled.installProgress?.().running ?? false });
+        onProgress?.({
+          harness: 'codex',
+          stage: 'finished',
+          outcome: { harness: 'codex', outcome: 'installed', command: 'x', path: '/bin/codex', output: [] },
+        });
+        return { outcomes: request.harnesses.map(harness => ({ harness, outcome: 'already-installed' as const })) };
+      },
+    },
+  });
+  const running = assembled.setup.installTools({ harnesses: ['fourth', 'codex'] }, undefined);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  seen.push({ when: 'first half', running: assembled.installProgress?.().running ?? false });
+  f.release();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(assembled.installProgress?.().items.find(item => item.harness === 'codex')?.stage).toBe('installing');
+  finish();
+  await running;
+  expect(seen).toEqual([
+    { when: 'first half', running: true },
+    { when: 'between', running: true },
+    { when: 'second half', running: true },
+  ]);
+  expect(assembled.installProgress?.().running).toBe(false);
+});
+
+test('Codex too: the installer’s own steps reach the progress route (waiting with its command, installing, then how it ended), and nothing is touched when the install is refused before it starts', async () => {
+  const f = await fixture({ noMainTools: true });
+  let finish: () => void = () => undefined;
+  const steps = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  const assembled = f.generic.assembly({
+    ...f.base,
+    setup: {
+      ...f.base.setup,
+      installTools: async (request, _governance, onProgress) => {
+        onProgress?.({ harness: 'codex', stage: 'waiting', command: 'npm install -g @openai/codex', pinned: false });
+        onProgress?.({ harness: 'codex', stage: 'running', command: 'npm install -g @openai/codex' });
+        await steps;
+        onProgress?.({
+          harness: 'codex',
+          stage: 'finished',
+          outcome: {
+            harness: 'codex',
+            outcome: 'installed',
+            command: 'npm install -g @openai/codex',
+            path: '/bin/codex',
+            output: [],
+          },
+        });
+        return { outcomes: request.harnesses.map(harness => ({ harness, outcome: 'already-installed' as const })) };
+      },
+    },
+  });
+  const running = assembled.setup.installTools({ harnesses: ['codex'] }, undefined);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(assembled.installProgress?.()).toEqual({
+    running: true,
+    items: [{ harness: 'codex', how: 'Runs npm install -g @openai/codex.', stage: 'installing' }],
+  });
+  finish();
+  await running;
+  expect(assembled.installProgress?.()).toEqual({
+    running: false,
+    items: [{ harness: 'codex', how: 'Runs npm install -g @openai/codex.', stage: 'done' }],
+  });
+  // Refused before it starts (the lock, a changed plan): no step is written, so what the progress route says stays as it was.
+  const refused = f.generic.assembly({
+    ...f.base,
+    setup: {
+      ...f.base.setup,
+      installTools: async () => {
+        throw new Error('refused');
+      },
+    },
+  });
+  await expect(refused.setup.installTools({ harnesses: ['claude-code'] }, undefined)).rejects.toThrow('refused');
+  expect(refused.installProgress?.()).toEqual({
+    running: false,
+    items: [{ harness: 'codex', how: 'Runs npm install -g @openai/codex.', stage: 'done' }],
+  });
+});
+
 test('a harness with no package manager is installed by its own pinned installer, which setup shows and runs (and marks pinned; a package-manager plan never is)', async () => {
   const f = await fixture({ noInstall: true, installer: true });
   f.installed(false);
@@ -854,6 +991,33 @@ test('an installer whose own sentence already says it could not install is not w
     items: { sentence: string }[];
   }>();
   expect(progress.items[0]?.sentence).toBe('Codex could not be installed because the download did not match.');
+});
+
+test('a download that was ended for silence says so in its card, and the install lock is free for the Retry', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerFails:
+      'Fourth could not be installed because the download stopped: nothing arrived for 120 seconds, so it was ended.',
+  });
+  f.installed(false);
+  const post = () => f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } });
+  const first = await post();
+  expect(first.status).toBe(200);
+  expect(first.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'failed' }] });
+  const progress = (await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json<{
+    running: boolean;
+    items: { stage: string; sentence: string }[];
+  }>();
+  expect(progress.running).toBe(false);
+  expect(progress.items[0]).toMatchObject({
+    stage: 'failed',
+    sentence:
+      'Fourth could not be installed because the download stopped: nothing arrived for 120 seconds, so it was ended.',
+  });
+  // The lock is free after exactly that end: the Retry is an install, never a refusal.
+  expect((await post()).status).toBe(200);
+  expect(f.installerRuns()).toBe(2);
 });
 
 test('a pinned install that works ends done, with how it gets here, and a retry starts the tool over', async () => {

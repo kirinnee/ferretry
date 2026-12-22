@@ -150,7 +150,7 @@
 .sy-sec > summary {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 0 var(--gap-xs);
   min-height: 44px;
   padding: var(--gap-sm) 0;

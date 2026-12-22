@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { APP_STORAGE, databaseName, localKey, speechModelCache } from '../../src/storage/names.ts';
 import { memoryStore, readRecord, writeRecord } from '../../src/storage/records.ts';
-import { DEFAULT_THEME_PREFERENCE, ThemePreferenceStore } from '../../src/theme/preferences.ts';
+import { DEFAULT_THEME_PREFERENCE, ThemePreferenceSchema, ThemePreferenceStore } from '../../src/theme/preferences.ts';
 import { applyThemeItem, ThemeItemSchema, themeProperties } from '../../src/theme/tokens.ts';
 
 describe('browser storage names (§9.4)', () => {
@@ -84,12 +84,96 @@ describe('theme preference', () => {
       [APP_STORAGE.theme]: JSON.stringify({ format: 1, value: { family: 'ember', mode: 'dark', textScale: 'large' } }),
     });
     expect(new ThemePreferenceStore(store).snapshot()).toEqual({
-      style: 'studio',
-      palette: 'studio',
+      style: 'paint',
+      palette: 'watercolour',
       keepPalette: false,
       mode: 'dark',
       textScale: 'large',
     });
+  });
+
+  test('a person who never picked a look starts on Paint, and a change of mode or text size does not fix it', () => {
+    const store = memoryStore();
+    const themes = new ThemePreferenceStore(store);
+    expect(themes.snapshot()).toMatchObject({ style: 'paint', palette: 'watercolour' });
+    themes.setMode('dark');
+    themes.setTextScale('large');
+    // Only the mode and the text size are stored: the look is still "never chosen".
+    expect(JSON.parse(store.entries()[APP_STORAGE.theme] ?? '')).toEqual({
+      format: 1,
+      value: { keepPalette: false, mode: 'dark', textScale: 'large' },
+    });
+    expect(new ThemePreferenceStore(store).snapshot()).toMatchObject({
+      style: 'paint',
+      palette: 'watercolour',
+      mode: 'dark',
+    });
+    // Pressing a look writes it, and from then on it is the person's.
+    themes.setStyle('studio');
+    expect(JSON.parse(store.entries()[APP_STORAGE.theme] ?? '').value).toMatchObject({
+      style: 'studio',
+      palette: 'studio',
+    });
+  });
+
+  test('a stored Studio stays Studio, also when only the mode or the text size changes afterwards', () => {
+    const store = memoryStore({
+      [APP_STORAGE.theme]: JSON.stringify({
+        format: 1,
+        value: { style: 'studio', palette: 'studio', keepPalette: false, mode: 'light', textScale: 'default' },
+      }),
+    });
+    const themes = new ThemePreferenceStore(store);
+    expect(themes.snapshot()).toMatchObject({ style: 'studio', palette: 'studio' });
+    themes.setMode('dark');
+    expect(JSON.parse(store.entries()[APP_STORAGE.theme] ?? '').value).toMatchObject({
+      style: 'studio',
+      palette: 'studio',
+      mode: 'dark',
+    });
+    expect(new ThemePreferenceStore(store).snapshot()).toMatchObject({ style: 'studio', palette: 'studio' });
+  });
+
+  test('a stored style without a mode or text size keeps its style, and each missing field reads as its own default', () => {
+    const raw = JSON.stringify({ format: 1, value: { style: 'studio', palette: 'studio' } });
+    const store = memoryStore({ [APP_STORAGE.theme]: raw });
+    expect(new ThemePreferenceStore(store).snapshot()).toMatchObject({
+      style: 'studio',
+      palette: 'studio',
+      mode: 'system',
+      textScale: 'default',
+    });
+    expect(store.entries()[APP_STORAGE.theme]).toBe(raw);
+  });
+
+  test('somebody who picks only colours keeps them, and the style is the default of the day (written with it)', () => {
+    const store = memoryStore();
+    const themes = new ThemePreferenceStore(store);
+    themes.setPalette('vintage');
+    expect(themes.snapshot()).toMatchObject({ style: 'paint', palette: 'vintage', keepPalette: true });
+    // The record names both: the colours are theirs, and the style they saw stays what they saw if the default ever moves.
+    expect(JSON.parse(store.entries()[APP_STORAGE.theme] ?? '').value).toEqual({
+      style: 'paint',
+      palette: 'vintage',
+      keepPalette: true,
+      mode: 'system',
+      textScale: 'default',
+    });
+  });
+
+  test('a record with no style reads with no error, and neither loading nor adopting it writes anything', () => {
+    // The shape an older app version, or a rollback, reads: `style` was always optional in the stored record.
+    const raw = JSON.stringify({ format: 1, value: { keepPalette: false, mode: 'dark', textScale: 'default' } });
+    expect(ThemePreferenceSchema.safeParse({ keepPalette: false, mode: 'dark', textScale: 'default' }).success).toBe(
+      true,
+    );
+    const store = memoryStore({ [APP_STORAGE.theme]: raw });
+    const themes = new ThemePreferenceStore(store);
+    expect(themes.snapshot()).toMatchObject({ style: 'paint', palette: 'watercolour', mode: 'dark' });
+    themes.adopt();
+    new ThemePreferenceStore(store).snapshot();
+    // Nothing wrote 'studio' (or anything else) into it.
+    expect(store.entries()[APP_STORAGE.theme]).toBe(raw);
   });
 
   test('an old key is never read', () => {

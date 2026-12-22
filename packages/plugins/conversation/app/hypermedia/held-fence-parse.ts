@@ -94,6 +94,38 @@ export const HELD_BLOCKS: readonly (readonly [string, string])[] = [
   ...Object.values(CONTAINERS_HELD).map(name => ['md', name] as const),
 ];
 
+/** The containers Durian knows. Any other `:::name` (`:::note`, a documentation site's own) is refused by Durian with an error block that hides its words. */
+const KNOWN_CONTAINERS: ReadonlySet<string> = new Set(['human', 'llm', 'tabs', 'accordion']);
+
+/**
+ * A `:::name` DURIAN DOES NOT KNOW IS ORDINARY TEXT (review of PR 4301, everywhere Durian draws, the chat too): its opening and closing
+ * lines get a backslash, so Durian does not see a container and the block's words stay Markdown. Read the way Durian reads (a fence
+ * holds a `:::` line as text); the known containers are not touched. Line numbers do not move.
+ */
+function plainContainers(lines: string[]): boolean {
+  let any = false;
+  let inside = false;
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] ?? '';
+    const fence = DURIAN_FENCE.exec(line)?.[2];
+    if (fence !== undefined) {
+      const close = durianCloser(lines, at, fence);
+      if (close > 0) at = close;
+      continue;
+    }
+    const open = CONTAINER_OPEN.exec(line);
+    if (open !== null) {
+      inside = !KNOWN_CONTAINERS.has(open[1] ?? '');
+      if (inside) lines[at] = `\\${line}`;
+    } else if (inside && CONTAINER_CLOSE.test(line)) {
+      lines[at] = `\\${line}`;
+      inside = false;
+    } else continue;
+    any = any || (lines[at] ?? '') !== line;
+  }
+  return any;
+}
+
 /**
  * `text` with every fence Durian reads as a held part renamed to its host block; `text` itself when it holds none. It reads
  * the fences the way Durian does (its own pattern and its own line scan), so it holds exactly the ones Durian would
@@ -107,6 +139,7 @@ export function holdFences(text: string): string {
   // Containers first: what one holds is then inside one longer fence, which the scan below reads past, so a chart inside
   // it is shown exactly as written and is no second block.
   let held = holdContainers(lines);
+  if (plainContainers(lines)) held = true;
   for (const { open } of durianFences(lines)) {
     const parts = DURIAN_FENCE.exec(lines[open] ?? '');
     const word = parts?.[3];

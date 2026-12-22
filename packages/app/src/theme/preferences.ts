@@ -16,6 +16,11 @@
  * knows one format; an absent `keepPalette` reads as false). A style or palette id with no pack, whatever the reason, reads
  * as the default one; it is NOT rewritten, so the stored record stays until the person's next explicit change.
  *
+ * WHO CHOSE A LOOK. No record, or a record with no style and no palette, is a person who never picked one: they get the
+ * default look (Paint, Watercolour). A record that names a style or palette is a choice and stays exactly as it is, Studio
+ * included. Only a press on a style, a palette or "keep my colours" writes the look into the record; a change of mode or of
+ * text size alone writes those two keys and leaves the look unwritten, so it is not fixed for ever by a press on something else.
+ *
  * STYLE → PALETTE. Picking a style also sets that style's `defaultPalette`, unless `keepPalette` is on ("Don't change my
  * colours when I change style"). Picking a palette never touches the style, and turns `keepPalette` on: a style's default
  * colours apply only until the person picks a palette, and a chosen palette is never overridden by a later style change
@@ -88,25 +93,31 @@ const isTextScale = (value: unknown): value is TextScale =>
 
 /**
  * The stored preference (inside `{ format: 1, value }`). Each field falls back on its own: a style or palette with no
- * pack reads as the default one, and nothing else is looked up.
+ * pack reads as the default one, a missing or unknown mode or text size reads as its default, and nothing else is looked up.
+ * A record that names a style but no mode (an older or foreign writer) therefore keeps its style.
  */
 export const ThemePreferenceSchema = z
   .looseObject({
     style: z.unknown().optional(),
     palette: z.unknown().optional(),
     keepPalette: z.unknown().optional(),
-    mode: z.string().transform(value => (isMode(value) ? value : DEFAULT_THEME_PREFERENCE.mode)),
-    textScale: z.string().transform(value => (isTextScale(value) ? value : DEFAULT_THEME_PREFERENCE.textScale)),
+    mode: z.unknown().optional(),
+    textScale: z.unknown().optional(),
   })
   .transform(
     (value): ThemePreference => ({
       style: isStyleId(value.style) ? value.style : DEFAULT_STYLE,
       palette: isPaletteId(value.palette) ? value.palette : DEFAULT_PALETTE,
       keepPalette: value.keepPalette === true,
-      mode: value.mode,
-      textScale: value.textScale,
+      mode: isMode(value.mode) ? value.mode : DEFAULT_THEME_PREFERENCE.mode,
+      textScale: isTextScale(value.textScale) ? value.textScale : DEFAULT_THEME_PREFERENCE.textScale,
     }),
   );
+
+/** Whether a stored record names a style or a palette at all: a person who picked a look, as opposed to one who only set the mode. */
+const LookChosenSchema = z
+  .looseObject({ style: z.unknown().optional(), palette: z.unknown().optional() })
+  .transform(value => value.style !== undefined || value.palette !== undefined);
 
 /** The mode in force once `system` has been answered by the OS. */
 export const resolveThemeMode = (mode: ThemeMode, systemDark: boolean): ResolvedMode =>
@@ -195,6 +206,8 @@ export class ThemePreferenceStore {
   readonly #storage: KeyValueStore | null;
   readonly #listeners = new Set<() => void>();
   #snapshot: ThemePreference | null = null;
+  /** Whether the person has picked a look (the stored record names a style or a palette, or they pressed one). */
+  #lookChosen = false;
 
   constructor(storage: KeyValueStore | null) {
     this.#storage = storage;
@@ -217,17 +230,22 @@ export class ThemePreferenceStore {
   setStyle(style: StyleId): ThemePreference {
     const current = this.snapshot();
     const palette = current.keepPalette ? current.palette : defaultPaletteOf(style);
+    this.#lookChosen = true;
     return this.#commit({ ...current, style, palette }, true);
   }
 
   /** "Don't change my colours when I change style". */
   setKeepPalette(keepPalette: boolean): ThemePreference {
-    return this.#commit({ ...this.snapshot(), keepPalette }, true);
+    const current = this.snapshot();
+    this.#lookChosen = true;
+    return this.#commit({ ...current, keepPalette }, true);
   }
 
   /** An explicit pick: the palette is the person's from now on, so a later style change keeps it. */
   setPalette(palette: PaletteId): ThemePreference {
-    return this.#commit({ ...this.snapshot(), palette, keepPalette: true }, true);
+    const current = this.snapshot();
+    this.#lookChosen = true;
+    return this.#commit({ ...current, palette, keepPalette: true }, true);
   }
 
   setMode(mode: ThemeMode): ThemePreference {
@@ -261,7 +279,12 @@ export class ThemePreferenceStore {
     this.#snapshot = next;
     if (persist) {
       const { style, palette, keepPalette, mode, textScale } = next;
-      writeRecord(this.#storage, THEME_PREFERENCES_KEY, { style, palette, keepPalette, mode, textScale });
+      // The look is written only once it was chosen: a record of mode and text size alone still reads as the default look.
+      writeRecord(
+        this.#storage,
+        THEME_PREFERENCES_KEY,
+        this.#lookChosen ? { style, palette, keepPalette, mode, textScale } : { keepPalette, mode, textScale },
+      );
     }
     for (const listener of this.#listeners) listener();
     return next;
@@ -269,6 +292,7 @@ export class ThemePreferenceStore {
 
   #load(): ThemePreference {
     const stored = readRecord(this.#storage, THEME_PREFERENCES_KEY, ThemePreferenceSchema);
+    this.#lookChosen = readRecord(this.#storage, THEME_PREFERENCES_KEY, LookChosenSchema) === true;
     return stored === undefined ? { ...DEFAULT_THEME_PREFERENCE } : stored;
   }
 }
