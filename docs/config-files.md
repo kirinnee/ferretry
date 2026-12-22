@@ -352,11 +352,13 @@ grant's answer; what a read shows has no "raw" class. The owner at the machine r
   field's key (`iv`, `ciphertext`) and a key-like run (a long base64 or hex-looking run with enough variety). In a
   text with blanks (an instruction, a note) only the run is cut and the words around it stay; a text with no blanks is
   cut whole. **Still readable here, as before:** a bare 40/64-character hex (a commit id, a content hash), a dashed
-  name of three or more words (`review-loop-manager-for-large-pull-requests`), a `/nix/store/<hash>-name` path, a
+  name of three or more words (`review-loop-manager-for-large-pull-requests`), a `/nix/store/<hash>-name` path (its name after the hash is judged too: a key-like tail glued to it is hidden), a
   model name, a path and a URL with no credentials. **Newly hidden here, and said plainly:** a UUID (or a string that is
   one), an id such as `fy_daemon_<32 characters>`, and any other long key-like run. A file with a value hidden whole
   cannot be saved back as whole text (the mark is refused, below) or exported; edit that key at the machine, or
-  patch another key. **Open gaps, the same on every earlier version:** a key-like run in a comment, in a mapping
+  patch another key. A file that writes the same hidden value in two places, one of them a comment or a key, or that
+  holds more than 100 hidden parts, is withheld whole (`unmaskable`; it was shown before: the safe side). **Open gaps,
+  the same on every earlier version:** a key-like run in a comment, in a mapping
   KEY, anywhere in a file that does not parse (the unparsed check does not ask the rule), and a sealed field's value
   written as a block scalar (`iv: |`) or as `iv: {value: …}` are still shown. After 5.0.
 - **Comments, key order and layout stay.** Only the changed scalars are rewritten. The YAML library's round trip

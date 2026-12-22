@@ -129,16 +129,9 @@ function shownItem(value: string, before: string | undefined): string {
  * No value is spared for LOOKING like a secret's name (`API_KEY: FIXTUREKEY`): nothing in a file says a literal is a
  * name and not a value, and a pointer is already spared by its own shape (`${secret:NAME}`).
  */
-function shownString(value: string, key: string | undefined): Judged {
-  if (key !== undefined && looksSecretShown(key, value)) return { shown: HIDDEN_VALUE_TEXT, cutter: HIDDEN_VALUE_TEXT };
-  const cutter = shownItem(value, undefined);
-  return { shown: stillHidden(cutter, key), cutter };
-}
-
-/** A string as it may be shown, and what the word cutter alone made of it. */
-interface Judged {
-  readonly shown: string;
-  readonly cutter: string;
+function shownCutter(value: string, key: string | undefined): string {
+  if (key !== undefined && looksSecretShown(key, value)) return HIDDEN_VALUE_TEXT;
+  return shownItem(value, undefined);
 }
 
 /**
@@ -165,19 +158,28 @@ function stillHidden(shown: string, key: string | undefined): string {
 const scalarText = (node: unknown): string | undefined =>
   typeof node === 'string' ? node : typeof node === 'number' || typeof node === 'bigint' ? String(node) : undefined;
 
-/** The value with every string as it may be shown, and the scalars that changed. */
-function maskedValue(value: unknown): { readonly value: unknown; readonly cuts: readonly Cut[] } {
+/**
+ * The value with every string as it may be shown, and the scalars that changed. `judged: false` leaves out the one
+ * predicate: the tree the word cutter ALONE makes, which the two nets under the mask read as well.
+ */
+function maskedValue(value: unknown, judged: boolean): { readonly value: unknown; readonly cuts: readonly Cut[] } {
+  const judge = (cutter: string, key: string | undefined): string => (judged ? stillHidden(cutter, key) : cutter);
   const cuts: Cut[] = [];
-  const record = (path: readonly (string | number)[], original: string, judged: Judged): string => {
-    if (judged.shown !== original) cuts.push({ path, original, shown: judged.shown, cutter: judged.cutter });
-    return judged.shown;
+  const record = (
+    path: readonly (string | number)[],
+    original: string,
+    made: { readonly shown: string; readonly cutter: string },
+  ): string => {
+    if (made.shown !== original) cuts.push({ path, original, shown: made.shown, cutter: made.cutter });
+    return made.shown;
   };
   const walk = (node: unknown, path: readonly (string | number)[]): unknown => {
     const key = path.findLast(part => typeof part === 'string');
     const text = scalarText(node);
     if (text !== undefined) {
-      const judged = shownString(text, key);
-      return judged.shown === text ? node : record(path, text, judged);
+      const cutter = shownCutter(text, key);
+      const shown = cutter === HIDDEN_VALUE_TEXT ? cutter : judge(cutter, key);
+      return shown === text ? node : record(path, text, { shown, cutter });
     }
     if (Array.isArray(node)) {
       // A list of strings is read as a command line: each word is judged with the word before it.
@@ -187,7 +189,7 @@ function maskedValue(value: unknown): { readonly value: unknown; readonly cuts: 
         if (word === undefined) return walk(item, here);
         const secretKey = key !== undefined && looksSecretShown(key, word);
         const cutter = secretKey ? HIDDEN_VALUE_TEXT : shownItem(word, scalarText(node[index - 1]));
-        const shown = secretKey ? HIDDEN_VALUE_TEXT : stillHidden(cutter, key);
+        const shown = secretKey ? HIDDEN_VALUE_TEXT : judge(cutter, key);
         return shown === word ? item : record(here, word, { shown, cutter });
       });
     }
@@ -265,11 +267,14 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
   if (!read.ok)
     return rawTextMayHold(text) ? { kind: 'withheld', reason: 'unparsed' } : { kind: 'shown', text, hidden: [] };
   const written = read.read.value;
-  const { value, cuts } = maskedValue(written);
+  const { value, cuts } = maskedValue(written, true);
+  // The tree the word cutter alone makes: both nets below read it as well, so a rule that cuts MORE can never make a net weaker.
+  const cutterTree = maskedValue(written, false).value;
   // What the write rule calls a raw flag secret is never shown (every W finding is under the read mask): a text whose
   // mask leaves one is withheld whole, the safe answer, until the cutter learns that name. `‹hidden›` is 8 characters of
   // no entropy, so a cut word never trips it.
-  if (findFlagSecrets(value).length > 0) return { kind: 'withheld', reason: 'unmaskable' };
+  if (findFlagSecrets(value).length > 0 || findFlagSecrets(cutterTree).length > 0)
+    return { kind: 'withheld', reason: 'unmaskable' };
   if (cuts.length === 0) return { kind: 'shown', text, hidden: [] };
   if (!isPlainObject(value)) return { kind: 'withheld', reason: 'unmaskable' };
   let shown: string;
@@ -279,13 +284,19 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
     // A text the editor cannot write (aliases nested past every bound) cannot be shown without what it hides.
     return { kind: 'withheld', reason: 'unmaskable' };
   }
-  const searched = new Set(
-    cuts
-      .flatMap(cut => [...removedParts(cut.original, cut.shown), ...removedParts(cut.original, cut.cutter)])
-      .filter(part => part.length >= MIN_SEARCHED_LENGTH && !part.includes(HIDDEN_VALUE_TEXT)),
-  );
+  const searchable = (parts: readonly string[]): Set<string> =>
+    new Set(parts.filter(part => part.length >= MIN_SEARCHED_LENGTH && !part.includes(HIDDEN_VALUE_TEXT)));
+  // What the word cutter cut is searched in the shown text and in the cutter's own tree (as before the one predicate
+  // cut more); what the shown text lost in all is searched in the shown text and in its own tree.
+  const byCutter = searchable(cuts.flatMap(cut => removedParts(cut.original, cut.cutter)));
+  const byAll = searchable(cuts.flatMap(cut => removedParts(cut.original, cut.shown)));
+  const meantByCutter = stringsIn(cutterTree);
   const meant = stringsIn(value);
-  if (searched.size > MAX_SEARCHED_PARTS || [...searched].some(part => shown.includes(part) || meant.includes(part)))
+  if (
+    byCutter.size + byAll.size > MAX_SEARCHED_PARTS ||
+    [...byCutter].some(part => shown.includes(part) || meantByCutter.includes(part)) ||
+    [...byAll].some(part => shown.includes(part) || meant.includes(part))
+  )
     return { kind: 'withheld', reason: 'unmaskable' };
   const located = readConfigText(shown);
   return {

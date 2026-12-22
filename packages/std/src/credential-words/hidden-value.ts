@@ -74,12 +74,16 @@ const NAME_WORD = /^(?=[a-z]*[aeiouy])[a-z]{2,15}$/u;
 /** A short number or version piece of a dashed name: `5`, `2024`, `v2`, `4o`. */
 const NAME_NUMBER = /^(?:\d{1,4}|[a-z]\d{1,2}|\d{1,2}[a-z])$/u;
 
-/** A store path's own hash (32 characters) and name. */
-const STORE_PATH = /^\/nix\/store\/[0-9a-z]{32}-/u;
+/** A store path's own hash (32 characters) and, after it, the name: pieces of lowercase letters and digits. */
+const STORE_PATH = /^\/nix\/store\/[0-9a-z]{32}-([^]*)$/u;
+
+/** A piece of a store path's name: short lowercase letters and digits (`claude`, `python3`, `2`), or none. */
+const STORE_PIECE = /^[a-z0-9_]{0,15}$/u;
 
 /** Whether a run is a dashed name of words, or a store path. */
 function readsAsName(run: string): boolean {
-  if (STORE_PATH.test(run)) return true;
+  const store = STORE_PATH.exec(run);
+  if (store !== null) return (store[1] ?? '').split(/[-/]/u).every(piece => STORE_PIECE.test(piece));
   if (run.includes('/')) return false;
   const pieces = run.split('-');
   return (

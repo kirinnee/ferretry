@@ -156,8 +156,9 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
     const key = match[1] ?? '';
     const tail = key.split('.').at(-1) ?? key;
     const credentialNamed = namesCredential(tail) || secretNamed(tail) || namesPassword(tail);
-    // A key that is ONLY a sealed field's (`iv`, `ciphertext`) hides what the one predicate hides and nothing else: a type
-    // or a schema name written after it (`iv: Uint8Array;`) is code, not a value.
+    // A key that is ONLY a sealed field's (`iv`, `ciphertext`) hides what the one predicate hides and nothing else, and not
+    // an identifier of camel-case words: `iv: Uint8Array;` and `iv: initializationVector,` are code, not a value. An
+    // identifier with a digit inside it (`Base64StringSchema`) is not told from a value and is hidden.
     const sealedOnly = !credentialNamed && namesSealedField(tail);
     if (!credentialNamed && !sealedOnly) continue;
     // `${secret:NAME}` is a pointer to the store, not a key named `secret` holding `NAME`.
@@ -181,9 +182,11 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
       while (end > at && closer(text.charCodeAt(end - 1))) end--;
     }
     const value = text.slice(start, end);
-    if (!(sealedOnly ? sealedFieldSecret(tail, value) : literalSecret(value, start !== at))) continue;
+    if (!(sealedOnly ? sealedFieldSecret(tail, value) && !isExpression(value) : literalSecret(value, start !== at)))
+      continue;
     ranges.push({ start, end });
-    assignment.lastIndex = Math.max(end, match.index + 1);
+    // A sealed field's value is no key: a chained `iv = databasePassword = "…"` still reads its own assignment after it.
+    assignment.lastIndex = sealedOnly ? at : Math.max(end, match.index + 1);
   }
   /(?:)/u.exec('');
   return ranges;
