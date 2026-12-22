@@ -528,10 +528,13 @@ fieldset.fy-board-detail__chiprow {
 }
 
 @media (max-width: 640px) {
-  .fy-board-test__step > input[type='checkbox'] {
+  /* The label is the thumb target; the box inside keeps its drawn size. */
+  .fy-board-test__tick {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 44px;
     height: 44px;
-    margin: 0;
   }
   .fy-board-detail__anchor,
   .fy-board-detail__metalink {
