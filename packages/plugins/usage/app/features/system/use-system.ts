@@ -11,7 +11,7 @@ export type SystemRead =
   | { readonly kind: 'refused'; readonly why: string; readonly tooOld: boolean };
 
 /** How often the page asks while it is on screen. A hidden page asks not at all. */
-export const SYSTEM_POLL_MS = 10_000;
+const SYSTEM_POLL_MS = 10_000;
 
 function refusal(error: unknown): { why: string; tooOld: boolean } {
   const known = callRefusal(error);
