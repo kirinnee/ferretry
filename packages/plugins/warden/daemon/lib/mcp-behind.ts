@@ -58,7 +58,11 @@ export class McpBehind {
 
   /** The ferret launched again: its new launch reads what is signed in, so nothing is owed. */
   async launched(ferret: string): Promise<void> {
-    if (!this.#loaded) this.#launchedEarly.add(ferret);
+    if (!this.#loaded) {
+      this.#launchedEarly.add(ferret);
+      this.#behind.delete(ferret);
+      return await this.#load();
+    }
     if (this.#behind.delete(ferret)) await this.#save();
   }
 
@@ -75,7 +79,7 @@ export class McpBehind {
         continue;
       }
       for (const server of [...servers])
-        if (await this.ports.serverGone(server).catch(() => false)) {
+        if (await this.#gone(server)) {
           servers.delete(server);
           changed = true;
         }
@@ -84,6 +88,14 @@ export class McpBehind {
     }
     if (changed) await this.#save();
     return rows.sort((a, b) => (a.ferret < b.ferret ? -1 : 1));
+  }
+
+  /** Gone only when two reads in a row say so: a read that overlapped a sign-in finishing must not drop its row. */
+  async #gone(server: string): Promise<boolean> {
+    return (
+      (await this.ports.serverGone(server).catch(() => false)) &&
+      (await this.ports.serverGone(server).catch(() => false))
+    );
   }
 
   /** Reads the saved rows once and merges them under what arrived meanwhile. A failed read is tried again. */

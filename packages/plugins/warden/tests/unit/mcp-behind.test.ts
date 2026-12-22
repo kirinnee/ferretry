@@ -189,4 +189,25 @@ describe('McpBehind', () => {
     should(await w.behind.list()).eql([]);
     should(w.state.rows).eql({ a: ['linear'] });
   });
+
+  it('should save the drop of a stale row at once, so a second restart cannot bring it back', async () => {
+    const w = world({}, { a: ['linear'] });
+    await w.behind.launched('a');
+    should(w.state.rows).eql({});
+    const again = new McpBehind(w.ports);
+    should(await again.list()).eql([]);
+  });
+
+  it('should keep a row when a first read says the server is gone and the read again says it is not (a sign-in finished meanwhile)', async () => {
+    let reads = 0;
+    const w = world({
+      serverGone: async () => {
+        reads += 1;
+        return reads === 1;
+      },
+    });
+    await miss(w.behind, 'linear', ['a']);
+    should(await w.behind.list()).eql([{ ferret: 'a', servers: ['linear'] }]);
+    should(reads).equal(2);
+  });
 });

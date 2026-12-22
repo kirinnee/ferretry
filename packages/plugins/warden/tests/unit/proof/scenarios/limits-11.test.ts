@@ -42,7 +42,8 @@ proofScenario('limits-11', 'MCP token expires', () => {
           port: 0,
         });
         const port = await listening;
-        wrapper.send({ type: 'grant', credential });
+        wrapper.send({ type: 'grant', digest: new Bun.CryptoHasher('sha256').update(credential).digest('hex') });
+        wrapper.send({ type: 'granted' });
         wrapper.send({ type: 'token', token: tokens[0]! });
         const call = async () =>
           await fetch(mcpWrapperUrl('127.0.0.1', port, credential), {

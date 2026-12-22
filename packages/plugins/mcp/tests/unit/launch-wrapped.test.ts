@@ -49,11 +49,13 @@ function rig(
   options: { held?: readonly SecretName[]; parked?: boolean; format?: 'json' | 'toml' | undefined; acp?: boolean } = {},
 ) {
   const asked: Ask[] = [];
+  const launched: Array<{ ferret: string; servers: string[] }> = [];
   const wrappers: McpLaunchWrappers = {
     endpoint: async request => {
       asked.push(request);
       return options.parked === true ? undefined : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
     },
+    launched: (ferret, servers) => void launched.push({ ferret, servers: [...servers] }),
   };
   const launch = new McpLaunchParts({
     client: 'fy',
@@ -72,7 +74,7 @@ function rig(
     layered: async () => new Set(ITEMS.keys()),
     wrappers,
   });
-  return { launch, asked };
+  return { launch, asked, launched, wrappers };
 }
 
 const configOf = (parts: readonly LaunchPart[], name: string): unknown =>
@@ -166,6 +168,67 @@ describe('a signed-in server reaches the harness through its wrapper', () => {
   });
 });
 
+describe('which wrappers a launch was given', () => {
+  test('a preparation carries one attempt through its grants and completion; read-only binding checks prepare nothing', async () => {
+    const t = rig();
+    const prepared: string[] = [];
+    t.wrappers.preparing = async subject => {
+      prepared.push(subject.ferret);
+      return 'pending-launch';
+    };
+    const finished: string[] = [];
+    t.wrappers.launched = (_ferret, _servers, attempt) => {
+      if (attempt !== undefined) finished.push(attempt);
+    };
+    await t.launch.parts(specFor('claude-code'));
+    expect(t.asked[0]).toMatchObject({ server: 'linear', attempt: 'pending-launch' });
+    expect(prepared).toEqual(['f1']);
+    expect(finished).toEqual(['pending-launch']);
+    await t.launch.wrappedServers(specFor('claude-code'));
+    expect(prepared).toEqual(['f1']);
+  });
+  test('a launch says which servers it was given an address for, so the ferret’s grant on any other ends', async () => {
+    const { launch, launched } = rig();
+    await launch.parts(specFor('claude-code'));
+    expect(launched).toEqual([{ ferret: 'f1', servers: ['linear'] }]);
+  });
+
+  test('a server left out (no token held, or its wrapper parked) is not among them', async () => {
+    for (const options of [{ held: [] as SecretName[] }, { parked: true }]) {
+      const { launch, launched } = rig(options);
+      await launch.parts(specFor('claude-code'));
+      expect(launched).toEqual([{ ferret: 'f1', servers: [] }]);
+    }
+  });
+
+  test('a wrapperless setup says nothing', async () => {
+    const { launch } = rig();
+    const bare = new McpLaunchParts({
+      client: 'fy',
+      items: () => ITEMS,
+      held: async () => new Set([NAMES.access]),
+      renewal: { refreshForLaunch: async () => {} },
+      mcpFormat: () => 'json',
+      layered: async () => new Set(ITEMS.keys()),
+    });
+    await bare.parts(specFor('claude-code'));
+    expect(await bare.wrappedServers(specFor('claude-code'))).toEqual(new Set());
+    expect(launch).toBeDefined();
+  });
+
+  test('what a launch WOULD carry now is read without starting or asking for anything', async () => {
+    const { launch, asked, launched } = rig();
+    expect(await launch.wrappedServers(specFor('claude-code'))).toEqual(new Set(['linear']));
+    expect(asked).toEqual([]);
+    expect(launched).toEqual([]);
+  });
+
+  test('a server nobody signed in to is not carried now', async () => {
+    const { launch } = rig({ held: [] });
+    expect(await launch.wrappedServers(specFor('claude-code'))).toEqual(new Set());
+  });
+});
+
 describe('the token route’s read of a ferret’s launch', () => {
   test('starts no wrapper and binds no variable for a wrapped server', async () => {
     const { launch, asked } = rig();
@@ -216,7 +279,9 @@ describe('a repository server the person signed in to goes through its wrapper t
     ],
   } as unknown as LiveCatalog;
 
-  function repoRig(options: { held?: readonly SecretName[]; parked?: boolean; renew?: boolean } = {}) {
+  function repoRig(
+    options: { held?: readonly SecretName[]; parked?: boolean; renew?: boolean; attempt?: string } = {},
+  ) {
     const asked: Ask[] = [];
     const launch = new McpLaunchParts({
       client: 'fy',
@@ -227,6 +292,7 @@ describe('a repository server the person signed in to goes through its wrapper t
       layered: async () => new Set(),
       catalog: { live: async () => live },
       wrappers: {
+        ...(options.attempt === undefined ? {} : { preparing: async () => options.attempt ?? '' }),
         endpoint: async request => {
           asked.push(request);
           return options.parked === true ? undefined : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
@@ -245,6 +311,12 @@ describe('a repository server the person signed in to goes through its wrapper t
     expect(written).not.toContain(REPO_NAMES.variable);
     expect(written).not.toContain('TEAM_TOKEN');
     expect(parts.some(part => part.kind === 'env' && REPO_NAMES.variable in part.env)).toBe(false);
+  });
+
+  test('a repository wrapper grant belongs to the same preparation attempt as the launch', async () => {
+    const t = repoRig({ attempt: 'pending-repository-launch' });
+    await t.launch.parts(specFor('claude-code'));
+    expect(t.asked[0]).toMatchObject({ server: SUBJECT, attempt: 'pending-repository-launch' });
   });
 
   test('Codex gets only the address, pinned as the rest of a Codex launch is', async () => {
