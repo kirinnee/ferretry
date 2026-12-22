@@ -12,18 +12,6 @@ wait	packages/core/asks/tests/unit/daemon/topics/round2.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round3.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round4.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round5.test.ts
-wait	packages/core/ferrets/tests/unit/app/files/address-file.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/context-actions-menu.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/ferret-list-sync.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/list-look.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/row-gesture.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/row-menu.test.tsx
-wait	packages/core/ferrets/tests/unit/daemon/moves/jobs-move.test.ts
-wait	packages/core/ferrets/tests/unit/daemon/registry/roster-load.test.ts
-wait	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts
-process	packages/core/ferrets/tests/unit/daemon/session/filesystem/redacted-diff.test.ts
-wait	packages/core/ferrets/tests/unit/parity/jobs.test.ts
-process	packages/core/ferrets/tests/unit/parity/routes-write.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
 wait	packages/core/kernel/tests/unit/app/plugins/plugins-settings.test.tsx
 process	packages/core/kernel/tests/unit/contract/test-build-skips-passkey.test.ts
@@ -40,7 +28,6 @@ process,wait	packages/core/kernel/tests/unit/host/history-pool.test.ts
 process	packages/core/kernel/tests/unit/host/log-exit-drain.test.ts
 process	packages/core/kernel/tests/unit/host/try-boot.test.ts
 process	packages/core/kernel/tests/unit/host/update-host.test.ts
-process,wait	packages/core/kernel/tests/unit/parity/jobs.test.ts
 wait	packages/core/kernel/tests/unit/testing/private-files-parity.test.ts
 process	packages/core/kernel/tests/unit/worker-db-local.test.ts
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules-press.test.tsx
@@ -201,5 +188,4 @@ process	packages/plugins/usage/tests/unit/rows-secrets.test.ts
 wait	packages/plugins/warden/tests/unit/app/use-warden-statuses.test.tsx
 wait	packages/plugins/warden/tests/unit/app/warden-lib.test.tsx
 wait	packages/plugins/warden/tests/unit/ferret-signal-sweep.test.ts
-wait	packages/plugins/warden/tests/unit/parity/jobs.test.ts
 wait	packages/plugins/warden/tests/unit/parity/liveness.test.ts
