@@ -286,7 +286,7 @@ export function importsAndOpaqueOf(
   if (fromPkg === undefined) return { edges: [], opaque: [] };
   // The module record of a file is a function of its bytes alone (cacheable); resolving each specifier to a package
   // and area depends on other files, so it is done fresh below, every run.
-  const record = cacheOf(ws).get('module-record', file, '', () => moduleRecordOf(file));
+  const record = cacheOf(ws).get('module-record', file, '', () => recordOf(file));
   const fromArea = areaOf(fromPkg, file);
   const edges: ImportEdge[] = record.imports.map(entry => ({
     from: file,
@@ -303,13 +303,39 @@ export function importsAndOpaqueOf(
 }
 
 /** What oxc's module record says one file imports, before any specifier is resolved: JSON-safe, so it can be cached. */
-interface ModuleRecord {
+export interface ModuleRecord {
   readonly imports: readonly { specifier: string; line: number; typeOnly: boolean; kind: ImportEdge['kind'] }[];
   readonly opaque: readonly { line: number; text: string }[];
 }
 
-function moduleRecordOf(file: string): ModuleRecord {
+/**
+ * The records computed by THIS process, by the file's path and a hash of its bytes: a run that asks again (the scope reads a test's
+ * imports once for the graph and once more for its helpers) finds the answer instead of parsing the file again, which costs
+ * far more than reading it. A changed file has another hash, so an answer is never older than the bytes it was made from; a
+ * file that does not parse is not remembered (it throws every time). Nothing is written anywhere.
+ */
+const recordsOfThisProcess = new Map<string, { readonly hash: string; readonly record: ModuleRecord }>();
+
+export const hashOfSource = (source: string): string => new Bun.CryptoHasher('sha256').update(source).digest('hex');
+
+/** Remembers a record made elsewhere (the scope's parse pool) from the bytes that hash to `hash`. */
+export function rememberRecord(file: string, hash: string, record: ModuleRecord): void {
+  recordsOfThisProcess.set(file, { hash, record });
+}
+
+export const moduleRecordOfSource = (file: string, source: string): ModuleRecord => moduleRecordOf(file, source);
+
+function recordOf(file: string): ModuleRecord {
   const source = readFileSync(file, 'utf8');
+  const hash = hashOfSource(source);
+  const known = recordsOfThisProcess.get(file);
+  if (known?.hash === hash) return known.record;
+  const record = moduleRecordOf(file, source);
+  recordsOfThisProcess.set(file, { hash, record });
+  return record;
+}
+
+function moduleRecordOf(file: string, source: string): ModuleRecord {
   const parsed = parser()(file, source, { sourceType: 'module' });
   if (parsed.errors.length > 0) {
     throw new Error(`${file}: ${parsed.errors.map(error => error.message).join('; ')}`);
