@@ -8,9 +8,10 @@
  *
  * Pure: no IO.
  */
+import { MIN_SECRET_VALUE_LENGTH } from '../secret-reference.ts';
 import { isPemBegin } from './pem.ts';
-import { unnamedSecretRanges } from './unnamed.ts';
-import { looksSecret, looksSecretShown } from './words.ts';
+import { assignedToCredential, unnamedSecretRanges } from './unnamed.ts';
+import { looksSecret, looksSecretShown, pointsElsewhere, startsLikeToken } from './words.ts';
 import { findFlagSecrets, findRawSecrets } from './write-rule.ts';
 
 /** A sealed vault field's `iv` or `ciphertext` key: the whole name, or its last dotted, dashed or underscored word. */
@@ -29,8 +30,28 @@ const sealed = (name: string, value: string): boolean => SEALED_NAME.test(name) 
  */
 export const namedSecret = (name: string, value: string): boolean => looksSecret(name, value) || sealed(name, value);
 
-/** The same, with the name test widened to {@link looksSecretShown}: what a display may not show. */
-const shownNamedSecret = (name: string, value: string): boolean => looksSecretShown(name, value) || sealed(name, value);
+/** One glued word that ends in a credential word (`GATEWAYTOKEN`, `MYAPIKEY`, `DBPASSWORD`); a plain `…KEY` ending (`PORTKEY`) is not enough here. */
+const GLUED_CREDENTIAL_WORD = /(?:APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)S?$/u;
+
+/** Whether ANY part of a name (split at anything that is not a letter or a digit) is a glued word that ends in a credential word: `DBPASSWORD_OLD`, `MYTOKEN_2`. */
+const gluedCredentialName = (name: string): boolean =>
+  name
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/u)
+    .some(word => GLUED_CREDENTIAL_WORD.test(word));
+
+/**
+ * The same, with the name test widened to {@link looksSecretShown} and to a credential word glued in ANY part of the
+ * name: what a display may not show. A value shorter than the store accepts, or one that only points at a secret, is
+ * no credential.
+ */
+const shownNamedSecret = (name: string, value: string): boolean =>
+  looksSecretShown(name, value) ||
+  sealed(name, value) ||
+  (value.length >= MIN_SECRET_VALUE_LENGTH && !pointsElsewhere(value) && gluedCredentialName(name));
+
+/** A reference named like a token (`$sk_live_ab`): a short token pasted behind a dollar sign is a credential, not a pointer. */
+const namesAToken = (text: string): boolean => startsLikeToken(/^\$\{?([^}\s]*)\}?$/u.exec(text)?.[1] ?? '');
 
 /** Whether the write rule refuses `value` as the value of a field called `name`; the PARSED value is judged, never its JSON text. */
 export const refusedUnder = (name: string, value: unknown): boolean =>
@@ -55,13 +76,16 @@ const holdsNamedSecret = (value: unknown): boolean => {
  * What a surface leaves readable among the key-like runs of its text. Each surface names ITS reading; nothing is decided
  * anywhere else, so no surface keeps a copy of the difference:
  *
- * - `hide` (the default, and the Files page): nothing. A 40/64-hex run, a UUID and a kebab word are all hidden.
+ * - `hide` (the default, the Files page, settings entries and the Resolved view): nothing. A 40/64-hex run, a UUID and a
+ *   kebab word are all hidden.
  * - `show` (component text): a bare 40/64-hex run (a Git object id, a content hash).
- * - `settings` (settings entries, environment rows, conflict sentences, the Resolved view, held sentences, copy review
- *   rows, the login view): a kebab word (`--dangerously-skip-permissions`, `allow-dangerously-skip-permissions`).
- * - `words` (a command's arguments, flags, command and url): a kebab word, a bare 40/64-hex run, a UUID, and a
- *   `/nix/store` path whose hash is followed by words; a path or url is read piece by piece (between `/`), so one made of
- *   such pieces is readable too.
+ * - `settings` (environment rows, conflict sentences, the overridden row, copy review rows, the login view): a launch flag
+ *   made of words (`--dangerously-skip-permissions`).
+ * - `words` (a command's arguments, flags, command and url, and a held sentence): a kebab word, a bare 40/64-hex run, a
+ *   UUID, and a `/nix/store` path whose hash is followed by words; a path or url is read piece by piece (between `/`), so
+ *   one made of such pieces is readable too.
+ *
+ * Under every reading, a run the text right before it assigns to a credential name (`password: <words>`) is hidden.
  */
 export type PublicIds = 'hide' | 'show' | 'settings' | 'words';
 
@@ -69,24 +93,63 @@ const HEX_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const STORE_HASH = /(^|\/)nix\/store\/[0-9a-z]{32}-/u;
 
-/** One piece of a kebab word: lowercase letters that read as a word (a vowel, no run of 6 consonants), a short stub, or a short number. */
-const wordPiece = (piece: string): boolean =>
-  (/^[a-z]{1,15}[0-9]{0,2}$/u.test(piece) &&
-    (piece.length <= 3 || /[aeiouy]/u.test(piece)) &&
-    !/[^aeiouy]{6}/u.test(piece)) ||
-  /^[0-9]{1,4}$/u.test(piece);
+/** Short words a kebab run may hold between longer ones (`allow-dangerously-skip-permissions`, `read-and-write`). */
+const SHORT_WORDS: ReadonlySet<string> = new Set([
+  ...['a', 'ai', 'an', 'and', 'any', 'all', 'api', 'app', 'as', 'at', 'bun', 'by', 'cli', 'css', 'db', 'dev', 'docs'],
+  ...[
+    'fs',
+    'for',
+    'get',
+    'git',
+    'html',
+    'http',
+    'https',
+    'id',
+    'in',
+    'io',
+    'is',
+    'it',
+    'js',
+    'json',
+    'key',
+    'llm',
+    'mcp',
+  ],
+  ...['no', 'not', 'npm', 'of', 'on', 'or', 'os', 'pnpm', 'run', 'sdk', 'set', 'sql', 'ssh', 'the', 'tls', 'to', 'ts'],
+  ...['ui', 'uri', 'url', 'use', 'v', 'with', 'x', 'yaml'],
+]);
 
-/** Whether a run is words joined by `-`, `_` or `/` (a flag, a package, a path of words): every piece reads as a word. */
+/** A word of four or more letters that reads as one: lowercase or Capitalised, a vowel in a fifth of it, no run of five consonants. */
+const longWord = (piece: string): boolean =>
+  /^[A-Z]?[a-z]{4,15}$/u.test(piece) &&
+  (piece.match(/[aeiouy]/giu)?.length ?? 0) * 5 >= piece.length &&
+  !/[^aeiouy]{5}/iu.test(piece);
+
+/**
+ * Whether a run is words joined by `-`, `_` or `/` (a flag, a package, a path of words): every piece is a word of four or
+ * more letters, a number of up to four digits, a known short word, or a short piece with a vowel when the run holds a long
+ * word too. Random groups (`igm-gof-trv`, `qz7-xk4-bv9`) have no long word and no known short word.
+ */
 const wordsRun = (run: string): boolean => {
   const pieces = run.split(/[-_/]/u).filter(piece => piece !== '');
-  return pieces.length >= 1 && pieces.every(wordPiece);
+  const anyLong = pieces.some(longWord);
+  return (
+    pieces.length >= 1 &&
+    pieces.every(
+      piece =>
+        longWord(piece) ||
+        /^[0-9]{1,4}$/u.test(piece) ||
+        SHORT_WORDS.has(piece.toLowerCase()) ||
+        (anyLong && /^[A-Za-z]{1,3}[0-9]?$/u.test(piece) && /[aeiouy]/iu.test(piece)),
+    )
+  );
 };
 
 /** Whether `run` is one the surface's reading leaves readable ({@link PublicIds}). */
 const readable = (run: string, publicIds: PublicIds): boolean => {
   if (publicIds === 'hide') return false;
   if (publicIds === 'show') return HEX_ID.test(run);
-  if (publicIds === 'settings') return wordsRun(run);
+  if (publicIds === 'settings') return /^--?[a-z]/u.test(run) && wordsRun(run);
   // Piece by piece, so a path or a url of readable pieces stays readable; a store path's hash is not a piece.
   return run
     .replace(STORE_HASH, '$1nix/store/')
@@ -103,7 +166,10 @@ export const unnamedRanges = (
   text: string,
   publicIds: PublicIds,
 ): readonly { readonly start: number; readonly end: number }[] =>
-  unnamedSecretRanges(text).filter(({ start, end }) => !readable(text.slice(start, end), publicIds));
+  // A run the text right before it assigns to a credential name (`password: <words>`) is never left readable.
+  unnamedSecretRanges(text).filter(
+    ({ start, end }) => !readable(text.slice(start, end), publicIds) || assignedToCredential(text, start),
+  );
 
 /** A value in words: a string as it is, anything else as its JSON text. */
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : (JSON.stringify(value) ?? ''));
@@ -119,6 +185,7 @@ export function hiddenValue(name: string, value: unknown, publicIds: PublicIds =
   return (
     shownNamedSecret(name, text) ||
     isPemBegin(text) ||
+    namesAToken(text) ||
     refusedByWriteRule(name, value) ||
     holdsNamedSecret(value) ||
     unnamedRanges(text, publicIds).length > 0

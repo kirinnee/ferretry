@@ -52,6 +52,9 @@ export const shownWords = (words: readonly string[], first?: string): readonly S
   );
 };
 
+/** How many words before a word are read with it: enough for a key, its separator and a split header. */
+const CONTEXT_WORDS = 3;
+
 /**
  * The indexes of the words the write rule still refuses once the cutter has had its say. W judges a flag's value with
  * the word before it, so the list is judged as one command line, the way the kernel reads a list of strings.
@@ -60,6 +63,19 @@ export function refusedIndexes(shown: readonly ShownWord[]): ReadonlySet<number>
   const args = shown.map(word => word.text);
   const found = [...findFlagSecrets({ args }), ...findRawSecrets({ args })];
   const refused = new Set(found.map(finding => finding.path[1]).filter((at): at is number => typeof at === 'number'));
+  // A word the masking rule hides only BECAUSE of the words right before it (`password` `=>` <words>, a private key header
+  // split over three arguments): it is the value of what came before, so the list is refused whole, as for the write rule.
+  shown.forEach((word, index) => {
+    if (word.hidden || refused.has(index)) return;
+    const before = args.slice(Math.max(0, index - CONTEXT_WORDS), index).join(' ');
+    if (
+      before !== '' &&
+      !hiddenValue('', word.text, 'words') &&
+      hiddenValue('', `${before} ${word.text}`, 'words') &&
+      !hiddenValue('', before, 'words')
+    )
+      refused.add(index);
+  });
   args.forEach((word, index) => {
     if (
       valueOfNonPointerCredentialFlag(args[index - 1], word) ||

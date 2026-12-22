@@ -973,7 +973,7 @@ const settingsValueText = (value: unknown): string => (typeof value === 'string'
 function settingsEntries(settings: SettingsObject): SettingsEntry[] {
   return flattenSettings(settings).map(([key, value]) => {
     const text = settingsValueText(value);
-    return hiddenValue(key, value, 'settings') ? { key, hidden: true as const } : { key, value: text };
+    return hiddenValue(key, value) ? { key, hidden: true as const } : { key, value: text };
   });
 }
 
