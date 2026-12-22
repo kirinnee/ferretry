@@ -4,6 +4,7 @@ import should from 'should';
 import type { Place } from '../../../contract/routes/index.ts';
 import { AccountsClone } from '../../../daemon/lib/copy-accounts.ts';
 import { AccountVault, LoginEntryError, LoginStoreLock } from './lib.ts';
+import { pasteable, sshWorld } from '../ssh-keys/world.ts';
 import {
   CLOCK,
   daemonOver,
@@ -337,6 +338,65 @@ describe('copying accounts to another machine', () => {
 
       should(filed.imported).deepEqual(['ONE_2', 'TWO']);
       should((await t.vault.copyOut(['ONE_2'], false)).accounts[0]?.password).equal('ONE-secret-value');
+    });
+  });
+
+  // SSH key accounts and Git accounts (train 20): a private key is never copied, silently or otherwise.
+  describe('an SSH key account', () => {
+    async function withKeys() {
+      const world = sshWorld();
+      await world.directory.putAccount('DEPLOY', { label: 'Deploy box', kind: 'ssh-key' });
+      await world.keys.putKey('DEPLOY', { privateKey: pasteable().privateKey });
+      await world.directory.putAccount('GITHUB', { label: 'GitHub', username: 'kirin', password: PASSWORD });
+      const clone = new AccountsClone({ directory: world.directory, vault: world.vault });
+      return { world, clone };
+    }
+    const sentence = async (work: Promise<unknown>): Promise<string> =>
+      ((await work.catch((error: unknown) => error)) as Error).message;
+
+    it('is refused by name with a true sentence, and nothing is sealed', async () => {
+      const { clone } = await withKeys();
+      const s = sealer();
+
+      const work = clone.seal({ ids: ['DEPLOY'], seeds: true }, s.stand);
+
+      should(await refusal(work.catch((error: unknown) => Promise.reject(error)))).equal('accounts_refused');
+      const said = await sentence(clone.seal({ ids: ['DEPLOY'], seeds: true }, s.stand));
+      should(said).containEql('DEPLOY');
+      should(said).containEql('SSH key');
+      should(said).containEql('private key never leaves');
+      should(s.seen).have.length(0);
+    });
+
+    it('refuses the whole copy when it is one of several picked, and no byte of the key is sealed', async () => {
+      const { clone } = await withKeys();
+      const s = sealer();
+
+      should(await refusal(clone.seal({ ids: ['GITHUB', 'DEPLOY'], seeds: false }, s.stand))).equal('accounts_refused');
+      should(s.seen).have.length(0);
+    });
+
+    it('is refused even before a key is added to it', async () => {
+      const world = sshWorld();
+      await world.directory.putAccount('EMPTY', { label: 'Empty', kind: 'ssh-key' });
+      const clone = new AccountsClone({ directory: world.directory, vault: world.vault });
+
+      should(await refusal(clone.seal({ ids: ['EMPTY'], seeds: false }, sealer().stand))).equal('accounts_refused');
+    });
+
+    it('is refused on arrival too, whoever sealed the part: nothing is filed', async () => {
+      const w = await source();
+      const t = machine();
+      const part = JSON.parse(new TextDecoder().decode(await carried(w, false))) as { accounts: { kind: string }[] };
+      part.accounts[0]!.kind = 'ssh-key';
+
+      const said = await sentence(
+        t.clone.file(new TextEncoder().encode(JSON.stringify(part)), { ids: ['GITHUB'], seeds: false }),
+      );
+
+      should(said).containEql('GITHUB');
+      should(said).containEql('SSH key');
+      should((await t.directory.listAll()).accounts).have.length(0);
     });
   });
 });

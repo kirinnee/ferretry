@@ -1793,4 +1793,25 @@ describe('the secret routes: copying accounts is the owner’s act (copy-account
     should(refused.code).equal('same_machine');
     should(source.seals()).equal(0);
   });
+
+  it('names no Git account: one asked for by its own id is refused in words that say where its token and keys stay', async () => {
+    const { source, offers } = await sourceAndOffers();
+    const offer = offers[0]!;
+
+    const refused = await refusal(
+      seal(
+        source,
+        deviceCall(
+          { claim: (() => true) as Claim },
+          { offer, names: [], accounts: { ids: ['github-kirin'], seeds: false } },
+          offer.importId,
+        ),
+      ),
+    );
+
+    should(refused.status).equal(400);
+    should(refused.message).containEql('Git account');
+    should(refused.message).containEql('connected again on the other machine');
+    should(source.seals()).equal(0);
+  });
 });
