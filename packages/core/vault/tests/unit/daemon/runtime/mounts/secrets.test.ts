@@ -1413,6 +1413,102 @@ describe('the secret routes: copying accounts (W4-4b)', () => {
     should([start.status, seal.status]).deepEqual([403, 403]);
     should(source.seals()).equal(0);
   });
+
+  // BLOCKER 2 of the review of #4121: the TARGET files accounts and 2FA seeds only with its own passkey (import-accounts), one
+  // per machine, claimed BEFORE the import is spent.
+  describe('the target files accounts only with its own passkey', () => {
+    const IMPORT_SUBJECT = /^imp_[0-9a-f]{24}$/u;
+    type Claim = (act?: unknown, bound?: unknown) => boolean;
+
+    async function sealedFor(ask: { ids: string[]; seeds: boolean }) {
+      const { source, target, offer } = await machines();
+      const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
+        governed(act => act === 'copy-accounts')({ offer, names: [], accounts: ask }, offer.importId),
+      );
+      return {
+        target,
+        offer,
+        bundle: (JSON.parse(sealed.body) as { bundle: { accounts: { seeds: boolean } } }).bundle,
+      };
+    }
+    const file = (target: Awaited<ReturnType<typeof machines>>['target'], context: CallContext) =>
+      target.handlers['POST /v1/secrets/imports/:importId'](context);
+
+    it('refuses the admin token: it holds no passkey, so nothing is filed and the import stays usable', async () => {
+      const { target, offer, bundle } = await sealedFor(ASK);
+
+      const refused = await refusal(file(target, call(ownerStanding(), { bundle }, { importId: offer.importId })));
+      const later = await file(target, governed(act => act === 'import-accounts')({ bundle }, offer.importId));
+
+      should(refused.status).equal(403);
+      should(later.status).equal(200);
+      should(JSON.parse(later.body)).match({ accounts: { imported: ['GITHUB'] } });
+    });
+
+    it('asks a governed device for import-accounts bound to this import, these accounts and these seeds, before the import is spent', async () => {
+      const { target, offer, bundle } = await sealedFor(ASK);
+      const asked: unknown[] = [];
+
+      const answer = await file(
+        target,
+        governed((act, bound) => {
+          asked.push([act, bound]);
+          return false;
+        })({ bundle }, offer.importId),
+      );
+
+      should(answer.status).equal(403);
+      const { demand } = JSON.parse(answer.body) as { demand: { act: string; subject: string; summary: string } };
+      should(demand.act).equal('import-accounts');
+      should(demand.subject).match(IMPORT_SUBJECT);
+      should(demand.summary).containEql('1 account');
+      should(demand.summary).containEql('with 2FA seeds');
+      should(asked).deepEqual([['import-accounts', demand.subject]]);
+      // A refused passkey leaves the import usable until it expires.
+      const later = await file(target, governed(act => act === 'import-accounts')({ bundle }, offer.importId));
+      should(later.status).equal(200);
+    });
+
+    it('a proof for one list or for "no seeds" cannot pay for another, and a carrier that edits the list is not filed', async () => {
+      const { target, offer, bundle } = await sealedFor(ASK);
+      const first = await file(target, governed(() => false)({ bundle }, offer.importId));
+      const { subject } = (JSON.parse(first.body) as { demand: { subject: string } }).demand;
+      const edited = { ...bundle, accounts: { ...bundle.accounts, seeds: false } };
+
+      const answer = await file(
+        target,
+        governed((act, bound) => act === 'import-accounts' && bound === subject)({ bundle: edited }, offer.importId),
+      );
+
+      should(answer.status).equal(403);
+      should(JSON.parse(answer.body).demand.subject).not.equal(subject);
+      const later = await file(
+        target,
+        governed((act, bound) => act === 'import-accounts' && bound === subject)({ bundle }, offer.importId),
+      );
+      should(later.status).equal(200);
+    });
+
+    it('a copy of secrets alone asks no passkey on the target', async () => {
+      const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
+      const source = subsystem(new MemorySecretDocuments(), sourceIdentity, undefined, undefined, hook);
+      const target = subsystem(new MemorySecretDocuments(), targetIdentity, undefined, undefined, hook);
+      await source.directory.put('API_KEY', TOKEN);
+      const opened = await target.handlers['POST /v1/secrets/imports'](
+        call(ownerStanding(), openBody(sourceIdentity, ['API_KEY'])),
+      );
+      const offer = JSON.parse(opened.body) as { importId: string };
+      const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
+        governed(act => act === 'clone-secrets')({ offer, names: ['API_KEY'] }, offer.importId),
+      );
+      const { bundle } = JSON.parse(sealed.body) as { bundle: unknown };
+
+      const filed = await file(target, call(ownerStanding(), { bundle }, { importId: offer.importId }));
+
+      should(filed.status).equal(200);
+      should(JSON.parse(filed.body).imported).deepEqual(['API_KEY']);
+    });
+  });
 });
 
 /**
