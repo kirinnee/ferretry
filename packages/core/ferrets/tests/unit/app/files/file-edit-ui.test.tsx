@@ -51,11 +51,11 @@ afterEach(() => {
   }
 });
 
-/** Real turns of the loop (the editor is its own chunk), until `ready` says what the test is waiting for (at most 3 s). */
+/** Turns of the loop (the editor is its own chunk, loaded by a dynamic import), until `ready` says what the test is waiting for. A turn is a `setImmediate`, never a sleep. */
 const settle = async (ready?: () => boolean): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 300; turn += 1) {
-      await new Promise(resolve => setTimeout(resolve, 10));
+    for (let turn = 0; turn < 20_000; turn += 1) {
+      await new Promise(resolve => setImmediate(resolve));
       if (turn >= 2 && (ready === undefined || ready())) return;
     }
   });
