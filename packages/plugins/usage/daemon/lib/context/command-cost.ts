@@ -24,9 +24,13 @@ import { isFileRead, isShellTool, serverOf } from './tool-kind.ts';
  * and rounded once, in {@link commandCostOf}.
  */
 
-/** Background commands whose end is still awaited, and requests whose share is remembered for a repeated record. */
+/**
+ * Background commands whose end is still awaited, the last that ended (a poll that comes after the end still brings that command's
+ * output), and requests whose share is remembered for a repeated record (it follows within a few requests).
+ */
 const KEPT_OPEN_COMMANDS = 64;
-const KEPT_RECENT_REQUESTS = 64;
+const KEPT_ENDED_COMMANDS = 64;
+const KEPT_RECENT_REQUESTS = 16;
 
 const GROUPS = COMMAND_GROUPS.length;
 const indexOf = (group: CommandGroup): number => COMMAND_GROUPS.indexOf(group);
@@ -49,15 +53,14 @@ interface GroupStats {
   why?: string;
 }
 
-/** One group's part in one request: what it added (new) and what it already held (old), as counted. */
-interface Share {
-  readonly g: number;
-  readonly n: number;
-  readonly o: number;
-}
+/** One group's part in one request, as `[group, new tokens, old tokens]` (as counted, not scaled): kept small, a few are kept. */
+type Share = readonly [number, number, number];
 
-/** What a request was booked at, kept so booking it again can first take it out exactly. */
-type Booked = Pick<RequestIn, 'billed' | 'cacheRead' | 'parts'>;
+/**
+ * What a request was booked at, so booking it again can first take it out exactly: `[billed, cacheRead]` when it had no price,
+ * else `[billed, cacheRead, cached, written, fresh]` (its input dollars by what they paid for).
+ */
+type Booked = readonly number[];
 
 interface RequestShare {
   readonly id: string;
@@ -68,6 +71,9 @@ interface RequestShare {
   readonly shares: Share[];
 }
 
+/** A command that ended, by its handle: only so what a later poll returns is still its output. */
+type EndedCommand = readonly [handle: string, group: number];
+
 interface OpenCommand {
   readonly handle: string;
   readonly g: number;
@@ -75,7 +81,8 @@ interface OpenCommand {
 }
 
 export interface CommandState {
-  groups: GroupStats[];
+  /** By group; a group nothing ran in is `null` (not kept). */
+  groups: (GroupStats | null)[];
   /** Tokens added since the last request, and tokens already in the context, by group; `since` counts every source. */
   fresh: number[];
   old: number[];
@@ -83,6 +90,7 @@ export interface CommandState {
   /** Calls made and not yet answered, by group. */
   awaiting: number[];
   open: OpenCommand[];
+  ended: EndedCommand[];
   recent: RequestShare[];
   /** A table was full and something was let go: some figure is a floor. */
   overflow: boolean;
@@ -103,15 +111,31 @@ const emptyGroup = (): GroupStats => ({
 });
 
 export const emptyCommands = (): CommandState => ({
-  groups: Array.from({ length: GROUPS }, emptyGroup),
+  groups: Array.from({ length: GROUPS }, () => null),
   fresh: Array.from({ length: GROUPS }, () => 0),
   old: Array.from({ length: GROUPS }, () => 0),
   since: 0,
   awaiting: Array.from({ length: GROUPS }, () => 0),
   open: [],
+  ended: [],
   recent: [],
   overflow: false,
 });
+
+/** The stats of a group, made when something first ran in it. */
+function statsOf(state: CommandState, g: number): GroupStats {
+  const found = state.groups[g];
+  if (found !== undefined && found !== null) return found;
+  const made = emptyGroup();
+  state.groups[g] = made;
+  return made;
+}
+
+/** A command that ended is remembered a while by its handle. */
+function ended(state: CommandState, handle: string, g: number): void {
+  state.ended.push([handle, g]);
+  if (state.ended.length > KEPT_ENDED_COMMANDS) state.ended.shift();
+}
 
 /** The group a tool call belongs to: its command word, `other-command`, `mcp`, `read` for a built-in file read, else `tool`. */
 function groupOf(tool: string, command: ContextCommandKind | undefined): CommandGroup {
@@ -134,7 +158,7 @@ export function clearTokens(fold: Pick<FerretFold, 'commands'>): void {
 }
 
 function endRun(state: CommandState, g: number, start: number | null, end: number | null, failed: boolean): void {
-  const group = state.groups[g] as GroupStats;
+  const group = statsOf(state, g);
   if (failed) group.failed += 1;
   if (start === null || end === null) group.endUnknown += 1;
   else {
@@ -162,9 +186,9 @@ export function callStarted(
   if (event.polls !== undefined) return { polls: event.polls };
   const state = fold.commands;
   const g = indexOf(groupOf(event.tool, event.command));
-  (state.groups[g] as GroupStats).runs += 1;
+  statsOf(state, g).runs += 1;
   if (stored) state.awaiting[g] = (state.awaiting[g] as number) + 1;
-  else (state.groups[g] as GroupStats).endUnknown += 1;
+  else statsOf(state, g).endUnknown += 1;
   return { group: g, at: at ?? null };
 }
 
@@ -173,7 +197,7 @@ export function callForgotten(fold: Pick<FerretFold, 'commands'>, call: PendingC
   if (call.group === undefined) return;
   const state = fold.commands;
   state.awaiting[call.group] = Math.max(0, (state.awaiting[call.group] as number) - 1);
-  (state.groups[call.group] as GroupStats).endUnknown += 1;
+  statsOf(state, call.group).endUnknown += 1;
   state.overflow = true;
 }
 
@@ -194,9 +218,12 @@ export function resultSeen(
   if (call?.polls !== undefined) {
     const found = state.open.findIndex(open => open.handle === call.polls);
     const target = found < 0 ? undefined : state.open[found];
-    g = target?.g;
+    // A poll after the end (the usual order of a background run) finds the command among those that ended: its output still
+    // belongs to it, and it is neither a second run nor any more time.
+    g = target?.g ?? state.ended.find(([handle]) => handle === call.polls)?.[1];
     if (target !== undefined && event.ended !== undefined) {
       state.open.splice(found, 1);
+      ended(state, target.handle, target.g);
       endRun(state, target.g, target.at, end, event.ended.failed);
     }
   } else if (call?.group !== undefined) {
@@ -207,7 +234,7 @@ export function resultSeen(
       state.open.push({ handle, g, at: call.at ?? null });
       if (state.open.length > KEPT_OPEN_COMMANDS) {
         const gone = state.open.shift() as OpenCommand;
-        (state.groups[gone.g] as GroupStats).endUnknown += 1;
+        statsOf(state, gone.g).endUnknown += 1;
         state.overflow = true;
       }
     } else endRun(state, g, call.at ?? null, end, event.isError || event.ended?.failed === true);
@@ -226,6 +253,7 @@ export function endReported(
   const target = found < 0 ? undefined : state.open[found];
   if (target === undefined) return;
   state.open.splice(found, 1);
+  ended(state, target.handle, target.g);
   endRun(state, target.g, target.at, at ?? null, report.failed);
 }
 
@@ -238,30 +266,29 @@ interface RequestIn {
   readonly why: string | undefined;
 }
 
+const bookedAt = ({ billed, cacheRead, parts }: RequestIn): Booked =>
+  parts === undefined ? [billed, cacheRead] : [billed, cacheRead, parts.cached, parts.written, parts.fresh];
+
 const scaleOf = (known: number, billed: number): number => (known > billed && known > 0 ? billed / known : 1);
 
 /**
  * Books (`sign` 1) or takes out (-1) a request's share at the figures it was billed. The same figures give the same fractions to
  * the last bit, so taking out what was booked leaves exactly what was there.
  */
-function book(
-  state: CommandState,
-  share: RequestShare,
-  request: Booked & { readonly why?: string },
-  sign: 1 | -1,
-): void {
-  const uncached = request.billed - request.cacheRead;
-  const scale = scaleOf(share.known, request.billed);
+function book(state: CommandState, share: RequestShare, request: Booked, sign: 1 | -1, why?: string): void {
+  const [billed, cacheRead, cached, written, fresh] = request;
+  const parts = cached === undefined ? undefined : { cached, written: written ?? 0, fresh: fresh ?? 0 };
+  const uncached = (billed as number) - (cacheRead as number);
+  const scale = scaleOf(share.known, billed as number);
   const added = share.since * scale;
-  const { parts } = request;
   let newPrice = 0;
   let oldPrice = 0;
   if (parts !== undefined) {
-    const cachePrice = request.cacheRead > 0 ? parts.cached / request.cacheRead : 0;
+    const cachePrice = (cacheRead as number) > 0 ? parts.cached / (cacheRead as number) : 0;
     const uncachedPrice = uncached > 0 ? (parts.written + parts.fresh) / uncached : 0;
     if (added <= uncached) {
       // The old part of the prompt is first, so the cache covers it first; the new tokens are all uncached.
-      const old = request.billed - added;
+      const old = (billed as number) - added;
       newPrice = uncachedPrice;
       oldPrice = old > 0 ? (parts.cached + (uncached - added) * uncachedPrice) / old : 0;
     } else {
@@ -270,15 +297,16 @@ function book(
     }
   }
   for (const part of share.shares) {
-    const group = state.groups[part.g] as GroupStats;
+    const [g, n, o] = part;
+    const group = statsOf(state, g);
     group.requests += sign;
-    group.tokens += sign * part.n * scale;
-    group.usdFirst += sign * part.n * scale * newPrice;
-    group.usdCarried += sign * part.o * scale * oldPrice;
+    group.tokens += sign * n * scale;
+    group.usdFirst += sign * n * scale * newPrice;
+    group.usdCarried += sign * o * scale * oldPrice;
     if (parts !== undefined) group.priced += sign;
     else {
       group.unpriced += sign;
-      if (sign === 1) group.why ??= request.why ?? 'unknown';
+      if (sign === 1) group.why ??= why ?? 'unknown';
     }
   }
 }
@@ -298,12 +326,12 @@ export function requestSeen(fold: FerretFold, request: RequestIn, history: boole
     shares: history
       ? []
       : state.fresh.flatMap((n, g) =>
-          n > 0 || (state.old[g] as number) > 0 ? [{ g, n, o: state.old[g] as number }] : [],
+          n > 0 || (state.old[g] as number) > 0 ? [[g, n, state.old[g] as number] as const] : [],
         ),
   };
   if (!history) {
-    book(state, share, request, 1);
-    share.applied = { billed: request.billed, cacheRead: request.cacheRead, parts: request.parts };
+    book(state, share, bookedAt(request), 1, request.why);
+    share.applied = bookedAt(request);
   }
   for (let g = 0; g < GROUPS; g += 1) {
     state.old[g] = (state.old[g] as number) + (state.fresh[g] as number);
@@ -322,8 +350,8 @@ export function requestAgain(fold: Pick<FerretFold, 'commands'>, request: Reques
   const share = state.recent.find(row => row.id === request.id);
   if (share === undefined) return;
   if (share.applied !== null) book(state, share, share.applied, -1);
-  book(state, share, request, 1);
-  share.applied = { billed: request.billed, cacheRead: request.cacheRead, parts: request.parts };
+  book(state, share, bookedAt(request), 1, request.why);
+  share.applied = bookedAt(request);
 }
 
 /** The same request reported again with figures that cannot be trusted: it counts for nothing from here on. */
@@ -337,16 +365,21 @@ export function requestDoubted(fold: Pick<FerretFold, 'commands'>, id: string | 
 
 /** What an answer needs of the state, and nothing it could be changed through. Commands still running have no known end. */
 export interface CommandSummary {
-  readonly groups: readonly GroupStats[];
+  readonly groups: readonly (GroupStats | null)[];
   readonly overflow: boolean;
 }
 
 export function summarizeCommands(state: CommandState): CommandSummary {
   return {
-    groups: state.groups.map((group, g) => ({
-      ...group,
-      endUnknown: group.endUnknown + (state.awaiting[g] as number) + state.open.filter(open => open.g === g).length,
-    })),
+    groups: state.groups.map((kept, g) =>
+      kept === null
+        ? null
+        : {
+            ...kept,
+            endUnknown:
+              kept.endUnknown + (state.awaiting[g] as number) + state.open.filter(open => open.g === g).length,
+          },
+    ),
     overflow: state.overflow,
   };
 }
@@ -355,7 +388,8 @@ export function summarizeCommands(state: CommandState): CommandSummary {
 function apportion(exact: readonly number[], total: number): number[] {
   const sum = exact.reduce((all, value) => all + value, 0);
   const scaled = sum > total && sum > 0 ? exact.map(value => (value * total) / sum) : exact;
-  const floors = scaled.map(value => Math.max(0, Math.floor(value + 1e-9)));
+  // Never above the value, so the floors cannot pass the total: what is short is the largest remainders' to give.
+  const floors = scaled.map(value => Math.max(0, Math.floor(value)));
   let left = total - floors.reduce((all, value) => all + value, 0);
   const order = scaled
     .map((value, index) => ({ index, rest: value - (floors[index] as number) }))
@@ -363,11 +397,6 @@ function apportion(exact: readonly number[], total: number): number[] {
   for (let at = 0; left > 0 && order.length > 0; left -= 1, at += 1) {
     const { index } = order[at % order.length] as { index: number };
     floors[index] = (floors[index] as number) + 1;
-  }
-  for (let at = 0; left < 0 && at < 10_000; at += 1) {
-    const biggest = floors.indexOf(Math.max(...floors));
-    floors[biggest] = (floors[biggest] as number) - 1;
-    left += 1;
   }
   return floors;
 }
@@ -383,7 +412,7 @@ export function commandCostOf(
 ): CommandCost {
   const { parts } = fold.totals;
   const inputUsdMicros = parts.cached + parts.rebuilt + parts.fresh;
-  const groups = fold.commands.groups.flatMap((group, g) => (group.runs > 0 ? [{ group, g }] : []));
+  const groups = fold.commands.groups.flatMap((group, g) => (group !== null && group.runs > 0 ? [{ group, g }] : []));
   const exact = groups.flatMap(({ group }) => {
     const unpricedOnly = group.unpriced > 0 && group.priced === 0;
     return unpricedOnly ? [] : [clean(group.usdFirst), clean(group.usdCarried)];
