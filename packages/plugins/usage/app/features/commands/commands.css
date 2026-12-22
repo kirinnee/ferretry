@@ -85,6 +85,10 @@
 .cmd-wide {
   display: none;
 }
+/* The reason sits under the cost on a wide row, and as its own line of the second row on a phone. */
+.cmd-reason-wide {
+  display: none;
+}
 .cmd-t tr.cmd-more td {
   padding-top: 0;
   color: var(--muted);
@@ -117,6 +121,9 @@
   }
   .cmd-t tr.cmd-more {
     display: none;
+  }
+  .cmd-t .cmd-reason-wide {
+    display: block;
   }
   .cmd-t tr[data-command-row]:has(+ tr.cmd-more) td {
     border-bottom: 1px solid var(--divider-color);

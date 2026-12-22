@@ -44,6 +44,11 @@ function Detail({ line, share }: { readonly line: CommandLine; readonly share: n
         <MoneyText money={line.first} why={line.reason} /> · carried{' '}
         <MoneyText money={line.carried} why={line.reason} />
       </span>
+      {line.reason === undefined ? null : (
+        <span className="cmd-detail" data-cell="reason">
+          {line.reason}
+        </span>
+      )}
       {share === null ? null : <Bar share={share} />}
     </>
   );
@@ -148,7 +153,9 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
                 </td>
                 <td className="r" data-cell="cost">
                   <MoneyText money={line.cost} why={line.reason} />
-                  {line.reason === undefined ? null : <span className="cmd-mut cmd-sub">{line.reason}</span>}
+                  {line.reason === undefined ? null : (
+                    <span className="cmd-mut cmd-sub cmd-reason-wide">{line.reason}</span>
+                  )}
                 </td>
                 {bars ? (
                   <td className="cmd-wide" data-cell="bar">

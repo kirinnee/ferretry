@@ -63,9 +63,12 @@ describe('usage#0 Commands section', () => {
       expect(page.container.querySelector('[data-command-partial]')?.textContent).toContain(
         'A transcript was cut short.',
       );
-      // A row's own reason sits in that row, once; the partial sentence is the one line above the table.
+      // A row's own reason sits in that row: under its cost, and as a line of its second row on a phone.
       expect(cell(page.container, 'build', 'cost')).toContain('No price for this model.');
-      expect(page.container.textContent?.split('No price for this model.').length).toBe(2);
+      expect(page.container.querySelector('[data-command-more="build"]')?.textContent).toContain(
+        'No price for this model.',
+      );
+      expect(page.container.querySelectorAll('[data-command-partial]').length).toBe(1);
       expect(cell(page.container, 'billed-input', 'cost')).toStartWith('at least');
     });
   });
