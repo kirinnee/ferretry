@@ -33,6 +33,9 @@ export interface DraftSnapshot {
 const EMPTY: DraftSnapshot = { drafts: new Map(), generations: new Map() };
 
 export class DraftRegistry {
+  /** `deadlineMs`: how long a save waits for its answer (tests shorten it). */
+  constructor(private readonly deadlineMs?: number) {}
+
   #drafts = new Map<string, Draft>();
   #generations = new Map<string, number>();
   #listeners = new Set<() => void>();
@@ -128,7 +131,7 @@ export class DraftRegistry {
     const started = draft.state;
     // Only the press that STARTED the save sends it: a press while one is on its way changes nothing and sends nothing.
     if (started === before || started.phase !== 'saving' || started.sent === undefined) return;
-    const outcome = await fsApi.save(draft.scope, path, started.sent, started.version);
+    const outcome = await fsApi.save(draft.scope, path, started.sent, started.version, this.deadlineMs);
     if (this.#drafts.get(path) !== draft) return;
     switch (outcome.kind) {
       case 'saved':

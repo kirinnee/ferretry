@@ -57,8 +57,6 @@ const frame = EditorView.theme({
     fontFamily: 'var(--font-mono)',
     fontSize: 'var(--code-font-size)',
     lineHeight: 'var(--kt-code-leading)',
-    // A typed "//" must show both slashes: the font's ligature for it drew one in a freshly typed line (seen in the pictures).
-    fontVariantLigatures: 'none',
   },
   '.cm-content': {
     padding: 'var(--kt-code-pad-y) var(--kt-code-pad-end) var(--kt-code-pad-y) 0',

@@ -57,7 +57,7 @@ const toSeparator = (value: string, separator: string | undefined): string =>
   separator === undefined ? value : value.replace(/\r?\n/gu, separator);
 
 /** The editor's fallback: a plain text box on the same draft (no highlighting, no search), so nothing typed depends on a chunk. */
-const PlainEditor = ({ registry, path }: { readonly registry: DraftRegistry; readonly path: string }) => {
+export const PlainEditor = ({ registry, path }: { readonly registry: DraftRegistry; readonly path: string }) => {
   const separator = separatorOf(registry.get(path)?.base ?? '');
   return (
     <>

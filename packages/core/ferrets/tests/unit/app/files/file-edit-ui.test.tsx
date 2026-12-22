@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
 import { WithViewPlace } from '@ferretry/app/testing';
-import { useDiscardAsk } from '../../../../app/features/files/file-edit-panel.tsx';
-import { draftsFor } from '../../../../app/features/files/file-drafts.ts';
+import { PlainEditor, useDiscardAsk } from '../../../../app/features/files/file-edit-panel.tsx';
+import { DraftRegistry, draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
 import { resetFilesTabStates } from '../../../../app/features/files/files-tab-model.ts';
 import { FilesTab } from '../../../../app/features/files/files-tab.tsx';
@@ -51,17 +51,26 @@ afterEach(() => {
   }
 });
 
-const settle = async (): Promise<void> => {
+/** Real turns of the loop (the editor is its own chunk), until `ready` says what the test is waiting for (at most 3 s). */
+const settle = async (ready?: () => boolean): Promise<void> => {
   await interact(async () => {
-    // The editor is its own chunk: give the dynamic import real turns of the loop.
-    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 10));
+    for (let turn = 0; turn < 300; turn += 1) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      if (turn >= 2 && (ready === undefined || ready())) return;
+    }
   });
 };
 const byLabel = (container: HTMLElement, label: string): HTMLElement =>
   must(container.querySelector<HTMLElement>(`[aria-label="${label}"]`), `an element labelled ${label}`);
+/** What a press brings up, which the test then waits for (instead of a fixed time). */
+const BRINGS: Readonly<Record<string, string>> = {
+  '[data-fs-edit]': '.cm-content',
+  '[data-conflict-merge]': '[data-conflict-save-merged]',
+};
 const press = async (container: HTMLElement, selector: string): Promise<void> => {
   await interact(() => must(container.querySelector<HTMLElement>(selector), selector).click());
-  await settle();
+  const brings = BRINGS[selector];
+  await settle(brings === undefined ? undefined : () => container.querySelector(brings) !== null);
 };
 const openA = async (view: ReturnType<typeof scope>): Promise<Mounted> => {
   const mounted = await mount(<FilesTab scope={view} />);
@@ -562,6 +571,27 @@ describe('what the review found', () => {
       expect(document.body.querySelector('[data-discard-words]')).not.toBeNull();
       await interact(() => must(document.body.querySelector<HTMLElement>('[data-discard-keep]'), 'keep').click());
     } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the plain text box (the editor chunk could not load)', () => {
+  it('hands a CRLF file back with CRLF, one keystroke never rewrites every ending', async () => {
+    const registry = new DraftRegistry();
+    registry.begin(scope(), 'a.ts', 'one\r\ntwo\r\n', V1);
+    const mounted = await mount(<PlainEditor registry={registry} path="a.ts" />);
+    try {
+      const box = must(mounted.container.querySelector<HTMLTextAreaElement>('textarea'), 'the text box');
+      await interact(() => {
+        // A text box's value has LF only, whatever the file had.
+        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        set?.call(box, 'xone\ntwo\n');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(registry.get('a.ts')?.text).toBe('xone\r\ntwo\r\n');
+    } finally {
+      registry.drop('a.ts');
       await mounted.unmount();
     }
   });

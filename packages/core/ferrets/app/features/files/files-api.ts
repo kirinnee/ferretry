@@ -70,6 +70,28 @@ const readJson = async <Schema extends z.ZodType>(
   return parsed.data;
 };
 
+/** A save waits this long for an answer: long enough for a passkey prompt, short enough that a machine asleep behind a relay frees the file. */
+export const SAVE_DEADLINE_MS = 60_000;
+const NO_ANSWER = Symbol('no answer');
+const NO_ANSWER_WORDS =
+  'The machine did not answer in time. Your text is kept. Press Save to try again: the machine checks the version first, so a repeat cannot overwrite anything.';
+
+/** The call's answer, or `NO_ANSWER` once `ms` pass (the call itself is not cancelled: its late answer is ignored, and a repeat is safe). */
+const withDeadline = <T>(call: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(NO_ANSWER), ms);
+    call.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+
 export const fsApi = {
   list: (scope: FilesScope, path: string, signal: AbortSignal | undefined, press?: ReadPress): Promise<FsListing> =>
     readJson(FsListingSchema, scope, LIST, pathQuery(path), signal, press),
@@ -87,13 +109,23 @@ export const fsApi = {
    * A person's save: the whole new text and the version it was made from. Never quiet (a person pressed it, so a passkey
    * step-up opens), and never retried here: a repeat is the person's press, and the daemon's version check makes it safe.
    */
-  save: async (scope: FilesScope, path: string, content: string, version: string): Promise<SaveOutcome> => {
+  save: async (
+    scope: FilesScope,
+    path: string,
+    content: string,
+    version: string,
+    deadlineMs: number = SAVE_DEADLINE_MS,
+  ): Promise<SaveOutcome> => {
     try {
-      const answer = await scope.client.call<unknown>(SAVE, {
-        params: { ferretId: scope.ferretId },
-        query: { path },
-        body: { content, version },
-      });
+      const answer = await withDeadline(
+        scope.client.call<unknown>(SAVE, {
+          params: { ferretId: scope.ferretId },
+          query: { path },
+          body: { content, version },
+        }),
+        deadlineMs,
+      );
+      if (answer === NO_ANSWER) return { kind: 'offline', note: NO_ANSWER_WORDS };
       const parsed = FsSaveAnswerSchema.safeParse(answer);
       if (!parsed.success)
         return {

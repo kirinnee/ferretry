@@ -683,6 +683,9 @@ button.kt-fs-row:active {
   overflow-x: auto;
   background: var(--code-bg);
   overscroll-behavior-x: contain;
+  /* No ligatures, in reading AND editing (so the two look the same): the font joins "//" into one shape, and Chrome repainted only part
+     of it in a freshly typed line, so the first slash vanished on screen (the text was right). */
+  font-variant-ligatures: none;
 }
 
 /* A phone keeps it modest, so the code is not squeezed. */

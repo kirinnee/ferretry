@@ -14,7 +14,7 @@ const V3 = 'c'.repeat(64);
 const made: DraftRegistry[] = [];
 
 type Save = NonNullable<FsFixture['save']>;
-const setup = (save: Save, files: FsFixture['files'] = {}) => {
+const setup = (save: Save, files: FsFixture['files'] = {}, deadlineMs?: number) => {
   const sent: Parameters<Save>[0][] = [];
   const fixture: FsFixture = {
     files,
@@ -23,7 +23,7 @@ const setup = (save: Save, files: FsFixture['files'] = {}) => {
       return save(input);
     },
   };
-  const registry = new DraftRegistry();
+  const registry = new DraftRegistry(deadlineMs);
   made.push(registry);
   const scope = scopeOf(fsClient(() => fixture));
   registry.begin(scope, 'a.ts', 'one\n', V1);
@@ -145,6 +145,25 @@ describe('saving a draft', () => {
   it('classifies an answer the page cannot read as a refusal, never as a save', () => {
     expect(classifySaveFailure(new Error('boom')).kind).toBe('refused');
     expect(classifySaveFailure(new TypeError('fetch failed')).kind).toBe('offline');
+  });
+});
+
+describe('a save that never gets an answer', () => {
+  it('ends as a lost connection after its deadline: text kept, close wait over, a repeat allowed', async () => {
+    const { registry, sent } = setup(() => new Promise<never>(() => undefined) as never, {}, 40);
+    registry.type('a.ts', 'two\n');
+    void registry.save('a.ts');
+    expect(registry.get('a.ts')?.phase).toBe('saving');
+    // What a close waits for: it ends with the deadline, not never.
+    await registry.whenSettled('a.ts');
+    expect(registry.get('a.ts')).toMatchObject({ phase: 'offline', text: 'two\n' });
+    expect(registry.unsavedPaths()).toEqual(['a.ts']);
+    // A repeat sends again, with the SAME version (the daemon decides).
+    void registry.save('a.ts');
+    expect(sent).toEqual([
+      { path: 'a.ts', content: 'two\n', version: V1 },
+      { path: 'a.ts', content: 'two\n', version: V1 },
+    ]);
   });
 });
 
