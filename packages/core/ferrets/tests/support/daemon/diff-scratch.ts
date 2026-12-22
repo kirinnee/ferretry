@@ -1,8 +1,8 @@
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { type DiffScratch, SYMLINK_MODE } from '../../../../daemon/adapters/session/filesystem/runner-session-git.ts';
-import type { DiffSide } from '../../../../daemon/lib/session/filesystem/index.ts';
+import { type DiffScratch, SYMLINK_MODE } from '../../../daemon/adapters/session/filesystem/runner-session-git.ts';
+import type { DiffSide } from '../../../daemon/lib/session/filesystem/index.ts';
 
 /** Today's `diffSnapshots` scratch directory and `stageSide` writes, as tests provide them (the kernel's in product). */
 export const testDiffScratch: DiffScratch = {

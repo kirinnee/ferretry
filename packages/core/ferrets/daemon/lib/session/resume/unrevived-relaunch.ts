@@ -1,4 +1,4 @@
-import type { ResumeOutcome } from './service.ts';
+import type { ResumeOutcome } from './types.ts';
 
 /**
  * The record keys a move restamps onto the target before it relaunches. A rollback puts back
