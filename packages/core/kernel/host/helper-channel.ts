@@ -102,12 +102,13 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const path = folder.anchored('h.sock');
       // The bound program, opened ONCE and compared with the identity it had when it was bound; docker is given this
       // descriptor's path as the helper entry's text, so the kernel starts that very file. Held until the caller's close().
-      const held = holdProgram(spec.helper.program, identity);
+      const held = await holdProgram(spec.helper.program, identity);
       const program = `/proc/${process.pid}/fd/${held.fd}`;
       // One sealed memory file per file the caller declared, made by `seal()` and held until the caller's close().
       const memories: HeldDescriptor[] = [];
-      const listener = await listenPeerSocket(path).catch((error: unknown) => {
-        held.close();
+      // A later step that fails must not leave the held program open (nothing else can close it: no channel is returned).
+      const listener = await listenPeerSocket(path).catch(async (error: unknown) => {
+        await held.close().catch(() => undefined);
         throw error;
       });
 
@@ -365,13 +366,18 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
        * another file, which docker would then start or read through the old path.
        */
       const close = async (): Promise<void> => {
+        let stopping: { readonly error: unknown } | undefined;
         try {
           await halt();
-        } finally {
-          // Whatever stopping did (it may have failed to remove the socket file), the descriptors go, and the caller is still told.
-          held.close();
-          for (const memory of memories) memory.close();
+        } catch (error) {
+          stopping = { error };
         }
+        // Whatever stopping did (it may have failed to remove the socket file), EVERY descriptor goes (one that fails to
+        // close does not keep the others open), and the caller is still told.
+        const ended = await Promise.allSettled([held.close(), ...memories.map(memory => memory.close())]);
+        if (stopping !== undefined) throw stopping.error;
+        const failed = ended.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+        if (failed !== undefined) throw failed.reason;
       };
       // At the deadline nobody is waiting: a failure is not lost (the caller's close() reports it) and is no unhandled rejection.
       const deadline = setTimeout(() => void halt().catch(() => undefined), spec.deadlineMs);
@@ -394,6 +400,8 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         // something there may still hold it open for writing.
         const texts = new Map<string, string>();
         for (const file of what.files) {
+          // A close() that began while an earlier step of this seal was awaited has passed its descriptors: make none after it.
+          if (closed) throw new Error('the helper channel is closed');
           const memory = sealedMemory(file.bytes);
           memories.push(memory);
           const text = `/proc/${process.pid}/fd/${memory.fd}`;
