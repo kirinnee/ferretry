@@ -530,13 +530,17 @@ export interface PanelInstance {
   /** Why the tab draws a stand-in icon and not the page's own, as one short sentence for its tooltip. Absent: nothing to say. */
   readonly iconNote?: string;
 }
+/** What the host tells a close: `asked` means the person already answered the host's one shared question for this tab, so the panel skips ITS OWN ask (and nothing else). */
+export interface PanelInstanceCloseOptions {
+  readonly asked?: boolean;
+}
 /**
  * What the shell calls on a registered instance. `close` is the panel's own close, ask included (the shell has no ask of
  * its own): it rejects, or resolves `false`, to keep the tab open (the person said "Keep it" or the close failed).
  */
 export interface PanelInstanceActions {
   select(id: string): void;
-  close(id: string): unknown;
+  close(id: string, options?: PanelInstanceCloseOptions): unknown;
 }
 export interface PanelProps {
   readonly subject?: string;

@@ -177,8 +177,13 @@ function register({
       }
     },
     notifyOwner: async notice => {
-      await agenda.notice(notice.sessionId, {
-        sourceRef: 'warden-auto-move',
+      // A refusal (Asks said no: a full board) is thrown, so the Warden knows the owner was NOT told and tries again.
+      // A keyed notice (an episode with no login left to try) is ONE raise per key: it is not raised again while it stands,
+      // nor after the owner dismissed it. A different episode is a different key, so it is its own item.
+      const sourceRef = notice.key === undefined ? 'warden-auto-move' : `warden-auto-move:${notice.key}`;
+      if (notice.key !== undefined && (await agenda.noticeStanding(notice.sessionId, sourceRef)) !== 'none') return;
+      const outcome = await agenda.noticeOutcome(notice.sessionId, {
+        sourceRef,
         subject: `${notice.title}: ${notice.subject}`,
         why: notice.why,
         context:
@@ -187,6 +192,7 @@ function register({
             : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden moves it by itself only between two logins you marked "Allow automatic moves".',
         howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
       });
+      if (outcome.write === 'rejected') throw new Error(outcome.reason ?? 'the owner notice was refused');
     },
     emit: async (sessionId, type, data) => kernel.log.info(type, { ferret: sessionId, ...scalars(data) }),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },

@@ -118,6 +118,7 @@ function rig(options: Options = {}) {
       ? [{ askId: 'A1', at: new Date(NOW - HOUR).toISOString(), from: 'claude-a-wrapper', trigger: 'rate_limited' }]
       : [];
   const notices: string[] = [];
+  const keys = new Set<string>();
   const agents = new Map([['s1', 'claude-a-wrapper']]);
   let ledger: unknown = options.ledger;
   const service = new WardenAutoMoveService({
@@ -162,6 +163,11 @@ function rig(options: Options = {}) {
       },
     },
     notifyOwner: async notice => {
+      // A keyed notice is ONE raise per key, as Asks' keyed raise makes it.
+      if (notice.key !== undefined) {
+        if (keys.has(notice.key)) return;
+        keys.add(notice.key);
+      }
       notices.push(notice.subject);
     },
     emit: async () => undefined,
@@ -610,7 +616,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
       resumesItself: true,
     });
     should(why(r.told[0])).eql({ code: 'move_refused', to: 'claude-b-wrapper', reason: 'the pane is busy' });
-    should(r.told[0]?.causeKey).containEql('>claude-b-wrapper:');
+    should(r.told[0]?.causeKey).equal('exhausted|rate_limited|claude-a-wrapper|r' + String(NOW + HOUR));
     should(r.notices).have.length(1);
   });
 

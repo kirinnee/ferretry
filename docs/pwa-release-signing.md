@@ -87,7 +87,8 @@ and what to do when something goes wrong.
   12 MB, and Vosk's `assets/vosk-*.wasm`, 3 MB) are used only by people who install an on-device
   engine ([voice.md](voice.md)), so the update skips downloading them (`isDeferredReleaseFile`). It is still in the signed list: a request for it is
   answered only with bytes that hash to that list, fetched at that moment and not kept in the release
-  cache.
+  cache. The landing page's files (`landing/`, about 2 MB) are deferred the same way, so an installed app that opens
+  `/?stay` offline shows that page without its pictures.
 - **A failed check changes nothing.** The installed version keeps running, and the worker records why
   (`lastOutcome`). 5.0 shows the reader no sentence about it yet: there is no release notice.
 - **Every machine's push worker is the same signed file.** Each paired machine gets its own

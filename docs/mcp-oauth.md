@@ -473,10 +473,29 @@ no secret (the variable must match `^FY_MCP_[A-Z0-9_]+_TOKEN$`), serves no other
 exception** to "no route returns a secret value": the Vault gives MCP the value back only through
 the Vault's `MintedValueReader` (`mintedValueOf`), for a secret MCP itself minted ([secrets.md](secrets.md#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)).
 
-**Codex, for a server with no wrapper — GAP.** (A wrapped server needs none of this: Codex is given the wrapper's
-address, and the wrapper renews.) Codex has no `headersHelper` hook: `bearer_token_env_var` is read once from the
-launch environment. A Codex ferret still gets its token only at launch and **needs a restart after the token's
-lifetime** (or `codex mcp login` in the ferret).
+**Codex and every other harness without a `headersHelper` — closed while the gateway is on.** A signed-in server is given to such a harness (Codex, the
+env-variable ones such as Kiro, every ACP one) only as its wrapper's plain address, and the wrapper renews, so nothing is read
+once at launch and no restart is needed after the token's lifetime. A legacy `/sse` server has no wrapper, Codex speaks no SSE and
+a variable cannot be renewed, so it is **left out** of those launches (Claude keeps its `/sse` helper path above). Proved with the
+real `codex` and Ferretry's own ACP harness: `tests/integration/codex-wrapper-e2e.test.ts`, `acp-wrapper-e2e.test.ts`
+(a token that dies mid-session, the next call works) and `tests/unit/launch-harness-matrix.test.ts` (the manifests' registered
+harness keys, including `ferretry-free` and `ferretry-strict`, through their own final config writers or ACP converters).
+Public legacy SSE servers are omitted too. Their inventory rows say "left out: this harness cannot renew an /sse sign-in";
+they are ineligible before name and duplicate arbitration, so they cannot hide a usable server. Codex gets a pinned disabled
+placeholder so its repository file cannot enable an omitted server again.
+
+**A ferret that signed in too late is listed, never restarted for you.** When a sign-in finishes, a parked wrapper comes
+back or a wrapper moves port, MCP says which running ferrets hold no grant for the server (`mcp.ferrets-behind`, names
+only). The Warden lists them in its status (`GET /v1/warden/status`, `mcpOutdated`: ferret and server names, owner reads
+only), the owner's interactive ferrets included, for as long as each runs and still misses the server. A row goes ONLY
+when the ferret stops, launches again (a restart or a new start reads what is signed in), or the server's connection is
+gone. While the server needs a new sign-in its rows are kept and not shown, and they show again after the sign-in: those
+are the ferrets the list is for. When MCP's connections cannot be read, nothing is dropped and nothing is hidden. The list
+is kept in the Warden's state, so a daemon restart forgets nothing. While one running ferret's bindings cannot be read
+(a Codex ferret whose folder was removed), the event repeats every 30 s; the list stays right, Warden writes only when an
+event adds a row, and the cost is repeated reads. **Listing does nothing else**: the
+Warden does not restart, move, ask or message anybody for it. Restart the ferret with the existing Restart. Restarting
+them by themselves at a quiet moment (proof case 12) is a later piece.
 
 ## One wrapper per server
 
@@ -497,6 +516,25 @@ it as the plain address it is. The credential is 32 random bytes, **minted per l
 token and opens nothing but that wrapper. A new launch of the same ferret is given a new credential and its earlier one stops
 opening anything at once; a server the new launch does not hold ends that ferret's grant on it; and every grant ends when its ferret
 stops ([below](#grants-that-last-and-end-on-time)).
+
+**Codex repository names.** Codex merges a trusted repository's server tables recursively into its home and command-line
+tables; an empty header table does not erase the repository's headers. A wrapped repository server therefore gets a separate
+`<name>-wrapped` name (repeat the suffix until no catalog, repository or effective runtime-settings server claims it), while its original name is
+pinned disabled at `http://localhost.invalid/`. The alias keeps the original server's screen-review identity. No project auth
+key can merge into that alias: this covers `http_headers`, `env_http_headers`, `bearer_token_env_var`, `http_headers_helper`,
+`auth`, `oauth`, `oauth_resource` and `scopes` in the
+[Codex 0.170.0 schema](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/core/config.schema.json).
+The real-Codex merge proof checks the effective active server, rather than just the generated launch parts
+(`tests/integration/codex-real-merge.test.ts`). The visible Codex tool/server name changes for those wrapped repository entries.
+Codex contributes names from its selected, merged settings and kept MCP configuration flags through `mcp.launch-names`;
+MCP reads no private settings values. Disabled settings tables reserve their names too, keeping aliases stable when enabled.
+If settings acquire an alias name during a launch, that settings server wins: Codex omits the marked repository wrapper
+from both its home and argv, keeps the original name disabled, and logs the omitted name once. The inventory gives the
+original definition the reason `left out of this launch: settings now own its wrapper name`. Home, argv and the launch's
+settings record share one selected-settings snapshot; later edits apply on the next launch.
+With the gateway off there is no wrapper and so no alias: the repository server runs under its own name, pinned at its approved
+address with its launch-time `bearer_token_env_var`, and headers its own table declares (an `Authorization` included) still merge
+into it. Its Codex tool ids therefore change when the switch does, from the next launch.
 
 **What the wrapper does.** It is its own process (`fyd --plugin-child mcp-wrapper`, a declared worker of this plugin), **outside the daemon's loop**,
 started **in this machine's Tail host** when it is up (a child of the host, which ends it when the host ends) and otherwise by
@@ -557,7 +595,8 @@ scheduled retry starts a replacement beside it. Boot cleanup runs even when no g
 **What this does not cover — declared.**
 
 - **A legacy `/sse` address** has no wrapper yet (the SSE transport names a second endpoint the wrapper would have to
-  rewrite): it keeps the token variable, the header and the helper above, with the GAP they carry.
+  rewrite): Claude keeps the token variable, the header and the helper above, with the GAP they carry; every other harness is
+  given no `/sse` server (see [Codex and every other harness](#a-ferret-that-outlives-its-token)).
 - **A project server** (`.mcp.json` at a project root) keeps the same path for now.
 - **stdio servers** (a program Ferretry starts) are a follow-up: their secrets are still the child's environment.
 - **A daemon restart** is [closed](#grants-that-last-and-end-on-time): the wrapper comes back on its port with the running ferret's grant. What
@@ -603,21 +642,21 @@ Warden plan; the design is limits.mdx cases 10 to 12.)
   address works again within seconds, with no restart of the ferret. While initial grant replay is incomplete, every call answers
   503 with a JSON-RPC error, never 401: a listening wrapper cannot yet judge credentials. The daemon sends `granted` after replay;
   only then can an unknown or revoked credential get 401. If the daemon ended between preparation and commit, the pending
-  credential is not restored: that running ferret is listed in `McpFerretsBehind` (`moved`) for catch-up instead of silently losing the server.
+  credential is not restored: that running ferret is listed in `McpFerretsBehind` (`moved`) instead of silently losing the server.
 - **A port someone else took.** A wrapper that cannot listen on its remembered port (another process holds it) says so and exits **without
   having been handed anything**; the daemon starts it on a new port (a port the owner fixed in `mcp-wrappers.yaml` cannot move, so that one is
   a crash like any other), ends the credentials that used the old address, and publishes `McpFerretsBehind` listing the running ferrets
   whose launch would carry the server but who cannot reach it. It is never two wrappers for one server, and the token is never sent to a
-  process the daemon did not start. The old digest is never installed on the replacement; the affected ferret ids remain until catch-up is published.
+  process the daemon did not start. The old digest is never installed on the replacement; the affected ferret ids remain until the event that names them is published.
 - **Sign-out and refusal differ.** Explicit sign-out ends and persists the end of every grant for that server. A later sign-in lists
   its running ferrets in `McpFerretsBehind` (`signed-in`). A provider refusal keeps the grants and their addresses; after re-sign-in
   the fresh token flows to the running wrapper. Refusal evidence stays until publication so a harness that dropped the server is caught up too.
 - **A changed upstream address.** The old lane is retired and its grants cleared. A replacement starts only after confirmed exit.
   A Tail timeout or an unconfirmed exit leaves the server out of that launch; a later request can retry after the old process really ends.
-- **`McpFerretsBehind { server, reason, ferrets }`** (reason `signed-in`, `unparked` or `moved`) is MCP's whole part of the catch-up: a finished
+- **`McpFerretsBehind { server, reason, ferrets }`** (reason `signed-in`, `unparked` or `moved`) is all that MCP does about a ferret that is behind: a finished
   sign-in (not a renewal), a parked wrapper that came back, or a wrapper that moved. The ferrets are ids (no token, credential or address). What
-  to do about them (a restart at a quiet moment, never for an interactive ferret) is Warden's, in its own plan; with no Warden the ferret keeps running
-  without that one server until its next start.
+  to do about them is not MCP's: Warden only lists them (the owner or the lead restarts a ferret with the existing Restart); with no Warden the
+  ferret keeps running without that one server until its next start.
 
 ### The sign-in-again answer
 
@@ -634,7 +673,7 @@ After the token is back (the same address, the same Claude config) a fresh `clau
 OAuth path. A 401 would have Claude register itself with an authorization server that does not exist and mark the server as needing its own sign-in,
 which nothing in Ferretry can complete. A 401 is still the answer for an address Ferretry never gave this ferret (a revoked or unknown credential): nothing
 can heal that one. **Not measured:** how a LONG-RUNNING interactive Claude session retries a server that failed while its token was missing (this needs a
-logged-in session); the catch-up restart (`McpFerretsBehind`) is what covers a harness that gave the server up.
+logged-in session); the list built from `McpFerretsBehind` is what shows which ferrets a harness that gave the server up leaves behind (restart them by hand).
 
 ### The sign-in-again request
 
@@ -760,11 +799,13 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 ## What is not built
 
 - **Keeping the access token out of the agent's environment — GAP.** See the threat model.
-- **A Codex ferret's token past its lifetime — GAP.** No `headersHelper` equivalent ([above](#a-ferret-that-outlives-its-token)).
+- **A legacy `/sse` server for a harness other than Claude** is left out, not renewed ([above](#a-ferret-that-outlives-its-token)); a Codex ferret's wrapped server needs no renewal of its own.
+- **A token's lifetime with the gateway off — GAP.** A Codex ferret, or one of a harness that reads the token from a variable, reads it once at launch: it loses that signed-in server when the token expires, until it relaunches ([above](#a-ferret-that-outlives-its-token)).
 - **Project servers across a daemon restart — GAP.** A server declared in a project file is restored only when it can still be resolved at boot
   (it is found through the sign-in service's own server list); one that cannot is not restarted and its ferrets are behind until they restart.
 - **The token helper after a failed evidence save and a daemon restart — GAP.** The in-memory fence is lost, so for five minutes an older row of the same ferret, harness and folder may answer for the replacement launch, including one on another runtime. Current scope and sign-out still apply.
 - **A clock step back between preparation and launch — GAP.** The row's preparation time is then later than its launch, so that row no longer answers: the launch gets no token helper until it relaunches, unless the ferret's PREVIOUS launch was prepared less than five minutes earlier, in which case that earlier row answers for it (a quick relaunch with different bindings after a clock step back in those seconds). Current scope and sign-out are still checked.
+- **A Codex repository server whose wrapper name settings take during its launch — GAP.** The ferret starts without that server and the inventory says so, but its unused grant stays until the ferret stops and the behind list does not name it. A relaunch fixes it.
 - **Project-server requests while a ferret cannot be read — GAP.** A request whose only binder is the unreadable ferret stays open (it is not withdrawn on "nobody binds it") until that ferret is readable again or the sign-in is held; it can outlive its binding by that long. The server must still be listed from a readable repository file: if the unreadable ferret's deleted worktree was the only folder declaring it, the server is no longer listed, its request is withdrawn in that partial pass, and it is raised once more if the file returns.
 - **A local process taking over a wrapper's remembered port — GAP.** During the one-second restart window a process on the same host that grabs the loopback port the wrapper remembered could read the ferret tool-call bodies and the per-ferret credential sent to it, and answer as the server (the upstream token is never exposed to it). It matters on a multi-user host; a single-user machine has no such process.
 - **A project server's hand-registered client SECRET — GAP.** Claude Code keeps it in its own keychain,

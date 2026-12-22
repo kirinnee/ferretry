@@ -26,11 +26,24 @@ const button = (view: Harness['view'], label: string): ReactTestInstance => {
   return found;
 };
 
-const fill = (view: Harness['view']): void => {
-  change(view, 'fy-new-ferret-runtime', 'claude-auto-loge');
-  change(view, 'fy-new-ferret-folder', '/work/ferretry');
-  change(view, 'fy-new-ferret-prompt', 'Port the page');
+/** Names a runtime through the slot, as the picker would, whatever the Runtime field looks like. */
+const setRuntime = (h: Harness, wrapper: string): void => run(() => h.slot()?.onValueChange(wrapper));
+
+const fill = (h: Harness): void => {
+  setRuntime(h, 'claude-auto-loge');
+  change(h.view, 'fy-new-ferret-folder', '/work/ferretry');
+  change(h.view, 'fy-new-ferret-prompt', 'Port the page');
 };
+
+/** The Mode picker: the app's select box, found by its id and its list. */
+const modePicker = (view: Harness['view']): ReactTestInstance =>
+  view.root.find(
+    node =>
+      typeof node.type !== 'string' && node.props.id === 'fy-new-ferret-mode' && Array.isArray(node.props.options),
+  );
+const chooseMode = (view: Harness['view'], mode: 'auto' | 'interactive'): void =>
+  run(() => modePicker(view).props.onChange(mode));
+const text = (view: Harness['view']): string => JSON.stringify(view.toJSON());
 
 const post = (h: Harness): { readonly body: unknown } | undefined =>
   h.calls.find(call => call.route === 'POST /v1/ferrets');
@@ -80,7 +93,7 @@ describe('NewFerretPage', () => {
     change(h.view, 'fy-new-ferret-folder', '/fixture');
     change(h.view, 'fy-new-ferret-prompt', 'Inspect fixture');
     change(h.view, 'fy-new-ferret-model', 'deepseek/flash');
-    expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
+    expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
     run(() => {
       h.slot()!.onValueChange(mistral.wrapper);
       h.slot()!.onChosen(mistral);
@@ -88,16 +101,16 @@ describe('NewFerretPage', () => {
     expect(input(h.view, 'fy-new-ferret-model').props.value).toBe('');
     for (const invalid of ['deepseek/flash', 'mistral/retired', 'unknown']) {
       change(h.view, 'fy-new-ferret-model', invalid);
-      expect(button(h.view, 'Create ferret').props.disabled).toBeTrue();
-      await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+      expect(button(h.view, 'Start ferret').props.disabled).toBeTrue();
+      await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
       expect(post(h)).toBeUndefined();
     }
     change(h.view, 'fy-new-ferret-model', 'mistral/codestral');
-    expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
-    await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+    expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
+    await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
     expect(post(h)?.body).toMatchObject({ runtime: 'mistral', model: 'mistral/codestral' });
   });
-  it('keeps Create off between choosing another native runtime and being told its models, so the old model is never sent', async () => {
+  it('keeps Start off between choosing another native runtime and being told its models, so the old model is never sent', async () => {
     const native = (wrapper: string, model: string): ChosenFerretAccount => ({
       ...CLAUDE,
       kind: 'opencode',
@@ -116,17 +129,17 @@ describe('NewFerretPage', () => {
     change(h.view, 'fy-new-ferret-folder', '/fixture');
     change(h.view, 'fy-new-ferret-prompt', 'Inspect fixture');
     change(h.view, 'fy-new-ferret-model', 'deepseek/deepseek-v4-pro');
-    expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
+    expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
     // The picker's value changes first; the account it chose is delivered only after, in its own effect.
     run(() => h.slot()!.onValueChange(mistral.wrapper));
-    expect(button(h.view, 'Create ferret').props.disabled).toBeTrue();
-    await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+    expect(button(h.view, 'Start ferret').props.disabled).toBeTrue();
+    await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
     expect(post(h)).toBeUndefined();
     run(() => h.slot()!.onChosen(mistral));
-    expect(button(h.view, 'Create ferret').props.disabled).toBeTrue();
+    expect(button(h.view, 'Start ferret').props.disabled).toBeTrue();
     change(h.view, 'fy-new-ferret-model', 'mistral/codestral');
-    expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
-    await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+    expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
+    await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
     expect(post(h)?.body).toMatchObject({ runtime: 'opencode-mistral', model: 'mistral/codestral' });
   });
   it('requires an explicit model when a registered runtime has no exact discovery default', async () => {
@@ -140,47 +153,58 @@ describe('NewFerretPage', () => {
     run(() => h.view.root.findByProps({ 'data-stub-runtime': account.wrapper }).props.onClick());
     change(h.view, 'fy-new-ferret-folder', '/work/ferretry');
     change(h.view, 'fy-new-ferret-prompt', 'Read the project');
-    expect(button(h.view, 'Create ferret').props.disabled).toBeTrue();
+    expect(button(h.view, 'Start ferret').props.disabled).toBeTrue();
     expect(JSON.stringify(h.view.toJSON())).toContain('Choose a model before creating this ferret.');
     change(h.view, 'fy-new-ferret-model', 'deepseek/deepseek-flash');
-    expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
-    await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+    expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
+    await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
     expect(post(h)?.body).toMatchObject({ model: 'deepseek/deepseek-flash' });
   });
-  it('renders the typed fallback where no panel is contributed and keeps Create disabled until runtime, folder and prompt are present', () => {
-    const { view } = page();
+  it('renders the typed fallback where no panel is contributed and keeps Start disabled until runtime, folder and prompt are present', () => {
+    const h = page();
+    const { view } = h;
 
     expect(view.root.findByProps({ id: 'new-ferret-heading' }).children.join('')).toBe('New ferret');
     expect(input(view, 'fy-new-ferret-runtime').props.placeholder).toBe('e.g. claude-default');
-    expect(input(view, 'fy-new-ferret-prompt').props.placeholder).toBe('Describe what you want the agent to do…');
-    expect(button(view, 'Create ferret').props.disabled).toBeTrue();
+    expect(input(view, 'fy-new-ferret-prompt').props.placeholder).toBe('Describe the task…');
+    expect(button(view, 'Start ferret').props.disabled).toBeTrue();
 
-    change(view, 'fy-new-ferret-runtime', 'claude-auto-loge');
+    setRuntime(h, 'claude-auto-loge');
     change(view, 'fy-new-ferret-prompt', 'Port the page');
-    expect(button(view, 'Create ferret').props.disabled).toBeTrue();
+    expect(button(view, 'Start ferret').props.disabled).toBeTrue();
 
     change(view, 'fy-new-ferret-folder', '/work/ferretry');
-    expect(button(view, 'Create ferret').props.disabled).toBeFalse();
+    expect(button(view, 'Start ferret').props.disabled).toBeFalse();
   });
 
-  it('starts in fast mode only when the switch was pressed, and says what it costs on the form', async () => {
+  it('starts in fast mode only when the switch was pressed, shows what it costs while it is on, and always describes the switch with it', async () => {
     const harness = page();
     const { view } = harness;
-    expect(JSON.stringify(view.toJSON())).toContain('Fast mode can cost more.');
-    fill(view);
+    fill(harness);
+    const description = (): string => view.root.findByProps({ id: 'fy-new-ferret-fast-reason' }).children.join('');
+    // Off: the cost is not on the form, but it is the switch's description for a screen reader and its tooltip.
+    expect(view.root.findAllByProps({ 'data-new-ferret-fast-cost': '' })).toHaveLength(0);
+    expect(description()).toBe('Fast mode can cost more.');
+    expect(view.root.findByProps({ 'data-fast-switch': 'off' }).props['aria-describedby']).toBe(
+      'fy-new-ferret-fast-reason',
+    );
 
     run(() => view.root.findByProps({ 'data-fast-switch': 'off' }).props.onClick());
     expect(view.root.findByProps({ 'data-fast-switch': 'on' }).props['aria-pressed']).toBeTrue();
-    await runAsync(async () => button(view, 'Create ferret').props.onClick());
+    expect(view.root.findByProps({ 'data-new-ferret-fast-cost': '' }).children.join('')).toBe(
+      'Fast mode can cost more.',
+    );
+    expect(description()).toBe('Fast mode can cost more.');
+    await runAsync(async () => button(view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).toMatchObject({ fast: true });
 
     const untouched = page();
-    fill(untouched.view);
-    await runAsync(async () => button(untouched.view, 'Create ferret').props.onClick());
+    fill(untouched);
+    await runAsync(async () => button(untouched.view, 'Start ferret').props.onClick());
     expect(post(untouched)?.body).not.toHaveProperty('fast');
   });
 
-  it('turns Fast off for a model with no fast mode, says why, and never sends fast for it', async () => {
+  it('turns Fast off for a model with no fast mode, says why instead of the cost, and never sends fast for it', async () => {
     const account: ChosenFerretAccount = {
       ...CLAUDE,
       models: [
@@ -195,19 +219,27 @@ describe('NewFerretPage', () => {
     run(() => harness.view.root.findByProps({ 'data-fast-switch': 'off' }).props.onClick());
     change(harness.view, 'fy-new-ferret-folder', '/work/x');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).toMatchObject({ fast: true });
 
-    // Typing a model that has none turns the switch off with the reason, and the request drops fast.
+    // Typing a model that has none turns the switch off; the reason replaces the cost everywhere, and the request drops fast.
     const none = page({ panel: slot => <StubPicker account={account} slot={slot} /> });
     run(() => none.view.root.findByProps({ 'data-stub-runtime': 'claude-a' }).props.onClick());
     run(() => none.view.root.findByProps({ 'data-fast-switch': 'off' }).props.onClick());
     change(none.view, 'fy-new-ferret-model', 'haiku');
-    expect(JSON.stringify(none.view.toJSON())).toContain('Haiku has no fast mode.');
+    expect(none.view.root.findByProps({ id: 'fy-new-ferret-fast-reason' }).children.join('')).toBe(
+      'Haiku has no fast mode.',
+    );
+    expect(none.view.root.findByProps({ 'data-fast-switch': 'off' }).props.title).toBe('Haiku has no fast mode.');
     expect(none.view.root.findByProps({ 'data-fast-switch': 'off' }).props.disabled).toBeTrue();
+    expect(
+      none.view.root.findAllByProps({ 'data-new-ferret-fast-cost': '' }),
+      'no cost beside a switch that is off',
+    ).toHaveLength(0);
+    expect(text(none.view)).not.toContain('Fast mode can cost more.');
     change(none.view, 'fy-new-ferret-folder', '/work/x');
     change(none.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(none.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(none.view, 'Start ferret').props.onClick());
     expect(post(none)?.body).not.toHaveProperty('fast');
     expect(post(none)?.body).toMatchObject({ model: 'haiku' });
   });
@@ -218,98 +250,123 @@ describe('NewFerretPage', () => {
     expect(harness.view.root.findByProps({ 'data-fast-switch': 'off' }).props.disabled).toBeFalsy();
   });
 
-  it('starts with Remote Control off, and sends it only when the Advanced options box was ticked', async () => {
+  it('starts with Remote Control off, and sends it only when the box under More options was ticked', async () => {
     const harness = page();
     const box = (): ReactTestInstance => input(harness.view, 'fy-new-ferret-remote-control');
     expect(box().props.checked).toBeFalse();
     expect(box().props.disabled).toBeFalse();
-    fill(harness.view);
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    fill(harness);
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).not.toHaveProperty('remoteControl');
 
     const ticked = page();
-    fill(ticked.view);
+    fill(ticked);
     run(() => ticked.view.root.findByProps({ id: 'fy-new-ferret-remote-control' }).props.onChange());
     expect(ticked.view.root.findByProps({ id: 'fy-new-ferret-remote-control' }).props.checked).toBeTrue();
-    await runAsync(async () => button(ticked.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(ticked.view, 'Start ferret').props.onClick());
     expect(post(ticked)?.body).toMatchObject({ remoteControl: true });
   });
 
   it('sends a typed task name as the title, and none when it was left empty (the first message names the ferret)', async () => {
     const named = page();
-    fill(named.view);
+    fill(named);
     change(named.view, 'fy-new-ferret-title', 'Port the page');
-    await runAsync(async () => button(named.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(named.view, 'Start ferret').props.onClick());
     expect(post(named)?.body).toMatchObject({ title: 'Port the page' });
     expect(post(named)?.body).not.toHaveProperty('label');
 
     const unnamed = page();
-    fill(unnamed.view);
-    await runAsync(async () => button(unnamed.view, 'Create ferret').props.onClick());
+    fill(unnamed);
+    await runAsync(async () => button(unnamed.view, 'Start ferret').props.onClick());
     expect(post(unnamed)?.body).not.toHaveProperty('title');
     expect(post(unnamed)?.body).not.toHaveProperty('label');
   });
 
-  it('speaks the product, not the tool it replaced, and says what each mode means', () => {
+  it('speaks the product, not the tool it replaced, and labels the prompt for what a person writes', () => {
     const { view } = page();
-    const text = JSON.stringify(view.toJSON());
+    const words = text(view);
 
-    expect(text).not.toMatch(/kteam|teammate|TUI|session/iu);
-    expect(input(view, 'fy-new-ferret-title').props.placeholder).toBe('Named from your first message');
-    expect(text).toContain('Task name');
-    expect(text).not.toContain('groups related ferrets');
+    expect(words).not.toMatch(/kteam|teammate|TUI|session/iu);
+    expect(words).toContain('What should it do?');
+    expect(words).toContain('More options');
+    expect(input(view, 'fy-new-ferret-title').props.maxLength).toBe(120);
     expect(() => input(view, 'fy-new-ferret-label')).toThrow();
-    expect(text).toContain('what you want the agent to do');
-    expect(view.root.findByProps({ 'data-new-ferret-mode-meaning': '' }).findAllByType('dt')).toHaveLength(2);
-    expect(text).toContain('the agent works through your request on its own');
-    expect(text).toContain('opens a live terminal you type into, like a chat');
+    for (const gone of ['Task name', 'Opening message', 'Advanced', 'Model override'])
+      expect(words).not.toContain(gone);
   });
 
-  it('names no model in the override box when no runtime has been chosen', () => {
+  it('picks the mode from one picker that lists both, sends the one chosen and says under it what it means', async () => {
+    const harness = page();
+    fill(harness);
+    const options = modePicker(harness.view).props.options as { value: string; label: string; hint: string }[];
+    expect(options.map(option => [option.value, option.label])).toEqual([
+      ['auto', 'Auto'],
+      ['interactive', 'Interactive'],
+    ]);
+    const hint = (): string =>
+      harness.view.root
+        .findAll(node => node.type === 'p' && node.props.className?.includes('text-muted'))
+        .map(node => node.children.join(''))
+        .join('|');
+    expect(hint()).toContain('Works through your request on its own');
+    expect(modePicker(harness.view).props.value).toBe('auto');
+
+    chooseMode(harness.view, 'interactive');
+    expect(modePicker(harness.view).props.value).toBe('interactive');
+    expect(hint()).toContain('A live chat you type into');
+    expect(hint()).not.toContain('Works through your request');
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
+    expect(post(harness)?.body).toMatchObject({ mode: 'interactive' });
+  });
+
+  it('names no model in the Model box when no runtime has been chosen', () => {
     const { view } = page();
     expect(input(view, 'fy-new-ferret-model').props.placeholder).toBe('');
   });
 
-  it('says why Create is unavailable, and wears the outline look until it is not', () => {
-    const { view } = page();
+  it('says why Start is unavailable, and wears the outline look until it is not', () => {
+    const h = page();
+    const { view } = h;
     const reason = (): string => view.root.findByProps({ id: 'fy-new-ferret-create-blocker' }).children.join('');
 
     expect(reason()).toBe('Choose a runtime first.');
-    expect(button(view, 'Create ferret').props['data-variant']).toBeUndefined();
-    expect(button(view, 'Create ferret').props['aria-describedby']).toBe('fy-new-ferret-create-blocker');
+    expect(button(view, 'Start ferret').props['data-variant']).toBeUndefined();
+    expect(button(view, 'Start ferret').props['aria-describedby']).toBe('fy-new-ferret-create-blocker');
 
-    change(view, 'fy-new-ferret-runtime', 'claude-auto-default');
-    expect(reason()).toBe('Choose the folder the agent works in first.');
+    setRuntime(h, 'claude-auto-default');
+    expect(reason()).toBe('Choose the folder it works in first.');
 
     change(view, 'fy-new-ferret-folder', '/work/ferretry');
-    expect(reason()).toBe('Say what you want the agent to do first.');
+    expect(reason()).toBe('Say what it should do first.');
 
     change(view, 'fy-new-ferret-prompt', 'Tidy the README');
     expect(view.root.findAllByProps({ id: 'fy-new-ferret-create-blocker' })).toHaveLength(0);
-    expect(button(view, 'Create ferret').props['data-variant']).toBe('primary');
-    expect(button(view, 'Create ferret').props['aria-describedby']).toBeUndefined();
+    expect(button(view, 'Start ferret').props['data-variant']).toBe('primary');
+    expect(button(view, 'Start ferret').props['aria-describedby']).toBeUndefined();
   });
 
-  it('allows an interactive ferret without an opening message and changes the prompt copy with the mode', () => {
-    const { view } = page();
-    change(view, 'fy-new-ferret-runtime', 'codex-auto-loge');
-    change(view, 'fy-new-ferret-folder', '/work/ferretry');
+  it('allows an interactive ferret without a first message, and marks the prompt optional only then', () => {
+    const h = page();
+    setRuntime(h, 'codex-auto-loge');
+    change(h.view, 'fy-new-ferret-folder', '/work/ferretry');
+    expect(button(h.view, 'Start ferret').props.disabled).toBeTrue();
+    expect(text(h.view)).not.toContain('optional');
 
-    run(() => button(view, 'interactive').props.onClick());
+    chooseMode(h.view, 'interactive');
 
-    expect(input(view, 'fy-new-ferret-prompt').props.placeholder).toBe('(optional) first message…');
-    expect(JSON.stringify(view.toJSON())).toContain('Opening message (optional)');
-    expect(button(view, 'Create ferret').props.disabled).toBeFalse();
+    expect(input(h.view, 'fy-new-ferret-prompt').props.placeholder).toBe('First message');
+    expect(text(h.view)).toContain('optional');
+    expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
   });
 
   it('starts through the route key with trimmed text and navigates to the ferret’s chat on this daemon', async () => {
     const harness = page();
-    change(harness.view, 'fy-new-ferret-runtime', ' claude-auto-loge ');
+    setRuntime(harness, ' claude-auto-loge ');
     change(harness.view, 'fy-new-ferret-folder', ' /work/ferretry ');
     change(harness.view, 'fy-new-ferret-prompt', ' Port the page ');
 
     await runAsync(async () => {
-      button(harness.view, 'Create ferret').props.onClick();
+      button(harness.view, 'Start ferret').props.onClick();
       await Promise.resolve();
     });
 
@@ -328,10 +385,10 @@ describe('NewFerretPage', () => {
   it('E-266 says “Started without Fast” in one plain line and waits for “Open ferret”, instead of leaving at once', async () => {
     const notice = 'Started without Fast: Codex’s model list is still loading; try again in a few seconds';
     const harness = page({ start: { id: 'new-ferret', notice } });
-    fill(harness.view);
+    fill(harness);
 
     await runAsync(async () => {
-      button(harness.view, 'Create ferret').props.onClick();
+      button(harness.view, 'Start ferret').props.onClick();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -339,7 +396,7 @@ describe('NewFerretPage', () => {
     expect(harness.view.root.findByProps({ 'data-new-ferret-notice': '' }).children.join('')).toBe(notice);
     expect(harness.navigated).toEqual([]);
     expect(
-      harness.view.root.findAll(node => node.type === 'button' && node.children.join('') === 'Create ferret'),
+      harness.view.root.findAll(node => node.type === 'button' && node.children.join('') === 'Start ferret'),
     ).toEqual([]);
 
     run(() => button(harness.view, 'Open ferret').props.onClick());
@@ -352,11 +409,11 @@ describe('NewFerretPage', () => {
       start: Object.assign(new Error('that folder is not allowed'), { status: 403 }),
     });
     expect(input(harness.view, 'fy-new-ferret-folder').props.value).toBe('/etc');
-    change(harness.view, 'fy-new-ferret-runtime', 'claude-auto-loge');
+    setRuntime(harness, 'claude-auto-loge');
     change(harness.view, 'fy-new-ferret-prompt', 'Port the page');
 
     await runAsync(async () => {
-      button(harness.view, 'Create ferret').props.onClick();
+      button(harness.view, 'Start ferret').props.onClick();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -369,27 +426,27 @@ describe('NewFerretPage', () => {
 
   it('sends a prefilled folder exactly, trailing space and all, and trims it once the person edits the box', async () => {
     const prefilled = page({ props: { initialFolder: '/work/project ' } });
-    change(prefilled.view, 'fy-new-ferret-runtime', 'claude-auto-loge');
+    setRuntime(prefilled, 'claude-auto-loge');
     change(prefilled.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(prefilled.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(prefilled.view, 'Start ferret').props.onClick());
     expect(post(prefilled)?.body).toMatchObject({ folder: '/work/project ' });
 
     const typed = page({ props: { initialFolder: '/work/project ' } });
-    change(typed.view, 'fy-new-ferret-runtime', 'claude-auto-loge');
+    setRuntime(typed, 'claude-auto-loge');
     change(typed.view, 'fy-new-ferret-prompt', 'Go');
     change(typed.view, 'fy-new-ferret-folder', '/work/project ');
     change(typed.view, 'fy-new-ferret-folder', '/work/other ');
-    await runAsync(async () => button(typed.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(typed.view, 'Start ferret').props.onClick());
     expect(post(typed)?.body).toMatchObject({ folder: '/work/other' });
   });
 
-  it('B5-24 shows a spinner on Create while the daemon answers, and a second press sends once', async () => {
+  it('B5-24 shows a spinner on Start while the daemon answers, and a second press sends once', async () => {
     let answer: (value: unknown) => void = () => {};
     const harness = page({ start: () => new Promise(resolve => (answer = resolve)) });
-    fill(harness.view);
+    fill(harness);
 
     await runAsync(async () => {
-      button(harness.view, 'Create ferret').props.onClick();
+      button(harness.view, 'Start ferret').props.onClick();
       await Promise.resolve();
     });
 
@@ -409,33 +466,57 @@ describe('NewFerretPage', () => {
     });
   });
 
-  it('shows a daemon failure and makes the form actionable again', async () => {
+  it('shows a refused start right under the prompt, keeps every field, and the retry is the same request', async () => {
     const harness = page({ start: Object.assign(new Error('daemon refused start'), { status: 409 }) });
-    fill(harness.view);
+    fill(harness);
+    change(harness.view, 'fy-new-ferret-model', 'opus');
+    change(harness.view, 'fy-new-ferret-title', 'Port it');
+    chooseMode(harness.view, 'interactive');
+    const ids = (): string[] =>
+      harness.calls
+        .filter(call => call.route === 'POST /v1/ferrets')
+        .map(call => call.headers?.['x-fy-request-id'] ?? '');
 
     await runAsync(async () => {
-      button(harness.view, 'Create ferret').props.onClick();
+      button(harness.view, 'Start ferret').props.onClick();
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    expect(harness.view.root.findByProps({ role: 'alert' }).children.join('')).toBe('daemon refused start');
-    expect(button(harness.view, 'Create ferret').props.disabled).toBeFalse();
+    const alert = harness.view.root.findByProps({ role: 'alert' });
+    expect(alert.children.join('')).toBe('daemon refused start');
+    // Under the prompt box, in the prompt's own block: not at the foot of the page.
+    expect(alert.parent?.findAll(node => node.props.id === 'fy-new-ferret-prompt').length).toBeGreaterThan(0);
+    expect(button(harness.view, 'Start ferret').props.disabled).toBeFalse();
     expect(harness.navigated).toEqual([]);
+    expect(input(harness.view, 'fy-new-ferret-prompt').props.value).toBe('Port the page');
+    expect(input(harness.view, 'fy-new-ferret-folder').props.value).toBe('/work/ferretry');
+    expect(input(harness.view, 'fy-new-ferret-model').props.value).toBe('opus');
+    expect(input(harness.view, 'fy-new-ferret-title').props.value).toBe('Port it');
+    expect(modePicker(harness.view).props.value).toBe('interactive');
+
+    await runAsync(async () => {
+      button(harness.view, 'Start ferret').props.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ids()).toHaveLength(2);
+    expect(ids()[1], 'the retry is the same request').toBe(ids()[0] as string);
+    expect(post(harness)?.body).toMatchObject({ mode: 'interactive', model: 'opus', title: 'Port it' });
   });
 
   it('resubmits the SAME draft after a lost answer with the same request id, and a changed draft with a new one', async () => {
     const harness = page({ start: new TypeError('fetch failed') });
-    fill(harness.view);
+    fill(harness);
     // A lost answer ends in a SHA-256 of the body, which WebCrypto computes on a thread pool: no count of microtask turns
     // bounds when it lands. So wait for what the person sees instead (the form actionable again), one `act` at a time.
     const actionable = (): boolean =>
       harness.view.root
-        .findAll(node => node.type === 'button' && node.children.join('') === 'Create ferret')
+        .findAll(node => node.type === 'button' && node.children.join('') === 'Start ferret')
         .some(node => node.props.disabled === false);
     const submit = async (): Promise<void> => {
       await runAsync(async () => {
-        button(harness.view, 'Create ferret').props.onClick();
+        button(harness.view, 'Start ferret').props.onClick();
       });
       while (!actionable()) await runAsync(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
     };
@@ -447,7 +528,7 @@ describe('NewFerretPage', () => {
     await submit();
     const firstAttempt = new Set(requestIds());
     // The answer was lost: the form is actionable again, and the unchanged draft is sent again as the same request.
-    expect(button(harness.view, 'Create ferret').props.disabled).toBeFalse();
+    expect(button(harness.view, 'Start ferret').props.disabled).toBeFalse();
     await submit();
     expect(new Set(requestIds())).toEqual(firstAttempt);
     expect(firstAttempt.size).toBe(1);
@@ -460,12 +541,12 @@ describe('NewFerretPage', () => {
 
   it('refuses a runtime the daemon could not name before sending anything', async () => {
     const harness = page();
-    change(harness.view, 'fy-new-ferret-runtime', 'Not A Runtime!');
+    setRuntime(harness, 'Not A Runtime!');
     change(harness.view, 'fy-new-ferret-folder', '/work/ferretry');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
 
     await runAsync(async () => {
-      button(harness.view, 'Create ferret').props.onClick();
+      button(harness.view, 'Start ferret').props.onClick();
       await Promise.resolve();
     });
 
@@ -473,14 +554,14 @@ describe('NewFerretPage', () => {
     expect(harness.view.root.findByProps({ role: 'alert' })).toBeDefined();
   });
 
-  it('returns to the current daemon home for cancel, and sends back through onBack', () => {
+  it('goes back through onBack from "← Home", and has no Cancel of its own', () => {
     const { navigated, backed, view } = page();
 
     run(() => button(view, '← Home').props.onClick());
-    run(() => button(view, 'Cancel').props.onClick());
 
     expect(backed).toEqual(['/d/daemon%2Fa']);
-    expect(navigated).toEqual(['/d/daemon%2Fa']);
+    expect(navigated).toEqual([]);
+    expect(view.root.findAll(node => node.type === 'button' && node.children.join('') === 'Cancel')).toEqual([]);
   });
 
   it('offers the folders ferrets were started in, newest first, with typing a path as the way out', async () => {
@@ -497,13 +578,9 @@ describe('NewFerretPage', () => {
     );
     // The typed text is what is sent, whatever was or was not offered.
     change(harness.view, 'fy-new-ferret-folder', '/somewhere/else');
-    change(harness.view, 'fy-new-ferret-runtime', 'claude-a');
+    setRuntime(harness, 'claude-a');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () =>
-      harness.view.root
-        .findAll(n => n.type === 'button' && n.children.join('') === 'Create ferret')[0]
-        ?.props.onClick(),
-    );
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).toMatchObject({ folder: '/somewhere/else' });
   });
 
@@ -514,8 +591,8 @@ describe('NewFerretPage', () => {
       await Promise.resolve();
     });
     expect(input(harness.view, 'fy-new-ferret-folder').props.placeholder).toBe('Full path, e.g. /home/you/my-project');
-    fill(harness.view);
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    fill(harness);
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(harness.navigated).toEqual(['/d/daemon%2Fa/ferrets/new-ferret/chat']);
   });
 });
@@ -541,8 +618,23 @@ describe('NewFerretPage › the offered runtime slot', () => {
     run(() => harness.view.root.findByProps({ 'data-stub-runtime': 'claude-a' }).props.onClick());
     change(harness.view, 'fy-new-ferret-folder', '/work/x');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).toMatchObject({ runtime: 'claude-a', folder: '/work/x' });
+  });
+
+  it('says which runtime a start is on, beside Start, only when nothing blocks it', () => {
+    const harness = page({ panel: slot => <StubPicker account={CLAUDE} slot={slot} /> });
+    const on = (): string[] =>
+      harness.view.root.findAllByProps({ 'data-new-ferret-on': '' }).map(node => node.children.join(''));
+    // The tiles may be below the fold: before there is a runtime, a folder and words, the blocker speaks instead.
+    expect(on()).toEqual([]);
+    run(() => harness.view.root.findByProps({ 'data-stub-runtime': 'claude-a' }).props.onClick());
+    expect(harness.view.root.findAllByProps({ id: 'fy-new-ferret-create-blocker' })).toHaveLength(1);
+    expect(on()).toEqual([]);
+    change(harness.view, 'fy-new-ferret-folder', '/work/x');
+    change(harness.view, 'fy-new-ferret-prompt', 'Go');
+    expect(harness.view.root.findAllByProps({ id: 'fy-new-ferret-create-blocker' })).toHaveLength(0);
+    expect(on()).toEqual(['On Claude A']);
   });
 
   it('reads a chosen runtime’s models as SUGGESTIONS and leaves the model unset', async () => {
@@ -554,7 +646,7 @@ describe('NewFerretPage › the offered runtime slot', () => {
     expect(options).toEqual(['opus', 'haiku']);
     change(harness.view, 'fy-new-ferret-folder', '/work/x');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).not.toHaveProperty('model');
   });
 
@@ -584,7 +676,7 @@ describe('NewFerretPage › the offered runtime slot', () => {
     run(() => select.props.onChange('haiku'));
     change(harness.view, 'fy-new-ferret-folder', '/work/x');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).toMatchObject({ runtime: 'claude-a', model: 'haiku' });
   });
 
@@ -609,7 +701,7 @@ describe('NewFerretPage › the offered runtime slot', () => {
     run(() => select.props.onChange('fresh-1'));
     change(harness.view, 'fy-new-ferret-folder', '/work/x');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).toMatchObject({ runtime: 'claude-a', model: 'fresh-1' });
   });
 
@@ -658,8 +750,8 @@ describe('NewFerretPage › the offered runtime slot', () => {
       readyToStart(h);
       choose(h, minimax);
       expect(select(h).props.value).toBe('');
-      expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
-      await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+      expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
+      await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
       expect(post(h)?.body).toMatchObject({ runtime: 'claude-minimax' });
       expect(post(h)?.body).not.toHaveProperty('model');
     });
@@ -676,8 +768,8 @@ describe('NewFerretPage › the offered runtime slot', () => {
       choose(h, custom);
       // A typed id shows in the box's own custom mode, and is what the start carries.
       expect(select(h).props.value).toBe(' custom');
-      expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
-      await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+      expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
+      await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
       expect(post(h)?.body).toMatchObject({ runtime: 'claude-minimax', model: 'glm-5.3' });
     });
 
@@ -689,7 +781,7 @@ describe('NewFerretPage › the offered runtime slot', () => {
       readyToStart(h);
       choose(h, zaiToo);
       expect(select(h).props.value).toBe('glm-5.3');
-      await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+      await runAsync(async () => button(h.view, 'Start ferret').props.onClick());
       expect(post(h)?.body).toMatchObject({ runtime: 'claude-zai-two', model: 'glm-5.3' });
     });
   });
@@ -703,7 +795,7 @@ describe('NewFerretPage › the offered runtime slot', () => {
     run(() => box.props.onChange());
     change(harness.view, 'fy-new-ferret-folder', '/work/x');
     change(harness.view, 'fy-new-ferret-prompt', 'Go');
-    await runAsync(async () => button(harness.view, 'Create ferret').props.onClick());
+    await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
     expect(post(harness)?.body).not.toHaveProperty('remoteControl');
   });
 
@@ -718,12 +810,12 @@ describe('NewFerretPage › the offered runtime slot', () => {
     expect(plain.slot()).not.toHaveProperty('preferred');
   });
 
-  it('says in one sentence that no runtime can run a ferret, and why Create is unavailable', () => {
+  it('says in one sentence that no runtime can run a ferret, and why Start is unavailable', () => {
     const harness = page({ panel: slot => <StubPicker account={CODEX} noAccounts slot={slot} /> });
     const text = JSON.stringify(harness.view.toJSON());
     expect(text).toContain('No runtime on this machine can run ferrets yet.');
     expect(harness.view.root.findByProps({ id: 'fy-new-ferret-create-blocker' }).children.join('')).toBe(
-      'No runtime can run a ferret yet — add a login first.',
+      'No runtime can run a ferret yet. Add a login first.',
     );
   });
 
