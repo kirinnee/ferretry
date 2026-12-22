@@ -14,6 +14,7 @@ import { pickSignIn } from '../../../lib/sign-in-tool/pick.ts';
 import type { RegistryAuthority, RegistryLease } from './authority.ts';
 import { dockerConfigText, dockerCredential, dockerServerKey } from './docker-files.ts';
 import { npmrcText, npmTokenVariable } from './files.ts';
+import { DOCKER_SIGN_IN_WORDS, type DockerSignInState } from '../../../../contract/docker-sign-in.ts';
 import { refusedArgument } from './guard.ts';
 
 export interface RegistryProgram {
@@ -40,6 +41,8 @@ interface DockerDeps {
   /** The account's plain username, which docker sends with the token. */
   readonly username: (account: AccountId) => Promise<string>;
   readonly channel: (folder: RunFolder, spec: HelperChannelSpec) => Promise<HelperChannel>;
+  /** Docker sign-in as the owner left it, read each time (never cached): anything but `on` makes nothing and refuses. */
+  readonly enabled: () => DockerSignInState;
 }
 
 export interface RegistryRunDeps {
@@ -84,6 +87,8 @@ export class RegistryRunService {
       return refused(
         'Docker account runs are not available on this daemon: there is no authenticated credential-helper channel. Use your own signed-in Docker client in an owner terminal.',
       );
+    const off = this.#dockerOff(request.tool);
+    if (off !== undefined) return off;
     const bad = refusedArgument(request.tool, request.args, registry);
     if (bad !== undefined)
       return refused(
@@ -250,7 +255,13 @@ export class RegistryRunService {
       channel = opened;
       opened.serve(async () => {
         // The approval is read again right before each delivery; a revoke or a ferret stop is "not found" to docker.
-        if (lease.registry !== registry || !(await lease.check()) || !lease.holds() || !(await configIntact()))
+        if (
+          docker.enabled() !== 'on' ||
+          lease.registry !== registry ||
+          !(await lease.check()) ||
+          !lease.holds() ||
+          !(await configIntact())
+        )
           return undefined;
         deliveries += 1;
         return new TextEncoder().encode(dockerCredential(registry, username, token));
@@ -262,6 +273,7 @@ export class RegistryRunService {
         masks: [token],
         started: child => opened.parent(child),
         verify: async () =>
+          docker.enabled() === 'on' &&
           lease.registry === registry &&
           (await program.verify()) &&
           (await helper.verify()) &&
@@ -315,6 +327,14 @@ export class RegistryRunService {
         })
         .catch(() => undefined);
     }
+  }
+
+  /** The refusal while docker sign-in is not on (checked before anything is made), or none. */
+  #dockerOff(tool: RegistryTool): RegistryRunResult | undefined {
+    if (tool !== 'docker') return undefined;
+    const state = this.deps.docker?.enabled() ?? 'off';
+    if (state === 'on') return undefined;
+    return refused(state === 'linux-only' ? DOCKER_SIGN_IN_WORDS.refusedLinuxOnly : DOCKER_SIGN_IN_WORDS.refusedOff);
   }
 
   async #pick(ferret: string, registry: string): Promise<{ signIn: SignInSummary; label: string } | RegistryRunResult> {

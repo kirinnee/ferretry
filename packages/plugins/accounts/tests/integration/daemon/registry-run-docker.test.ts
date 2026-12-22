@@ -172,6 +172,7 @@ function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
       client: 'fy',
       helper: async () => ({ program: fy, check: { argv: [], expected: '' }, verify: async () => true }),
       username: async () => USER,
+      enabled: () => 'on' as const,
       channel: async (folder, spec) => {
         const opened: HelperChannel = await realHelperChannel().open(folder as never, {
           ...spec,

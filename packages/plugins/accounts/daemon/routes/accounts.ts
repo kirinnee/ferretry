@@ -78,11 +78,13 @@ import {
   TwoFactorStageIdSchema,
 } from '../../contract/routes/index.ts';
 import { type GitAccountsView, GitAccountsViewSchema } from '../../contract/git-view.ts';
+import { type DockerSignInView, PutDockerSignInRequestSchema } from '../../contract/docker-sign-in.ts';
 import { AccountDefaultsNotWritten } from '../adapters/kernel-defaults-writer.ts';
 import {
   AccountDefaultNotUsable,
   type AccountDefaults,
   AccountDefaultsFileBroken,
+  DockerSignInUnsupported,
   AccountSwitchNeedsRule,
   AccountSwitchUnknown,
   AccountSwitchArchived,
@@ -637,6 +639,29 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       defaults === undefined
         ? unavailable('cannot read account switches yet')
         : owned('see what ferrets may do with each account', async () => await defaults.switches()),
+    // DOCKER SIGN-IN (W3-3a2): one machine-wide switch, off by default. Reading it is the owner's; turning it OFF writes at once and
+    // asks no passkey; turning it ON is the loosening, held for the owner by the config judge (`held_for_owner`), and refused
+    // off Linux (`linux_only`). A ferret is refused before the body.
+    'GET /v1/accounts/docker-sign-in':
+      defaults === undefined
+        ? unavailable('cannot read docker sign-in yet')
+        : owned('see whether docker sign-in is on', async () => defaults.dockerSignInView() satisfies DockerSignInView),
+    'PUT /v1/accounts/docker-sign-in':
+      defaults === undefined
+        ? unavailable('cannot write docker sign-in yet')
+        : owned('turn docker sign-in on or off', async call => {
+            const { enabled } = await parseBody(call.request, PutDockerSignInRequestSchema);
+            try {
+              return (await defaults.setDockerSignIn(enabled)) satisfies DockerSignInView;
+            } catch (error) {
+              if (error instanceof DockerSignInUnsupported) throw new ApiError(409, error.message, 'linux_only');
+              if (error instanceof AccountDefaultsFileBroken)
+                throw new ApiError(409, error.message, 'defaults_file_invalid');
+              if (error instanceof AccountDefaultsNotWritten)
+                throw new ApiError(409, error.message, error.outcome === 'held' ? 'held_for_owner' : 'conflict');
+              throw error;
+            }
+          }),
     'PUT /v1/accounts/:id/switch':
       defaults === undefined
         ? unavailable('cannot write account switches yet')

@@ -11,6 +11,7 @@ import {
   AccountDefaultNotUsable,
   AccountDefaults,
   AccountDefaultsFileBroken,
+  DockerSignInUnsupported,
   AccountSwitchIsNever,
   AccountSwitchUnknown,
   AccountSwitchNeedsRule,
@@ -476,5 +477,53 @@ describe('whether an account rule is in force right now (the fill path reads it 
       retire: async () => undefined,
     });
     should(defaults.ruleInForce('GITHUB')).equal(false);
+  });
+});
+
+describe('docker sign-in (W3-3a2)', () => {
+  const over = (state: 'on' | 'off' | 'linux-only', file: AccountDefaultsFile = {}) => {
+    const w = { file, asked: [] as string[] };
+    const writer: AccountDefaultsWriter = {
+      amend: async (edit, broken) => {
+        w.asked.push(broken);
+        w.file = edit(w.file);
+      },
+    };
+    const defaults = new AccountDefaults({
+      inEffect: () => w.file,
+      dockerSignIn: () => state,
+      writer,
+      listing: async () => list(),
+    });
+    return { defaults, w };
+  };
+  it('should read off with no line, and with no reader wired', () => {
+    should(over('off').defaults.dockerSignInView()).deepEqual({ enabled: false, supported: true });
+    const bare = new AccountDefaults({
+      inEffect: () => ({}),
+      writer: { amend: async () => {} },
+      listing: async () => list(),
+    });
+    should(bare.dockerSignInView()).deepEqual({ enabled: false, supported: true });
+  });
+  it('should say it is unsupported off Linux, and refuse to turn it on there', async () => {
+    const { defaults, w } = over('linux-only');
+    should(defaults.dockerSignInView()).deepEqual({ enabled: false, supported: false });
+    await defaults.setDockerSignIn(true).then(
+      () => should.fail('turned on', 'refused', 'macOS'),
+      error => should(error).be.instanceOf(DockerSignInUnsupported),
+    );
+    should(w.file.dockerSignIn).equal(undefined);
+  });
+  it('should write the line, true to turn on and an explicit false to turn off, through the owner’s writer', async () => {
+    const { defaults, w } = over('on', { dockerSignIn: true });
+    await defaults.setDockerSignIn(false);
+    should(w.file.dockerSignIn).equal(false);
+    should(w.asked).deepEqual(['refuse']);
+  });
+  it('should let a turn-off through even where it is unsupported (a tightening is never refused)', async () => {
+    const { defaults, w } = over('linux-only', { dockerSignIn: true });
+    await defaults.setDockerSignIn(false);
+    should(w.file.dockerSignIn).equal(false);
   });
 });

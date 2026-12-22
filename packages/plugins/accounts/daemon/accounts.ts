@@ -47,6 +47,7 @@ import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
+import { type DockerSignInState, dockerSignInState } from '../contract/docker-sign-in.ts';
 import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
@@ -88,6 +89,8 @@ export interface AccountsCore {
   readonly choice: SessionSignInContext;
   /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
   readonly signInApproval: () => SignInApprovalStrength;
+  /** Docker sign-in now (`accounts.yaml`): off unless the file says on and the machine is Linux; a broken file is off. Read on each use. */
+  readonly dockerSignIn: () => DockerSignInState;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
   readonly switchOf: (account: AccountId) => Promise<AccountSwitch>;
   /** Whether the account's rule reads Use automatically right now (synchronous; the fill's offer list reads it). */
@@ -143,10 +146,22 @@ export function buildAccounts(
     const parsed = AccountsConfigSchema.safeParse(file);
     return parsed.success ? parsed.data : undefined;
   };
+  const dockerSignInNow = (): DockerSignInState => {
+    try {
+      return dockerSignInState({
+        platform: kernel.hostFacts.platform,
+        fileState: kernel.config.fileState(configDef).state,
+        file: inEffect(),
+      });
+    } catch {
+      return kernel.hostFacts.platform === 'linux' ? 'off' : 'linux-only';
+    }
+  };
   // The owner's own lines go through the kernel's one config writer; a repoint after an account act that cannot be
   // written is reported in the status warnings (the act itself stands).
   const defaults: AccountDefaults = new AccountDefaults({
     inEffect,
+    dockerSignIn: dockerSignInNow,
     writer: new KernelAccountDefaultsWriter(kernel.config, configDef),
     listing: async () => await logins.accounts.list(),
     archived: async () =>
@@ -426,6 +441,7 @@ export function buildAccounts(
     relink,
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
+    dockerSignIn: dockerSignInNow,
     switchOf: async account => await defaults.switchOf(account),
     ruleInForce: account => defaults.ruleInForce(account),
     bindSwitchRules: rules => defaults.bindRules(rules),

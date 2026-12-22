@@ -10,6 +10,7 @@
  * The lines are READ through the kernel's config port. The owner's own amendment is the kernel's config write
  * (`ConfigPort.write`), behind the {@link AccountDefaultsWriter} injected here.
  */
+import { DOCKER_SIGN_IN_WORDS, type DockerSignInState, type DockerSignInView } from '../../contract/docker-sign-in.ts';
 import { repointAccountSwitches, withAccountSwitch, withoutAccountSwitch } from '../../contract/account-switch.ts';
 import { type SignInRuleSuspension, signInRuleSuspensionWords } from '../../contract/routes/index.ts';
 import type { AccountSwitch } from '../../contract/wire.ts';
@@ -100,6 +101,14 @@ export interface SwitchRulePort {
   retire(account: AccountId): Promise<void>;
 }
 
+/** Docker sign-in cannot be turned on here: this machine is not Linux. */
+export class DockerSignInUnsupported extends Error {
+  constructor() {
+    super(DOCKER_SIGN_IN_WORDS.refusedLinuxOnly);
+    this.name = 'DockerSignInUnsupported';
+  }
+}
+
 /** The line cannot be written: the account does not exist, or has no sign-in on that key. */
 export class AccountDefaultNotUsable extends Error {
   constructor(
@@ -133,6 +142,8 @@ export interface AccountDefaultsDeps {
   readonly listing: () => Promise<AccountListing>;
   /** The registered board projects, to say which `projects:` line names none or more than one. */
   readonly projects?: () => Promise<readonly ProjectInfo[]>;
+  /** Docker sign-in now: `on`, `off`, or `linux-only` (a broken file reads off). */
+  readonly dockerSignIn?: () => DockerSignInState;
   /** The handles of ARCHIVED accounts (W3-1): they read as Never whatever the file says. Absent: none is archived. */
   readonly archived?: () => Promise<ReadonlySet<AccountId>>;
 }
@@ -177,6 +188,22 @@ export class AccountDefaults {
     await this.#rules?.retire(account);
     await this.deps.writer.amend(file => withAccountSwitch(file, account, value), 'refuse');
     return await this.switches();
+  }
+
+  /** What the screen draws for docker sign-in. */
+  dockerSignInView(): DockerSignInView {
+    const state = this.deps.dockerSignIn?.() ?? 'off';
+    return { enabled: state === 'on', supported: state !== 'linux-only' };
+  }
+
+  /**
+   * The owner turns docker sign-in on or off. Off is a tightening: written at once. On is the loosening: Gate's judge holds
+   * the write for the owner (the route answers `held_for_owner`), and it is refused outright where it cannot be made safe.
+   */
+  async setDockerSignIn(enabled: boolean): Promise<DockerSignInView> {
+    if (enabled && this.deps.dockerSignIn?.() === 'linux-only') throw new DockerSignInUnsupported();
+    await this.deps.writer.amend(file => ({ ...file, dockerSignIn: enabled }), 'refuse');
+    return this.dockerSignInView();
   }
 
   /** Ends an account's rule with no change to the file: the switch already reads what was asked (a paused rule left behind). */

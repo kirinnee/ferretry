@@ -1,6 +1,7 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { CAPABILITIES, GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountSwitchDifferences } from './contract/account-switch.ts';
+import { dockerSignInDifferences } from './contract/docker-sign-in.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
@@ -423,6 +424,24 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/docker-sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // Off is written at once; on is held for the owner by the config judge (a loosening), so this route claims no passkey itself.
+      route('PUT /v1/accounts/docker-sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW_CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('PUT /v1/accounts/:id/switch', {
         minimum: 'operator',
@@ -1471,6 +1490,7 @@ export default definePlugin({
           ...accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
           ...accountSwitchDifferences(before ?? {}, after),
           ...signInApprovalDifferences(before ?? {}, after),
+          ...dockerSignInDifferences(before ?? {}, after),
         ],
       }) as ConfigDef,
     ],

@@ -46,12 +46,11 @@ export const DOCKER_SIGN_IN_WORDS = {
   waiting: 'Waiting for your OK. Confirm it to turn docker sign-in on.',
 } as const;
 
-/** `GET /v1/accounts/docker-sign-in`: what the screen draws. `held` is true while a turn-on waits for the owner. */
+/** `GET /v1/accounts/docker-sign-in`: what the screen draws. */
 export const DockerSignInViewSchema = z.strictObject({
   enabled: z.boolean(),
   /** False off Linux: the switch is shown disabled with the Linux-only sentence. */
   supported: z.boolean(),
-  held: z.boolean(),
 });
 export type DockerSignInView = z.infer<typeof DockerSignInViewSchema>;
 

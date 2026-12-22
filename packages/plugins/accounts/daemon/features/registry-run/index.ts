@@ -68,6 +68,7 @@ export function buildRegistryRun(
         return await core.vault.fill(account, 'username', kernel.clock.nowMs());
       },
       channel: async (folder, spec) => await kernel.helperChannel.open(folder as ScratchDirectory, spec),
+      enabled: () => core.dockerSignIn(),
     },
     use: async (ferret, command, boundary) => {
       const result = await ctx.needs.vault.run(command, ferret as FerretId, boundary);
