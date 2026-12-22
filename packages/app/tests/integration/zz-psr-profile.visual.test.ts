@@ -35,8 +35,23 @@ describe('profile', () => {
       await cdp.send('Profiler.enable');
       await cdp.send('Profiler.setSamplingInterval', { interval: 500 });
       await cdp.send('Profiler.start');
+      const reqs: { url: string; status: number; start: number; end: number; wait: number; cache: string }[] = [];
       const t0 = performance.now();
+      tab.on('requestfinished', async request => {
+        const response = await request.response();
+        const t = request.timing();
+        const h = response ? await response.allHeaders() : {};
+        reqs.push({
+          url: request.url(),
+          status: response?.status() ?? 0,
+          start: performance.now() - t0,
+          end: performance.now() - t0,
+          wait: t.responseStart - t.requestStart,
+          cache: h['cache-control'] ?? '',
+        });
+      });
       await tab.goto(`${origin}/d/${MACHINE}/onboarding/setup?phase=daemon&journey=add-daemon`);
+      const gotoMs0 = 0;
       const gotoMs = Math.round(performance.now() - t0);
       const { profile } = (await cdp.send('Profiler.stop')) as unknown as { profile: Prof };
       const byId = new Map(profile.nodes.map(n => [n.id, n]));
@@ -76,6 +91,20 @@ describe('profile', () => {
         const n = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
         return `dcl=${Math.round(n.domContentLoadedEventEnd)} load=${Math.round(n.loadEventEnd)}`;
       });
+      const statuses = new Map<string, number>();
+      for (const r of reqs) {
+        const k = `${r.status} ${r.cache.slice(0, 40)} ${r.url.includes('node_modules/.vite') ? 'dep' : r.url.includes('/@fs') || r.url.includes('/src/') ? 'src' : 'other'}`;
+        statuses.set(k, (statuses.get(k) ?? 0) + 1);
+      }
+      const waits = reqs
+        .map(r => r.wait)
+        .filter(w => w >= 0)
+        .sort((a, b) => a - b);
+      const buckets = new Map<number, number>();
+      for (const r of reqs) buckets.set(Math.floor(r.end / 250), (buckets.get(Math.floor(r.end / 250)) ?? 0) + 1);
+      console.error(
+        `REQS round=${round} count=${reqs.length} waitMedian=${Math.round(waits[Math.floor(waits.length / 2)] ?? 0)}ms waitP90=${Math.round(waits[Math.floor(waits.length * 0.9)] ?? 0)}ms waitMax=${Math.round(waits.at(-1) ?? 0)}ms byKind=${JSON.stringify([...statuses])} finishedPer250ms=${JSON.stringify([...buckets].sort((a, b) => a[0] - b[0]))}`,
+      );
       console.error(
         `PROFILE round=${round} goto=${gotoMs}ms ${nav} samples-total=${Math.round(total)}ms longtasks[start+dur]=${longtasks}`,
       );
