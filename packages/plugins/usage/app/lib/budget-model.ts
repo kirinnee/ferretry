@@ -109,12 +109,47 @@ export const budgetScopeNote = (budget: LoginBudget, machineName: string): strin
  * Where a budget's days are counted, and where THAT comes from: the zone `usage.yaml` names, or
  * this machine's own — which is what saving from here replaces with `deviceZone` (docs/budgets.md).
  */
-export const budgetZoneWords = (budget: LoginBudget | undefined, deviceZone: string): string => {
+export const budgetZoneWords = (
+  budget: LoginBudget | undefined,
+  deviceZone: string,
+  /** The zone `usage.yaml` names IN EFFECT (never the meter's): `undefined` when it names none. */
+  zoneNamed?: string,
+): string => {
+  if (zoneNamed !== undefined)
+    return `Days reset at midnight, weeks on Monday, in ${zoneNamed} (written in usage.yaml).`;
   if (budget === undefined)
     return `Days reset at midnight, weeks on Monday — counted in your zone (${zoneWords(deviceZone)}) once you save; it is written to usage.yaml.`;
-  return budget.timeZoneSet
-    ? `Days reset at midnight, weeks on Monday, in ${budget.timeZone} (written in usage.yaml).`
-    : `Days reset at midnight, weeks on Monday, in ${budget.timeZone} — this machine’s own zone. Saving here writes yours (${zoneWords(deviceZone)}).`;
+  // The file names none: the meter's zone is the machine's own, unless it was measured under a zone that has just gone (then it is not named).
+  const own = budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`;
+  return `Days reset at midnight, weeks on Monday, in ${own}. Saving here writes yours (${zoneWords(deviceZone)}).`;
+};
+
+/**
+ * What a login's meter draws: the SPEND, the reset times and the level from the last measurement, but the LIMITS from what is in
+ * effect (the measurement lags a save, so its limits can be the ones just replaced). A period the measurement has not seen yet is
+ * not drawn; a period no longer in effect is not drawn either.
+ */
+export const budgetInEffectView = (
+  measured: LoginBudget | undefined,
+  limits: BudgetLimits | undefined,
+): LoginBudget | undefined => {
+  if (measured === undefined || limits === undefined) return undefined;
+  const period = (key: BudgetPeriodKey): Partial<LoginBudget> => {
+    const wanted = limits[key];
+    const seen = measured[key];
+    if (wanted === undefined || seen === undefined) return {};
+    const { trigger: _t, hard: _h, ...rest } = seen;
+    return {
+      [key]: {
+        ...rest,
+        ...(wanted.trigger === undefined ? {} : { trigger: wanted.trigger }),
+        ...(wanted.hard === undefined ? {} : { hard: wanted.hard }),
+      },
+    };
+  };
+  const { daily: _d, weekly: _w, ...rest } = measured;
+  const view: LoginBudget = { ...rest, ...period('daily'), ...period('weekly') };
+  return view.daily === undefined && view.weekly === undefined ? undefined : view;
 };
 
 /** One level of the editor: the text of a dollar amount, empty for no limit. */

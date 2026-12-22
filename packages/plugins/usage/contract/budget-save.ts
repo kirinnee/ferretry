@@ -8,6 +8,15 @@ const LoginKeySchema = z.string().regex(/^[a-z0-9][a-z0-9-]*$/u, 'a login id is 
 const EtagSchema = z.string().min(1).max(200).optional();
 
 /**
+ * WHAT THE EDIT STARTED FROM: the login's entry (`null`: it had none) or the zone (`null`: none named) that was in effect when the
+ * person began, which `fy` and the form always send. The route compares it with what is in effect at the moment of the save and
+ * answers `409` when it is not the same, writing nothing: that closes what the etag cannot (a text that is no YAML keeps its etag
+ * while a lowering changes what is in effect). A caller that leaves it out is judged by the etag alone.
+ */
+const FromEntrySchema = BudgetSchema.nullable().optional();
+const FromZoneSchema = TimeZoneSchema.nullable().optional();
+
+/**
  * `PATCH /v1/usage/budget` (docs/config-files.md, rule 3): the person's own save of ONE LOGIN's budget, or of the time
  * zone, never of a text. The route names the login (or the zone) it was given and nothing else: it never takes a text, a
  * file name or any other key of `usage.yaml`, so a change that waits in the same file (a ferret's raise for another login,
@@ -18,8 +27,8 @@ const EtagSchema = z.string().min(1).max(200).optional();
  * riding with a lowered budget it would hold that budget too.
  */
 export const BudgetSaveSchema = z.union([
-  z.strictObject({ login: LoginKeySchema, budget: BudgetSchema.nullable(), etag: EtagSchema }),
-  z.strictObject({ timeZone: TimeZoneSchema, etag: EtagSchema }),
+  z.strictObject({ login: LoginKeySchema, budget: BudgetSchema.nullable(), etag: EtagSchema, from: FromEntrySchema }),
+  z.strictObject({ timeZone: TimeZoneSchema, etag: EtagSchema, from: FromZoneSchema }),
 ]);
 export type BudgetSave = z.infer<typeof BudgetSaveSchema>;
 

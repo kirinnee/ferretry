@@ -55,6 +55,9 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
         const zone = readMachineTimeZone(file.text);
         if (typeof zone === 'string' && zone !== standing.timeZone)
           waiting.push(`Time zone — Waiting for you: ${zone}`);
+        // A waiting REMOVAL of the zone: the text names none while one is in effect.
+        if (zone === undefined && standing.timeZone !== undefined)
+          waiting.push("Time zone — Waiting for you: none (this machine's own zone)");
         const feed = readPublicFeed(file.text);
         if (feed !== undefined && feed !== (standing.publicFeed === true))
           waiting.push(`Public usage feed — ${waitingValueWords(feed)}`);

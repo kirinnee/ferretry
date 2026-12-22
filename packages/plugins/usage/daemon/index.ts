@@ -437,8 +437,10 @@ export default implementDaemon(manifest, {
     const budgetsView = async (): Promise<BudgetsView> => {
       // What is IN EFFECT comes from the kernel (the version in effect of usage.yaml), with the etag of the text on disk; the
       // meter gives only spend and level. Read together, before the meter is asked anything.
-      const inEffect = kernel.config.file(USAGE_CONFIG);
+      // The etag FIRST, then the version in effect with no await between: `etag()` may wait for the file's reload, and the limits
+      // read before it would be the older version paired with the newer text's etag (a lowered limit could go back up).
       const etag = await kernel.config.etag(USAGE_CONFIG);
+      const inEffect = kernel.config.file(USAGE_CONFIG);
       return {
         limits: (inEffect?.budgets ?? {}) as BudgetsView['limits'],
         ...(inEffect?.timeZone === undefined ? {} : { timeZone: inEffect.timeZone }),

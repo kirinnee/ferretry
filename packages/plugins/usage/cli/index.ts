@@ -193,6 +193,8 @@ export default implementCli(manifest, {
             };
             let next = made(current);
             let zoneNow = view.timeZone ?? "the host's own zone";
+            /** The zone the edit began with (`null`: none named): the zone call says so, and a zone changed since is a 409. */
+            let zoneFrom: string | null = view.timeZone ?? null;
             let etag = view.etag;
             const dryRun = invocation.options['dry-run'] === true;
             const lines: string[] = [];
@@ -227,16 +229,23 @@ export default implementCli(manifest, {
                   return answer;
                 } catch (error) {
                   if (error instanceof BudgetEditError) throw error;
+                  let reason = error;
                   if (isConflict(error) && attempt === 0) {
-                    view = await client.call<BudgetsView>('GET /v1/usage/budgets');
-                    etag = view.etag;
-                    zoneNow = view.timeZone ?? "the host's own zone";
-                    again(view);
-                    continue;
+                    try {
+                      view = await client.call<BudgetsView>('GET /v1/usage/budgets');
+                      etag = view.etag;
+                      zoneNow = view.timeZone ?? "the host's own zone";
+                      zoneFrom = view.timeZone ?? null;
+                      again(view);
+                      continue;
+                    } catch (readError) {
+                      // The read again failed: the call that moved is said, never thrown over what was already saved.
+                      reason = readError;
+                    }
                   }
                   lines.push(
                     // The daemon's words are made safe for one line first: nothing a file or a ferret wrote may move the cursor.
-                    `${what} was NOT saved: ${isConflict(error) ? `${USAGE_FILE} changed twice while it was being saved; nothing was saved. Run it again.` : terminalLine(error instanceof Error ? error.message : String(error))}\n${isZone ? `Budgets still count days in ${zoneNow}.` : `${id}'s budget is STILL ${budgetWords(current)}.`}`,
+                    `${what} was NOT saved: ${isConflict(reason) ? `${USAGE_FILE} changed twice while it was being saved; ${isZone ? 'the zone was not saved' : 'nothing was saved'}. Run it again.` : terminalLine(reason instanceof Error ? reason.message : String(reason))}\n${isZone ? `Budgets still count days in ${zoneNow}.` : `${id}'s budget is STILL ${budgetWords(current)}.`}`,
                   );
                   last.outcome = 'failed';
                   if (isZone) result.timeZoneOutcome = 'failed';
@@ -274,7 +283,7 @@ export default implementCli(manifest, {
                 // ONE call, the login's whole entry made from what is in effect. Even when it equals what is in effect it is sent:
                 // the person's own word replaces whatever waits for this login.
                 const answer = await save(
-                  () => ({ login: id, budget: next ?? null }),
+                  () => ({ login: id, budget: next ?? null, from: current ?? null }),
                   fresh => {
                     current = fresh.limits[loginId];
                     next = made(current);
@@ -303,7 +312,7 @@ export default implementCli(manifest, {
               else {
                 // The zone is its OWN, second call: any change of it loosens, so riding with a lowered budget it would hold that budget too.
                 const answer = await save(
-                  () => ({ timeZone: zone }),
+                  () => ({ timeZone: zone, from: zoneFrom }),
                   () => undefined,
                   'The time zone',
                   true,

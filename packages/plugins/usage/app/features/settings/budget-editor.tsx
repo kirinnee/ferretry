@@ -25,6 +25,7 @@ import {
   type BudgetLimits,
   budgetChip,
   budgetDraftChanged,
+  budgetInEffectView,
   budgetDraftProblem,
   budgetOfDraft,
   budgetZoneWords,
@@ -72,8 +73,11 @@ interface SaveNotes {
   readonly problem: boolean;
   /** Why the time zone (the second call) was not saved, when the login's own budget was. */
   readonly zoneNotSaved?: string;
-  /** The login's own budget was HELD (not in effect), whatever came of the zone: the words never call it "in effect". */
-  readonly budgetHeld?: true;
+  /**
+   * This save put the login's own budget into effect, so a zone that was not saved can say so. Only the save's own notes carry it:
+   * once a frame resets the notes nothing is said about the budget again (it may have been held, confirmed or changed since).
+   */
+  readonly budgetInEffect?: true;
 }
 
 /** What the page knows of the file on disk: whether a change waits in it, and what it says for this login and for the zone. */
@@ -100,7 +104,7 @@ const refusedState = (cause: unknown, held: readonly HeldEdit[]): SaveState => {
 };
 
 const CONFLICT_WORDS =
-  'The budgets file changed on the machine, so nothing was saved. The fields below show what is in effect now, and what you typed is kept. Check it, then press Save again.';
+  'The budgets file changed on the machine, so nothing was saved. What is in effect now is shown, and what you typed is kept. Check it, then press Save again.';
 
 const FIELD_HINT = 'Dollars, above 0. Leave a field empty for no limit; the hard limit is never below the trigger.';
 
@@ -114,6 +118,7 @@ function BudgetPeriodRow({
   hint,
   draft,
   waiting,
+  now,
   disabled,
   onField,
 }: {
@@ -123,6 +128,8 @@ function BudgetPeriodRow({
   readonly draft: BudgetDraft;
   /** The value that WAITS for the owner beside a field (empty string: no limit), by field; absent: nothing waits there. */
   readonly waiting: Readonly<Partial<Record<keyof BudgetDraft, string>>>;
+  /** After a 409: the value NOW in effect beside a field whose typed value differs (empty string: no limit); absent otherwise. */
+  readonly now: Readonly<Partial<Record<keyof BudgetDraft, string>>>;
   readonly disabled: boolean;
   readonly onField: (key: keyof BudgetDraft, value: string) => void;
 }) {
@@ -160,6 +167,11 @@ function BudgetPeriodRow({
                 data-budget-input={key}
                 onChange={event => onField(key, event.target.value)}
               />
+              {now[key] === undefined ? null : (
+                <span className="text-meta text-warn" data-budget-now={key}>
+                  {now[key] === '' ? 'Now in effect: no limit' : `Now in effect: $${now[key]}`}
+                </span>
+              )}
               {waiting[key] === undefined ? null : (
                 <span className="text-meta text-warn" data-budget-waiting={key}>
                   {waitingLimitWords(waiting[key] as string)}
@@ -303,6 +315,13 @@ export function BudgetEditor({
   const removing = changed && budgetOfDraft(current) === undefined;
   const saving = save.status === 'saving';
   const held = budgetChip(budget);
+  /** The meter as drawn: spend and reset times from the measurement, the limits from what is in effect. */
+  const shown = budgetInEffectView(budget, inEffect.limits);
+  /** After a 409: beside each field the person typed that differs, the value now in effect. */
+  const nowInEffect: Partial<Record<keyof BudgetDraft, string>> = {};
+  if (save.status === 'conflict' && draft !== null)
+    for (const key of DRAFT_KEYS)
+      if (draft[key] !== undefined && draft[key] !== inEffectDraft[key]) nowInEffect[key] = inEffectDraft[key];
 
   const setField = (key: keyof BudgetDraft, value: string): void => {
     setDraft({ ...draft, [key]: value });
@@ -317,7 +336,7 @@ export function BudgetEditor({
     let answer: Awaited<ReturnType<typeof saveLoginBudget>>;
     try {
       // ONE login's whole entry, made from the fields (which started from what is in effect), in ONE call.
-      answer = await saveLoginBudget(client, credential.id, budgetOfDraft(current), inEffect.etag);
+      answer = await saveLoginBudget(client, credential.id, budgetOfDraft(current), inEffect.etag, inEffect.limits);
     } catch (cause) {
       setSave(refusedState(cause, []));
       // A 409 means the file moved: read what is in effect again (the typed fields stay), and never send by itself.
@@ -330,7 +349,7 @@ export function BudgetEditor({
     // with the first budget save (docs/budgets.md), as its OWN second call (any zone change is held; it must not hold the budget).
     if (answer.timeZone === undefined && (disk?.zone ?? undefined) === undefined) {
       try {
-        last = await saveBudgetTimeZone(client, deviceTimeZone, answer.etag);
+        last = await saveBudgetTimeZone(client, deviceTimeZone, answer.etag, inEffect.timeZone);
       } catch (cause) {
         zoneNotSaved = reasonOf(cause);
       }
@@ -342,7 +361,7 @@ export function BudgetEditor({
       replaced: [...answer.replaced, ...(last === answer ? [] : last.replaced)],
       problem: last.problem,
       ...(zoneNotSaved === undefined ? {} : { zoneNotSaved }),
-      ...(answer.outcome === 'pending' ? { budgetHeld: true as const } : {}),
+      ...(answer.outcome === 'applied' ? { budgetInEffect: true as const } : {}),
     });
     // The field goes back to what is IN EFFECT (it is drawn from the machine's reads again): a held raise waits beside it.
     setDraft(null);
@@ -423,7 +442,7 @@ export function BudgetEditor({
           />
         }
       >
-        {held === null && budget === undefined ? null : (
+        {held === null && shown === undefined ? null : (
           <li className="flex min-w-0 flex-col gap-2 px-panel py-3">
             {held === null ? null : (
               <p
@@ -438,7 +457,7 @@ export function BudgetEditor({
                 {held.label}
               </p>
             )}
-            {budget === undefined ? null : <BudgetMeter budget={budget} machineName={machineName} />}
+            {shown === undefined ? null : <BudgetMeter budget={shown} machineName={machineName} />}
           </li>
         )}
         <BudgetPeriodRow
@@ -447,6 +466,7 @@ export function BudgetEditor({
           hint="Dollars spent per day"
           draft={current}
           waiting={waitingBeside}
+          now={nowInEffect}
           disabled={saving}
           onField={setField}
         />
@@ -456,6 +476,7 @@ export function BudgetEditor({
           hint="Dollars spent per week"
           draft={current}
           waiting={waitingBeside}
+          now={nowInEffect}
           disabled={saving}
           onField={setField}
         />
@@ -464,7 +485,7 @@ export function BudgetEditor({
             {FIELD_HINT}
           </p>
           <p className="m-0 text-meta leading-base text-muted" data-budget-zone="">
-            {budgetZoneWords(budget, deviceTimeZone)}
+            {budgetZoneWords(budget, deviceTimeZone, inEffect.timeZone)}
           </p>
           {thisLoginWaits ? (
             <p className="m-0 text-meta leading-base text-warn" data-budget-replaces="">
@@ -491,9 +512,9 @@ export function BudgetEditor({
             ) : null}
             {notes?.zoneNotSaved === undefined ? null : (
               <p className="m-0 text-cell leading-base text-err" data-budget-zone-failed="">
-                {notes.budgetHeld === true
-                  ? 'The time zone was not saved: '
-                  : 'The budget is in effect, but the time zone was not saved: '}
+                {notes.budgetInEffect === true
+                  ? 'The budget is in effect, but the time zone was not saved: '
+                  : 'The time zone was not saved: '}
                 {notes.zoneNotSaved}
               </p>
             )}

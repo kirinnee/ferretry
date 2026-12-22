@@ -143,7 +143,12 @@ describe('fy login budget (was fy credential budget)', () => {
     expect(await t.verb('login budget', ['work'], { 'daily-hard': '80' })).toBe(0);
 
     expect(patchesOf(t)).toEqual([
-      { login: 'work', budget: { daily: { trigger: 30, hard: 80 } }, etag: 'etag-usage-1' },
+      {
+        login: 'work',
+        budget: { daily: { trigger: 30, hard: 80 } },
+        etag: 'etag-usage-1',
+        from: { daily: { trigger: 30, hard: 60 } },
+      },
     ]);
     expect(t.calls.some(call => call.route === 'PUT /v1/config/file' || call.route === 'GET /v1/config/file')).toBe(
       false,
@@ -160,8 +165,9 @@ describe('fy login budget (was fy credential budget)', () => {
     expect(await t.verb('login budget', ['work'], { clear: true, 'time-zone': 'Asia/Tokyo' })).toBe(0);
     // The zone call carries the etag the budget call's ANSWER left (the file moved by that very save).
     expect(patchesOf(t)).toEqual([
-      { login: 'work', budget: null, etag: 'etag-usage-1' },
-      { timeZone: 'Asia/Tokyo', etag: 'e2' },
+      { login: 'work', budget: null, etag: 'etag-usage-1', from: { daily: { hard: 60 } } },
+      // The zone the edit began with: the view names UTC.
+      { timeZone: 'Asia/Tokyo', etag: 'e2', from: 'UTC' },
     ]);
     expect(t.out[0]).toContain('Budgets now count days in Asia/Tokyo.');
   });
@@ -245,7 +251,9 @@ describe('fy login budget (was fy credential budget)', () => {
       'PATCH /v1/usage/budget': ANSWER({ budgets: { work: { daily: { hard: 60 } } } }),
     });
     expect(await t.verb('login budget', ['work'], { 'daily-hard': '60' })).toBe(0);
-    expect(patchesOf(t)).toEqual([{ login: 'work', budget: { daily: { hard: 60 } }, etag: 'etag-usage-1' }]);
+    expect(patchesOf(t)).toEqual([
+      { login: 'work', budget: { daily: { hard: 60 } }, etag: 'etag-usage-1', from: { daily: { hard: 60 } } },
+    ]);
     expect(t.out[0]).toContain("work's budget is already daily: hard $60.00.");
     const json = run({
       ...LOGINS,

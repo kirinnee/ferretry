@@ -12,6 +12,24 @@ import { parseBody } from './body.ts';
 /** What the save needs of the kernel: this plugin's own `usage.yaml`, through the one writer. */
 export type BudgetSaveConfig = Pick<ConfigPort, 'etag' | 'file' | 'fileState' | 'writeAsOwner'>;
 
+/** A budget entry or a zone in a canonical text, so two spellings of the same limits compare equal. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value ?? null, (_key, item: unknown) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item,
+  );
+
+const startedFromWhatIsInEffect = (
+  inEffect:
+    | { readonly budgets?: Readonly<Record<string, unknown>> | undefined; readonly timeZone?: string | undefined }
+    | undefined,
+  body: { readonly from?: unknown } & ({ readonly login: string } | { readonly timeZone: string }),
+): boolean =>
+  'login' in body
+    ? canonical(inEffect?.budgets?.[body.login]) === canonical(body.from)
+    : canonical(inEffect?.timeZone) === canonical(body.from);
+
 /**
  * `PATCH /v1/usage/budget`: the person's own save of ONE login's budget, or of the time zone (docs/config-files.md, rule 3).
  *
@@ -30,6 +48,14 @@ export type BudgetSaveConfig = Pick<ConfigPort, 'etag' | 'file' | 'fileState' | 
 export function budgetSave(config: BudgetSaveConfig): (request: ApiRequest) => Promise<ApiResponse> {
   return async request => {
     const body = await parseBody(request, BudgetSaveSchema);
+    // The edit says what it STARTED FROM; what is in effect now must be that, or nothing is written (a lowering someone made since
+    // would otherwise be put back up). Read with no await before the write is queued; the etag covers the rest.
+    if (body.from !== undefined && !startedFromWhatIsInEffect(config.file(USAGE_CONFIG), body))
+      throw new ApiError(
+        409,
+        'usage.yaml changed since it was read; read it again and redo the change',
+        'config_conflict',
+      );
     const before = config.fileState(USAGE_CONFIG);
     const change =
       'login' in body

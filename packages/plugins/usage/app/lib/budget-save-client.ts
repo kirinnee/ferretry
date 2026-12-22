@@ -20,8 +20,12 @@ export async function saveLoginBudget(
   login: string,
   budget: BudgetLimits | undefined,
   etag: string,
+  /** The login's entry IN EFFECT when the edit began (`undefined`: none): a 409 when it is not the one in effect now. */
+  from: BudgetLimits | undefined,
 ): Promise<BudgetSaveAnswer> {
-  return BudgetSaveAnswerSchema.parse(await client.call(ROUTE, { body: { login, budget: budget ?? null, etag } }));
+  return BudgetSaveAnswerSchema.parse(
+    await client.call(ROUTE, { body: { login, budget: budget ?? null, etag, from: from ?? null } }),
+  );
 }
 
 /** Sets the zone budgets count their days in. ANY zone change loosens, so it is held: it is always its own call. */
@@ -29,6 +33,8 @@ export async function saveBudgetTimeZone(
   client: UsageClient,
   timeZone: string,
   etag: string,
+  /** The zone `usage.yaml` named when the edit began (`undefined`: none). */
+  from: string | undefined,
 ): Promise<BudgetSaveAnswer> {
-  return BudgetSaveAnswerSchema.parse(await client.call(ROUTE, { body: { timeZone, etag } }));
+  return BudgetSaveAnswerSchema.parse(await client.call(ROUTE, { body: { timeZone, etag, from: from ?? null } }));
 }
