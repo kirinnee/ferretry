@@ -88,9 +88,6 @@ wait	packages/plugins/claude-code/tests/unit/harness/token-fd-tmux.test.ts
 server	packages/plugins/codex/tests/unit/app-server-launch.test.ts
 wait	packages/plugins/codex/tests/unit/onboarding-pages.test.tsx
 wait	packages/plugins/connections/tests/unit/app/carrier-drops-card.test.ts
-server	packages/plugins/connections/tests/unit/runtime/compose-b.test.ts
-server	packages/plugins/connections/tests/unit/runtime/tunnel-door.test.ts
-server,wait	packages/plugins/connections/tests/unit/tunnel/kernel-boundary.test.ts
 wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts
 wait	packages/plugins/conversation/tests/unit/app/chat/chat-fleet.test.tsx
 wait	packages/plugins/conversation/tests/unit/app/chat/chat-screen.test.tsx
