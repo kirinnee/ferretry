@@ -179,13 +179,24 @@ const bugsOf = (file: string): Bug[] => {
     }
     if (type === 'IfStatement' || type === 'ConditionalExpression')
       add(node.test.start, node.test.end, `!(${text.slice(node.test.start, node.test.end)})`, 'neg');
+    // The literal pass (PRUNE_KINDS=literal): limits, names, tables and wording. Module paths and class names are left alone.
+    if (type === 'ImportExpression') return;
+    if (type === 'ExportAllDeclaration') return;
+    if (type === 'JSXAttribute' && node.name?.name === 'className') return;
+    if (type === 'Literal' && typeof node.value === 'number') add(node.start, node.end, String(node.value + 1), 'num');
+    if (type === 'Literal' && typeof node.value === 'string')
+      add(node.start, node.end, JSON.stringify(`${node.value}zz`), 'str');
     if (type === 'Literal' && typeof node.value === 'boolean') add(node.start, node.end, String(!node.value), 'bool');
     if (type === 'ExpressionStatement' && ['CallExpression', 'AwaitExpression'].includes(node.expression.type))
       add(node.start, node.end, ';', 'call');
     if (type === 'ReturnStatement' && node.argument)
       add(node.argument.start, node.argument.end, '(undefined as never)', 'ret');
     for (const key of Object.keys(node))
-      if (!['typeAnnotation', 'typeArguments', 'returnType', 'typeParameters'].includes(key)) walk(node[key]);
+      if (
+        !(type === 'ExportNamedDeclaration' && key === 'source') &&
+        !['typeAnnotation', 'typeArguments', 'returnType', 'typeParameters'].includes(key)
+      )
+        walk(node[key]);
   };
   walk(parseSync(file, text).program.body);
   return bugs;
@@ -194,6 +205,7 @@ const runsLine = (test: TestFile, bug: Bug): boolean => test.runs.get(bug.file)?
 const order = (bug: Bug): number => Number(Bun.hash(`${bug.file}:${bug.from}:${bug.kind}`) % 1_000_000_007n);
 const all = [...new Set(dropped.flatMap(test => [...test.runs.keys()]))]
   .flatMap(bugsOf)
+  .filter(bug => (process.env['PRUNE_KINDS'] === 'literal') === ['num', 'str'].includes(bug.kind))
   .sort((a, b) => order(a) - order(b));
 const picked = new Set<Bug>();
 const checked = new Map<string, number>(dropped.map(test => [test.file, 0]));
