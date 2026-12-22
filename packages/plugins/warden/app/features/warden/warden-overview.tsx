@@ -247,7 +247,8 @@ function InboxLine({
   return (
     <p className="m-0 text-meta leading-base" data-warden-inbox="link">
       {to === undefined ? (
-        <span className="font-semibold">{line.text}</span>
+        // No Agenda to open: the count stands alone, never "in Inbox" for an Inbox that is not there.
+        <span className="font-semibold">{line.text.replace(/ in Inbox$/u, '')}</span>
       ) : (
         <RouteLink
           to={to}

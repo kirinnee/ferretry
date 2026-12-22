@@ -458,6 +458,37 @@ describe('WardenOverview', () => {
     }
   });
 
+  it('should count an open notice without naming an Inbox when no Agenda is installed', async () => {
+    const view = await mount(
+      <WardenOverview
+        {...props({
+          status: ready(
+            wardenStatus({
+              lastSweepAt: '2026-07-31T11:59:00.000Z',
+              notices: [
+                {
+                  id: 'A9',
+                  title: 'The disk is nearly full',
+                  why: 'w',
+                  howToResolve: '',
+                  since: '2026-07-31T11:00:00.000Z',
+                },
+              ],
+            }),
+          ),
+          attention: ready(wardenAgenda({ outcome: 'clean-sweep' })),
+        }).props}
+      />,
+    );
+    try {
+      const line = view.container.querySelector('[data-warden-inbox="link"]');
+      expect(line?.textContent).toBe('1 Warden notification');
+      expect(line?.querySelector('a')).toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('should list no notice, and say none, once the notice has closed', async () => {
     // Arrange
     const view = await render({
