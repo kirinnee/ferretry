@@ -356,6 +356,7 @@ describe('the first run, end to end', () => {
                 w: box.width,
                 h: box.height,
                 close: document.querySelector('.fy-pair-toast__close')?.getBoundingClientRect().width ?? 0,
+                said: (toast.textContent ?? '').trim(),
               };
             }
             await new Promise(resolve => setTimeout(resolve, 50));
@@ -367,6 +368,10 @@ describe('the first run, end to end', () => {
           Math.max(toastDrawn?.w ?? 99, toastDrawn?.h ?? 99, toastDrawn?.close ?? 99),
           'the toast draws nothing over a step page',
         ).toBeLessThanOrEqual(1);
+        // The first page SAYS which machine this is, in the place of its line, with the name the pairing answer gave (the toast's own words).
+        const firstLine = await tab.locator('[data-step-page] .fy-spf__line').first().innerText();
+        expect(firstLine, 'the first setup page says which machine this is').toMatch(/^Connected to .+\.$/u);
+        expect(firstLine, 'the line says what the toast said').toBe(`${toastDrawn?.said ?? ''}.`);
         await reach(tab, 'onboarding.agents');
         walked.push('onboarding.agents');
         const agentRow = (row: string) => tab.locator(`[data-choice="${row}"]`);
@@ -724,6 +729,20 @@ describe('the first run, end to end', () => {
           await passkeyRow.getByRole('link', { name: 'Finish Passkey' }).count(),
           'the passkey row links to where it is finished',
         ).toBe(1);
+        // ...and the link lands where a passkey can be added: Settings › Security of the machine, with its Add a passkey control.
+        const passkeyHref = await passkeyRow.getByRole('link', { name: 'Finish Passkey' }).getAttribute('href');
+        expect(passkeyHref, 'the passkey row opens Security, not This device').toMatch(
+          /\/settings\/access\/security$/u,
+        );
+        // The link is followed in a second tab of the same device, so the end page stays where it is.
+        const followed = await context.newPage();
+        await followed.goto(new URL(passkeyHref ?? '/', tab.url()).toString());
+        await followed.waitForSelector('[data-security-card]', { timeout: 15_000 });
+        expect(
+          await followed.locator('[data-security-add], [data-security-passkey], [data-security-empty]').count(),
+          'the page the passkey row opens holds the passkeys and the way to add one',
+        ).toBeGreaterThan(0);
+        await followed.close();
         await endPage(tab, variant, 'end-pair');
         // The Pair journey's ending has the same summary: what this device now holds, and where to change it.
         const pairSummary = await tab.locator('[data-onboarding-summary]').innerText();

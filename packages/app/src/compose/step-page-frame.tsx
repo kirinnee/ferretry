@@ -34,6 +34,7 @@ import { Button } from '../ui/primitives.tsx';
 import { Spinner } from '../ui/spinner.tsx';
 import { StepDemoSlotContext } from './step-demo.tsx';
 import { StepProgress, type StepProgressProps } from './step-progress.tsx';
+import { usePressSettle } from './use-press-settle.ts';
 import { useStepFrameMarks } from './use-step-frame-marks.ts';
 import './step-page-frame.css';
 
@@ -92,6 +93,10 @@ export interface StepPageFrameProps {
    * read, `worried` when it failed, `cheer` when it worked. A page that is working thinks by itself. Absent: no ferret.
    */
   readonly pose?: PoseName;
+  /** Which page this is: a new value starts the main button's settling time again (`use-press-settle.ts`); the same value, a page drawn again, does not. */
+  readonly page?: string;
+  /** The page's own content is not on screen yet (a loading cover is up): the main button's settling time has not started. */
+  readonly covered?: boolean;
 }
 
 export function StepPageFrame({
@@ -106,6 +111,8 @@ export function StepPageFrame({
   quiet,
   progress,
   pose,
+  page: pageId,
+  covered = false,
 }: StepPageFrameProps) {
   const locked = next.disabled === true || next.busy === true;
   // The in-button mark keeps its minimum on screen once shown (the same hold as the page loader); it sits in the button, over nothing.
@@ -116,6 +123,8 @@ export function StepPageFrame({
   const page = useRef<HTMLDivElement | null>(null);
   const footer = useRef<HTMLElement | null>(null);
   useStepFrameMarks(frame, page, footer);
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  const settle = usePressSettle(pageId, covered, frame, heading);
   return (
     <StepDemoSlotContext.Provider value={slot}>
       <section
@@ -132,7 +141,9 @@ export function StepPageFrame({
         <div className="fy-spf__stage">
           <div className="fy-spf__page" ref={page}>
             <header className="fy-spf__head">
-              <h1 className="fy-spf__title">{title}</h1>
+              <h1 className="fy-spf__title" ref={heading} tabIndex={-1}>
+                {title}
+              </h1>
               {pose === undefined ? null : (
                 <Ferret className="fy-spf__ferret" pose={next.busy === true ? 'think' : pose} />
               )}
@@ -177,7 +188,7 @@ export function StepPageFrame({
                     variant="primary"
                     className="fy-spf__button"
                     disabled={locked}
-                    onClick={next.onClick}
+                    onClick={settle.guard(next.onClick)}
                     data-step-next=""
                   >
                     {marked ? <Spinner size={14} wait /> : null}

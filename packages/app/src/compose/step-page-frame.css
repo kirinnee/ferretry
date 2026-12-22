@@ -58,6 +58,10 @@
      (large text, a long question) grows the row and pushes the page down, never over Back or the body. */
   min-height: calc(var(--spf-ferret) + 12px);
 }
+/* The heading takes the focus when the page changes under it (use-press-settle.ts); it is not a control, so it draws no ring. */
+.fy-spf__title:focus {
+  outline: none;
+}
 .fy-spf__title {
   flex: 1 1 auto;
   min-width: 0;

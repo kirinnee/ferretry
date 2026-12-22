@@ -89,3 +89,83 @@ it('connect, then confirm: both draw, Confirm asks for no name, nothing throws o
     await context.close();
   }
 });
+
+/** The fixed fake pairing link (the scene's code and fingerprint are made up; never a real one). */
+const FAKE_LINK = `https://ferretry.example/pair#v1;url=http%3A%2F%2F127.0.0.1%3A40245;code=ABCD-EFGH;fp=fy_daemon_${'a'.repeat(43)}`;
+
+it('a second press on Continue does not press Connect: the warning stays on screen and nothing is sent (taps, clicks, Enter twice)', async () => {
+  const origin = server?.url.origin ?? '';
+  const look = 'style=studio&palette=studio&motion=reduced&mode=light';
+  const cases: readonly {
+    readonly w: number;
+    readonly h: number;
+    readonly mobile: boolean;
+    readonly how: 'pointer' | 'enter';
+    readonly gap: number;
+  }[] = [
+    { w: 390, h: 844, mobile: true, how: 'pointer', gap: 0 },
+    { w: 390, h: 844, mobile: true, how: 'pointer', gap: 150 },
+    { w: 390, h: 664, mobile: true, how: 'pointer', gap: 60 },
+    { w: 1280, h: 800, mobile: false, how: 'pointer', gap: 0 },
+    { w: 1280, h: 800, mobile: false, how: 'pointer', gap: 150 },
+    { w: 1280, h: 800, mobile: false, how: 'enter', gap: 0 },
+    { w: 390, h: 844, mobile: true, how: 'enter', gap: 60 },
+  ];
+  for (const { w, h, mobile, how, gap } of cases) {
+    const context = await (await sharedChromium()).newContext({
+      viewport: { width: w, height: h },
+      hasTouch: mobile,
+      isMobile: mobile,
+      reducedMotion: 'reduce',
+    });
+    const tab = await context.newPage();
+    const label = `${w}x${h} ${how} gap ${gap} ms`;
+    try {
+      await tab.goto(`${origin}/?arrival=cold&device=${mobile ? 'mobile' : 'desktop'}&${look}`);
+      await tab.waitForSelector('[data-pairing-stage="browse"]');
+      await tab.getByLabel('Pairing link').fill(FAKE_LINK);
+      // The Connect page has been on screen long enough, so the first press is a real one.
+      await tab.waitForTimeout(900);
+      const box = await tab.locator('[data-step-next]').boundingBox();
+      if (box === null) throw new Error(`${label}: no Continue button`);
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      if (how === 'enter') {
+        await tab.locator('[data-step-next]').focus();
+        await tab.keyboard.press('Enter');
+        await tab.waitForTimeout(gap);
+        await tab.keyboard.press('Enter');
+      } else if (mobile) {
+        await tab.touchscreen.tap(x, y);
+        await tab.waitForTimeout(gap);
+        await tab.touchscreen.tap(x, y);
+      } else {
+        await tab.mouse.click(x, y);
+        await tab.waitForTimeout(gap);
+        await tab.mouse.click(x, y, { clickCount: 2 });
+      }
+      await tab.waitForTimeout(700);
+      expect(
+        await tab.locator('[data-pairing-stage]').getAttribute('data-pairing-stage'),
+        `${label}: still on the confirm page`,
+      ).toBe('confirm');
+      expect(
+        await tab.getByText('Only connect if you just ran fy pair on your computer yourself.').isVisible(),
+        `${label}: the warning is on screen`,
+      ).toBe(true);
+      const sent = await tab.evaluate(
+        () => (window as unknown as { __pairScene: { sent: unknown[] } }).__pairScene.sent.length,
+      );
+      expect(sent, `${label}: nothing was sent`).toBe(0);
+      // Never dead: after the settling time the same button connects.
+      await tab.locator('[data-step-next]').click();
+      await tab.waitForFunction(
+        () => (window as unknown as { __pairScene: { sent: unknown[] } }).__pairScene.sent.length > 0,
+        undefined,
+        { timeout: 5000 },
+      );
+    } finally {
+      await context.close();
+    }
+  }
+});

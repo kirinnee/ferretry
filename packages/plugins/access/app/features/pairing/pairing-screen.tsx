@@ -326,6 +326,7 @@ export function PairingScreen({
     return (
       <PairingMain stage="failed">
         <StepPageFrame
+          page="failed"
           title="Pairing failed"
           pose="worried"
           next={{ label: connections.length > 0 ? 'Back to my daemons' : 'Start over', onClick: startOver }}
@@ -365,6 +366,7 @@ export function PairingScreen({
     return (
       <PairingMain stage={stage.kind} announce={busy ? 'Exchanging the one-time code with this daemon…' : ''}>
         <StepPageFrame
+          page="confirm"
           title="Connect this device?"
           pose={busy ? 'think' : 'sit'}
           line="Only connect if you just ran fy pair on your computer yourself."
@@ -453,6 +455,7 @@ export function PairingScreen({
   return (
     <PairingMain stage="browse">
       <StepPageFrame
+        page="browse"
         title={first ? 'Connect to your computer' : 'Your daemons'}
         pose={first ? 'wave' : 'sit'}
         line={

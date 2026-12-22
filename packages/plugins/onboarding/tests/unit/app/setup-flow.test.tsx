@@ -562,6 +562,17 @@ describe('the setup flow', () => {
     expect(view.container.querySelector('[data-flow-page]')?.getAttribute('data-direction')).toBe('back');
   });
 
+  it('the first page says which machine this is in the place of its line, and no later page does', async () => {
+    view = await mount(setup({}).tree);
+    await settle();
+    const lineOf = () => view?.container.querySelector('.fy-spf__line')?.textContent ?? null;
+    // The "Connected to <machine>" toast is not drawn on setup pages, so the first page says it: the machine's name as the app shows it.
+    expect(lineOf()).toBe('Connected to Studio.');
+    await next();
+    await settle();
+    expect(lineOf()).toBeNull();
+  });
+
   it('draws no chrome of its own beyond the frame: no nav, no drawer', async () => {
     view = await mount(setup({}).tree);
     await settle();

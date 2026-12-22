@@ -259,10 +259,17 @@ export function FlowPage(props: FlowPageProps): ReactNode {
     commit.current = null;
     latest.current.onBack();
   }, []);
+  // The first page of a run says which machine this is (the "Connected to <machine>" toast is not drawn on setup pages): the machine's name
+  // as the app shows it, in the place of the page's line; no line when the page says one of its own or the name is not known.
+  const machine = step.appliesTo.find(row => row.daemon === daemon)?.name ?? '';
+  const line =
+    words?.line ?? (canBack || machine === '' || machine === daemon ? undefined : `Connected to ${machine}.`);
   return (
     <StepPageFrame
       title={words?.title ?? step.title}
-      {...(words?.line === undefined ? {} : { line: words.line })}
+      {...(line === undefined ? {} : { line })}
+      page={step.key}
+      covered={covered}
       pose={
         saveError !== null
           ? 'worried'
