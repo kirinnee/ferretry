@@ -25,6 +25,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { buildWorkerChunk } from '../../support/vite-scene.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
+import { scanForHtmlSinks } from './support/sink-scan.ts';
 
 const packageRoot = import.meta.dir;
 const durianRoot = dirname(
@@ -45,6 +46,8 @@ let origin = '';
 const ledger: string[] = [];
 /** The Durian worker as the app builds it. */
 let workerCode = '';
+/** Every input of the split build, relative to `BUILD_CWD`: what the bundle holds. */
+let bundleInputs: readonly string[] = [];
 const FIXTURES: { readonly name: string; readonly file: string }[] = [];
 
 /** Durian's `build-css.ts`, run the way the app's Vite plugin runs it (the package ships no `dist/`). */
@@ -87,7 +90,7 @@ beforeAll(async () => {
   if (!policy.includes("require-trusted-types-for 'script'")) throw new Error('the real policy lost Trusted Types');
   workerCode = await buildWorkerChunk(resolve(packageRoot, '../../../app/hypermedia/durian-worker.ts'));
   directory = await mkdtemp(join(tmpdir(), 'ferretry-hypermedia-parts-'));
-  await spawnJson<{ chunks: string[]; inputs: string[] }>([
+  const built = await spawnJson<{ chunks: string[]; inputs: string[] }>([
     resolve(packageRoot, 'fixtures/hypermedia-split-build.ts'),
     '--out',
     directory,
@@ -97,6 +100,7 @@ beforeAll(async () => {
     '--first',
     resolve(packageRoot, '../../../../../app/src/security/zod-jitless.ts'),
   ]);
+  bundleInputs = built.inputs;
   const css = `${fixture.appCss}\n${await durianCss()}\n${SCENE_CSS}`;
   for (const kind of ['format', 'hostile'])
     for (const file of (await readdir(join(durianRoot, 'fixtures', kind))).sort())
@@ -300,6 +304,11 @@ const expectClean = async (visit: Visit, label: string): Promise<void> => {
 };
 
 describe('Durian’s fixtures inside a transcript, under the real policy', () => {
+  it('has the 91 fixtures of the pinned version (73 of the format, 18 hostile) (a bump that adds or drops one is a review)', () => {
+    expect(FIXTURES.filter(f => f.name.startsWith('format/')).length).toBe(73);
+    expect(FIXTURES.filter(f => f.name.startsWith('hostile/')).length).toBe(18);
+  });
+
   // The 91 fixtures are split into 4 tests (every 4th fixture each); a fixture has its own context and page. The runner overlaps
   // the four tests, so none takes long and a failure names its fixtures. No fixture is dropped.
   for (const part of [0, 1, 2, 3])
@@ -354,4 +363,29 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
       await visit.close();
     }
   }, 60_000);
+
+  it('is not Durian’s in-page mermaid: its part, mermaid and DOMPurify-for-diagrams are not in the bundle', () => {
+    const inputs = bundleInputs.map(path => path.replace(/\\/gu, '/'));
+    // The package's own in-page mermaid part, and the library it loads.
+    expect(
+      inputs.filter(path =>
+        /durian-hypermedia[^/]*\/(?:node_modules\/durian-hypermedia\/)?src\/react\/mermaid\.tsx$/u.test(path),
+      ),
+    ).toEqual([]);
+    expect(inputs.filter(path => /\/node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?mermaid\//u.test(path))).toEqual([]);
+    // The host-drawn part, and the containers (`:::tabs`) that draw their body through the one renderer, ARE.
+    expect(inputs.some(path => /src\/react\/mermaid-host\.tsx$/u.test(path))).toBe(true);
+    expect(inputs.some(path => /src\/react\/containers\.tsx$/u.test(path))).toBe(true);
+  });
+
+  it('keeps every Durian source in the bundle free of an HTML-string sink, and reads every one of them', async () => {
+    const own = bundleInputs.filter(path =>
+      /durian-hypermedia[^/]*\/(?:node_modules\/durian-hypermedia\/)?src\//u.test(path),
+    );
+    expect(own.length).toBeGreaterThan(10);
+    // The metafile's paths are relative to the cwd the build ran in (BUILD_CWD), and a file that cannot be read rejects.
+    const scan = await scanForHtmlSinks(own, BUILD_CWD);
+    expect({ scanned: scan.scanned, inMetafile: own.length }).toEqual({ scanned: own.length, inMetafile: own.length });
+    expect(scan.hits).toEqual([]);
+  });
 });
