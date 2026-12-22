@@ -132,6 +132,26 @@ describe('the answer for one ferret', () => {
     expect(JSON.stringify(answer)).not.toContain('"command":"read"');
   });
 
+  test('a command word read on a command left running, and on a poll that starts another, never reaches the answer', async () => {
+    const events = new Scenario()
+      .person(0)
+      .reply(2)
+      .call(3, 'bg', 'Bash', { command: 'read' })
+      .result(4, 'bg', { background: 'h1' })
+      .reply(5)
+      .person(30, 'harness', { ended: { task: 'h1', failed: false } })
+      .reply(31)
+      .call(32, 'x', 'exec', { command: 'read' })
+      .result(33, 'x', { running: 'h2' })
+      .call(34, 'p', 'exec', { command: 'read', polls: 'h2', alsoPolls: ['h3'], starts: true })
+      .result(40, 'p', { running: 'h4', alsoRunning: ['h5'] })
+      .reply(41).events;
+    const answer = await rig(events).analyzer.analyze(lead, {});
+    expect(TimeAnalysisSchema.parse(answer)).toEqual(answer);
+    expect(JSON.stringify(answer)).not.toContain('"command":"read"');
+    expect(answer.beside.length).toBeGreaterThan(0);
+  });
+
   test('takes its cost from Context’s fold: the same number to the micro, and the four parts add up exactly', async () => {
     const { analyzer, costs } = rig(costly());
     const answer = await analyzer.analyze(lead, {});
