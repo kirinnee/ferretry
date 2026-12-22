@@ -17,8 +17,7 @@
  * rules flag whenever it is on — and `layers` decides whether a flag may cost
  * anything at all: both off — the default — never spends, so a fresh daemon is on
  * and watching without spending a token. Jev and LLM investigation are each an
- * explicit opt-in with its own daily cap (`triage.ts`). An older document's
- * `triage` is read as the layers it meant and never written back.
+ * explicit opt-in with its own daily cap (`triage.ts`).
  *
  * TOLERANT ON READ, STRICT ON WRITE. A stored document that no longer validates
  * falls back to the defaults and SAYS SO in a warning, because the defaults are
@@ -185,20 +184,6 @@ export function wardenConfigWarnings(config: WardenConfig, resolved: ResolvedWar
     warnings.push('the Warden is off (enabled=false); detection still runs, but nothing is triaged or acted on');
   return warnings;
 }
-
-/**
- * `revive.cooldownMinutes` is no longer read: a revive now waits 10 s, 20 s, 40 s … up to 5 minutes between deaths and a ferret's third
- * death in a row on one login goes to another login (`revive-backoff.ts`). The key stays valid so an older `warden.yaml` still loads;
- * a file that STATES it (whatever its value: the store reads the file, not the merged settings) is told so, once, in the warnings.
- */
-const UNREAD_KEY_WARNINGS: Readonly<Record<string, string>> = {
-  'revive.cooldownMinutes':
-    'revive.cooldownMinutes is no longer read: a revive now waits 10 s, 20 s, 40 s … up to 5 minutes between deaths, and a third death in a row moves the ferret to another login. Remove it from warden.yaml',
-};
-
-/** The warning for each key no longer read a file states, in the order stated; a key nobody stopped reading says nothing. */
-export const unreadKeyWarnings = (stated: readonly string[]): readonly string[] =>
-  stated.flatMap(key => (UNREAD_KEY_WARNINGS[key] === undefined ? [] : [UNREAD_KEY_WARNINGS[key]]));
 
 /** What is wrong with the investigation login, in the operator's words. */
 function loginWarnings(resolved: ResolvedWardenLogin): readonly string[] {

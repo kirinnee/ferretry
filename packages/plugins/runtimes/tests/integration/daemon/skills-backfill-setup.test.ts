@@ -99,7 +99,7 @@ async function files(directory: string): Promise<Record<string, string>> {
 }
 
 /** The record an earlier import (which found no skills) left, in the shape `variant` names. */
-function recordOf(variant: 'named' | 'forgotten' | 'legacy'): string {
+function recordOf(variant: 'named' | 'forgotten'): string {
   const host = {
     harness: 'claude',
     command: '/bin/claude',
@@ -112,12 +112,8 @@ function recordOf(variant: 'named' | 'forgotten' | 'legacy'): string {
   } as unknown as HostHarnessScan;
   const first = mergeImportRecord(planImport([host], { kits: REAL_KITS, digest: text => String(Bun.hash(text)) }));
   if (variant === 'named') return JSON.stringify(first);
-  // An older record names ONE profile at the top, with no per-harness map; a forgotten one names none.
-  return JSON.stringify({
-    ...first,
-    profiles: undefined,
-    ...(variant === 'legacy' ? { profile: 'claude-default' } : {}),
-  });
+  // A forgotten record names no profile.
+  return JSON.stringify({ ...first, profiles: undefined });
 }
 
 const ITEM = (text: string): string => `${text}\n`;
@@ -183,7 +179,7 @@ async function realConfig(world: FleetWorld, skills: { current: Record<string, u
   return { configDirectory, evaluator, writer: writeAllConfigWriter(kernel.port('runtimes'), configDirectory) };
 }
 
-for (const variant of ['named', 'forgotten', 'legacy'] as const) {
+for (const variant of ['named', 'forgotten'] as const) {
   it.concurrent(`a repeat link hands the skills over and adds the skills layer to each profile in use, nothing else (record: ${variant})`, async () => {
     const world = await fleetWorld();
     await lay(world.person);
@@ -360,10 +356,6 @@ for (const variant of ['named', 'forgotten', 'legacy'] as const) {
     ).toEqual(['claude-default', 'claude-you'].map(name => at(`fy-home/config/runtimes/${name}.yaml`)));
     const recorded = JSON.parse(afterFirst[at('fy-home/fleet/setup/import.json')] ?? '{}');
     expect(Object.keys(recorded.components)).toContain(SKILLS_LAYER);
-    if (variant === 'legacy') {
-      expect(recorded.profile).toBe('claude-default');
-      expect(recorded.profiles).toBeUndefined();
-    }
 
     // The same thing again adds nothing, and says so.
     const handedBefore = handed.length;

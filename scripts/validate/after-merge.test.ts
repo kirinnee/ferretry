@@ -7,7 +7,6 @@ import {
   AFTER_MERGE_JSON,
   type AfterMerge,
   afterMergeFindings,
-  parityOpen,
   parseAfterMerge,
   portsPendingLines,
   readBase,
@@ -31,7 +30,7 @@ function fixture(files: Record<string, string>): string {
 const BASE: AfterMerge = {
   format: 1,
   end: '2026-11-22',
-  counts: { parityOpen: 10, portsPendingLines: 5, guaranteesMissing: 0 },
+  counts: { portsPendingLines: 5, guaranteesMissing: 0 },
   items: [
     { id: 'darwin-smoke', what: 'the darwin smoke run', owner: 'gustavo' },
     { id: 'lane-p', what: 'kernel lane P', owner: 'gustavo' },
@@ -47,7 +46,6 @@ describe('after-merge', () => {
     );
     expect(afterMergeFindings(committed, committed, committed.counts)).toEqual([]);
     const repo = join(import.meta.dir, '..', '..');
-    expect(parityOpen(repo)).toBeLessThanOrEqual(committed.counts.parityOpen);
     expect(portsPendingLines(repo)).toBeLessThanOrEqual(committed.counts.portsPendingLines);
     expect(committed.items.map(item => item.id)).toContain('darwin-smoke');
     expect(committed.items.map(item => item.id)).toContain('ffi-descriptor-verify');
@@ -57,23 +55,22 @@ describe('after-merge', () => {
     expect(afterMergeFindings(BASE, BASE, AT_BASE)).toEqual([]);
     const shrunk: AfterMerge = {
       ...BASE,
-      counts: { parityOpen: 7, portsPendingLines: 5, guaranteesMissing: 0 },
+      counts: { portsPendingLines: 5, guaranteesMissing: 0 },
       items: BASE.items.slice(1),
     };
-    expect(afterMergeFindings(shrunk, BASE, { parityOpen: 6, portsPendingLines: 4, guaranteesMissing: 0 })).toEqual([]);
+    expect(afterMergeFindings(shrunk, BASE, { portsPendingLines: 4, guaranteesMissing: 0 })).toEqual([]);
   });
 
   test('a baseline count that grows against the base is a finding', () => {
-    const grown: AfterMerge = { ...BASE, counts: { ...BASE.counts, parityOpen: 11 } };
+    const grown: AfterMerge = { ...BASE, counts: { ...BASE.counts, portsPendingLines: 6 } };
     expect(afterMergeFindings(grown, BASE, AT_BASE).map(f => f.message)).toEqual([
-      'counts.parityOpen grew from 10 to 11; the list may only go down',
+      'counts.portsPendingLines grew from 5 to 6; the list may only go down',
     ]);
   });
 
   test('a tree over the baseline is a finding for each count', () => {
-    const over = { parityOpen: 11, portsPendingLines: 6, guaranteesMissing: 1 };
+    const over = { portsPendingLines: 6, guaranteesMissing: 1 };
     expect(afterMergeFindings(BASE, BASE, over).map(f => f.message)).toEqual([
-      'parityOpen is 11 in the tree but the baseline is 10; the list may only go down',
       'portsPendingLines is 6 in the tree but the baseline is 5; the list may only go down',
       'guaranteesMissing is 1 in the tree but the baseline is 0; the list may only go down',
     ]);
@@ -120,20 +117,17 @@ describe('after-merge', () => {
     expect(() => parseAfterMerge('{"format":1,"end":"soon","counts":{},"items":[]}', 'x')).toThrow(
       'x: "end" is not a YYYY-MM-DD date',
     );
-    expect(() => parseAfterMerge('{"format":1,"end":"2026-11-22","counts":{"parityOpen":-1},"items":[]}', 'x')).toThrow(
-      'x: "counts.parityOpen" is not a whole number',
-    );
+    expect(() =>
+      parseAfterMerge('{"format":1,"end":"2026-11-22","counts":{"portsPendingLines":-1},"items":[]}', 'x'),
+    ).toThrow('x: "counts.portsPendingLines" is not a whole number');
   });
 
-  test('counts open parity rows by the status column and every ports-pending line', () => {
+  test('counts every ports-pending line', () => {
     const root = fixture({
-      'docs/design/rebuild-parity.tsv':
-        'id\tkind\tstatus\nV-1\tV\t[ ]\nV-2\tV\t[x]\nV-3\tV\tremoved by design (x)\nV-4\tV\t[ ]\nV-5\tV\t[ ] pending: a note after the box\n',
       'packages/plugins/a/ports-pending/one.txt': 'one\n',
       'packages/plugins/a/ports-pending/two.txt': 'two\n',
       'packages/core/b/ports-pending/three.txt': 'three\n',
     });
-    expect(parityOpen(root)).toBe(3);
     expect(portsPendingLines(root)).toBe(3);
   });
 

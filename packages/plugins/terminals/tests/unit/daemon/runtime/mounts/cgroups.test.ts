@@ -2,7 +2,8 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import manifest from '../../../../../manifest.ts';
 import { type LimitsView, LimitsViewSchema } from '../../../../../daemon/lib/protocol/limits.ts';
-import { limitsHandler, type LimitsSubsystem } from '../../../../../daemon/lib/runtime/mounts/cgroups.ts';
+import type { LimitsSubsystem } from '../../../../../daemon/lib/runtime/mounts/cgroups.ts';
+import { call, limitsHandler } from './processes-support.ts';
 
 /**
  * Ferret limits: the read the settings surface and `fy daemon status` make. Who may reach it is the descriptor's — a
@@ -66,7 +67,7 @@ const limitRoutes = () => manifest.actions.routes.filter(route => route.key.incl
 describe('reading the ferret limits', () => {
   it('should answer with a body the client can parse', async () => {
     // Arrange / Act
-    const response = await limitsHandler(new FakeLimits())();
+    const response = await limitsHandler(new FakeLimits())(call());
 
     // Assert
     should(response.status).equal(200);

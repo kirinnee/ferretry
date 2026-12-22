@@ -1,15 +1,12 @@
-import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { endpointsClient, implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   GIT_ACCOUNT_CODES,
   GITHUB_NEW_TOKEN_URL,
   GITHUB_TOKENS_URL,
   TOKEN_DISCONNECT_WORDS,
   TOKEN_SAML_WORDS,
+  GitAccountEndpoints,
   type GitAccount,
-  type GitAccountRemoved,
-  type GitDeviceFlow,
-  type GitDeviceFlowStatus,
-  type GitTokenConnected,
 } from '../contract/index.ts';
 import { seconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
@@ -47,6 +44,7 @@ const flowProvider = 'github';
 export default implementCli(manifest, {
   build: context => {
     const { client, io, sleep, promptHidden } = context;
+    const api = endpointsClient(GitAccountEndpoints, client);
 
     /** The token is typed at a hidden prompt: never an argument, never the environment, never echoed. */
     const connectWithToken = async (invocation: VerbInvocation): Promise<number> => {
@@ -61,7 +59,7 @@ export default implementCli(manifest, {
         return FAILED;
       }
       try {
-        const connected = await client.call<GitTokenConnected>('POST /v1/git-accounts/:provider/token', {
+        const connected = await api.connectToken({
           params: { provider: flowProvider },
           body: { token: typed, replace: switched(invocation, 'replace') },
         });
@@ -87,9 +85,7 @@ export default implementCli(manifest, {
         'git-ssh': gitSshVerb(context),
         'git account add': async invocation => {
           if (switched(invocation, 'token')) return await connectWithToken(invocation);
-          const flow = await client.call<GitDeviceFlow>('POST /v1/git-accounts/:provider/device', {
-            params: { provider: flowProvider },
-          });
+          const flow = await api.startFlow({ params: { provider: flowProvider }, body: {} });
           if (wantsJson(invocation)) io.out(JSON.stringify({ flow }));
           else
             io.out(`Open ${flow.verificationUri} and type:  ${flow.userCode}\nWaiting for you to authorize Ferretry…`);
@@ -100,7 +96,7 @@ export default implementCli(manifest, {
               return FAILED;
             }
             await sleep(seconds(interval));
-            const status = await client.call<GitDeviceFlowStatus>('GET /v1/git-accounts/:provider/device/:flowId', {
+            const status = await api.pollFlow({
               params: { provider: flowProvider, flowId: flow.flowId },
             });
             if (status.status === 'pending' || status.status === 'slow_down') {
@@ -120,7 +116,7 @@ export default implementCli(manifest, {
         },
 
         'git account ls': async invocation => {
-          const accounts = await client.call<readonly GitAccount[]>('GET /v1/git-accounts');
+          const accounts = await api.list();
           if (wantsJson(invocation)) io.out(JSON.stringify(accounts, null, 2));
           else io.out(accounts.length === 0 ? 'No Git accounts connected.' : accounts.map(describe).join('\n'));
           return OK;
@@ -132,7 +128,7 @@ export default implementCli(manifest, {
             io.err('name the account: its id (github-…) or its login');
             return USAGE;
           }
-          const accounts = await client.call<readonly GitAccount[]>('GET /v1/git-accounts');
+          const accounts = await api.list();
           const found = accounts.find(
             account => account.id === wanted || account.login.toLowerCase() === wanted.toLowerCase(),
           );
@@ -140,9 +136,7 @@ export default implementCli(manifest, {
             io.err(`no Git account ${wanted}; \`fy git account ls\` lists them`);
             return FAILED;
           }
-          const removed = await client.call<GitAccountRemoved>('DELETE /v1/git-accounts/:id', {
-            params: { id: found.id },
-          });
+          const removed = await api.remove({ params: { id: found.id } });
           if (wantsJson(invocation)) io.out(JSON.stringify(removed, null, 2));
           else {
             io.out(`Disconnected ${found.login}.`);

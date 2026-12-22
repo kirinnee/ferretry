@@ -151,7 +151,6 @@ describe('launchFactsSource', () => {
         available: true,
         unavailableReason: null,
         secretEnv: { ANTHROPIC_API_KEY: '${secret:WORK_KEY}' },
-        referencedEnv: ['OTHER_KEY'],
       },
     ],
     runtimes: [
@@ -213,14 +212,6 @@ describe('launchFactsSource', () => {
 
     should(await facts.facts('work')).deepEqual(EXPECTED_FACTS);
     should(await facts.facts(CLAUDE_ID)).deepEqual(EXPECTED_FACTS);
-  });
-
-  it('should still read a manifest whose account carries the legacy referencedEnv names, and say nothing of them', async () => {
-    // v4 4.291.9 to 4.291.11 wrote this field; a manifest from then must not turn a start into a refusal.
-    const facts = await source({ 'manifest.json': JSON.stringify(claudeManifest) });
-
-    should(JSON.stringify(claudeManifest)).containEql('OTHER_KEY');
-    should(await facts.facts('work')).deepEqual(EXPECTED_FACTS);
   });
 
   it('should carry a model’s window and whether it is the owner’s own number, and state none for a model that has none', async () => {

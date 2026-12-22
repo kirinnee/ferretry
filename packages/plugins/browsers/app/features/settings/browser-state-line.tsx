@@ -2,8 +2,7 @@ import { Button, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { BrowserStateView, LOOPBACK_FIREWALL_STATES } from '../../../contract/index.ts';
-import type { CallClient } from '../../lib/clients.ts';
-import { readBrowserState } from './browser-proxy-api.ts';
+import { browsersApi, type CallClient } from '../../lib/clients.ts';
 
 /** The one sentence the status line shows: whether the shared browser runs, and how its traffic leaves. */
 export const browserStateSentence = (view: BrowserStateView, savedProxy: boolean): string => {
@@ -56,14 +55,16 @@ export function BrowserStateLine({
   const load = useCallback((): (() => void) => {
     let current = true;
     setReading({ kind: 'reading' });
-    readBrowserState(client).then(
-      view => {
-        if (current) setReading({ kind: 'shown', view });
-      },
-      () => {
-        if (current) setReading({ kind: 'unavailable' });
-      },
-    );
+    browsersApi(client)
+      .state()
+      .then(
+        view => {
+          if (current) setReading({ kind: 'shown', view });
+        },
+        () => {
+          if (current) setReading({ kind: 'unavailable' });
+        },
+      );
     return () => {
       current = false;
     };

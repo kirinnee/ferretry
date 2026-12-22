@@ -136,8 +136,6 @@ const installProbe = ({
     if (chip !== null) parts.push((chip.textContent ?? '').trim());
     const receipt = row.querySelector('[data-send-receipt]');
     if (receipt !== null) parts.push((receipt.getAttribute('aria-label') ?? '').split(',')[0]?.trim() ?? '');
-    const note = row.querySelector('.fy-receipt-note');
-    if (note !== null) parts.push((note.textContent ?? '').trim());
     return parts.filter(part => part !== '').join(' · ');
   };
   const tick = (): void => {

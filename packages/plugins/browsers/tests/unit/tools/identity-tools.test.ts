@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fixedClock } from '@ferretry/kernel/testing';
 import should from 'should';
 import { BrowserIdentityKeySchema } from '../../../contract/wire.ts';
-import { BrowserToolCallSchema } from '../../../daemon/tools/wire.ts';
+import { BrowserToolCallSchema } from '../../../contract/wire/tool-call.ts';
 import { IdentityBrowsers } from '../../../daemon/pages/identities.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { nodeStagedFiles } from '../../../daemon/tools/adapters/staged-files.ts';

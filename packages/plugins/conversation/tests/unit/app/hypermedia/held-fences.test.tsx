@@ -11,8 +11,7 @@ import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
-import { loadedAnimationEngine } from './fresh-animation-engine.ts';
-import { ANIMATION_DRAWS, holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
+import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
 import { mustRead } from './must-read.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
 
@@ -275,13 +274,11 @@ describe('a :::tabs container is held as code (r12 H11a)', () => {
   });
 });
 
-describe('an animation is held as code, even once its engine has arrived (r12 H11a)', () => {
+describe('an animation is held as code', () => {
   const animation = fence('animation', 'array a: 5 2 8 1', '@step 5 and 2 swap.', 'swap a.0 a.1');
 
   it('is a host block that shows the source', async () => {
-    expect(ANIMATION_DRAWS).toBe(false);
-    await loadedAnimationEngine();
-    expect(mustRead(animation, 'p-', false, true).doc.blocks.map(block => block.type)).toEqual(['host']);
+    expect(mustRead(animation, 'p-').doc.blocks.map(block => block.type)).toEqual(['host']);
     const { container, unmount } = await draw(animation);
     expect(container.querySelector('.dh-doc .code-block .code-lang')?.textContent).toBe('animation');
     expect(container.querySelector('[data-fy-animation], .scn')).toBeNull();

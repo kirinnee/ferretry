@@ -2,11 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { CiRun } from '../../../contract/wire.ts';
-import { RUN_ROUTE, RUNS_ROUTE, type CiClient } from '../../../app/features/ci-run/ci-api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
+import { CiEndpoints } from '../../../contract/index.ts';
+
 import { CiRunPage } from '../../../app/features/ci-run/ci-run-page.tsx';
 import { CiTab } from '../../../app/features/ci-run/ci-runs-list.tsx';
 import { CANCELLED_RUN } from '../../fixtures/flame-runs.ts';
 import { checkRun, failedRun, NOW, passingRun, runningRun } from '../../fixtures/ci-run-views.ts';
+
+const RUN_ROUTE = CiEndpoints.run.key;
+const RUNS_ROUTE = CiEndpoints.runs.key;
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const SCOPE = { project: PROJECT, repo: { owner: 'octo', name: 'hello' } };
@@ -17,7 +22,7 @@ interface Call {
   readonly query: Readonly<Record<string, string>> | undefined;
 }
 
-const client = (answers: Readonly<Record<string, unknown>>, calls: Call[] = []): CiClient => ({
+const client = (answers: Readonly<Record<string, unknown>>, calls: Call[] = []): PullsClient => ({
   call: async <Answer,>(
     route: string,
     init?: { params?: Readonly<Record<string, string>>; query?: Readonly<Record<string, string>> },
@@ -32,13 +37,13 @@ const client = (answers: Readonly<Record<string, unknown>>, calls: Call[] = []):
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
   `/d/${plugin}/${screen}/${params.runId ?? ''}`;
 
-const page = (c: CiClient, nowMs = NOW) => (
+const page = (c: PullsClient, nowMs = NOW) => (
   <RouterProvider>
     <CiRunPage client={c} scope={SCOPE} runId={1} nowMs={nowMs} />
   </RouterProvider>
 );
 
-const tab = (c: CiClient) => (
+const tab = (c: PullsClient) => (
   <RouterProvider>
     <ScreenHrefProvider href={href}>
       <CiTab client={c} daemon="workstation" scope={SCOPE} target={{ pr: 7 }} nowMs={NOW} />
@@ -188,12 +193,12 @@ describe('CiRunPage', () => {
 describe('Try again', () => {
   test('a refused read can be asked again and then shows the run', async () => {
     let answered = 0;
-    const flaky: CiClient = {
+    const flaky: PullsClient = {
       call: (async () => {
         answered += 1;
         if (answered === 1) throw new Error('GitHub did not answer');
         return passingRun();
-      }) as CiClient['call'],
+      }) as PullsClient['call'],
     };
     const mounted = await mount(page(flaky));
     await shown(mounted, '[data-ci-failed]');

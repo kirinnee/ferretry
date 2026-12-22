@@ -10,9 +10,9 @@
  * device, so the page is the machine's layout alone, as before. A device with no changes of its own follows the machine's.
  */
 import type { DeviceLayout, NavCatalogItem } from '@ferretry/app';
-import { Button } from '@ferretry/app';
+import { Button, useRead } from '@ferretry/app';
 import { Loading, SelectBox } from '@ferretry/app/ui';
-import { type ReactNode, useCallback, useId, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import type { Apply } from './choice-row.tsx';
 import { LayoutKeys } from './layout-keys.tsx';
 import { LayoutGroup, LayoutRow } from './layout-row.tsx';
@@ -21,9 +21,8 @@ import { stateOfLayout } from './previews/scene.ts';
 import { ThemePreview } from './previews/theme-preview.tsx';
 import { SettingPreview } from '@ferretry/app';
 import { changesFromOverrides, LAYOUT_ID, presetLabel, refusalSentence } from '../../lib/layout-model.ts';
-import type { LayoutsClient } from '../../lib/layouts-client.ts';
+import type { LayoutsConnection } from '../../lib/layouts-connection.ts';
 import { navSources } from '../../lib/list-places.ts';
-import { useLayouts } from '../../hooks/use-layouts.ts';
 
 const INPUT_CLASS =
   'kt-input min-h-[44px] w-full min-w-0 rounded-control border border-border bg-surface-2 px-2 text-fg';
@@ -68,7 +67,7 @@ function Problem({ children }: { readonly children: ReactNode }) {
 }
 
 export interface LayoutSettingsProps {
-  readonly client: LayoutsClient;
+  readonly connection: LayoutsConnection;
   /** This device's own choice; absent outside the shell, where the page offers only the shared layout. */
   readonly device?: DeviceLayout;
   /** The installed navigation places (the shell's `useNavCatalog()`); absent outside the shell. */
@@ -77,8 +76,15 @@ export interface LayoutSettingsProps {
   readonly absentPanels?: ReadonlySet<string>;
 }
 
-export function LayoutSettings({ client, device, navCatalog, absentPanels }: LayoutSettingsProps) {
-  const { state, refresh } = useLayouts(client);
+export function LayoutSettings({ connection, device, navCatalog, absentPanels }: LayoutSettingsProps) {
+  const { api, onChanged } = connection;
+  // What the daemon holds, read on mount and again after every `layouts.changed` (the CLI, another device, this tab's own save).
+  const {
+    value: read,
+    error: unread,
+    refresh,
+  } = useRead(async call => ({ current: await api.current(call), list: await api.list(call) }), [api]);
+  useEffect(() => onChanged(() => void refresh()), [onChanged, refresh]);
   // Which write is running (a key), so only the button pressed shows the spinner while every control stays off.
   const [working, setWorking] = useState<string | null>(null);
   const busy = working !== null;
@@ -88,14 +94,14 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
   const ids = useId();
   const changes = device === undefined ? 0 : Object.keys(device.overrides).length;
 
-  /** Runs one write on the daemon, then reads again; the refusal becomes the sentence the page shows. */
+  /** Runs one write on the daemon, then reads again; the refusal becomes the sentence the page shows (and goes back to the row that asked, which useAction would not hand back). */
   const run = useCallback(
-    async (write: () => Promise<void>, key = 'write'): Promise<string | undefined> => {
+    async (write: () => Promise<unknown>, key = 'write'): Promise<string | undefined> => {
       setWorking(key);
       setNotice(undefined);
       try {
         await write();
-        refresh();
+        void refresh();
         return undefined;
       } catch (error) {
         const sentence = refusalSentence(error);
@@ -108,13 +114,18 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
     [refresh],
   );
 
-  if (state.status === 'loading') return <Loading kind="page" label="Reading the layout…" />;
-  if (state.status === 'failed') return <Problem>{state.error}</Problem>;
+  // A read that fails after one that worked keeps what is on screen: the layout did not stop existing.
+  if (read === undefined)
+    return unread === undefined ? (
+      <Loading kind="page" label="Reading the layout…" />
+    ) : (
+      <Problem>{unread instanceof Error ? unread.message : 'The layout could not be read.'}</Problem>
+    );
 
-  const { current, list } = state.read;
+  const { current, list } = read;
   const saved = list.layouts.filter(layout => layout.origin === 'saved');
   const catalog = navCatalog === undefined ? undefined : navSources(navCatalog);
-  const owner: Apply = changesToSave => run(() => client.setMany(changesToSave));
+  const owner: Apply = changesToSave => run(() => api.set({ body: { changes: [...changesToSave] } }));
   const theirs: Apply = async changesToSave => {
     for (const change of changesToSave) {
       const refused = device?.set(change.path, change.value);
@@ -144,7 +155,7 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
             value={list.current.layout}
             ids={list.layouts}
             busy={busy}
-            onChoose={id => void run(() => client.switchLayout(id))}
+            onChoose={id => void run(() => api.choose({ body: { layout: id } }))}
           />
         )}
       />
@@ -159,7 +170,7 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
             value={list.current.theme}
             ids={list.themes}
             busy={busy}
-            onChoose={id => void run(() => client.switchTheme(id))}
+            onChoose={id => void run(() => api.chooseTheme({ body: { theme: id } }))}
           />
         )}
       />
@@ -191,7 +202,7 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
                   // On the device page "start over" is this device's own: the machine's layout, and every other device, stay as they are.
                   if (device === undefined) {
                     // The question stays up while the machine answers, so the spinner shows where it was pressed.
-                    void run(() => client.reset(), 'reset').then(() => setConfirmingReset(false));
+                    void run(() => api.reset(), 'reset').then(() => setConfirmingReset(false));
                   } else {
                     setConfirmingReset(false);
                     device.reset();
@@ -238,7 +249,7 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
               busyLabel="Saving…"
               disabled={busy || !LAYOUT_ID.test(saveAs)}
               onClick={() => {
-                void run(() => client.save(saveAs), 'save').then(refusal => {
+                void run(() => api.save({ body: { id: saveAs } }), 'save').then(refusal => {
                   if (refusal === undefined) setSaveAs('');
                 });
               }}
@@ -262,7 +273,7 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
               busy={working === `remove:${layout.id}`}
               busyLabel="Removing…"
               disabled={busy}
-              onClick={() => void run(() => client.remove(layout.id), `remove:${layout.id}`)}
+              onClick={() => void run(() => api.remove({ params: { layoutId: layout.id } }), `remove:${layout.id}`)}
             >
               Remove
             </Button>
@@ -337,7 +348,7 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
               busy={working === 'share'}
               busyLabel="Saving…"
               disabled={busy || changes === 0}
-              onClick={() => void run(() => shareWith(client, device.overrides), 'share')}
+              onClick={() => void run(() => shareWith(api, device.overrides), 'share')}
             >
               Use on all my devices
             </Button>
@@ -352,7 +363,8 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
 }
 
 /** Saves this device's own changes as the machine's, in batches the route accepts (20 keys at most). */
-async function shareWith(client: LayoutsClient, overrides: DeviceLayout['overrides']): Promise<void> {
+async function shareWith(api: LayoutsConnection['api'], overrides: DeviceLayout['overrides']): Promise<void> {
   const changes = changesFromOverrides(overrides);
-  for (let start = 0; start < changes.length; start += 20) await client.setMany(changes.slice(start, start + 20));
+  for (let start = 0; start < changes.length; start += 20)
+    await api.set({ body: { changes: changes.slice(start, start + 20) } });
 }

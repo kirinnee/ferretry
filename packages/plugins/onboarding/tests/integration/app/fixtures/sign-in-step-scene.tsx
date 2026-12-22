@@ -137,7 +137,7 @@ const FLOW = {
 };
 const client = {
   call: async (route: string) => {
-    if (route === 'GET /v1/onboarding') return { harnesses: HARNESSES };
+    if (route === 'GET /v1/onboarding') return { steps: [], complete: false, setUp: false, harnesses: HARNESSES };
     if (route === 'GET /v1/logins') return current;
     if (route === 'GET /v1/runtimes/machine') return MACHINE;
     if (route === 'GET /v1/grants') return OPEN;
