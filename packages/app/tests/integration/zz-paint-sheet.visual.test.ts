@@ -18,6 +18,8 @@ const trials = (await readdir(here)).filter(f => /^zz-paint-trial-.*\.css$/u.tes
 const wanted = (process.env.FY_PAINTSHEET_VARIANTS ?? ['today', ...trials].join(',')).split(',');
 const SCREENS = [
   { name: 'list', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
+  { name: 'empty', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
+  { name: 'idea', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
   { name: 'chat', widths: [390, 1280], path: '/d/ws/ferrets/mika/chat', ready: '[data-composer-send]' },
   { name: 'settings', widths: [390, 1280], path: '/d/ws/settings/device', ready: '.fy-page' },
   { name: 'dialog', widths: [390, 1280], path: '/d/ws/settings/device', ready: '[role="dialog"]', extra: '&dialog=1' },
@@ -53,7 +55,32 @@ const draw = async (
   await page.waitForSelector(s.ready, { timeout: 60_000 });
   await settled(page);
   // the phone list has no chosen row (the page is the list); mark mika's so the chosen look can be judged
-  if (s.name === 'list')
+  if (s.name === 'empty') {
+    // the real empty state: the app's own painted ferret, shown where a list has nothing to list
+    await page.locator('[data-sbar-filter="auto"]').click();
+    await page.waitForSelector('[data-with-ferret]', { timeout: 20_000 });
+    await settled(page);
+  }
+  if (s.name === 'idea') {
+    // AN IDEA, not built: the list today shows a status dot per ferret. Here the app's own painted peeking ferrets (landing art) stand in a small size.
+    const art = ['cinnamon', 'plum', 'silver', 'night', 'cinnamon'];
+    const files = await Promise.all(
+      art.map(async a =>
+        (await readFile(new URL(`../../public/landing/f-peek-${a}.svg`, import.meta.url).pathname)).toString('base64'),
+      ),
+    );
+    await page.evaluate((svgs: string[]) => {
+      document.querySelectorAll<HTMLElement>('[data-sbar-session]').forEach((row, i) => {
+        const mark = row.querySelector<HTMLElement>('[role="img"]');
+        if (mark === null) return;
+        const img = document.createElement('img');
+        img.src = `data:image/svg+xml;base64,${svgs[i % svgs.length]}`;
+        img.style.cssText = 'width:30px;height:30px;object-fit:contain;flex:none;margin-right:2px';
+        mark.replaceWith(img);
+      });
+    }, files);
+  }
+  if (s.name === 'list' || s.name === 'idea')
     await page.evaluate(() =>
       document.querySelector('[data-sbar-session="mika"]')?.setAttribute('aria-current', 'page'),
     );
