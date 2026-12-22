@@ -14,6 +14,7 @@ import {
   type BudgetsView,
   type LiveCost,
   isTimeZone,
+  LoginIdSchema,
   PERFORMANCE_PROFILE_DEFAULT_SECONDS,
   PERFORMANCE_PROFILE_MAX_SECONDS,
   PERFORMANCE_PROFILE_MIN_SECONDS,
@@ -154,11 +155,12 @@ export default implementCli(manifest, {
             if (!known.logins.some(login => login.id === id))
               throw new BudgetEditError(`No login "${id}" on this machine.`);
 
+            const loginId = LoginIdSchema.parse(id);
             // IN EFFECT: the kernel's version of usage.yaml (`limits`, `timeZone`) with the etag of the text they were read with.
             // Never the meter's standing (`budgets`): that is the last MEASUREMENT, and a limit just lowered is not in it yet.
             let view = await client.call<BudgetsView>('GET /v1/usage/budgets');
             const standing = view.budgets.find(entry => entry.login === id);
-            let current: Budget | undefined = view.limits[id];
+            let current: Budget | undefined = view.limits[loginId];
 
             if (!setsLevel && !edit.clear && zone === undefined) {
               const waitingNow = await waitingSentences();
@@ -274,7 +276,7 @@ export default implementCli(manifest, {
                 const answer = await save(
                   () => ({ login: id, budget: next ?? null }),
                   fresh => {
-                    current = fresh.limits[id];
+                    current = fresh.limits[loginId];
                     next = made(current);
                   },
                   `${id}'s budget`,
