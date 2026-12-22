@@ -289,7 +289,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         closed = true;
         clearInterval(poll);
         clearTimeout(deadline);
-        for (const connection of [...connections]) end(connection);
+        // MUTATION 11
         await listener.close();
       };
       const deadline = setTimeout(() => void close(), spec.deadlineMs);
