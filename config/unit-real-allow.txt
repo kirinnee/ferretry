@@ -60,6 +60,7 @@ wait	packages/plugins/claude-code/tests/unit/harness/token-fd-tmux.test.ts
 server	packages/plugins/codex/tests/unit/app-server-launch.test.ts
 wait	packages/plugins/codex/tests/unit/onboarding-pages.test.tsx
 wait	packages/plugins/connections/tests/unit/app/carrier-drops-card.test.ts
+wait	packages/plugins/connections/tests/unit/app/carrier-router-guess-retry.test.ts
 wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts
 wait	packages/plugins/create/tests/unit/generate-video.test.ts
 wait	packages/plugins/create/tests/unit/heygen.test.ts

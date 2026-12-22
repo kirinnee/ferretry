@@ -4,19 +4,22 @@
  * `4403` unpaired) was answered; dialling it again with a fresh budget only multiplies what the refusal bounded.
  * The production path through the real kernel session layer, scripted network and hand-fired timers.
  */
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import { rig } from '../../support/router-rig.ts';
-import type { ScriptedHost } from '../../support/browser-network.ts';
+import { driveNetworkByImmediates, type ScriptedHost } from '../../support/browser-network.ts';
 
 const DIRECT = 'https://laptop.example.test';
 const DIRECT_HOST = new URL(DIRECT).host;
 const DIRECT_ONLY = [{ kind: 'direct', url: DIRECT }] as const;
+beforeAll(() => driveNetworkByImmediates(true));
+afterAll(() => driveNetworkByImmediates(false));
+
 const request = { method: 'GET', path: '/v1/carriers' } as const;
-/** Lets every promise chain in flight run on (a 2 ms turn, so the scripted network's own timer-0 ticks run in between). */
+/** Lets every promise chain in flight run on (60 turns of the event loop: the scripted network ticks on turns here, never on a timer). */
 const pause = async (): Promise<void> => {
-  await new Promise<void>(resolve => setTimeout(resolve, 2));
+  for (let turn = 0; turn < 60; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
 };
 /** A machine with no history, and a jitter of 0 so no busy wait is ever as long as a leg's own deadline. */
 const noHistory = () => ({ machineRtt: new MachineRttLog(null), random: () => 0 });
