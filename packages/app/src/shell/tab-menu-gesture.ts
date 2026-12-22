@@ -9,7 +9,35 @@ const LONG_PRESS_MS = 500;
 const MOVE_CANCEL_PX = 10;
 const CLICK_SUPPRESS_MS = 700;
 
-export type OpenTabMenu = (key: string, x: number, y: number, trigger: HTMLElement) => void;
+/** What opened the menu: a held finger (or Android's own long-press `contextmenu`) is `touch`. */
+export type OpenedBy = 'touch' | 'pointer' | 'keyboard';
+export type OpenTabMenu = (key: string, x: number, y: number, trigger: HTMLElement, by: OpenedBy) => void;
+
+/**
+ * THE LIFT OF THE FINGER THAT OPENED THE MENU. A long press ends in a click wherever the finger comes up, and the menu is
+ * already there with Close under the finger: that first click is swallowed unless a new press has begun since (a deliberate tap).
+ */
+export function useSwallowLiftClick(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    let trailing = true;
+    const fresh = (): void => {
+      trailing = false;
+    };
+    const swallow = (event: Event): void => {
+      if (!trailing) return;
+      trailing = false;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener('pointerdown', fresh, true);
+    document.addEventListener('click', swallow, true);
+    return () => {
+      document.removeEventListener('pointerdown', fresh, true);
+      document.removeEventListener('click', swallow, true);
+    };
+  }, [active]);
+}
 
 export interface TabMenuGesture {
   readonly onContextMenu: (event: MouseEvent<HTMLElement>) => void;
@@ -37,9 +65,9 @@ export function useTabMenuGesture(open: OpenTabMenu): (key: string) => TabMenuGe
   useEffect(() => cancel, [cancel]);
   return useCallback(
     (key: string): TabMenuGesture => {
-      const fire = (x: number, y: number, trigger: HTMLElement): void => {
+      const fire = (x: number, y: number, trigger: HTMLElement, by: OpenedBy): void => {
         firedAt.current = performance.now();
-        openRef.current(key, x, y, trigger);
+        openRef.current(key, x, y, trigger, by);
       };
       return {
         onContextMenu: event => {
@@ -47,7 +75,8 @@ export function useTabMenuGesture(open: OpenTabMenu): (key: string) => TabMenuGe
           cancel();
           // A long press that already opened the menu by its timer must not open it a second time here.
           if (timerFiredAt.current !== 0 && performance.now() - timerFiredAt.current < CLICK_SUPPRESS_MS) return;
-          fire(event.clientX, event.clientY, event.currentTarget);
+          const touch = (event.nativeEvent as { pointerType?: string }).pointerType === 'touch';
+          fire(event.clientX, event.clientY, event.currentTarget, touch ? 'touch' : 'pointer');
         },
         onPointerDown: event => {
           if (event.pointerType === 'mouse') return;
@@ -57,7 +86,7 @@ export function useTabMenuGesture(open: OpenTabMenu): (key: string) => TabMenuGe
           timer.current = setTimeout(() => {
             timer.current = null;
             if (start.current === null) return;
-            fire(x, y, currentTarget);
+            fire(x, y, currentTarget, 'touch');
             timerFiredAt.current = firedAt.current;
           }, LONG_PRESS_MS);
         },
@@ -81,7 +110,7 @@ export function useTabMenuGesture(open: OpenTabMenu): (key: string) => TabMenuGe
           if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return false;
           event.preventDefault();
           const box = event.currentTarget.getBoundingClientRect();
-          fire(box.left + Math.min(32, box.width / 2), box.bottom, event.currentTarget);
+          fire(box.left + Math.min(32, box.width / 2), box.bottom, event.currentTarget, 'keyboard');
           return true;
         },
       };

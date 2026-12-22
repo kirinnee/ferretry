@@ -7,6 +7,8 @@ export type CloseScope = 'others' | 'before' | 'after' | 'all';
 /** The keys `scope` closes from tab `key`. Chat never closes, so it is in no list; it still has a place in the order. */
 export function closeTargets(tabs: readonly PhoneTab[], key: string, scope: CloseScope): readonly string[] {
   const at = tabs.findIndex(tab => tab.key === key);
+  // The tab the menu was opened on is gone (closed while the menu was open): there is no "left" or "right" of it.
+  if (at < 0) return [];
   const keep = (tab: PhoneTab, index: number): boolean =>
     tab.key !== CHAT_TAB &&
     (scope === 'all' ||

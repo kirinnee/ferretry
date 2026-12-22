@@ -34,7 +34,57 @@ const rowNamed = (name: string) =>
     name,
   );
 
+const rightClick = (target: HTMLElement, pointerType?: string) => {
+  const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  if (pointerType !== undefined) Object.defineProperty(event, 'pointerType', { value: pointerType });
+  target.dispatchEvent(event);
+};
 describe('the tab close menu', () => {
+  it('reveals the active tab again when the tab keys change, and keeps focus on the tab after Cancel', async () => {
+    const reveals: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      reveals.push((this as HTMLElement).dataset.instancePill ?? '');
+    };
+    const view = await mount(row([]));
+    try {
+      const before = reveals.length;
+      await view.render(
+        <SideTabRow
+          rowId="r"
+          tabs={[...TABS, { key: 'x:z', label: 'new' }]}
+          active="chat"
+          onSelect={() => {}}
+          onClose={async () => {}}
+          choices={[]}
+          onChoose={() => {}}
+        />,
+      );
+      expect(reveals.length).toBeGreaterThan(before);
+      await view.render(row([]));
+      await interact(() => rightClick(chip(view.container, 'x:b')));
+      await interact(() => rowNamed('Close all').click());
+      await interact(() => must(document.querySelector<HTMLElement>('[data-close-many="cancel"]'), 'cancel').click());
+      expect(document.activeElement).toBe(chip(view.container, 'x:b'));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+      await view.unmount();
+    }
+  });
+  it('does not press the row under a finger that lifts from the press that opened the menu', async () => {
+    const calls: unknown[] = [];
+    const view = await mount(row(calls));
+    try {
+      await interact(() => rightClick(chip(view.container, 'x:b'), 'touch'));
+      await interact(() => rowNamed('Close others').click());
+      expect(document.querySelector('[data-close-many-words]'), 'the lift is swallowed').toBeNull();
+      await interact(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+      await interact(() => rowNamed('Close others').click());
+      expect(document.querySelector('[data-close-many-words]'), 'a deliberate tap works').not.toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
   it('opens on right click and Shift+F10, with Chat having no Close but the bulk rows', async () => {
     const calls: unknown[] = [];
     const view = await mount(row(calls));

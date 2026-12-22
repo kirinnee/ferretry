@@ -119,6 +119,9 @@ export class WorkspaceInstances {
     for (const key of [...order.filter(key => key !== this.#active), ...order.filter(key => key === this.#active)]) {
       try {
         await this.close(key, asked.has(key) ? { asked: true } : undefined);
+        // The person already said yes to this one, so a tab still here can only be a refusal.
+        if (asked.has(key) && this.#tabs.some(tab => tab.key === key))
+          failures.push({ key, message: 'It was not closed. Its panel says why.' });
       } catch (error) {
         failures.push({ key, message: error instanceof Error ? error.message : 'Could not close the tab.' });
       }

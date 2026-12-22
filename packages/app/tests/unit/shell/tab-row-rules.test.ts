@@ -70,6 +70,7 @@ describe('what the close menu closes', () => {
     expect(closeTargets(tabs, 'b', 'after')).toEqual(['c', 'd']);
     expect(closeTargets(tabs, 'chat', 'before')).toEqual([]);
     expect(closeTargets(tabs, 'chat', 'all')).toEqual(['a', 'b', 'c', 'd']);
+    expect(closeTargets(tabs, 'gone', 'after'), 'the tab the menu opened on is gone').toEqual([]);
   });
   it('names the tabs in use or waiting on the person, never an ended one', () => {
     const { named, quiet } = splitForQuestion(tabs, ['a', 'b', 'c', 'd']);
@@ -80,6 +81,12 @@ describe('what the close menu closes', () => {
   });
 });
 describe('closing several tabs', () => {
+  it('reports a refused close of a tab the person already said yes to, but not a plain Keep it', async () => {
+    const store = new WorkspaceInstances();
+    for (const key of ['a', 'b']) store.open({ key, panel: 'p', label: key }, { select: () => {}, close: () => false });
+    const failures = await store.closeMany(['a', 'b'], new Set(['a']));
+    expect(failures.map(failure => failure.key)).toEqual(['a']);
+  });
   it('closes the active tab last, hands the asked ones the flag, and keeps one that fails', async () => {
     const store = new WorkspaceInstances();
     const seen: [string, unknown][] = [];

@@ -16,7 +16,7 @@ import { CHAT_TAB, type NewTabChoice, nextTab, type PhoneTab, phoneChipId, tabNo
 import { InstanceTabGrid } from './instance-tab-grid.tsx';
 import { PanelGlyph, statusOf, statusWord, TabLeading, TabStatus } from './tab-glyphs.tsx';
 import { type CloseScope, closeTargets, splitForQuestion } from './tab-close-plan.ts';
-import { useTabMenuGesture } from './tab-menu-gesture.ts';
+import { type OpenedBy, useSwallowLiftClick, useTabMenuGesture } from './tab-menu-gesture.ts';
 import { arrowScrollBy, scrollEdges, wheelScrollDelta } from './tab-row-scroll.ts';
 import type { CloseFailure } from './workspace-instances.ts';
 
@@ -96,6 +96,7 @@ export function SideTabRow({
     setEdges(current => (current.start === next.start && current.end === next.end ? current : next));
   }, [vertical]);
   const tabsSignature = tabs.map(tab => tab.key + tab.label).join('\u0000');
+  const keysSignature = tabs.map(tab => tab.key).join('\u0000');
   // biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for tabs added, removed or renamed
   useLayoutEffect(measure, [measure, tabsSignature]);
   useEffect(() => {
@@ -123,16 +124,25 @@ export function SideTabRow({
       left: arrowScrollBy(direction, row.current.clientWidth),
       behavior: motion ? 'smooth' : 'auto',
     });
-  const [menu, setMenu] = useState<{ readonly key: string; readonly x: number; readonly y: number } | null>(null);
+  const [menu, setMenu] = useState<{
+    readonly key: string;
+    readonly x: number;
+    readonly y: number;
+    readonly by: OpenedBy;
+  } | null>(null);
   const menuTrigger = useRef<HTMLElement | null>(null);
-  const gestureFor = useTabMenuGesture((key, x, y, trigger) => {
+  const gestureFor = useTabMenuGesture((key, x, y, trigger, by) => {
     menuTrigger.current = trigger;
-    setMenu({ key, x, y });
+    setMenu({ key, x, y, by });
   });
+  useSwallowLiftClick(menu?.by === 'touch');
+  /** After a bulk close the tab the menu opened on may be gone: focus then goes to the active tab, not to the page. */
+  const refocus = useRef(false);
   const [ask, setAsk] = useState<{
     readonly named: readonly PhoneTab[];
     readonly quiet: readonly PhoneTab[];
   } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the keys signature re-reveals the active tab when tabs come or go
   useLayoutEffect(() => {
     const reveal = (): void => pills.current.get(active)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     reveal();
@@ -142,7 +152,14 @@ export function SideTabRow({
     const pill = pills.current.get(active);
     if (pill !== undefined) observer.observe(pill);
     return () => observer.disconnect();
-  }, [active]);
+    // The keys too: a tab selected before it registered, or tabs closed to its left, move it out of view with `active` unchanged.
+  }, [active, keysSignature]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the tab list changes
+  useEffect(() => {
+    if (!refocus.current || menuTrigger.current?.isConnected !== false) return;
+    refocus.current = false;
+    chips.current.get(active)?.focus();
+  }, [keysSignature, active]);
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
     // A rail runs up and down, so its arrows are the row's left and right.
     const key = vertical
@@ -204,6 +221,9 @@ export function SideTabRow({
   /** One question for the whole act: the tabs still in use are named once; the answer decides which are closed. */
   const closeMany = (keys: readonly string[]): void => {
     if (keys.length === 0) return;
+    // The menu row is gone by now: focus the tab it opened on first, so the dialog and a Cancel give focus back to it.
+    menuTrigger.current?.focus();
+    refocus.current = true;
     const { named, quiet } = splitForQuestion(tabs, keys);
     if (named.length === 0 || readAskBeforeClosing() === 'off') void closeKeys(keys, new Set());
     else setAsk({ named, quiet });
