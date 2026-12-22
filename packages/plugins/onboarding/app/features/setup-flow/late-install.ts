@@ -35,11 +35,16 @@ export function closingInstallWords(input: {
   readonly notInstalled: readonly string[];
   readonly signedInHere: boolean;
   readonly progress: ToolInstallProgress | null;
+  /** The tools the machine's list says are here (read when the setup opened). */
+  readonly here: ReadonlySet<string>;
   readonly labelOf: (key: string) => string;
 }): string | undefined {
   const lines = [
-    ...(input.signedInHere ? [] : lateInstallLines(input.still, input.progress, input.labelOf)),
-    ...notInstalledLines(input.notInstalled, input.labelOf),
+    ...(input.signedInHere ? [] : lateInstallLines(input.still, input.progress, input.labelOf, input.here)),
+    ...notInstalledLines(
+      input.notInstalled.filter(key => !input.here.has(key)),
+      input.labelOf,
+    ),
   ];
   return lines.length === 0 ? undefined : lines.join(' ');
 }
@@ -48,11 +53,13 @@ export function lateInstallLines(
   keys: readonly string[],
   progress: ToolInstallProgress | null,
   labelOf: (key: string) => string,
+  here: ReadonlySet<string> = new Set(),
 ): readonly string[] {
   return keys.map(key => {
     const label = labelOf(key);
     const stage = progress?.items.find(item => item.harness === key)?.stage;
-    return stage === 'done'
+    // A tool that has landed since (the list says it is here) and that the daemon no longer describes was installed, whatever the daemon forgot.
+    return stage === 'done' || (stage === undefined && here.has(key))
       ? `${label} was installed. Sign in to it in Settings › Logins.`
       : stage === 'failed'
         ? `${label} could not be installed. Go back to the AI tools page to try again.`

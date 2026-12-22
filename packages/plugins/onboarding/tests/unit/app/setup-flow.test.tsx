@@ -1524,13 +1524,14 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     agentsTiming = { progressMs: 20, slowMs: 300 };
     try {
       let installs = 0;
+      let other = false;
       const run = setup({
         scan: 'plans',
         machines: [machine()],
-        installProgress: () => ({
-          running: true,
-          items: [{ harness: 'claude-code', how: 'Install Claude Code.', stage: 'installing' }],
-        }),
+        installProgress: () =>
+          other
+            ? { running: true, items: [{ harness: 'claude-code', how: 'Install Claude Code.', stage: 'installing' }] }
+            : { running: false, items: [] },
         onInstall: () => {
           installs += 1;
         },
@@ -1538,17 +1539,23 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
       view = await mount(run.tree);
       await settle();
       await interact(() => box('codex')?.click());
-      await settle(200);
+      // Ticked first: while an install runs the choices are locked.
+      other = true;
+      await later(200);
       // Another install runs (Claude Code, from a second device): Next waits, then goes on after 3 "minutes" and installs nothing.
-      await settle(600);
+      await later(600);
       for (let round = 0; round < 10 && view?.container.querySelector('[data-flow-end]') === null; round += 1) {
         await next();
-        await settle(60);
+        await later(60);
       }
-      expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+      expect(
+        view?.container.querySelector('[data-flow-end]'),
+        `stuck on ${pageKey()}: ${(view?.container.textContent ?? '').slice(0, 300)}`,
+      ).not.toBeNull();
       expect(installs).toBe(0);
       expect(view?.container.querySelector('[data-flow-end-late-installs]')?.textContent).toBe(
-        'Codex was not installed, because another install was running. Go back to the AI tools page to install it.',
+        'Claude Code was still installing when you went on. Once it is ready, sign in to it in Settings › Logins. ' +
+          'Codex was not installed, because another install was running. Go back to the AI tools page to install it.',
       );
     } finally {
       agentsTiming = {};

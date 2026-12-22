@@ -101,6 +101,7 @@ export function step(state: Watch, event: Event): Out {
           own: new Set(event.keys),
           found: new Set([...state.found].filter(key => !event.keys.includes(key))),
           failed: Object.fromEntries(Object.entries(state.failed).filter(([key]) => !event.keys.includes(key))),
+          progress: null,
           dropUpTo: state.sent,
           ownAt: event.now,
           now: event.now,
@@ -111,7 +112,7 @@ export function step(state: Watch, event: Event): Out {
       const failed = { ...state.failed, ...(answer.kind === 'failed' ? answer.words : {}) };
       return {
         ...same,
-        state: { ...state, own: none, failed, dropUpTo: state.sent, now: event.now },
+        state: { ...state, own: none, failed, progress: null, dropUpTo: state.sent, now: event.now },
       };
     }
     case 'went-on':
@@ -129,36 +130,44 @@ export function step(state: Watch, event: Event): Out {
       const running = runningOf(event.progress);
       const found = new Set([...running].filter(key => !state.own.has(key)));
       const tick = [...found].filter(key => !state.seen.has(key));
-      const sig = JSON.stringify(
-        [...found].sort().map(key => event.progress.items.find(item => item.harness === key)?.stage),
-      );
+      const sig = JSON.stringify([
+        event.progress.running,
+        ...[...found].sort().map(key => event.progress.items.find(item => item.harness === key)?.stage),
+      ]);
+      const next: Watch = {
+        ...state,
+        found,
+        seen: new Set([...state.seen, ...found].filter(key => running.has(key))),
+        progress: event.progress,
+        dropUpTo: event.id,
+        lastOk: event.now,
+        now: Math.max(state.now, event.now),
+        moved: sig === state.moved.sig ? state.moved : { sig, at: event.now },
+      };
       return {
-        state: {
-          ...state,
-          found,
-          seen: new Set([...state.seen, ...found].filter(key => running.has(key))),
-          progress: event.progress,
-          dropUpTo: event.id,
-          lastOk: event.now,
-          now: Math.max(state.now, event.now),
-          moved: sig === state.moved.sig ? state.moved : { sig, at: event.now },
-        },
+        state: next,
         tick,
-        letGo: state.found.size > 0 && found.size === 0,
+        letGo: foreign(state) && !foreign(next),
       };
     }
   }
 }
 
 export const running = (state: Watch): ReadonlySet<string> => new Set([...state.own, ...state.found]);
-const slow = (state: Watch, slowMs: number): boolean => state.found.size > 0 && state.now - state.moved.at >= slowMs;
+/**
+ * An install that is not this page's own runs: tools the daemon names as running, or the daemon says one runs while no item shows it
+ * (the gap between the two halves of a mixed request). Next waits for it.
+ */
+export const foreign = (state: Watch): boolean =>
+  state.found.size > 0 || (state.own.size === 0 && state.progress?.running === true);
+const slow = (state: Watch, slowMs: number): boolean => foreign(state) && state.now - state.moved.at >= slowMs;
 export const blind = (state: Watch, slowMs: number): boolean =>
-  running(state).size > 0 && state.now - state.lastOk >= slowMs;
+  (running(state).size > 0 || foreign(state)) && state.now - state.lastOk >= slowMs;
 /** What Next does now: wait (a found install runs), go on installing nothing (it has been slow or unseen for a while), or install. */
 export const nextAction = (state: Watch, slowMs: number): 'wait' | 'go-on' | 'install' =>
   state.own.size > 0
     ? 'wait'
-    : state.found.size === 0
+    : !foreign(state)
       ? 'install'
       : slow(state, slowMs) || blind(state, slowMs)
         ? 'go-on'

@@ -112,9 +112,11 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         );
         setLateInstalls(
           closingInstallWords({
-            // Said only while true: a tool the machine's list says is here is left out (that list is read when the setup opens).
-            still: (stillKeys === '' ? [] : stillKeys.split(',')).filter(key => !hereKeys.has(key)),
-            notInstalled: (notKeys === '' ? [] : notKeys.split(',')).filter(key => !hereKeys.has(key)),
+            // A tool that has landed since still needs its sign-in said, so `still` is kept; one ticked and left out is not said once it is here
+            // (that list is read when the setup opens).
+            still: stillKeys === '' ? [] : stillKeys.split(','),
+            here: hereKeys,
+            notInstalled: notKeys === '' ? [] : notKeys.split(','),
             signedInHere,
             progress,
             labelOf,

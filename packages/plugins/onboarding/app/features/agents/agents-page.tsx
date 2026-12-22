@@ -46,6 +46,7 @@ import {
   blind,
   cards,
   type Event,
+  foreign,
   initial,
   nextAction,
   noteOf,
@@ -347,7 +348,7 @@ export function AgentsPage({
     });
   }, [watch.found, watch.deferred, watch.seen]);
   // Next waits while an install that is not this page's own runs, and is the page's own again when it ends (or has been slow, or unseen, for a while).
-  const nextWaits = watch.found.size > 0 && nextAction(watch, slowMs) === 'wait';
+  const nextWaits = foreign(watch) && nextAction(watch, slowMs) === 'wait';
   useEffect(() => {
     if (!nextWaits) return;
     host.current?.act?.({ label: 'Next', disabled: true, onClick: () => undefined });

@@ -225,6 +225,8 @@ function walk(seed: number): void {
   const deliverOwnAnswer = (): void => {
     if (own === undefined || ownAnswer === undefined) return;
     apply({ type: 'answered', answer: ownAnswer, now });
+    // What a read said while the page's own request was out was taken as that request's own; the page asks again now.
+    lastRunRead = undefined;
     own = undefined;
     ownAnswer = undefined;
     sendRead();
