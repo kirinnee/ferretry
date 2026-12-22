@@ -777,6 +777,26 @@ describe('what the renewal source hands over is checked at this boundary', () =>
     }
   });
 
+  it('a time-left argument may be anything Tools accepts (a newline, a tab): that tool is read, and so is the one beside it', async () => {
+    const list = answerOf([
+      { tool: 'aws', timeLeft: ['jq', '-r', '.exp - now\n| floor', 'x.json'] },
+      { tool: 'gcp', timeLeft: ['gcp', 'a\tb'] },
+      { tool: 'ghx', timeLeft: ['ghx-time-left'] },
+    ]);
+    const { group, warns } = await walk(
+      source(
+        () => list,
+        () => ({ secondsLeft: 3600 }),
+      ),
+    );
+    should(group.snapshot().map(status => [status.label, status.state])).eql([
+      ['aws · work', 'ok'],
+      ['gcp · work', 'ok'],
+      ['ghx · work', 'ok'],
+    ]);
+    should(warns).eql([]);
+  });
+
   it('a list of the wrong kind, or too long, checks nothing', async () => {
     for (const bad of [null, 'tools', [], { installs: 'aws' }, { installs: [{}] }]) {
       const { group, warns } = await walk(source(() => bad));
