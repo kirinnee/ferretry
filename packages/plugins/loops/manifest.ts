@@ -4,6 +4,7 @@ import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
+import { AgendaPort } from '@ferretry/plugin-agenda/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
@@ -56,6 +57,7 @@ export default definePlugin({
   uses: {
     board: BoardPort,
     asks: AsksPortV2,
+    agenda: AgendaPort,
     pulls: PullsPort,
     conversation: ConversationPort,
     placement: PlacementPort,
@@ -568,6 +570,7 @@ export default definePlugin({
       panel(TOPIC_WATCHES_SLOT, { id: 'topic-watches', order: 10 }),
       panel(TOPIC_CHECKS_SLOT, { id: 'topic-checks', order: 10 }),
       panel('card.detail', { id: 'rounds', order: 20 }),
+      panel('card.detail', { id: 'ask-to-merged', order: 30 }),
     ],
   },
 
