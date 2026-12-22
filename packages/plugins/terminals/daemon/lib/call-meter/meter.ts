@@ -4,7 +4,7 @@
  * instants and one yes/no (background): never its text, a command line, a path or a process name.
  */
 import type { CallMeterRow, CallMeterWhy } from '../../../contract/call-meter.ts';
-import { judge, type Leader, type Look, track, type Verdict } from './rule.ts';
+import { judge, type Leader, type Look, type Mode, track, type Verdict } from './rule.ts';
 
 export const LIMITS = {
   ferrets: 200,
@@ -16,10 +16,8 @@ export const LIMITS = {
 } as const;
 /** A neighbour call (a later call is judged against it) and a gone leader are remembered this long. */
 const KEEP_MS = 900_000;
-/** Newcomers show only in a call's first seconds: after that a look reads the known leaders' trees alone. */
-const FULL_MS = 4_000;
 const PRUNE_MS = 30_000;
-const WHY = { '1': 'short', '2': 'other', '3': 'together', '4': 'running', short: 'short', '8': null } as const;
+const WHY = { '2': 'other', '3': 'together', '4': 'running', short: 'short', '8': null } as const;
 const NOT_READ = { how: 'none', reason: '8' } as const;
 
 export interface Root {
@@ -28,10 +26,12 @@ export interface Root {
 }
 
 export interface MeterReads {
-  /** One look at the tree under `root` (or only at the trees of the leaders `only`, by pid). Undefined when unreadable or over a cap: never a cut tree read as a whole. */
-  look(root: Root, only?: readonly number[]): Promise<Look | undefined>;
+  /** One look at the tree under `root`. Undefined when unreadable or over a cap: never a cut tree read as a whole. */
+  look(root: Root): Promise<Look | undefined>;
   /** Epoch ms now, from the same clock that stamps a look. */
   clock(): number;
+  /** The main thread's wall time, told with every tick. */
+  sync(wall: number): void;
 }
 
 export interface MeterRow extends CallMeterRow {
@@ -44,7 +44,7 @@ interface Call {
   readonly file: string;
   readonly offset: number;
   readonly start: number;
-  readonly background: boolean;
+  readonly mode: Mode;
   end?: number;
   done: boolean;
 }
@@ -77,11 +77,11 @@ export class Meter {
     const again = this.state(ferret);
     if (again !== undefined) again.root = root;
   }
-  /** `background`: the call asked for it. */
-  async start(ferret: string, id: string, file: string, offset: number, at: number, background: boolean) {
+  /** `mode`: how the call's command is found (see {@link Mode}). */
+  async start(ferret: string, id: string, file: string, offset: number, at: number, mode: Mode) {
     const f = this.state(ferret);
     if (f?.calls.some(c => c.id === id) === true) return; // the same call heard twice
-    const call: Call = { id, file, offset, start: at, background, done: false };
+    const call: Call = { id, file, offset, start: at, mode, done: false };
     const full = f !== undefined && f.calls.filter(c => !c.done).length >= LIMITS.openCalls;
     if (f === undefined || f.root === undefined || full) {
       this.dropped += full ? 1 : 0;
@@ -89,14 +89,14 @@ export class Meter {
     }
     f.calls.push(call);
     f.lastStart = this.reads.clock();
-    await this.look(f, true);
+    await this.look(f);
   }
   async end(ferret: string, id: string, at: number): Promise<void> {
     const f = this.ferrets.get(ferret);
     const call = f?.calls.find(c => c.id === id);
     if (f === undefined || call === undefined || call.end !== undefined) return;
     call.end = at;
-    await this.look(f, true);
+    await this.look(f);
     this.settle(f);
   }
   async tick(shed: boolean): Promise<void> {
@@ -106,8 +106,7 @@ export class Meter {
       const open = f.calls.some(c => !c.done);
       const alive = [...f.leaders.values()].some(l => l.goneAt === undefined);
       const age = now - f.lastStart;
-      if (f.root !== undefined && (alive || open) && now - f.lastLook >= everyMs(age, shed) - 100)
-        await this.look(f, age < FULL_MS || !alive);
+      if (f.root !== undefined && (alive || open) && now - f.lastLook >= everyMs(age, shed) - 100) await this.look(f);
       if (open) this.settle(f);
       if (now - f.prunedAt >= PRUNE_MS) this.prune(f, now);
     }
@@ -145,13 +144,10 @@ export class Meter {
     this.ferrets.set(ferret, f);
     return f;
   }
-  private async look(f: FerretState, full: boolean): Promise<void> {
+  private async look(f: FerretState): Promise<void> {
     const began = this.reads.clock();
     if (f.root === undefined || began < this.notBefore) return;
-    const only = full
-      ? undefined
-      : [...f.leaders.values()].filter(l => l.goneAt === undefined).map(l => Number.parseInt(l.key, 10));
-    const look = await this.reads.look(f.root, only).catch(() => undefined);
+    const look = await this.reads.look(f.root).catch(() => undefined);
     if (this.reads.clock() - began > LIMITS.slowLookMs) this.notBefore = this.reads.clock() + LIMITS.slowPauseMs;
     if (look === undefined) return;
     track(f.leaders, look, f.root.pid);

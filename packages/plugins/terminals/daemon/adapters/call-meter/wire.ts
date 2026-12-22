@@ -1,10 +1,10 @@
-/** What the daemon's main thread and the meter's worker say to each other. Ids, places, instants and one yes/no: no text of a call, ever. */
+/** What the daemon's main thread and the meter's worker say to each other. Ids, places, instants and a word for how to find the command: no text of a call, ever. */
 import type { CallMeterRow } from '../../../contract/call-meter.ts';
+import type { Mode } from '../../lib/call-meter/rule.ts';
 
 export type ToMeter =
-  /** The ferret's pane process (`start` may be an instant, not ticks: the reader compares it); none: unknown. */
+  /** The ferret's pane process; none: unknown. */
   | { readonly t: 'root'; readonly ferret: string; readonly pid?: number; readonly start?: number }
-  /** `bg`: the call asked for the background. */
   | {
       readonly t: 'start';
       readonly ferret: string;
@@ -12,14 +12,13 @@ export type ToMeter =
       readonly file: string;
       readonly offset: number;
       readonly at: number;
-      readonly bg: boolean;
+      readonly mode: Mode;
     }
   | { readonly t: 'end'; readonly ferret: string; readonly id: string; readonly at: number }
-  | { readonly t: 'tick'; readonly shed: boolean }
+  /** `now`: the main thread's wall time; the worker's clock is set from it. */
+  | { readonly t: 'tick'; readonly shed: boolean; readonly now: number }
   /** The ferret stopped (its open calls are written as not measured); `gone`: it was removed, so its rows go too. */
   | { readonly t: 'ended'; readonly ferret: string; readonly gone: boolean }
-  /** Every ferret that exists: rows of any other go (removed while the worker was down). */
-  | { readonly t: 'known'; readonly ferrets: readonly string[] }
   | { readonly t: 'rows'; readonly req: number; readonly ferret: string; readonly file: string };
 
 export type FromMeter =

@@ -49,10 +49,11 @@ export function serveMeter(reads: MeterReads, store: RowsStore, post: (message: 
           m.pid === undefined || m.start === undefined ? undefined : { pid: m.pid, start: m.start },
         );
       case 'start':
-        return await meter.start(m.ferret, m.id, m.file, m.offset, m.at, m.bg);
+        return await meter.start(m.ferret, m.id, m.file, m.offset, m.at, m.mode);
       case 'end':
         return await meter.end(m.ferret, m.id, m.at);
       case 'tick':
+        reads.sync(m.now);
         await meter.tick(m.shed);
         maintain();
         return post({ t: 'ticked' });
@@ -60,11 +61,6 @@ export function serveMeter(reads: MeterReads, store: RowsStore, post: (message: 
         meter.forget(m.ferret);
         if (m.gone) removing.add(m.ferret);
         return;
-      case 'known': {
-        const known = new Set(m.ferrets);
-        for (const ferret of attempt(() => store.ferrets()) ?? []) if (!known.has(ferret)) removing.add(ferret);
-        return;
-      }
       case 'rows':
         return post({ t: 'rows', req: m.req, rows: attempt(() => store.rows(m.ferret, m.file)) ?? [] });
     }

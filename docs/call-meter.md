@@ -13,15 +13,15 @@ reader is a later change). A reader must work without the port.
 `rows(ferret, file)` returns, for the shell calls recorded in transcript file `file` (a tail record's
 `source.identity`), one row per call, found by `offset` (the tail record's `source.offset`).
 
-| Field          | Meaning                                                                                                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `offset`       | where the call's record sits in `file`                                                                                                                                                       |
-| `start`, `end` | epoch ms from the transcript's own times; `end` is `null` when none was seen                                                                                                                 |
-| `how`          | `seen` (a number), `shared` (no number: it cannot be told which command was whose), `none` (no number)                                                                                       |
-| `cpuMs`        | **AT LEAST** this much CPU, or `null`                                                                                                                                                        |
-| `peakBytes`    | **AT LEAST** this much private resident memory at one look (shared pages not counted), or `null`                                                                                             |
-| `seenMs`       | how long from the command's start the looks saw it: the numbers hold for that stretch; `null` if no number                                                                                   |
-| `why`          | `together` (calls sent together), `other` (other work began beside it), `running` (still running after its call and not asked for), `short` (too short to measure), or `null` (not measured) |
+| Field          | Meaning                                                                                                                                                                                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `offset`       | where the call's record sits in `file`                                                                                                                                                                                                                                                  |
+| `start`, `end` | epoch ms from the transcript's own times; `end` is `null` when none was seen                                                                                                                                                                                                            |
+| `how`          | `seen` (a number), `shared` (no number: it cannot be told which command was whose), `none` (no number)                                                                                                                                                                                  |
+| `cpuMs`        | **AT LEAST** this much CPU, or `null`                                                                                                                                                                                                                                                   |
+| `peakBytes`    | **AT LEAST** this much: the resident memory of the largest single process of the command at one look, or `null` (never a sum: forked children share pages)                                                                                                                              |
+| `seenMs`       | how long from the command's start the looks saw it: the numbers hold for that stretch; `null` if no number                                                                                                                                                                              |
+| `why`          | `together` (calls sent together, or a script that ran several commands), `other` (other work began beside it, or its command was gone long before the call ended), `running` (still running after its call and not asked for), `short` (too short to measure), or `null` (not measured) |
 
 **The numbers mean "at least".** What a running process has used so far is a true lower bound at every look, so a row
 never claims more than the command used; it can be lower (CPU spent after the last look, a peak between looks). The
@@ -33,49 +33,56 @@ other tools have none** (a page shows their time only).
 ## How it measures
 
 Calls begin and end in the **tail feed** (`tool-call` / `tool-result` share `tool.id`); there is no pre-tool hook, so
-an edge can be about a second late. The pane's root process is the agent (`processIdentity()` is `handle:pid:start`; a
-start that is an instant, as an ACP runner records, is compared with the process's own start and must be within 1 s).
+an edge can be about a second late. The pane's root process is the agent (`processIdentity()` is `handle:pid:start`). **ACP ferrets are not measured**: their runner records a start that is an instant, not a process start, so they have no root.
 
-1. **A look** reads the tree under the root (at most 500 processes and 256 threads in one; **over a cap there is no
+1. **A look** reads the whole tree under the root every time (at most 500 processes and 256 threads in one; **over a cap there is no
    look**, never a cut tree read as a whole): per process its start, parent, session, `utime+stime`, `cutime+cstime`
    (`/proc/<pid>/stat`), resident pages (`statm`) and children (`task/*/children`). It is stamped after the reads.
 2. **One command is one leader**: a process below the root that leads its own session (stat field 6 is its pid) with
    no other leader between it and the root. The agent, its MCP and language servers and older background builds are
-   never a call's. Claude's Bash tool and Codex 0.170's `exec_command` both run each command in a shell that leads its
-   own session, directly under the agent (measured on a made-up model, not assumed).
-3. **CPU and memory** are, over the looks, the largest sum of `utime+stime+cutime+cstime` and of private pages (`statm` resident minus shared, so a page shared by many workers is never added once per worker) over
-   the leader's living tree.
-4. **A leader is a call's** when ALL hold, else the call is `shared`: it began from 0.3 s before to 2 s after the
-   call's start; it is the only leader that began in that window (`other`); only one shell call of the ferret started
-   within 2.3 s of it (`together`); and it was gone at the first look after the call ended (`running`), unless the call
-   asked for the background (`run_in_background`, the one thing read of the call's text, by a fixed test): then it is
-   followed until gone. Codex's calls never ask, so one that outlives its call (a polled session) is `running`.
-5. **A row is written only when the looks cover at least 80% of the command's run**; else `none`, `short`. No leader
-   seen at all is the same. So short calls have no number, and say why.
+   never a call's. Claude's Bash tool and Codex's shell tools each run a command in a shell that leads its own session,
+   directly under the agent (measured on a made-up model, not assumed).
+3. **CPU** is the largest `utime+stime+cutime+cstime` of the leader's living tree over the looks. **Memory** is the
+   largest resident size of ONE process of that tree at one look: never a sum, because forked workers share pages and a
+   sum would claim more than was used. Shared pages are inside that one process's number (an honest lower bound of what
+   the command held), and no `smaps` is read.
+4. **A leader is a call's** when ALL hold, else the call is `shared` (or not measured): it began from 0.3 s before to 2 s
+   after the call's start, and **never after the call ended**; it is the only leader that began between the call's start
+   and its end (`other`); only one shell call of the ferret started within 2.3 s of it (`together`); and, for a plain
+   call, it was gone at the first look after the call ended (`running`) and **not clearly gone before the call ended** (a
+   leader last seen alive over half a second before the end was another command's: `other`). A call that asked for
+   the background (`run_in_background`, found by one fixed test of its text) is followed until gone. **Codex**
+   (`exec_command`, `shell`, `shell_command`, `local_shell`): its answer comes after the yield time (about 10 s) while the
+   command goes on, so the one leader of its window still alive at the call's end is **followed until gone**, as if
+   background; no answer text is read. **Codex's `exec`** (a script that runs commands): exactly one leader began
+   between its start and its end is that one (the window ends at the call's end); more than one is `shared`, `together`.
+5. **A row is written only when the looks cover at least 80% of the command's run**; else `none`, `short`. No look
+   between the start and the end, or no leader found for a call that ran over 3 s, is `none` with `why` null (not
+   measured), not `short`. Short calls have no number, and say why.
 6. **Looks** come every 1 s for a call's first 10 s, then every 2 s while a call or a leader is alive (shed: every 2 s,
-   then 4 s). In a call's first 4 s a look reads the whole tree (newcomers show); after that only the known leaders'.
+   then 4 s). Their cost is measured and stated in the pull request.
 
 ## Never read
 
 A command line, a path, a process name, an environment, a file descriptor or the call's text. The look opens `stat`,
-`statm`, `task/*/children` and `/proc/uptime` and nothing else, and skips the name in `stat` by position. The main
-thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one yes/no: the
-background flag, found by one fixed test of the call's text and never kept (the tool's name is compared with a closed
-list and dropped). A row is numbers and one word; the file is owner-only (`0600`).
+`statm`, `task/*/children` and `/proc/uptime` and nothing else, and skips the name in `stat` by position. The main thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one word: how its command is found (`plain`, `background`, `codex`, `script`), chosen from the tool's name, which is compared with a closed list and dropped, and, for the background, one fixed test of the call's text that is never kept). A row is numbers and one word; the file is owner-only (`0600`).
 
 ## Limits
 
-|                                             |                                                                                                                                                               |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reading                                     | in the worker thread only; the main thread posts ids and edges and a 1 s tick, one tick at a time                                                             |
-| A hung worker                               | a tick unanswered for 60 s ends it; it, and a dead one, start again after 1, 5 and 25 min; after the last, nothing is followed until the next daemon start    |
-| Machine busy (`machineHold().shedOptional`) | looks half as often                                                                                                                                           |
-| A look over 250 ms                          | no look for the next 10 s                                                                                                                                     |
-| Size                                        | at most 200 ferrets, 64 open calls each, 2,000 rows waiting; beyond that a call is `none` and one counter is logged (at most once an hour)                    |
-| Rows                                        | written every 10 s in one transaction (a failed write is tried once more, then dropped and counted); kept 30 days and 2,000,000 rows, trimmed 5,000 at a time |
-| Removed ferrets                             | their rows go in steps of 5,000; at every worker start the rows of ferrets that no longer exist go too (an archived ferret counts as gone)                    |
-| A relaunch                                  | a new pane process closes the old one's open calls as `none`                                                                                                  |
-| The file                                    | a change of its format (`CallMeterStore.format`) wipes the rows: it is a cache                                                                                |
+|                                             |                                                                                                                                                                                                 |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reading                                     | in the worker thread only; the main thread posts ids and edges and a 1 s tick, one tick at a time                                                                                               |
+| A hung worker                               | a tick unanswered for 60 s ends it; it, and a dead one, start again after 1, 5 and 25 min; after the last, nothing is followed until the next daemon start                                      |
+| Machine busy (`machineHold().shedOptional`) | looks half as often                                                                                                                                                                             |
+| A look over 250 ms                          | no look for the next 10 s                                                                                                                                                                       |
+| Size                                        | at most 200 ferrets, 64 open calls each, 2,000 rows waiting; beyond that a call is `none` and one counter is logged (at most once an hour)                                                      |
+| Rows                                        | written every 10 s in one transaction (a failed write is tried once more, then dropped and counted); kept 30 days and 2,000,000 rows, trimmed 5,000 at a time                                   |
+| Removed ferrets                             | their rows go in steps of 5,000 when one is removed while the worker runs. If the worker was down, the numbers of a removed ferret may stay up to the 30 days. Archived ferrets keep their rows |
+| A relaunch                                  | a new pane process closes the old one's open calls as `none`                                                                                                                                    |
+| A call with no result                       | leaves the main thread's table after 6 hours or at a relaunch; when 64 are open the OLDEST goes (counted, one log line an hour: never silent)                                                   |
+| Clock                                       | the main thread sends its wall time with every tick; between ticks the worker adds the monotonic difference, and the next tick corrects it after a suspend                                      |
+| A start heard late                          | a call heard over 3 s after its own time is a replay and is dropped; a call is one row (`ferret`, `file`, `offset` are unique, a second insert is ignored)                                      |
+| The file                                    | a change of its format (`CallMeterStore.format`) wipes the rows: it is a cache                                                                                                                  |
 
 ## Gaps
 
@@ -84,8 +91,10 @@ list and dropped). A row is numbers and one word; the file is owner-only (`0600`
   the number. A command killed before its first look has no number.
 - **The number holds hooks and helpers.** A hook or a status line the agent runs during a call, below the same leader,
   is inside its number; one in the agent's own session is not a leader and is not counted.
-- **A call beside another is `shared`**, never split by guess: a subagent's command or a parallel call beginning
-  within 2 s is `other` or `together`.
+- **A call beside another is `shared`**, never split by guess: a subagent's command beginning in its window or a
+  parallel call within 2 s is `other` or `together`.
+- **Codex's `exec` is not proven live**: its rule is tested on made-up machines only.
+- **ACP ferrets are not measured.**
 - The port does **not check who asks**: the caller must apply the ferret-access rule (`mayTouch`) first.
 - Ticks and pages are read as 100 per second and 4 KiB (Linux's own standard values).
 - A remote MCP server, GitHub's machines and our build servers are other computers: only the wait is local.

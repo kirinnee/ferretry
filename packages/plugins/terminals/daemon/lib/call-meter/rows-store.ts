@@ -26,7 +26,8 @@ export class RowsStore {
     db.run(
       'CREATE TABLE IF NOT EXISTS calls (ferret TEXT NOT NULL, file TEXT NOT NULL, off INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER, cpu INTEGER, peak INTEGER, seen INTEGER, how INTEGER NOT NULL, why INTEGER NOT NULL)',
     );
-    db.run('CREATE INDEX IF NOT EXISTS calls_file ON calls (ferret, file, off)');
+    // A call is one row: one heard again (a tail that started over) leaves the first.
+    db.run('CREATE UNIQUE INDEX IF NOT EXISTS calls_one ON calls (ferret, file, off)');
     db.run('CREATE INDEX IF NOT EXISTS calls_start ON calls (start)');
   }
   /** One transaction for a whole batch. */
@@ -35,7 +36,7 @@ export class RowsStore {
     this.db.transaction(() => {
       for (const r of rows) {
         const p = [r.ferret, r.file, r.offset, r.start, r.end, r.cpuMs, r.peakBytes, r.seenMs];
-        this.db.run('INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+        this.db.run('INSERT OR IGNORE INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
           ...p,
           HOW.indexOf(r.how),
           WHY.indexOf(r.why),
@@ -57,10 +58,6 @@ export class RowsStore {
       how: HOW[r.how] ?? 'none',
       why: WHY[r.why] ?? null,
     }));
-  }
-  /** The ferrets that have rows. */
-  ferrets(): string[] {
-    return this.db.query<{ ferret: string }>('SELECT DISTINCT ferret FROM calls LIMIT 50000').map(r => r.ferret);
   }
   /** Drops a ferret's rows, one step; true while more remain. */
   removeFerret(ferret: string): boolean {

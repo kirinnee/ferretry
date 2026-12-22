@@ -19,7 +19,7 @@ export interface CallMeterRow {
   readonly end: number | null;
   /** AT LEAST this much CPU, in ms; null when not measured. Zero is only ever a measured zero. */
   readonly cpuMs: number | null;
-  /** AT LEAST this much resident memory at one look, in bytes; null when not measured. */
+  /** AT LEAST this much: the resident memory of the largest single process of the command at one look, in bytes (never a sum: forked children share pages); null when not measured. */
   readonly peakBytes: number | null;
   /** How long from the command's start the looks saw it: the numbers hold for that stretch. Null when not measured. */
   readonly seenMs: number | null;

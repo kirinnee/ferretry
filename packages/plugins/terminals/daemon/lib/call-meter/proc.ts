@@ -23,9 +23,8 @@ export function parseStat(
   };
 }
 
-/** `/proc/<pid>/statm`: the pages a process holds that it does not share (resident minus shared: its 2nd number less its 3rd), so a page shared by many workers is never added once per worker. */
+/** The statm text: the resident pages (its second number). Forked children share pages, so a sum over a tree is too much: the meter keeps the largest single one. */
 export function parseResident(text: string): number | undefined {
-  const f = text.split(' ');
-  const pages = Number(f[1]) - Number(f[2]);
+  const pages = Number(text.split(' ')[1]);
   return Number.isSafeInteger(pages) && pages >= 0 ? pages : undefined;
 }
