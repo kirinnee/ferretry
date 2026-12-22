@@ -204,6 +204,7 @@ describe('the PRs screen', () => {
 
     mounted = await mount(screen(fake(() => overview())));
     await shown(mounted, '[data-pulls-empty="no-projects"]');
+    expect(mounted.container.querySelector('[data-pulls-empty] [data-empty-ferret="sit"]')).not.toBeNull();
     await mounted.unmount();
   });
 
