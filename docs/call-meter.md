@@ -19,7 +19,7 @@ reader is a later change). A reader must work without the port.
 | `start`, `end` | epoch ms from the transcript's own times; `end` is `null` when none was seen                                                                                                                 |
 | `how`          | `seen` (a number), `shared` (no number: it cannot be told which command was whose), `none` (no number)                                                                                       |
 | `cpuMs`        | **AT LEAST** this much CPU, or `null`                                                                                                                                                        |
-| `peakBytes`    | **AT LEAST** this much resident memory at one look, or `null`                                                                                                                                |
+| `peakBytes`    | **AT LEAST** this much private resident memory at one look (shared pages not counted), or `null`                                                                                             |
 | `seenMs`       | how long from the command's start the looks saw it: the numbers hold for that stretch; `null` if no number                                                                                   |
 | `why`          | `together` (calls sent together), `other` (other work began beside it), `running` (still running after its call and not asked for), `short` (too short to measure), or `null` (not measured) |
 
@@ -43,7 +43,7 @@ start that is an instant, as an ACP runner records, is compared with the process
    no other leader between it and the root. The agent, its MCP and language servers and older background builds are
    never a call's. Claude's Bash tool and Codex 0.170's `exec_command` both run each command in a shell that leads its
    own session, directly under the agent (measured on a made-up model, not assumed).
-3. **CPU and memory** are, over the looks, the largest sum of `utime+stime+cutime+cstime` and of resident pages over
+3. **CPU and memory** are, over the looks, the largest sum of `utime+stime+cutime+cstime` and of private pages (`statm` resident minus shared, so a page shared by many workers is never added once per worker) over
    the leader's living tree.
 4. **A leader is a call's** when ALL hold, else the call is `shared`: it began from 0.3 s before to 2 s after the
    call's start; it is the only leader that began in that window (`other`); only one shell call of the ferret started

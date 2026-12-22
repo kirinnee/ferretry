@@ -19,7 +19,7 @@ const KEEP_MS = 900_000;
 /** Newcomers show only in a call's first seconds: after that a look reads the known leaders' trees alone. */
 const FULL_MS = 4_000;
 const WHY = { '1': 'short', '2': 'other', '3': 'together', '4': 'running', short: 'short', '8': null } as const;
-const NOT_READ: Verdict = { how: 'none', reason: '8' };
+const NOT_READ = { how: 'none', reason: '8' } as const;
 
 export interface Root {
   readonly pid: number;

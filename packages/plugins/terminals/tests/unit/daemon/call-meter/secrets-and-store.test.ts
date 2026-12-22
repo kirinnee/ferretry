@@ -51,7 +51,7 @@ function proc(root: string, pid: number, ppid: number, start: number, children: 
     start,
   ].join(' ');
   writeFileSync(join(root, String(pid), 'stat'), stat);
-  writeFileSync(join(root, String(pid), 'statm'), '100 50 10 0 0 0 0');
+  writeFileSync(join(root, String(pid), 'statm'), '100 50 30 0 0 0 0'); // 50 resident, 30 of them shared with its siblings
   writeFileSync(join(root, String(pid), 'cmdline'), `run\0--token=${SECRET}\0`);
   writeFileSync(join(root, String(pid), 'task', String(pid), 'children'), children.join(' '));
 }
@@ -74,6 +74,8 @@ describe('what the call meter reads', () => {
       [4, 2],
     ]);
     expect(JSON.stringify(full)).not.toContain(SECRET);
+    // two workers share 30 pages each: their sum counts the private 20 + 20, never the shared ones twice
+    expect(full?.procs.map(p => p.pages)).toEqual([20, 20, 20, 20]);
     expect(full?.procs[1]?.startMs).toBeCloseTo((full?.at ?? 0) - 100_000 + 90_000, -1);
     expect(await reads.look({ pid: 1, start: 100 }, [2])).toMatchObject({
       partial: true,

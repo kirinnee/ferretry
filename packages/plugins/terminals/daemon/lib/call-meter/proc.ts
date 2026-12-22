@@ -23,8 +23,9 @@ export function parseStat(
   };
 }
 
-/** `/proc/<pid>/statm`: the resident pages (its second number). */
+/** `/proc/<pid>/statm`: the pages a process holds that it does not share (resident minus shared: its 2nd number less its 3rd), so a page shared by many workers is never added once per worker. */
 export function parseResident(text: string): number | undefined {
-  const pages = Number(text.split(' ')[1]);
+  const f = text.split(' ');
+  const pages = Number(f[1]) - Number(f[2]);
   return Number.isSafeInteger(pages) && pages >= 0 ? pages : undefined;
 }
