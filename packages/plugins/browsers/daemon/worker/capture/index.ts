@@ -398,7 +398,11 @@ export class BrowserCapture {
 
   /** Prime before Chrome renders its first frame, including on an otherwise static page. */
   async prepareFrames(page: Page): Promise<void> {
-    if (this.sensitiveContexts.has(page.context()) || this.protectedContexts.has(page.context())) return;
+    const context = page.context();
+    if (this.sensitiveContexts.has(context) || this.protectedContexts.has(context)) return;
+    // Here and nowhere later: a frame that was still being checked when the last viewer left must not wake the guard again.
+    this.watchedPages.set(context, (this.watchedPages.get(context) ?? new Set()).add(page));
+    this.frameWindow(context).wake();
     await this.cleanFrame(page);
     // The first frame must be stamped a full lead after this scan, or the guard cannot tell that it was drawn after it.
     await this.wait(STAMP_LEAD_MS);
@@ -423,8 +427,6 @@ export class BrowserCapture {
     shoot?: () => Promise<T>,
   ): Promise<T | undefined> {
     const context = page.context();
-    this.watchedPages.set(context, (this.watchedPages.get(context) ?? new Set()).add(page));
-    this.frameWindow(context).wake();
     return await this.pixelTurn(context, async () => {
       if (this.failedContexts.has(context)) throw new Error('browser capture state unavailable');
       this.watchContext(context);

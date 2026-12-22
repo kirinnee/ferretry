@@ -57,6 +57,7 @@ describe('Screencasts', () => {
     r.scans[0]?.();
     // Assert
     await expect(starting).rejects.toThrow('The page closed before its picture started.');
+    expect(r.ended).toEqual([r.page]);
     expect(r.casts.has('page-1')).toBe(false);
     expect(r.listeners.size).toBe(0);
     expect(r.sent).not.toContain('Page.startScreencast');
@@ -115,5 +116,22 @@ describe('Screencasts', () => {
     await r.casts.stop('page-1');
     // Assert
     expect(r.ended).toEqual([r.page]);
+  });
+
+  it('keeps the guard awake through a restart: a resize or a second viewer is not the last one leaving', async () => {
+    // Arrange
+    const r = rig();
+    const starting = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    r.scans[0]?.();
+    await starting;
+    // Act
+    const again = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(2);
+    r.scans[1]?.();
+    await again;
+    // Assert
+    expect(r.ended).toEqual([]);
+    expect(r.listeners.size).toBe(1);
   });
 });

@@ -57,7 +57,8 @@ export interface InsertedBlocksPorts {
  *   - a block emptied, or freed by Chrome, before its read answers;
  *   - what is put into, or a type changed in, a DEEPER element of a new block after its read and before the next scan subscribes to it;
  *   - a frame in a block that is already removed: its document is gone from the answer;
- *   - a field in a new out-of-process frame before the scan that first listens to that frame.
+ *   - a field in a new out-of-process frame before the scan that first listens to that frame;
+ *   - a field nested in a block that came and went while nobody watched the page.
  */
 export class InsertedBlocks {
   /** The elements Chrome told of since the last subscription, by the id its events use, with the ids of the parts told of with them. */
@@ -68,10 +69,11 @@ export class InsertedBlocks {
   constructor(private readonly ports: InsertedBlocksPorts) {}
 
   added(node: InsertedNode): void {
+    // Before anything else: what the event itself says costs no read, whoever watches
+    if (holdsSecretField(node)) this.ports.secretSeen();
     if (this.ports.needless()) return;
     this.remember(node);
-    if (holdsSecretField(node)) this.ports.secretSeen();
-    else if (saysLess(node)) this.read(node.nodeId, node.backendNodeId, node.childNodeCount ?? 0);
+    if (saysLess(node)) this.read(node.nodeId, node.backendNodeId, node.childNodeCount ?? 0);
   }
 
   /** A block whose children Chrome does not tell of has another number of them. */

@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
+import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /**
  * Chrome 156 stamps a screencast frame with the time it PLANS to show it, about 10 ms after it hands the frame over; Chrome 154
@@ -392,5 +393,60 @@ it('reads nothing once the page is guarded for good, or once its last viewer lef
   on.describes(async () => FORM);
   on.emit('DOM.childNodeInserted', BLOCK);
   await on.capture.prepareFrames(on.page).catch(() => undefined);
+  expect(on.capture.paintsOwnPixels(on.page)).toBe(true);
+});
+
+const FIELD = {
+  node: { nodeId: 9, backendNodeId: 90, nodeType: 1, childNodeCount: 0, attributes: ['type', 'password'] },
+};
+
+for (const [what, block] of [
+  ['a password field', FIELD],
+  ['a password field nested in a block', BLOCK],
+] as const) {
+  it(`marks the page for ${what} that comes and goes while its cast is started again for a viewer who is still there`, async () => {
+    const on = screen();
+    on.describes(async () => FORM);
+    const session = { send: async () => ({}), on: () => undefined, off: () => undefined } as unknown as CDPSession;
+    let resizing: () => void = () => undefined;
+    const casts = new Screencasts({
+      now: on.now,
+      timers: { set: () => 0, clear: () => undefined },
+      capture: on.capture,
+      id: () => 'page-1',
+      session: async () => session,
+      viewport: () => ({ width: 390, height: 700 }),
+      applyViewport: async () => resizing(),
+      queue: async (_, work) => await work(),
+      send: () => undefined,
+    });
+    await casts.start(on.page, { width: 390, height: 700 });
+    expect(on.capture.paintsOwnPixels(on.page)).toBe(false);
+    resizing = () => {
+      on.emit('DOM.childNodeInserted', block);
+      on.emit('DOM.childNodeRemoved', { nodeId: block.node.nodeId });
+    };
+    await casts.start(on.page, { width: 300, height: 500 });
+    expect(on.capture.paintsOwnPixels(on.page)).toBe(true);
+    await expect(on.frame(0)).rejects.toThrow();
+  });
+}
+
+it('stays asleep when a frame is still being checked as the last viewer leaves, and marks a field it is told of all the same', async () => {
+  const on = screen();
+  await on.start();
+  let reads = 0;
+  on.describes(async () => {
+    reads += 1;
+    return HARMLESS;
+  });
+  on.while(() => on.capture.framesEnded(on.page));
+  await on.frame(10).catch(() => undefined);
+  expect(on.waited().length).toBeGreaterThan(0);
+  for (let n = 0; n < 100; n += 1) on.emit('DOM.childNodeInserted', BLOCK);
+  for (let n = 0; n < 50; n += 1) await Promise.resolve();
+  expect(reads).toBe(0);
+  expect(on.capture.paintsOwnPixels(on.page)).toBe(false);
+  on.emit('DOM.childNodeInserted', FIELD);
   expect(on.capture.paintsOwnPixels(on.page)).toBe(true);
 });
