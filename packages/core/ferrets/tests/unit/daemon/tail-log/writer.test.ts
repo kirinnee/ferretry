@@ -698,4 +698,39 @@ describe('the write chain never stays rejected', () => {
       db.raw.close();
     }
   });
+
+  test('an answer of the store that is no answer at all fails its own batch, fences that ingest, and the next append is stored', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    const mutate = db.mutate;
+    const group = {};
+    try {
+      db.mutate = async () => undefined as never;
+      const failed = { ok: false, error: { kind: 'failed', message: 'the write could not be made' } };
+      expect(await Promise.all([writer.append(entry({ n: 1 }), group), writer.append(entry({ n: 2 }))])).toMatchObject([
+        failed,
+        failed,
+      ]);
+      db.mutate = mutate;
+      const [fenced, stored] = await Promise.all([
+        writer.append(entry({ n: 1 }), group),
+        writer.append(entry({ n: 2 })),
+      ]);
+      expect(fenced).toMatchObject(failed);
+      expect(stored).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      expect(logRows(db).map(row => row.record_id)).toEqual(['r2']);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a format check that throws answers false and the next append still works', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      expect(await writer.ensureFormat(ferret(broken))).toBe(false);
+      expect(await writer.ensureFormat(ferret('oak'))).toBe(true);
+      expect((await writer.append(entry({ n: 1 }))).ok).toBe(true);
+    } finally {
+      db.raw.close();
+    }
+  });
 });

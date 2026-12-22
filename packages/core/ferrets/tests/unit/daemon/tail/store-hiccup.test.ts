@@ -1,11 +1,11 @@
 /**
- * Real SQLite: a store that hiccups (its call throws, or its reply is lost and the next read throws) is RETRIED, never turned into a
+ * Over in-memory SQLite: a store that hiccups (its call throws, or its reply is lost and the next read throws) is RETRIED, never turned into a
  * gap. After the store recovers the good line and its proof are there once, and no gap row was written.
  */
 import { expect, test } from 'bun:test';
-import type { SendProof } from '../../../contract/index.ts';
-import { createTailRuntime } from '../../../daemon/lib/tail/runtime.ts';
-import { ids, proofOf, subject, user } from '../../unit/daemon/tail/receipt-support.ts';
+import type { SendProof } from '../../../../contract/index.ts';
+import { createTailRuntime } from '../../../../daemon/lib/tail/runtime.ts';
+import { ids, proofOf, subject, user } from './receipt-support.ts';
 
 const input = { input: { source: 'protocol' as const, events: [] } };
 const gapsOf = (rig: ReturnType<typeof subject>) => ids(rig, 'gap:');

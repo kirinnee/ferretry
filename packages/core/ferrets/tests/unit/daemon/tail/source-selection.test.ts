@@ -293,3 +293,29 @@ test('an input that does not ask for it keeps waiting for company: one checkpoin
     );
   expect(rig.db.posted.length).toBe(before);
 });
+
+test('a translator whose tool ids are already opaque keeps them as they are; any other translator’s are correlated', async () => {
+  for (const toolIds of ['opaque', undefined] as const) {
+    const rig = subject();
+    const translator = {
+      ...rig.deps.translator,
+      ...(toolIds === undefined ? {} : { toolIds }),
+      translate: () => ({
+        records: [{ recordId: 'call', kind: 'tool-call' as const, tool: { name: 'show', id: 'tool-7' } }],
+        registers: [],
+        proofs: [],
+        gaps: [],
+        cursor: 'position',
+        consumed: 0,
+      }),
+    };
+    const runtime = createTailRuntime({ ...rig.deps, translator });
+    expect((await runtime.ingest({ input: { source: 'protocol', events: [] } })).ok).toBe(true);
+    const body = rig.db.raw.query("SELECT CAST(body AS TEXT) AS body FROM tail_log WHERE record_id = 'call'").get() as {
+      body: string;
+    };
+    const id = (JSON.parse(body.body) as { tool: { id: string } }).tool.id;
+    if (toolIds === 'opaque') expect(id).toBe('tool-7');
+    else expect(id).not.toBe('tool-7');
+  }
+});
