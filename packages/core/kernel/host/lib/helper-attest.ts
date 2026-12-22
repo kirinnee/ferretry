@@ -34,6 +34,8 @@ export interface PeerEvidence {
 }
 
 /** `undefined`: this peer is the helper. Otherwise the first reason it is not. */
-export function judgePeer(_evidence: PeerEvidence): HelperRefusal | undefined {
+export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
+  // 1. The kernel says whose process this is; the peer cannot claim a uid.
+  if (evidence.peer.uid !== evidence.me.uid) return 'uid';
   return undefined;
 }
