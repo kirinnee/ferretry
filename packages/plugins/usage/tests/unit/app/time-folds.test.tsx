@@ -203,7 +203,9 @@ describe('usage#0 Time: kinds of time left out', () => {
     const idle = q(view, '[data-left-out="idle"]') as HTMLElement;
     expect(idle.textContent).toContain('36 h');
     expect(idle.querySelector('.tm-p')?.textContent).toBe('');
-    expect(idle.querySelector('.tm-track')).toBeNull();
+    // The wide grid has a track cell before the amount: a left-out row holds an empty, hidden one, so no bar is drawn.
+    expect(idle.querySelector('.tm-track')?.children.length).toBe(0);
+    expect(idle.querySelector('.tm-track')?.getAttribute('style')).toContain('hidden');
     await view.unmount();
   });
 

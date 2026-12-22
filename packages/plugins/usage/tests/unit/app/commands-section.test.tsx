@@ -165,6 +165,8 @@ describe('usage#0 the Commands section of the Insights overview', () => {
     // Two clocks: the first read answers at 19:42, the page's own stamp comes much later and never matches it.
     const view = await mount(element(page.request, DAYS, undefined, () => Date.UTC(2026, 11, 22, 19, 42)));
     await clock.wait(50);
+    // The page's own first stamp is not a refresh; the next one is, and it fails.
+    await view.render(element(page.request, DAYS, 1_000, () => Date.UTC(2026, 11, 22, 20, 0)));
     page.fail(true);
     await view.render(element(page.request, DAYS, 9_999_999, () => Date.UTC(2026, 11, 22, 21, 5)));
     await clock.wait(50);
