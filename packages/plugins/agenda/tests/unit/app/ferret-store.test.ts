@@ -8,12 +8,12 @@ const D = daemonId('daemon-a');
 const immediate = {
   now: () => Date.now(),
   schedule: (run: () => void) => {
-    setTimeout(run, 0);
+    setImmediate(run);
     return () => undefined;
   },
 };
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 8; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let i = 0; i < 8; i += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 describe('the ferret views', () => {
@@ -104,6 +104,7 @@ describe('the store the notification watch reads', () => {
 
   it('keeps the last good list and says a read failed, never "no ferrets"', async () => {
     let fail = false;
+    let later = Date.now();
     const client = {
       ...askWorld().client(),
       conditional: async () => {
@@ -111,10 +112,11 @@ describe('the store the notification watch reads', () => {
         return { status: 200, etag: '"x"', body: [{ id: 'f1' }] };
       },
     } as never;
-    const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), immediate);
+    const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), { ...immediate, now: () => later });
     await store.refresh();
     fail = true;
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    // The store reads the failure only after its throttle; the clock it is given moves past it, no time is spent.
+    later += 1_100;
     await store.refresh();
     expect(store.getSnapshot().daemons.get(D)).toMatchObject({ listFailed: true });
     expect(store.getSnapshot().daemons.get(D)?.sessions).toHaveLength(1);

@@ -3,6 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
+import { inThreadDatabases } from '@ferretry/kernel/testing';
 import type { WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
 import { type SnapshotWorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
@@ -47,15 +48,38 @@ export interface RigOptions {
   /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
   readonly secrets?: readonly string[];
   readonly reach?: AsksServiceDeps['reach'];
+  /** The service's timers (the apply deadline). Default: {@link inLoopTurns}; a test that needs others passes its own. */
+  readonly after?: (ms: number, fn: () => void) => () => void;
 }
+
+/**
+ * The service's timers (an apply deadline) count turns of the event loop, ~5 per millisecond of the deadline, instead of waiting real time: a raiser
+ * that never answers is given up on after a few hundred turns and one that answers is heard long before. No test waits for a real deadline.
+ */
+const inLoopTurns = (ms: number, run: () => void): (() => void) => {
+  let turns = Math.max(1, Math.floor(ms * 5));
+  let live = true;
+  const turn = (): void => {
+    if (!live) return;
+    turns -= 1;
+    if (turns <= 0) run();
+    else setImmediate(turn);
+  };
+  setImmediate(turn);
+  return () => {
+    live = false;
+  };
+};
 
 export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   const home = options.home ?? (await mkdtemp(`${tmpdir()}/fy-asks-db-`));
   const port = state.createStatePort({ home, pluginId: 'asks', fs: state.createMemoryHostFs(), files: [AsksDbFile] });
   const handles: WorkerHandle[] = [];
+  // The database code runs in this thread (as the test host's does): a thread costs ~100 ms to start, and what a thread alone shows is proven in the kernel's integration tier.
+  const threads = inThreadDatabases(bunWorkers());
   const recording: WorkersPort = {
     start: (url, startOptions) => {
-      const handle = bunWorkers().start(url, startOptions);
+      const handle = threads.start(url, startOptions);
       handles.push(handle);
       return handle;
     },
@@ -88,7 +112,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
       clock: {
         now,
         nowMs: () => clock.nowMs(),
-        after: (ms, fn) => clock.after(milliseconds(ms), fn),
+        after: (ms, fn) => (options.after ?? inLoopTurns)(ms, fn),
         yieldToLoop: () => clock.sleep(milliseconds(0)),
       },
       publish: {

@@ -62,6 +62,7 @@ export {
   type TestResponse,
   testHost,
 } from './host.ts';
+export { inThreadDatabases } from './in-thread-db.ts';
 export { testPluginClient } from './plugin-client.ts';
 export { FakeRetention, type RetentionRecord } from './retention.ts';
 export { testExists, testReadBytes, testReadText } from './read-text.ts';

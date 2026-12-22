@@ -1,17 +1,5 @@
 # Unit test files that still use a real process, server or wait: <kinds><TAB><file>. The list only shrinks (scripts/ci/unit-real-allow.ts).
-wait	packages/core/asks/tests/unit/app/asks-view.test.tsx
-wait	packages/core/asks/tests/unit/app/dialog-ask-card.test.tsx
-wait	packages/core/asks/tests/unit/app/requests-host.test.tsx
-wait	packages/core/asks/tests/unit/daemon/requests/requests.test.ts
-wait	packages/core/asks/tests/unit/daemon/requests/round1.test.ts
-wait	packages/core/asks/tests/unit/daemon/requests/round2.test.ts
-wait	packages/core/asks/tests/unit/daemon/requests/round3.test.ts
-wait	packages/core/asks/tests/unit/daemon/store/a1b-service.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/closed-at.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round2.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round3.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round4.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round5.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
 wait	packages/core/kernel/tests/unit/app/plugins/plugins-settings.test.tsx
 process	packages/core/kernel/tests/unit/contract/test-build-skips-passkey.test.ts
@@ -33,11 +21,6 @@ process	packages/core/kernel/tests/unit/worker-db-local.test.ts
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules-press.test.tsx
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules.test.tsx
 wait	packages/plugins/accounts/tests/unit/app/waiting-actions-spinner.test.tsx
-wait	packages/plugins/agenda/tests/unit/app/agenda-half.test.tsx
-wait	packages/plugins/agenda/tests/unit/app/agenda-screens.test.tsx
-wait	packages/plugins/agenda/tests/unit/app/features/places-page.test.tsx
-wait	packages/plugins/agenda/tests/unit/app/ferret-store.test.ts
-wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
 wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
 wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/browser-panel-instance-tabs.test.tsx

@@ -135,7 +135,10 @@ const load = async (component: unknown, props: unknown = {}): Promise<void> => {
     </RouterProvider>,
   );
   // The module arrives (the view may then draw, wait on its machine, or throw into the boundary: only the load is asserted).
-  for (let turn = 0; turn < 5; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+  // The lazy module is a file read: turns of the loop, until the placeholder has gone (or a bounded number of them).
+  for (let turn = 0; turn < 500 && view.container.querySelector('[data-loading]') !== null; turn += 1)
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
+  await interact(() => new Promise(resolve => setImmediate(resolve)));
   await view.unmount();
   view = null;
 };
