@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test('a crash preserves .gitignore until its ignored siblings are gone', async () => {
+test.concurrent('a crash preserves .gitignore until its ignored siblings are gone', async () => {
   const f = await fixture();
   await mkdir(path.join(f.target, 'node_modules'));
   await Bun.write(path.join(f.target, 'node_modules', 'a'), 'first');
@@ -51,7 +51,7 @@ test('a crash preserves .gitignore until its ignored siblings are gone', async (
   expect(f.row().removedAt).toBeString();
 });
 
-test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktree'] as const)(
+test.concurrent.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktree'] as const)(
   'a resumed purge keeps %s work even after .git was unlinked',
   async kind => {
     const f = await fixture();

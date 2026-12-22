@@ -10,7 +10,7 @@ afterAll(cleanupTempDirectories);
 const yes = answering(async () => true);
 
 // One trashed world: a refused purge deletes nothing, and only the pinner it is handed differs between the rows.
-test('purge refuses a changed checkout, git, common or string metadata pin', async () => {
+test.concurrent('purge refuses a changed checkout, git, common or string metadata pin', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -45,7 +45,7 @@ test('purge refuses a changed checkout, git, common or string metadata pin', asy
 });
 
 // shard-1 keeps one refusal for a Git operation in flight, so git-gateway's throw for it stays covered in the group that owns the adapter.
-test('automatic trash keeps a Git operation in flight', async () => {
+test.concurrent('automatic trash keeps a Git operation in flight', async () => {
   const f = await fixture();
   const request = await f.request();
   await Bun.write(path.join(f.row().gitDir, 'MERGE_HEAD'), 'busy');

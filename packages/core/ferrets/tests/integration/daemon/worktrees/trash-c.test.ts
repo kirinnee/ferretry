@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test('a new occupant of the original path holds purge as well as restore', async () => {
+test.concurrent('a new occupant of the original path holds purge as well as restore', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -19,7 +19,7 @@ test('a new occupant of the original path holds purge as well as restore', async
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test('trash cannot adopt a missing journal identity or a changed ownership marker', async () => {
+test.concurrent('trash cannot adopt a missing journal identity or a changed ownership marker', async () => {
   const { RetainedQuarantine } = await import('../../../../daemon/adapters/worktrees/retained-quarantine.ts');
   const f = await fixture();
   await f.trash();
@@ -35,7 +35,7 @@ test('trash cannot adopt a missing journal identity or a changed ownership marke
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test('a crash before Git creates its prune lock is abandoned without moving anything', async () => {
+test.concurrent('a crash before Git creates its prune lock is abandoned without moving anything', async () => {
   const f = await fixture();
   const run = f.io.git.runBytes;
   f.io.git.runBytes = async (program, args, options) => {
@@ -52,7 +52,7 @@ test('a crash before Git creates its prune lock is abandoned without moving anyt
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('purge resumes its authorized deletion after a crash removes the checkout Git backlink', async () => {
+test.concurrent('purge resumes its authorized deletion after a crash removes the checkout Git backlink', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);

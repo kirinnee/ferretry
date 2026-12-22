@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
+test.concurrent.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
   'unknown private-ref evidence %s keeps trash restorable',
   async kind => {
     const f = await fixture();
@@ -44,7 +44,7 @@ test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'out
   },
 );
 
-test('each purge chunk excludes a new ferret launch in the held checkout', async () => {
+test.concurrent('each purge chunk excludes a new ferret launch in the held checkout', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -78,7 +78,7 @@ test('each purge chunk excludes a new ferret launch in the held checkout', async
   expect(f.row().removedAt).toBeString();
 });
 
-test('missing launch exclusion keeps a held checkout restorable', async () => {
+test.concurrent('missing launch exclusion keeps a held checkout restorable', async () => {
   const f = await fixture(undefined, false);
   await f.trash();
   f.clock.advance(7 * 86400000);

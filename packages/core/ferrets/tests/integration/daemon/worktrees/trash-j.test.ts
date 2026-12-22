@@ -12,7 +12,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test('a crash after the owner marker unlink finishes metadata by its recorded directory identity', async () => {
+test.concurrent('a crash after the owner marker unlink finishes metadata by its recorded directory identity', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -33,7 +33,7 @@ test('a crash after the owner marker unlink finishes metadata by its recorded di
   expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
 
-test('an occupied original name leaves restore held, and listing never retries its refusal', async () => {
+test.concurrent('an occupied original name leaves restore held, and listing never retries its refusal', async () => {
   const f = await fixture();
   await f.trash();
   await mkdir(f.target);
@@ -43,7 +43,7 @@ test('an occupied original name leaves restore held, and listing never retries i
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test('moving only a project repository preserves trash and tells restore where the bytes remain', async () => {
+test.concurrent('moving only a project repository preserves trash and tells restore where the bytes remain', async () => {
   const f = await fixture();
   await f.trash();
   const before = f.row(),
@@ -64,7 +64,7 @@ test('moving only a project repository preserves trash and tells restore where t
   }
 });
 
-test('an original name occupied at the inverse rename leaves a held refusal instead of a deferred restore', async () => {
+test.concurrent('an original name occupied at the inverse rename leaves a held refusal instead of a deferred restore', async () => {
   const f = await fixture();
   await f.trash();
   const restore = f.io.fileSystem.restoreQuarantine;
@@ -80,7 +80,7 @@ test('an original name occupied at the inverse rename leaves a held refusal inst
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test.each(['ferret', 'terminal'] as const)(
+test.concurrent.each(['ferret', 'terminal'] as const)(
   'a %s arriving between one-second deletion samples stops a purge',
   async kind => {
     let elapsed = 0;
@@ -109,7 +109,7 @@ test.each(['ferret', 'terminal'] as const)(
   },
 );
 
-test('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
+test.concurrent('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();

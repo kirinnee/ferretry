@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.each([
+test.concurrent.each([
   'ferret',
   'terminal',
   'unknown-roster',
@@ -36,7 +36,7 @@ test.each([
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('worktree-local refs keep automatic trash restorable instead of deleting its metadata', async () => {
+test.concurrent('worktree-local refs keep automatic trash restorable instead of deleting its metadata', async () => {
   const f = await fixture();
   await f.trash();
   const row = f.row(),
@@ -53,7 +53,7 @@ test('worktree-local refs keep automatic trash restorable instead of deleting it
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('a private packed-ref file also preserves the checkout and metadata', async () => {
+test.concurrent('a private packed-ref file also preserves the checkout and metadata', async () => {
   const f = await fixture();
   await f.trash();
   const row = f.row();

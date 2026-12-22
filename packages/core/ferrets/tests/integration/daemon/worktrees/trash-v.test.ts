@@ -35,7 +35,7 @@ function withJournalProbe(f: Awaited<ReturnType<typeof fixture>>, inspect: (row:
   });
 }
 
-test('a pending restore whose checkout identity changed at the pin refuses as incomplete', async () => {
+test.concurrent('a pending restore whose checkout identity changed at the pin refuses as incomplete', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);

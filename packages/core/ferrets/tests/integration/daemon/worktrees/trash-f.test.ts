@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test('automatic trash refuses malformed Git metadata before recording any move', async () => {
+test.concurrent('automatic trash refuses malformed Git metadata before recording any move', async () => {
   const f = await fixture();
   const request = await f.request();
   const run = f.io.git.runBytes;
@@ -26,7 +26,7 @@ test('automatic trash refuses malformed Git metadata before recording any move',
   expect(f.row().trash).toBeUndefined();
 });
 
-test('the next hourly purge settles a real rename interrupted before its held record', async () => {
+test.concurrent('the next hourly purge settles a real rename interrupted before its held record', async () => {
   const f = await fixture();
   const move = f.io.fileSystem.quarantineRename;
   f.io.fileSystem.quarantineRename = async (...args) => {
@@ -42,7 +42,7 @@ test('the next hourly purge settles a real rename interrupted before its held re
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
 });
 
-test.each(
+test.concurrent.each(
   (['--assume-unchanged', '--skip-worktree'] as const).flatMap(flag =>
     (['move', 'purge'] as const).map(stage => [flag, stage] as const),
   ),

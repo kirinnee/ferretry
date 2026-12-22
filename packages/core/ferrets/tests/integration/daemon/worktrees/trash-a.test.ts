@@ -12,7 +12,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test('real process cwd facts hold only a containing folder and unreadable facts give the declared opinion', async () => {
+test.concurrent('real process cwd facts hold only a containing folder and unreadable facts give the declared opinion', async () => {
   const real = nodeHostFacts({ platform: 'linux' });
   const cwd = await real.procWorkingDirectory(process.pid);
   expect(cwd).toBeString();
@@ -33,7 +33,7 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
-test('trash locks registration, retains ignored bytes, survives prune, and one command restores everything', async () => {
+test.concurrent('trash locks registration, retains ignored bytes, survives prune, and one command restores everything', async () => {
   const f = await fixture();
   const move = f.io.fileSystem.quarantineRename;
   f.io.fileSystem.quarantineRename = async (...args) => {
@@ -69,7 +69,7 @@ test('trash locks registration, retains ignored bytes, survives prune, and one c
   await expect(restart.trash!.restore(f.target)).rejects.toThrow();
 });
 
-test.each(['.env', 'notes/private'])('valuable ignored %s and its name are preserved', async name => {
+test.concurrent.each(['.env', 'notes/private'])('valuable ignored %s and its name are preserved', async name => {
   const f = await fixture();
   await mkdir(path.dirname(path.join(f.target, name)), { recursive: true });
   await Bun.write(path.join(f.target, name), 'valuable');
@@ -79,7 +79,7 @@ test.each(['.env', 'notes/private'])('valuable ignored %s and its name are prese
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('a repository stash survives both retaining and purging a clean checkout', async () => {
+test.concurrent('a repository stash survives both retaining and purging a clean checkout', async () => {
   const f = await fixture();
   await Bun.write(path.join(f.target, 'README.md'), 'private change');
   await setupGit(f.target, 'stash', 'push', '-qm', 'keep me');
@@ -91,7 +91,7 @@ test('a repository stash survives both retaining and purging a clean checkout', 
   expect(await setupGit(f.repository.root, 'rev-parse', 'refs/stash')).toBe(stash);
 });
 
-test('a taken original path refuses restore and purge never traverses a replaced trash link', async () => {
+test.concurrent('a taken original path refuses restore and purge never traverses a replaced trash link', async () => {
   const f = await fixture();
   await f.trash();
   await mkdir(f.target);
@@ -108,7 +108,7 @@ test('a taken original path refuses restore and purge never traverses a replaced
   await f.built.trash!.restore(f.target);
 });
 
-test('seven-day purge is identity bound, removes only its quarantine and metadata, and retains branch', async () => {
+test.concurrent('seven-day purge is identity bound, removes only its quarantine and metadata, and retains branch', async () => {
   const f = await fixture();
   await f.trash();
   await f.built.trash!.purge(yes);

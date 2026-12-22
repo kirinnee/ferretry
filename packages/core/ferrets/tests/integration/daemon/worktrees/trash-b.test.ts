@@ -9,7 +9,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
+test.concurrent('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
   for (const after of [false, true]) {
     const f = await fixture();
     const move = f.io.fileSystem.quarantineRename;
@@ -33,7 +33,7 @@ test('a crash after rename settles as held; a crash before rename restores the o
   }
 });
 
-test('readable process inside retained quarantine defers purge and keeps its journal', async () => {
+test.concurrent('readable process inside retained quarantine defers purge and keeps its journal', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -46,7 +46,7 @@ test('readable process inside retained quarantine defers purge and keeps its jou
   expect(f.row().removedAt).toBeString();
 });
 
-test('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
+test.concurrent('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
   const f = await fixture();
   const request = await f.request();
   await f.built.trash!.trash(request, yes);
@@ -56,7 +56,7 @@ test('neither normal reconciliation nor a second trash call deletes a retained q
   expect((await f.built.routes['GET /v1/worktrees/trash']({} as never)).status).toBe(200);
 });
 
-test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
+test.concurrent.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
   'automatic trash refuses %s work',
   async kind => {
     const f = await fixture();

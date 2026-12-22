@@ -11,7 +11,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test('full metadata proof is sampled between ordinary unlinks and repeated at .git and the root', async () => {
+test.concurrent('full metadata proof is sampled between ordinary unlinks and repeated at .git and the root', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
@@ -58,7 +58,7 @@ test('full metadata proof is sampled between ordinary unlinks and repeated at .g
   expect(f.row().removedAt).toBeString();
 });
 
-test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner token', async relative => {
+test.concurrent.each(['.git', ''])('the final %j boundary rechecks a lock and the owner token', async relative => {
   for (const changed of ['locked', 'worktree-owner']) {
     const f = await fixture({ elapsedMs: () => 0 });
     await f.trash();
@@ -80,7 +80,7 @@ test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner tok
   }
 });
 
-test.each(['entries', 'elapsed'] as const)(
+test.concurrent.each(['entries', 'elapsed'] as const)(
   'a purge hands off its queue by %s only after closing the native walk',
   async kind => {
     let elapsed = 0;
@@ -121,7 +121,7 @@ test.each(['entries', 'elapsed'] as const)(
   },
 );
 
-test('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
+test.concurrent('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
@@ -153,7 +153,7 @@ test('after a purge queue handoff the registry is rechecked before the next unli
   expect(await f.io.fileSystem.type(held)).toBe('directory');
 });
 
-test('a subtree moved outside during a handoff is never reached by the reopened walk', async () => {
+test.concurrent('a subtree moved outside during a handoff is never reached by the reopened walk', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await mkdir(path.join(f.target, 'node_modules', 'cache'), { recursive: true });

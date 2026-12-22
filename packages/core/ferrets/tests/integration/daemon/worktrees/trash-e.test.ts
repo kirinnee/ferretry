@@ -3,7 +3,7 @@ import { cleanupTempDirectories } from '../support/repository.ts';
 
 afterAll(cleanupTempDirectories);
 
-test('a failed checkout identity read releases both the child and held directory descriptors', async () => {
+test.concurrent('a failed checkout identity read releases both the child and held directory descriptors', async () => {
   const { createKernelWorktreeHostIo } = await import('../../../../daemon/adapters/worktrees/kernel-host-io.ts');
   for (const broken of ['open', 'identity'] as const) {
     let heldClosed = 0;
