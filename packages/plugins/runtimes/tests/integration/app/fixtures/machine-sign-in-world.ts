@@ -15,6 +15,7 @@ import { RUNTIME_ITEMS, PROFILE_ITEMS } from '../../../../contract/index.ts';
 export async function machineSignInWorld() {
   const key = HarnessKeySchema.parse('antigravity');
   const logins = fakeLogins([]);
+  const loginChanges = fakeLoginChanges();
   class Registered extends FakeFerrets {
     override harnesses() {
       return ['claude-code', 'codex', key];
@@ -65,7 +66,7 @@ export async function machineSignInWorld() {
     fakes: {
       ferrets: new Registered(),
       logins,
-      loginChanges: fakeLoginChanges(),
+      loginChanges,
       loginEnvImport: fakeLoginEnvImport(),
       vault: new FakeVault(),
     },
@@ -98,6 +99,7 @@ export async function machineSignInWorld() {
     call,
     close: () => host.stop(),
     state: () => ({
+      loginChanges: [...loginChanges.staged],
       runtimes: [...(kernel?.config.collection(RUNTIME_ITEMS as never).keys() ?? [])],
       profiles: [...(kernel?.config.collection(PROFILE_ITEMS as never).keys() ?? [])],
     }),

@@ -137,6 +137,9 @@ describe('Voice mode inline', () => {
       expect(await tab.evaluate(() => (window as unknown as { __reading: () => string }).__reading())).not.toBe(
         'reading',
       );
+      // And the machine and the microphone are really let go: the stream is closed and the microphone stopped, once each.
+      const ended = await fakeOf();
+      expect({ closed: ended.closed.length, micStopped: ended.micStopped }).toEqual({ closed: 1, micStopped: 1 });
       expect(problems).toEqual([]);
     } finally {
       await context.close();

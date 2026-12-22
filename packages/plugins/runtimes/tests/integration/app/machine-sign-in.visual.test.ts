@@ -118,6 +118,7 @@ it('offers Antigravity with no login on the machine, makes one runtime with no l
     await page.waitForSelector('[data-add-runtime-done]');
     const after = await state();
     expect(after.runtimes).toHaveLength(1);
+    expect(after.loginChanges, 'no login was made or changed for it').toEqual([]);
     // One per machine: the same page offers it no more.
     await page.reload();
     await page.waitForSelector('[data-add-runtime-no-logins]');
