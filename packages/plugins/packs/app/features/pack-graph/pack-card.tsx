@@ -21,11 +21,21 @@ import { MemberName, StateLabel, useActions } from './helper-card.tsx';
 type Member = PackRow | PackSelfRow;
 
 /** The chip a ferret with many helpers ends with: its waiting ones folded, "+6 waiting". The whole node is the control. */
-export function PackMore({ count, word }: { readonly count: number; readonly word: string }) {
+export function PackMore({
+  count,
+  word,
+  open,
+}: {
+  readonly count: number;
+  readonly word: string;
+  readonly open: boolean;
+}) {
   return (
-    <div className="fy-tx-chip fy-tx-more" title={`Show ${count} ${word}`}>
+    <div className="fy-tx-chip fy-tx-more" title={`${open ? 'Fold' : 'Show'} ${count} ${word}`}>
       <b>
-        +{count} {word}
+        {open ? 'Fold' : '+'}
+        {open ? ' ' : ''}
+        {count} {word}
       </b>
     </div>
   );

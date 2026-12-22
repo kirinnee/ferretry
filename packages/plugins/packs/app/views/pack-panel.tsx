@@ -160,7 +160,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
         hrefOf: id => latest.current.link.hrefOf(id),
         open: id => latest.current.openChat(id),
         toggle: id => {
-          if (id.startsWith('more:')) setUnfolded(current => new Set(current).add(id.slice('more:'.length)));
+          if (id.startsWith('more:')) setUnfolded(current => withToggled(current, id.slice('more:'.length)));
           else setChosenOpen(current => withToggled(current ?? openRef.current, id));
         },
         report: setReport,
@@ -278,7 +278,13 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                               const node = tree.nodes.get(id);
                               if (node === undefined) return null;
                               if (node.more !== undefined)
-                                return <PackMore count={node.more.count} word={node.more.word} />;
+                                return (
+                                  <PackMore
+                                    count={node.more.count}
+                                    open={node.more.open === true}
+                                    word={node.more.word}
+                                  />
+                                );
                               return info.chip ? (
                                 <PackChip member={node.member} />
                               ) : (

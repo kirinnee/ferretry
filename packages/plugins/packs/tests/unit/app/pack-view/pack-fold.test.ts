@@ -206,13 +206,22 @@ describe('many helpers: the waiting ones fold into one chip', () => {
     expect(tree.nodes.has('waiting1')).toBe(true);
     expect(tree.nodes.has('ask')).toBe(true);
   });
-  it('folds nothing for eight children or fewer, for one lonely waiting ferret, or once the reader unfolded it', () => {
+  it('folds nothing for eight children or fewer, or for one lonely waiting ferret', () => {
     expect(packTree([], [lead, ...kids(8, 'waiting')]).nodes.has('more:lead')).toBe(false);
     expect(packTree([], [lead, ...kids(7, 'running'), ...kids(2, 'waiting').slice(0, 1)]).nodes.has('more:lead')).toBe(
       false,
     );
     const many = [lead, ...kids(5, 'running'), ...kids(5, 'waiting')];
     expect(packTree([], many).nodes.has('more:lead')).toBe(true);
-    expect(packTree([], many, new Set(['lead'])).nodes.has('more:lead')).toBe(false);
+  });
+  it('once the reader unfolded them every child is drawn and the chip stays last, saying it folds them again, hiding and adding nothing', () => {
+    const many = [lead, ...kids(5, 'running'), ...kids(5, 'waiting')];
+    const folded = packTree([], many);
+    const open = packTree([], many, new Set(['lead']));
+    expect(open.nodes.get('lead')?.children).toHaveLength(11);
+    expect(open.nodes.get('lead')?.children.at(-1)).toBe('more:lead');
+    expect(open.nodes.get('more:lead')?.more).toEqual({ count: 5, word: 'waiting', parent: 'lead', open: true });
+    expect(belowOf(open).get('lead')?.below).toBe(10);
+    expect(belowOf(folded).get('lead')?.below).toBe(5 + 5);
   });
 });

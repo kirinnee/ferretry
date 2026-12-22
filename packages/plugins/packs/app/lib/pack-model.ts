@@ -278,7 +278,13 @@ export interface PackNode {
    * ("+6 waiting"). `member` is then only the first ferret it hides, so that it is never undefined; `count` is every ferret it
    * hides, the folded ones and everything under them.
    */
-  readonly more?: { readonly count: number; readonly word: string; readonly parent: string };
+  readonly more?: {
+    readonly count: number;
+    readonly word: string;
+    readonly parent: string;
+    /** The reader unfolded them: the chip stays as the last child and folds them again; it hides nothing, so it adds nothing below. */
+    readonly open?: boolean;
+  };
 }
 
 /**
