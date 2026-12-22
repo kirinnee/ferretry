@@ -5,7 +5,7 @@
  * (an in-memory device table, a pair mode that records every attempt), the dispatcher and the clock are fakes.
  */
 
-import { afterEach, beforeEach } from 'bun:test';
+import { onTestFinished } from 'bun:test';
 import {
   type ApiRequest,
   type ApiResponse,
@@ -177,15 +177,6 @@ export async function kernelFixture(): Promise<KernelFixture> {
  * The browser's end of one session: it speaks the kernel's client half of §6 over whatever the carrier gives
  * it — bytes to deliver, and bytes (or an end) it receives — and keeps every frame that crossed the wire.
  */
-/** One token per test: a wait ends with the test that began it (never with a count of rounds, never by the next test's reset). */
-let token = { over: false };
-beforeEach(() => {
-  token = { over: false };
-});
-afterEach(() => {
-  token.over = true;
-});
-
 export class BrowserEnd {
   readonly wire: Uint8Array[] = [];
   readonly records: Record<string, unknown>[] = [];
@@ -262,12 +253,26 @@ export class BrowserEnd {
   /**
    * Settle again and again until `done` holds, or the session has ended (then once more, for what it sent on its way
    * out), or the test is over. The crypto behind every frame is real WebCrypto, which takes real time: a fixed number of
-   * rounds is a guess a busy server loses.
+   * rounds is a guess a busy server loses. The wait holds ITS OWN test's end (`onTestFinished`), not a flag in this
+   * shared support module: Bun loads the module once per process, so a module-level `afterEach` would belong to the
+   * first file that imported it. A wait that gives up says what it was waiting for (`what`).
    */
-  async until(done: () => boolean): Promise<void> {
-    const mine = token;
-    await this.settled();
-    while (!done() && this.end === undefined && !mine.over) await this.settled();
+  async until(done: () => boolean, what: string): Promise<void> {
+    let over = false;
+    onTestFinished(() => {
+      over = true;
+    });
+    const round = async (): Promise<void> => {
+      await settle(4);
+      this.#pull();
+      await this.#inbox;
+      await new Promise(resolve => setTimeout(resolve, 1));
+    };
+    await round();
+    while (!done() && this.end === undefined && !over) await round();
+    // The session ended on its way out: what it said last is still being opened.
+    if (this.end !== undefined && !done()) await round();
+    if (over && !done()) console.warn(`kernel-session: the test ended while waiting for ${what}`);
   }
 
   get keyed(): boolean {
@@ -288,7 +293,7 @@ export class BrowserEnd {
     );
     // The daemon's hello comes from real WebCrypto, which takes real time: wait for it (or for the daemon to end the
     // session, which is its refusal), never for a count of rounds a busy server can outlast.
-    await this.until(() => this.#hello !== undefined || this.end !== undefined);
+    await this.until(() => this.#hello !== undefined || this.end !== undefined, "the daemon's handshake reply");
     const frame = this.#hello;
     if (frame === undefined) return false;
     const hello = session.decodeDaemonHello(frame.payload);
