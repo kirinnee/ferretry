@@ -80,13 +80,13 @@ function machine() {
 }
 
 let view: Mounted | undefined;
-/** True once the running test is over: a wait for a condition ends there (with the test, never with a count of turns). */
-let over = false;
+/** One token per test: a wait ends with the test that began it, never with a count of turns, and never by the next test's reset. */
+let token = { over: false };
 beforeEach(() => {
-  over = false;
+  token = { over: false };
 });
 afterEach(async () => {
-  over = true;
+  token.over = true;
   await view?.unmount();
   view = undefined;
 });
@@ -145,7 +145,8 @@ async function openFlow() {
 
 /** Lets the page and its promises run, inside `act`, until `done` holds (a busy server only makes it later). */
 const until = async (done: () => boolean): Promise<void> => {
-  while (!over && !done()) await interact(async () => await new Promise(resolve => setTimeout(resolve, 1)));
+  const mine = token;
+  while (!mine.over && !done()) await interact(async () => await new Promise(resolve => setTimeout(resolve, 1)));
 };
 const root = (): HTMLElement => must(view, 'a mounted flow').container;
 /** Presses a footer button, then waits until the flow has left this page and the answer is on its way out. */
