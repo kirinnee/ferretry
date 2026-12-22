@@ -53,6 +53,10 @@ const TESTS: Readonly<Record<string, Readonly<Record<string, Allowed>>>> = {
   '@ferretry/plugin-loops': {
     // A round's outcome (passed, tripped) lands on a real Board task.
     'tests/unit/rounds-board-outcome.test.ts': { '@ferretry/plugin-board': BOARD_FACTS },
+    // The Ask to merged lane replay, checked at every step against the lane Board's own writers store.
+    'tests/unit/ask-to-merged-history.test.ts': {
+      '@ferretry/plugin-board': [...BOARD_FACTS, 'daemon/lib/work/plan-writes.ts'],
+    },
   },
 };
 
