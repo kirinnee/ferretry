@@ -101,7 +101,7 @@
   gap: var(--gap-xs) var(--gap-md);
   min-height: 36px;
 }
-.ctx-vt .ctx-btn {
+.ctx-vt .ctx-view {
   margin-left: auto;
 }
 .ctx-vt .ctx-hint {
@@ -115,7 +115,7 @@
     order: 0;
     flex: 1;
   }
-  .ctx-vt .ctx-btn {
+  .ctx-vt .ctx-view {
     margin-left: 0;
   }
 }
