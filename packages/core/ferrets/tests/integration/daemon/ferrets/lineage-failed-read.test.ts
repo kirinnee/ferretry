@@ -73,6 +73,7 @@ const databasePath = (): string => {
 const boot = async (): Promise<TestHost> =>
   await testHost({
     everyDirectory: true,
+    workerThreads: true,
     plugins: [ferrets, harnessPlugin, runnerPlugin],
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },

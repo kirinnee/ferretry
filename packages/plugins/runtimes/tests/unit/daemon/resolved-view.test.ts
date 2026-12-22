@@ -10,6 +10,7 @@ import {
   nestedBreach,
   nestedLineBreach,
 } from '../../../../../std/tests/support/command-line-family.ts';
+import { FULL_RUN } from '../../support/blocking-sample.ts';
 import { BLOCKING_NESTED_FAMILY } from '../../support/nested-family.ts';
 import { todayFlag, todayServerLine } from './resolved-view-today.ts';
 import { shownWordsR2 } from './command-line-r2.ts';
@@ -560,8 +561,8 @@ describe('resolvedEntries — every command-line shape of a flag and its value (
     const breaches = cases.flatMap(family => familyBreach(family, shownFlags(family.words)) ?? []);
 
     // Assert
-    should(cases.filter(family => family.secret).length).be.above(1000);
-    should(cases.filter(family => !family.secret).length).be.above(1000);
+    should(cases.filter(family => family.secret).length).be.above(FULL_RUN ? 1000 : 50);
+    should(cases.filter(family => !family.secret).length).be.above(FULL_RUN ? 1000 : 50);
     should(breaches).deepEqual([]);
   });
 
@@ -711,8 +712,8 @@ describe('resolvedEntries — every nested credential shape (ruling #40, generat
       });
 
       // Assert
-      should(cases.filter(family => family.secret).length).be.above(1000);
-      should(cases.filter(family => !family.secret).length).be.above(1000);
+      should(cases.filter(family => family.secret).length).be.above(FULL_RUN ? 1000 : 50);
+      should(cases.filter(family => !family.secret).length).be.above(FULL_RUN ? 1000 : 50);
       should(breaches).deepEqual([]);
     },
     NESTED_FAMILY_MS,

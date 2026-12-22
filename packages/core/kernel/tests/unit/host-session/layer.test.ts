@@ -23,8 +23,6 @@ import {
 import { fixture, pairedDevice, serving, settle, TestClient } from './harness.ts';
 import { relayCrypto, stubbedCrypto } from './identities.ts';
 
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
-
 const req = (id: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   t: 'req',
   id,
@@ -357,7 +355,7 @@ describe('the session layer: flow control', () => {
       await first.send(req(1));
       await started;
       await second.send(req(1));
-      await wait(60);
+      await settle();
       expect(peak).toBe(1);
       release();
       await first.pump();
@@ -765,7 +763,7 @@ describe('the session layer: requests', () => {
     const before = client.records.length;
     await client.send(req(1));
     // Let the answer be queued and sealed, but do not pull it yet.
-    await wait(60);
+    await settle();
     held = true;
     await client.pump();
     expect(client.records.length).toBe(before);
@@ -789,7 +787,7 @@ describe('the session layer: requests', () => {
         const before = client.records.length;
         await client.send(req(1));
         // Queue and seal the original answer without pulling it from the carrier yet.
-        await wait(60);
+        await settle();
         if (change === 'body') plain.body = 'withheld';
         else if (change === 'status') plain.status = 403;
         else if (change === 'header value') plain.headers.set('a', 'changed');
@@ -825,7 +823,7 @@ describe('the session layer: requests', () => {
     const { client } = await serving(fx);
     const before = client.records.length;
     await client.send(req(1));
-    await wait(60);
+    await settle();
     headers.set('x-fixture', 'after');
     await client.pump();
     expect(client.records.length).toBe(before);
@@ -994,7 +992,7 @@ describe('the session layer: streams', () => {
     const client = await streaming(fx);
     let allowed = true;
     handler.downstream?.send(utf8Bytes('pane'), () => allowed);
-    await wait(60);
+    await settle();
     allowed = false;
     await client.pump();
     expect(client.records.filter(record => record['t'] === 'data')).toHaveLength(0);

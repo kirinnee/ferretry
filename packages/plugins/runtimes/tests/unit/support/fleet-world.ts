@@ -7,6 +7,7 @@
  *   <parent>/person/.claude     a person's own Claude home (a `harness-home` source)
  *   <parent>/person/.codex      a person's own Codex home
  */
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,7 +46,7 @@ export async function cleanupWorlds(): Promise<void> {
 
 export async function fleetWorld(): Promise<FleetWorld> {
   // realpath: macOS hands out /var/… for /private/var/…, and a folder compared by path must be canonical.
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'fy-fleet-world-')));
+  const parent = await realpath(await mkdtemp(join(scratchBase(), 'fy-fleet-world-')));
   const home = join(parent, 'fy-home');
   const person = join(parent, 'person');
   await mkdir(join(home, 'fleet'), { recursive: true });
@@ -100,4 +101,12 @@ export async function fleetWorld(): Promise<FleetWorld> {
   };
   made.push(world);
   return world;
+}
+
+/**
+ * Where a world is made: memory-backed where the host has it (`/dev/shm`), because the provisioner `fsync`s every file
+ * and folder it writes and a disk makes a test wait on that for nothing; the temp directory anywhere else.
+ */
+function scratchBase(): string {
+  return existsSync('/dev/shm') ? '/dev/shm' : tmpdir();
 }
