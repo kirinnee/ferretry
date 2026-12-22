@@ -281,29 +281,33 @@ export function AnalyticsMetricChart({
           </>
         )}
       </div>
-      <table className="sr-only">
-        <caption>{title}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Point</th>
-            {series.map(entry => (
-              <th key={entry.key} scope="col">
-                {entry.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {points.map(point => (
-            <tr key={point.key}>
-              <th scope="row">{point.label}</th>
-              {series.map((entry, index) => (
-                <td key={entry.key}>{point.texts?.[index] ?? format(point.values[index] ?? 0)}</td>
+      {/* A table ignores the 1 px height of `sr-only` and with many rows stood thousands of pixels tall, so the page scrolled far
+          past its end: the table lives in a box that keeps the 1 px, and a screen reader still reads every row. */}
+      <div className="sr-only">
+        <table>
+          <caption>{title}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Point</th>
+              {series.map(entry => (
+                <th key={entry.key} scope="col">
+                  {entry.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {points.map(point => (
+              <tr key={point.key}>
+                <th scope="row">{point.label}</th>
+                {series.map((entry, index) => (
+                  <td key={entry.key}>{point.texts?.[index] ?? format(point.values[index] ?? 0)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }
