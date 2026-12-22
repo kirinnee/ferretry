@@ -49,7 +49,7 @@ async function fixture(adopted: boolean) {
 
 for (const adopted of [false, true]) {
   for (const recovering of [false, true]) {
-    test.concurrent(`metadata cleanup resumes after losing its backlink (${adopted ? 'adopted' : 'managed'}, ${recovering ? 'recovery' : 'live'})`, async () => {
+    test(`metadata cleanup resumes after losing its backlink (${adopted ? 'adopted' : 'managed'}, ${recovering ? 'recovery' : 'live'})`, async () => {
       const f = await fixture(adopted);
       const removeTree = f.io.fileSystem.removeTree;
       if (recovering) {
@@ -79,7 +79,7 @@ for (const adopted of [false, true]) {
     });
   }
 
-  test.concurrent(`removal refuses a symlink and parent traversal in a relative Git backlink (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`removal refuses a symlink and parent traversal in a relative Git backlink (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const metadata = f.record().gitDir;
     const elsewhere = path.join(f.repository.root, 'elsewhere', 'nested');
@@ -96,7 +96,7 @@ for (const adopted of [false, true]) {
     expect(await f.io.fileSystem.type(f.target)).toBe('directory');
   });
 
-  test.concurrent(`recovery keeps metadata when the quarantine was moved without repair (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`recovery keeps metadata when the quarantine was moved without repair (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const removeTree = f.io.fileSystem.removeTree;
     f.io.fileSystem.removeTree = async () => {
@@ -113,7 +113,7 @@ for (const adopted of [false, true]) {
     expect(await Bun.file(path.join(moved, 'README.md')).exists()).toBe(true);
   });
 
-  test.concurrent(`an already missing quarantine never stamps checkoutRemoved (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`an already missing quarantine never stamps checkoutRemoved (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const removeTree = f.io.fileSystem.removeTree;
     f.io.fileSystem.removeTree = async (target, expected, beforeDelete) => {
@@ -130,7 +130,7 @@ for (const adopted of [false, true]) {
     expect(await f.io.fileSystem.type(f.record().gitDir)).toBe('directory');
   });
 
-  test.concurrent(`a lock arriving during the backlink read prevents rename (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`a lock arriving during the backlink read prevents rename (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const readText = f.io.fileSystem.readText;
     let installed = false;
@@ -149,7 +149,7 @@ for (const adopted of [false, true]) {
   });
 
   for (const metadata of [false, true]) {
-    test.concurrent(`a lock at the kernel deletion veto keeps ${metadata ? 'metadata' : 'checkout'} (${adopted ? 'adopted' : 'managed'})`, async () => {
+    test(`a lock at the kernel deletion veto keeps ${metadata ? 'metadata' : 'checkout'} (${adopted ? 'adopted' : 'managed'})`, async () => {
       const f = await fixture(adopted);
       const removeTree = f.io.fileSystem.removeTree;
       let installed = false;
@@ -175,7 +175,7 @@ for (const adopted of [false, true]) {
     });
   }
 
-  test.concurrent(`recovery preserves metadata retargeted by Git worktree move (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`recovery preserves metadata retargeted by Git worktree move (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const type = f.io.fileSystem.type;
     const quarantineRename = f.io.fileSystem.quarantineRename;
@@ -201,7 +201,7 @@ for (const adopted of [false, true]) {
     expect((await setupGit(moved, 'rev-parse', '--absolute-git-dir')).trim()).toBe(before.gitDir);
   });
 
-  test.concurrent(`only recorded metadata is deleted and a replacement survives (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`only recorded metadata is deleted and a replacement survives (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const run = f.io.git.runBytes;
     const removeTree = f.io.fileSystem.removeTree;
@@ -229,7 +229,7 @@ for (const adopted of [false, true]) {
     expect(await f.io.fileSystem.type(quarantinePath(f.record()))).toBe('missing');
   });
 
-  test.concurrent(`restart finishes only the durably recorded quarantine (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`restart finishes only the durably recorded quarantine (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const removeTree = f.io.fileSystem.removeTree;
     f.io.fileSystem.removeTree = async (target, expected) => {
@@ -255,7 +255,7 @@ for (const adopted of [false, true]) {
 }
 
 for (const replace of ['quarantine', 'repository'] as const) {
-  test.concurrent(`recovery preserves the checkout when the ${replace} identity changed`, async () => {
+  test(`recovery preserves the checkout when the ${replace} identity changed`, async () => {
     const f = await fixture(true);
     const removeTree = f.io.fileSystem.removeTree;
     f.io.fileSystem.removeTree = async () => {
@@ -284,7 +284,7 @@ for (const replace of ['quarantine', 'repository'] as const) {
   });
 }
 
-test.concurrent('removal preserves an unrelated stale Git metadata entry', async () => {
+test('removal preserves an unrelated stale Git metadata entry', async () => {
   const f = await fixture(false);
   const other = path.join(f.repository.root, 'unrelated');
   await setupGit(f.repository.root, 'worktree', 'add', '-b', 'unrelated/keep', other);
@@ -296,7 +296,7 @@ test.concurrent('removal preserves an unrelated stale Git metadata entry', async
   expect(await f.io.fileSystem.type(f.record().gitDir)).toBe('missing');
 });
 
-test.concurrent('a replaced metadata directory is preserved after checkout deletion', async () => {
+test('a replaced metadata directory is preserved after checkout deletion', async () => {
   const f = await fixture(false);
   const removeTree = f.io.fileSystem.removeTree;
   f.io.fileSystem.removeTree = async (target, expected) => {
@@ -314,7 +314,7 @@ test.concurrent('a replaced metadata directory is preserved after checkout delet
   expect(f.record().removalStartedAt).toBeString();
 });
 
-test.concurrent('a second removal cannot replace an unresolved identity journal', async () => {
+test('a second removal cannot replace an unresolved identity journal', async () => {
   const f = await fixture(false);
   const removeTree = f.io.fileSystem.removeTree;
   f.io.fileSystem.removeTree = async () => {
@@ -335,7 +335,7 @@ test.concurrent('a second removal cannot replace an unresolved identity journal'
 });
 
 for (const adopted of [false, true]) {
-  test.concurrent(`recovery keeps a quarantine when its metadata is missing (${adopted ? 'adopted' : 'managed'})`, async () => {
+  test(`recovery keeps a quarantine when its metadata is missing (${adopted ? 'adopted' : 'managed'})`, async () => {
     const f = await fixture(adopted);
     const removeTree = f.io.fileSystem.removeTree;
     f.io.fileSystem.removeTree = async () => {
@@ -352,7 +352,7 @@ for (const adopted of [false, true]) {
   });
 
   for (const boundary of ['quarantine', 'delete'] as const) {
-    test.concurrent(`a late lock preserves the checkout before ${boundary} (${adopted ? 'adopted' : 'managed'})`, async () => {
+    test(`a late lock preserves the checkout before ${boundary} (${adopted ? 'adopted' : 'managed'})`, async () => {
       const f = await fixture(adopted);
       const quarantineRename = f.io.fileSystem.quarantineRename;
       if (boundary === 'delete') {
@@ -410,14 +410,14 @@ for (const adopted of [false, true]) {
 for (const adopted of [false, true]) {
   const label = adopted ? 'adopted' : 'managed';
 
-  test.concurrent(`no removal identity is taken of a worktree with a directory missing (${label})`, async () => {
+  test(`no removal identity is taken of a worktree with a directory missing (${label})`, async () => {
     const f = await fixture(adopted);
     expect(await removalIdentity(f.io.fileSystem, f.record())).toMatchObject({ checkout: expect.any(String) });
     await rm(f.target, { recursive: true, force: true });
     expect(await removalIdentity(f.io.fileSystem, f.record())).toBeUndefined();
   });
 
-  test.concurrent(`removal refuses metadata whose backlink names another checkout (${label})`, async () => {
+  test(`removal refuses metadata whose backlink names another checkout (${label})`, async () => {
     const f = await fixture(adopted);
     const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
     await Bun.write(path.join(f.record().gitDir, 'gitdir'), `${path.join(f.repository.root, 'elsewhere', '.git')}\n`);
@@ -426,7 +426,7 @@ for (const adopted of [false, true]) {
     );
   });
 
-  test.concurrent(`metadata removal that leaves the metadata in place is not taken as done (${label})`, async () => {
+  test(`metadata removal that leaves the metadata in place is not taken as done (${label})`, async () => {
     const f = await fixture(adopted);
     const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
     const files = { ...f.io.fileSystem, removeTree: async () => 'deleted' as const };
@@ -436,7 +436,7 @@ for (const adopted of [false, true]) {
     expect(await f.io.fileSystem.type(f.record().gitDir)).toBe('directory');
   });
 
-  test.concurrent(`recovery only writes the tombstone once every trace is gone, and not for a replaced repository (${label})`, async () => {
+  test(`recovery only writes the tombstone once every trace is gone, and not for a replaced repository (${label})`, async () => {
     const f = await fixture(adopted);
     const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
     const entry = { ...f.record(), removalIdentity: { ...identity, checkoutRemoved: true as const } };
@@ -449,7 +449,7 @@ for (const adopted of [false, true]) {
     await expect(recoverQuarantine(f.io.fileSystem, replaced)).rejects.toThrow('the recorded repository was replaced');
   });
 
-  test.concurrent(`recovery has nothing to do when the removal never began and the checkout is untouched (${label})`, async () => {
+  test(`recovery has nothing to do when the removal never began and the checkout is untouched (${label})`, async () => {
     const f = await fixture(adopted);
     const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
     const entry = { ...f.record(), removalIdentity: identity };
