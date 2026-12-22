@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { buildLeadReport, leadMessage } from '../../daemon/lib/lead-report.ts';
+import { buildLeadReport, causeDetail, leadMessage } from '../../daemon/lib/lead-report.ts';
 import { type SpendCapEvent, spendCapRequests } from '../../daemon/lib/spend-cap-leads.ts';
 import type { WardenSessionView } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
@@ -51,6 +51,8 @@ describe('spendCapRequests', () => {
       ['c', 'budget:work:daily:2026-12-23T00:00:00.000Z:other', true],
     ]);
     should(requests[0]?.cause).match({ kind: 'spend_cap', ferrets: [{ id: 'a' }, { id: 'b' }] });
+    // What tells one occurrence from another is the period it resets: a new period is a new line.
+    should(requests.map(request => causeDetail(request.cause))).eql(Array(2).fill('Wed 00:00 (America/Los_Angeles)'));
   });
 
   it('should skip a ferret with no live autonomous lead: a top-level one, an interactive lead, a finished lead', () => {

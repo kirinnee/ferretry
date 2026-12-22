@@ -65,10 +65,10 @@ export default definePlugin({
   kinds: ['command', 'view'],
   words: USAGE_WORDS,
 
-  needs: { ferrets: FerretsPort, conversation: ConversationPort, logins: LoginsPort, asks: AsksPortV2 },
+  needs: { ferrets: FerretsPort, conversation: ConversationPort, logins: LoginsPort },
   // The Context view's "Suggest lesson" files a suggestion through Lessons' own route; without Lessons the call is refused.
   // Calls (Time) reads the call meter of Terminals; without Terminals, or on a daemon with no meter, CPU and memory are not shown.
-  uses: { lessons: LessonsPort, terminals: TerminalsPort },
+  uses: { lessons: LessonsPort, terminals: TerminalsPort, asks: AsksPortV2 },
   provides: { usage: UsagePort },
 
   actions: {

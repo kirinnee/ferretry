@@ -266,8 +266,9 @@ export default implementDaemon(manifest, {
           (await needs.logins.list().catch(() => undefined))?.machine ?? 'this machine',
         );
         // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
-        // (a failed raise throws: nothing is told yet, and the next tick tries again).
-        await needs.asks.raise(
+        // (a failed raise throws: nothing is told yet, and the next tick tries again). Asks is a core piece: only a bare test
+        // host has none, and then there is no agenda to put it on.
+        await uses.asks.current()?.raise(
           {
             kind: 'notice',
             title: text.title,

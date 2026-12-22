@@ -27,28 +27,25 @@ export function spendCapRequests(
   event: SpendCapEvent,
   fleet: ReadonlyMap<string, WardenSessionView>,
 ): readonly LeadRequest[] {
-  const byLead = new Map<string, LeadFerret[]>();
+  const byLead = new Map<string, { readonly first: LeadFerret; readonly ferrets: LeadFerret[] }>();
   for (const ferret of event.stopped) {
     const lead = leadOf(ferret.id, fleet);
-    if (lead !== undefined) byLead.set(lead, [...(byLead.get(lead) ?? []), ferret]);
+    if (lead === undefined) continue;
+    const held = byLead.get(lead) ?? { first: ferret, ferrets: [] };
+    held.ferrets.push(ferret);
+    byLead.set(lead, held);
   }
-  return [...byLead].flatMap(([lead, ferrets]) => {
-    const first = ferrets[0];
-    if (first === undefined) return [];
-    return [
-      {
-        sessionId: first.id,
-        causeKey: `${event.ref}:${lead}`,
-        leadOnly: true as const,
-        cause: {
-          kind: 'spend_cap' as const,
-          login: event.login,
-          period: event.period,
-          limit: event.limit,
-          resets: event.resets,
-          ferrets,
-        },
-      },
-    ];
-  });
+  return [...byLead].map(([lead, { first, ferrets }]) => ({
+    sessionId: first.id,
+    causeKey: `${event.ref}:${lead}`,
+    leadOnly: true as const,
+    cause: {
+      kind: 'spend_cap' as const,
+      login: event.login,
+      period: event.period,
+      limit: event.limit,
+      resets: event.resets,
+      ferrets,
+    },
+  }));
 }

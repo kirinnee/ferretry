@@ -73,7 +73,7 @@ async function world() {
     plugins: [usage, warden],
     clock: fixedClock(NOW),
     fakes: { ferrets, conversation, logins, vault: new FakeVault(), asks },
-    uses: { runtimes: fakeRuntimes(), accounts: { ownerHold: () => false } },
+    uses: { runtimes: fakeRuntimes(), accounts: { ownerHold: () => false }, asks },
     config: {
       'usage.yaml': { timeZone: 'UTC', budgets: { work: { daily: { hard: 5 } } } },
       'warden.yaml': { enabled: true },
