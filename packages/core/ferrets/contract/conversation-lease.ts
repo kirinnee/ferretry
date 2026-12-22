@@ -259,6 +259,12 @@ export interface ConversationLeaseDisk {
   remove(harness: HistoryHarness, conversation: ConversationId): Promise<void>;
   /** Every name in the pool's lease folder; a name that is not a conversation id is skipped by the caller. */
   list(harness: HistoryHarness): Promise<readonly string[]>;
+  /**
+   * When the lease file was last written, in epoch milliseconds; `undefined` when there is none. A claim and a renewal
+   * both rewrite the file, so this is the last time a writer said it was there. Read WITHOUT the lock: it only narrows
+   * what a sweep looks at, and the sweep reads it again under the lock before it removes anything.
+   */
+  modifiedAt(harness: HistoryHarness, conversation: ConversationId): Promise<number | undefined>;
   /** Tells one run of a pid apart from a later process that reuses the number; `undefined` when the pid is gone. */
   startOf(pid: number): Promise<number | undefined>;
 }
@@ -285,6 +291,24 @@ function parsedLease(text: string | undefined, conversation: ConversationId): Co
   return parsed.success && parsed.data.conversation === conversation ? parsed.data : undefined;
 }
 
+/** Whether the session an existing lease names is still writing. */
+export type ConversationStanding = (session: string) => Promise<ConversationHolderStanding>;
+
+/** A lease must have gone a day unwritten before a sweep may remove it. */
+export const LEASE_SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
+/** How many leases a sweep judges and removes in one hold of the pool's lock. */
+export const LEASE_SWEEP_BATCH = 50;
+/** How long a sweep waits between two holds of the lock, so a claimant always gets a turn. */
+export const LEASE_SWEEP_PAUSE_MS = 100;
+
+export interface ConversationLeaseSweepOptions {
+  /** The wait between batches (the daemon's clock; a test's none). */
+  readonly pause: (ms: number) => Promise<void>;
+  readonly olderThanMs?: number;
+  readonly batch?: number;
+  readonly pauseMs?: number;
+}
+
 /** The lease store: decides each claim and release against a {@link ConversationLeaseDisk}, under its lock. */
 export class ConversationLeaseStore {
   constructor(
@@ -296,10 +320,7 @@ export class ConversationLeaseStore {
    * Claims `claim`, or reports the live holder. `standing` answers whether the session an existing lease names is still
    * writing; a caller that cannot know answers `unknown`.
    */
-  async claim(
-    claim: ConversationLeaseClaim,
-    standing: (session: string) => Promise<ConversationHolderStanding>,
-  ): Promise<ConversationLeaseOutcome> {
+  async claim(claim: ConversationLeaseClaim, standing: ConversationStanding): Promise<ConversationLeaseOutcome> {
     const conversation = ConversationIdSchema.parse(claim.conversation);
     return await this.disk.exclusive(claim.harness, async () => {
       const existing = parsedLease(await this.disk.read(claim.harness, conversation), conversation);
@@ -323,22 +344,109 @@ export class ConversationLeaseStore {
     });
   }
 
-  /** Removes every lease `session` holds, in every pool. Returns the conversations it released. */
+  /**
+   * Removes every lease `session` holds, in every pool. Returns the conversations it released.
+   *
+   * The pool's lock is held for ONE lease at a time, never for work that grows with the number of lease files: the
+   * session's leases are found first, without the lock (a list and a read of each file), and each is then re-read under
+   * the lock and removed only if it still names this session — a lease another session took over in between stays.
+   * A lease this session takes while that look runs cannot be lost track of: a session is released once it is over, and
+   * an over session's lease is taken over by any claimant (`decideConversationLease` on a session the daemon calls
+   * `over`, or a dead pid) and removed by the next {@link ConversationLeaseStore.sweep}, so a miss frees nothing it
+   * should have kept and holds nothing against anyone.
+   */
   async releaseSession(session: string): Promise<readonly string[]> {
     const released: string[] = [];
     for (const harness of HistoryHarnessSchema.options) {
-      await this.disk.exclusive(harness, async () => {
-        for (const name of await this.disk.list(harness)) {
-          // The lock, a temporary, and any name this store never writes.
-          const conversation = ConversationIdSchema.safeParse(name).data;
-          if (conversation === undefined) continue;
+      const mine: ConversationId[] = [];
+      for (const name of await this.disk.list(harness)) {
+        // The lock, a temporary, and any name this store never writes.
+        const conversation = ConversationIdSchema.safeParse(name).data;
+        if (conversation === undefined) continue;
+        const lease = parsedLease(await this.disk.read(harness, conversation), conversation);
+        if (lease?.holder.session === session) mine.push(conversation);
+      }
+      for (const conversation of mine) {
+        await this.disk.exclusive(harness, async () => {
           const lease = parsedLease(await this.disk.read(harness, conversation), conversation);
-          if (lease?.holder.session !== session) continue;
+          if (lease?.holder.session !== session) return;
           await this.disk.remove(harness, conversation);
           released.push(lease.conversation);
-        }
-      });
+        });
+      }
     }
     return released;
+  }
+
+  /**
+   * Removes the leases nobody can be writing under any more, and returns how many it removed.
+   *
+   * A lease goes only when it was last written more than a day ago AND {@link decideConversationLease} would let a
+   * stranger take it over — the store's own rule, so a session the daemon knows as live keeps its lease whatever its
+   * recorded pid says — or when it cannot be read at all (which proves no holder). A name that is not a conversation id
+   * is never touched. Candidates are found without the lock; they are removed `batch` at a time, each batch
+   * under one brief hold that judges every lease again, with `pause` between batches.
+   */
+  async sweep(standing: ConversationStanding, options: ConversationLeaseSweepOptions): Promise<number> {
+    const olderThanMs = options.olderThanMs ?? LEASE_SWEEP_AGE_MS;
+    const batch = options.batch ?? LEASE_SWEEP_BATCH;
+    const cutoff = this.now().getTime() - olderThanMs;
+    let removed = 0;
+    for (const harness of HistoryHarnessSchema.options) {
+      const known = new Map<string, Promise<ConversationHolderStanding>>();
+      const remembered: ConversationStanding = async session => {
+        let answer = known.get(session);
+        if (answer === undefined) {
+          answer = standing(session);
+          known.set(session, answer);
+        }
+        return await answer;
+      };
+      const candidates: ConversationId[] = [];
+      for (const name of await this.disk.list(harness)) {
+        const conversation = ConversationIdSchema.safeParse(name).data;
+        if (conversation !== undefined && (await this.strandedLease(harness, conversation, remembered, cutoff)))
+          candidates.push(conversation);
+      }
+      for (let from = 0; from < candidates.length; from += batch) {
+        if (from > 0) await options.pause(options.pauseMs ?? LEASE_SWEEP_PAUSE_MS);
+        removed += await this.disk.exclusive(harness, async () => {
+          let gone = 0;
+          for (const conversation of candidates.slice(from, from + batch)) {
+            // Judged again NOW: a claim since the look has rewritten the file or named a live writer.
+            if (!(await this.strandedLease(harness, conversation, standing, cutoff))) continue;
+            await this.disk.remove(harness, conversation);
+            gone += 1;
+          }
+          return gone;
+        });
+      }
+    }
+    return removed;
+  }
+
+  /** Whether a lease is old enough, and held by no one a stranger would have to respect. A lease that cannot be judged stays. */
+  private async strandedLease(
+    harness: HistoryHarness,
+    conversation: ConversationId,
+    standing: ConversationStanding,
+    cutoff: number,
+  ): Promise<boolean> {
+    try {
+      const modified = await this.disk.modifiedAt(harness, conversation);
+      if (modified === undefined || modified > cutoff) return false;
+      const existing = parsedLease(await this.disk.read(harness, conversation), conversation);
+      const decision = decideConversationLease(
+        existing,
+        { harness, conversation, holder: { pid: 0 } },
+        {
+          holderStart: existing === undefined ? undefined : await this.disk.startOf(existing.holder.pid),
+          holderSession: existing?.holder.session === undefined ? 'unknown' : await standing(existing.holder.session),
+        },
+      );
+      return decision !== 'held';
+    } catch {
+      return false;
+    }
   }
 }

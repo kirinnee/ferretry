@@ -54,6 +54,9 @@ class MemoryDisk implements ConversationLeaseDisk {
       .filter(key => key.startsWith(`${harness}/`))
       .map(key => key.slice(harness.length + 1));
   }
+  async modifiedAt(_harness: HistoryHarness, _conversation: ConversationId): Promise<number | undefined> {
+    return undefined;
+  }
   async startOf(pid: number): Promise<number | undefined> {
     return this.running.get(pid);
   }

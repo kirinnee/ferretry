@@ -17,6 +17,7 @@ import {
   HISTORY_CLAIM_HELD_EXIT_CODE,
   type HistoryHarness,
   MAX_LEASE_BYTES,
+  type ConversationStanding,
 } from '../../contract/conversation-lease.ts';
 
 const CONVERSATION = ConversationIdSchema.parse('0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21');
@@ -367,19 +368,35 @@ class FakeDisk implements ConversationLeaseDisk {
   readonly calls: string[] = [];
   locks = 0;
 
+  /** The reads each hold of the lock made, in order: what a claimant waiting for the lock waits behind. */
+  readonly readsPerHold: number[] = [];
+  /** Runs as a hold of the lock begins, before it is taken: a test's way of letting the world move after a look. */
+  beforeLock: (() => void) | undefined;
+  private reads = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** Holds are one at a time, as the real lock makes them. */
   async exclusive<T>(harness: HistoryHarness, work: () => Promise<T>): Promise<T> {
-    this.calls.push(`lock ${harness}`);
-    this.locks += 1;
-    try {
-      return await work();
-    } finally {
-      this.locks -= 1;
-      this.calls.push(`unlock ${harness}`);
-    }
+    this.beforeLock?.();
+    const turn = this.queue.then(async () => {
+      this.calls.push(`lock ${harness}`);
+      this.locks += 1;
+      this.reads = 0;
+      try {
+        return await work();
+      } finally {
+        this.locks -= 1;
+        this.readsPerHold.push(this.reads);
+        this.calls.push(`unlock ${harness}`);
+      }
+    });
+    this.queue = turn.catch(() => undefined);
+    return await turn;
   }
 
   async read(harness: HistoryHarness, conversation: ConversationId): Promise<string | undefined> {
     this.calls.push(`read ${harness}/${conversation} locked=${String(this.locks)}`);
+    if (this.locks > 0) this.reads += 1;
     return this.files.get(`${harness}/${conversation}`);
   }
 
@@ -399,6 +416,12 @@ class FakeDisk implements ConversationLeaseDisk {
       .map(key => key.slice(harness.length + 1));
   }
 
+  /** When each lease was last written, by `harness/conversation`; a test sets one to age a lease. */
+  readonly modified = new Map<string, number>();
+  async modifiedAt(harness: HistoryHarness, conversation: ConversationId): Promise<number | undefined> {
+    const key = `${harness}/${conversation}`;
+    return this.files.has(key) ? (this.modified.get(key) ?? NOW.getTime()) : undefined;
+  }
   async startOf(pid: number): Promise<number | undefined> {
     return this.running.get(pid);
   }
@@ -583,5 +606,170 @@ describe('ConversationLeaseStore', () => {
   it('should bound what a disk may be asked to read to a few kilobytes', () => {
     // Assert
     should(MAX_LEASE_BYTES).equal(64 * 1024);
+  });
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const TWO_DAYS_AGO = NOW.getTime() - 2 * DAY_MS;
+const idOf = (n: number): ConversationId => ConversationIdSchema.parse(`c${String(n).padStart(8, '0')}`);
+const yieldTurn = async (): Promise<void> => {
+  await Bun.sleep(0);
+};
+
+/** A lease for `conversation` in the pool, written `modified` ms (epoch) ago-or-so. */
+function put(
+  disk: FakeDisk,
+  conversation: ConversationId,
+  holder: ConversationLeaseRecord['holder'],
+  modified: number,
+) {
+  disk.files.set(`claude/${conversation}`, JSON.stringify(lease(holder, conversation)));
+  disk.modified.set(`claude/${conversation}`, modified);
+}
+
+describe('ConversationLeaseStore.releaseSession with a large pool', () => {
+  it('should hold the lock for a few reads at most, and let a claim in, while 15,000 leases are released and swept', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    for (let n = 0; n < 15_000; n += 1) put(disk, idOf(n), { pid: 4_000_000 + n }, TWO_DAYS_AGO);
+    const own = [idOf(20_001), idOf(20_002)];
+    for (const id of own) put(disk, id, { pid: 10, session: 's-1' }, NOW.getTime());
+    const store = new ConversationLeaseStore(disk, () => NOW);
+    const fresh = ConversationIdSchema.parse('9d8e7f6a-5b4c-4d3e-8f2a-1b0c9d8e7f6a');
+    const finished: string[] = [];
+    const started = Date.now();
+
+    // Act
+    const releasing = store.releaseSession('s-1').then(released => {
+      finished.push('release');
+      return released;
+    });
+    const sweeping = store.sweep(unknown, { pause: yieldTurn }).then(removed => {
+      finished.push('sweep');
+      return removed;
+    });
+    await yieldTurn();
+    const claiming = store
+      .claim({ harness: 'claude', conversation: fresh, holder: { pid: 11 } }, unknown)
+      .then(outcome => {
+        finished.push('claim');
+        return outcome;
+      });
+    const [released, removed, outcome] = await Promise.all([releasing, sweeping, claiming]);
+
+    // Assert
+    should(outcome.kind).equal('claimed');
+    should(finished.indexOf('claim')).be.below(finished.indexOf('sweep'));
+    should([...released].sort()).eql([...own].sort());
+    should(removed).equal(15_000);
+    should(Math.max(...disk.readsPerHold)).be.belowOrEqual(50);
+    should(Date.now() - started).be.below(60_000);
+  });
+
+  it('should free only the leases the session holds, one short hold of the lock each', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    disk.files.set(`claude/${CONVERSATION}`, JSON.stringify(lease({ pid: 10, session: 's-1' })));
+    disk.files.set(`claude/${OTHER}`, JSON.stringify(lease({ pid: 10, session: 's-2' }, OTHER)));
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const released = await store.releaseSession('s-1');
+
+    // Assert
+    should(released).eql([CONVERSATION]);
+    should([...disk.files.keys()]).eql([`claude/${OTHER}`]);
+    should(disk.readsPerHold.filter(reads => reads > 0)).eql([1]);
+  });
+
+  it('should leave a lease another session took over between the look and the lock', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    disk.files.set(`claude/${CONVERSATION}`, JSON.stringify(lease({ pid: 10, session: 's-1' })));
+    disk.beforeLock = () => {
+      disk.files.set(`claude/${CONVERSATION}`, JSON.stringify(lease({ pid: 12, session: 's-2' })));
+    };
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const released = await store.releaseSession('s-1');
+
+    // Assert
+    should(released).eql([]);
+    should(stored(disk).holder.session).equal('s-2');
+  });
+});
+
+describe('ConversationLeaseStore.sweep', () => {
+  const standingOf =
+    (answers: Record<string, ConversationHolderStanding>): ConversationStanding =>
+    async session =>
+      answers[session] ?? 'unknown';
+
+  it('should keep a live session with a dead pid, a live pid and a lease written within a day, and remove the rest', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    disk.running.set(10, 5);
+    disk.running.set(30, 999);
+    const [liveSession, livePid, young, reused, deadPid, overSession, unreadableOld, unreadableYoung] = [
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ].map(idOf);
+    put(disk, liveSession as ConversationId, { pid: 99, start: 5, session: 's-live' }, TWO_DAYS_AGO);
+    put(disk, livePid as ConversationId, { pid: 10, start: 5 }, TWO_DAYS_AGO);
+    put(disk, young as ConversationId, { pid: 98 }, NOW.getTime() - DAY_MS / 2);
+    put(disk, reused as ConversationId, { pid: 30, start: 5 }, TWO_DAYS_AGO);
+    put(disk, deadPid as ConversationId, { pid: 97 }, TWO_DAYS_AGO);
+    put(disk, overSession as ConversationId, { pid: 10, start: 5, session: 's-over' }, TWO_DAYS_AGO);
+    disk.files.set(`claude/${unreadableOld}`, 'not json');
+    disk.modified.set(`claude/${unreadableOld}`, TWO_DAYS_AGO);
+    disk.files.set(`claude/${unreadableYoung}`, 'not json');
+    disk.files.set('claude/not-a-lease.txt', 'x');
+    disk.modified.set('claude/not-a-lease.txt', TWO_DAYS_AGO);
+    disk.files.set('claude/.hidden', 'x');
+    disk.modified.set('claude/.hidden', TWO_DAYS_AGO);
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const removed = await store.sweep(standingOf({ 's-live': 'live', 's-over': 'over' }), { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(4);
+    should([...disk.files.keys()].sort()).eql(
+      [liveSession, livePid, young, unreadableYoung]
+        .map(id => `claude/${id}`)
+        .concat(['claude/.hidden', 'claude/not-a-lease.txt'])
+        .sort(),
+    );
+  });
+
+  it('should judge each lease again under the lock, and keep one a live writer claimed since the look', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    put(disk, idOf(1), { pid: 97 }, TWO_DAYS_AGO);
+    disk.beforeLock = () => put(disk, idOf(1), { pid: 98, session: 's-new' }, NOW.getTime());
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const removed = await store.sweep(standingOf({ 's-new': 'live' }), { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(0);
+    should(disk.files.has(`claude/${idOf(1)}`)).be.true();
+  });
+
+  it('should pause between batches and hold the lock only for a batch at a time', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    for (let n = 0; n < 120; n += 1) put(disk, idOf(n), { pid: 4_000_000 + n }, TWO_DAYS_AGO);
+    const store = new ConversationLeaseStore(disk, () => NOW);
+    const pauses: number[] = [];
+
+    // Act
+    const removed = await store.sweep(unknown, { pause: async ms => void pauses.push(ms), batch: 50 });
+
+    // Assert
+    should(removed).equal(120);
+    should(pauses.length).equal(2);
+    should(disk.readsPerHold.filter(reads => reads > 0)).eql([50, 50, 20]);
   });
 });

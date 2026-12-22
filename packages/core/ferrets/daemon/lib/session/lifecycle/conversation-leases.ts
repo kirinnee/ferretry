@@ -166,6 +166,14 @@ export class ConversationLeases implements SessionConversationLeases, FerretLaun
   }
 
   /**
+   * Removes the leases nobody can be writing under any more (a day unwritten and a stranger could take them over, by this
+   * daemon's own {@link ConversationLeases.standing}); returns how many went. The store keeps the lock's holds short.
+   */
+  async sweep(pause: (ms: number) => Promise<void>): Promise<number> {
+    return await this.store.sweep(async session => await this.standing(session), { pause });
+  }
+
+  /**
    * Whether a session is still writing. The registry decides when it holds the session (a ferret it runs — started by a
    * lifecycle OR a reconcile — is live, whatever its document has not yet followed to; one it says stopped is over).
    * Otherwise the document: over means its record is gone or terminal; anything else — running, starting, waiting between

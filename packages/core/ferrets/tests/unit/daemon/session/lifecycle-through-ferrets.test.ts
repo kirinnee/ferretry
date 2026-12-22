@@ -319,6 +319,9 @@ class MemoryPool implements ConversationLeaseDisk {
       .filter(key => key.startsWith(`${harness}/`))
       .map(key => key.slice(harness.length + 1));
   }
+  async modifiedAt(_harness: HistoryHarness, _conversation: ConversationId): Promise<number | undefined> {
+    return undefined;
+  }
   async startOf(pid: number): Promise<number | undefined> {
     return this.dead.has(pid) ? undefined : 1;
   }

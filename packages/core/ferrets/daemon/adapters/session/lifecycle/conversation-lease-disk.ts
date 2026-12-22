@@ -156,6 +156,16 @@ export class ConversationLeaseStateDisk implements ConversationLeaseDisk {
       .map(entry => entry.name.slice(0, -LEASE_SUFFIX.length));
   }
 
+  async modifiedAt(harness: HistoryHarness, conversation: ConversationId): Promise<number | undefined> {
+    try {
+      const entry = await lstat(this.state.pathOf(ConversationLeaseFiles, `${harness}/${conversation}${LEASE_SUFFIX}`));
+      return entry.isFile() ? entry.mtimeMs : undefined;
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+  }
+
   startOf(pid: number): Promise<number | undefined> {
     return this.processes.startOf(pid);
   }
