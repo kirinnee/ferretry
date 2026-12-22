@@ -373,6 +373,97 @@ describe('config_read / config_validate / config_write', () => {
     ]);
   });
 
+  test('a held write tells the raiser which ferret wrote which path, then the etag held; the answer says the owner was asked', async () => {
+    const { fs, files } = world();
+    const told: string[] = [];
+    const agent = agentConfig({
+      writer: () => files.writer(),
+      control: () => switches(['settings']),
+      status: () => files.status(),
+      home: HOME,
+      binary: 'fy',
+      now: () => 'now',
+      held: {
+        writing: (ferret, path) => {
+          told.push(`writing ${ferret} ${path}`);
+          return etag => void told.push(`settled ${etag ?? 'none'}`);
+        },
+        live: () => true,
+        about: edit => (edit.path === 'voice.yaml' ? { ask: 'A7', madeBy: 'wren' } : {}),
+      },
+    });
+    await agent.run(call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 5\n' }), ferretStanding);
+    await files.reload();
+    const answer = await agent.run(
+      call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 50\n' }),
+      ferretStanding,
+    );
+    // The ferret is the one the credential named ('wren'), never anything the body said.
+    expect(told).toEqual([
+      'writing wren voice.yaml',
+      'settled none',
+      'writing wren voice.yaml',
+      `settled ${answer.etag as string}`,
+    ]);
+    expect(answer.summary).toContain('so it is held; the earlier version stays in effect until the owner decides');
+    expect(answer.summary).toContain('The owner has been asked to confirm it in Settings.');
+    expect(answer.summary).not.toContain('--confirms');
+    expect(answer.summary).not.toContain('agenda add');
+    expect(fs).toBeDefined();
+    const view = configStatusView({
+      writer: () => files.writer(),
+      control: () => undefined,
+      status: () => files.status(),
+      home: HOME,
+      binary: 'fy',
+      now: () => 'now',
+      held: { writing: () => () => undefined, live: () => true, about: () => ({ ask: 'A7', madeBy: 'wren' }) },
+    });
+    expect(view.pending).toEqual([
+      {
+        path: 'voice.yaml',
+        etag: answer.etag as string,
+        changes: ['raises the limit from 5 to 50'],
+        ask: 'A7',
+        madeBy: 'wren',
+      },
+    ]);
+  });
+
+  test('a held write settles even when the write throws, and with the raiser not live the old words stay', async () => {
+    const { files } = world();
+    const told: string[] = [];
+    const sources = {
+      writer: () => files.writer(),
+      control: () => switches(['settings']),
+      status: () => files.status(),
+      home: HOME,
+      binary: 'fy',
+      now: () => 'now',
+      held: {
+        writing: () => (etag?: string) => void told.push(`settled ${etag ?? 'none'}`),
+        live: () => false,
+        about: () => ({}),
+      },
+    };
+    const agent = agentConfig(sources);
+    await agent.run(call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 5\n' }), ferretStanding);
+    await files.reload();
+    const answer = await agent.run(
+      call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 50\n' }),
+      ferretStanding,
+    );
+    expect(answer.summary).toContain('--confirms voice.yaml');
+    const throwing = agentConfig({
+      ...sources,
+      writer: () => ({ ...files.writer(), write: async () => Promise.reject(new Error('disk')) }),
+    });
+    await expect(
+      throwing.run(call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 6\n' }), ferretStanding),
+    ).rejects.toThrow('disk');
+    expect(told.at(-1)).toBe('settled none');
+  });
+
   test('T-0034 the agent can never confirm its own held edit: writing it again stays held, and no call confirms', async () => {
     const { agent, files } = world();
     await agent.run(call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 5\n' }), ferretStanding);

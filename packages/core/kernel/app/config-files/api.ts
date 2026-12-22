@@ -23,7 +23,15 @@ const ConfigIssueSchema = z.looseObject({
 export type ConfigIssue = z.infer<typeof ConfigIssueSchema>;
 
 /** An edit held for the owner: the tighter version stays in effect until it is confirmed. */
-const ConfigPendingSchema = z.looseObject({ path: NonEmpty, etag: NonEmpty, changes: z.array(NonEmpty).min(1) });
+const ConfigPendingSchema = z.looseObject({
+  path: NonEmpty,
+  etag: NonEmpty,
+  changes: z.array(NonEmpty).min(1),
+  /** The Request the daemon raised for it, and the ferret whose credential made the edit, when it knows them. */
+  ask: NonEmpty.optional(),
+  madeBy: NonEmpty.optional(),
+  withOwnSave: z.literal(true).optional(),
+});
 export type ConfigPending = z.infer<typeof ConfigPendingSchema>;
 
 const CONFIG_FILE_STATES = ['ok', 'invalid', 'pending'] as const;

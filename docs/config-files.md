@@ -114,6 +114,10 @@ that is not there). Three rules, in order:
    edit: the file goes back to the version in effect, or is removed when it never was in effect. The same Discard is
    `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, and `POST /v1/config/discard`: a person's
    only (an agent credential is refused), and it asks no passkey of its own, because it only tightens.
+   **The daemon also asks the owner itself:** it raises one Request per held edit, names who made it from the session
+   credential, and ends it when the edit is confirmed, discarded or changed ([agenda.md](agenda.md#the-daemon-asks-the-owner-itself)).
+   Answering that Request confirms nothing: **Allow** is `POST /v1/config/confirm` and **Refuse** is `POST /v1/config/discard`,
+   both a person's, from the Requests screen or Settings › Files.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
