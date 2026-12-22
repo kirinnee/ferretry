@@ -100,7 +100,7 @@ const summary = (id: string, parent: string | undefined, state: FerretSummary['s
 type Impl = {
   readonly context: Pick<ContextAnalyzer, 'analyze'> & Partial<Pick<ContextAnalyzer, 'tag'>>;
   readonly pack: Pick<TimePackAnalyzer, 'analyze'> & Partial<Pick<TimePackAnalyzer, 'tag'>>;
-  readonly reads: Pick<FoldReads, 'forget'>;
+  readonly reads: Pick<FoldReads, 'forget' | 'stamp'>;
 };
 
 function build(world: World, old: boolean): Impl {
@@ -224,16 +224,17 @@ const agree = (log: readonly string[], what: string, before: string, after: stri
 };
 
 /** A tag names one answer: what it said before is what it says now, or the two are shown where they part. */
-const holds = (log: readonly string[], seen: Map<string, string>, key: string, said: string): void => {
+const holds = (log: readonly string[], seen: Map<string, string>, key: string, said: string, why: string): void => {
   const before = seen.get(key);
   if (before !== undefined && before !== said) {
     let at = 0;
     while (before[at] === said[at]) at += 1;
     throw new Error(
-      `one tag, two answers after ${log.join(' > ')}\nFIRST ${before.slice(Math.max(0, at - 200), at + 200)}\nNOW   ${said.slice(Math.max(0, at - 200), at + 200)}`,
+      `one tag, two answers after ${log.join(' > ')}\nWHY ${why}\nSEEN ${seen.get(`why|${key}`) ?? ''}\nFIRST ${before.slice(Math.max(0, at - 200), at + 200)}\nNOW   ${said.slice(Math.max(0, at - 200), at + 200)}`,
     );
   }
   seen.set(key, said);
+  seen.set(`why|${key}`, why);
 };
 
 const settled = async <T>(work: () => Promise<T>): Promise<string> =>
@@ -265,6 +266,12 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
     });
   };
   add('lead', undefined);
+  const whyOf = async (): Promise<string> =>
+    JSON.stringify([
+      await Promise.all(ids.map(async id => await impls[1].reads.stamp(id as FerretId))),
+      [...worlds[1].logins],
+      [...worlds[1].transcripts].map(([id, t]) => [id, t.file, t.checkpoint, t.pages.length]),
+    ]);
   const tags = new Map<string, string>();
   const rest = new Map<string, string>();
   const log: string[] = [`seed ${String(seed)}`];
@@ -354,7 +361,7 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         if (tag !== undefined && (JSON.parse(after) as { partial?: unknown }).partial === null) {
           const key = `ctx|${scope}|${tag}`;
           const said = strip(JSON.parse(after));
-          holds(log, tags, key, said);
+          holds(log, tags, key, said, await whyOf());
         }
       }
       for (const breakdown of [false, true]) {
@@ -371,7 +378,7 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         ) {
           const key = `pack|${String(breakdown)}|${tag}`;
           const said = atRest(JSON.parse(String(after)));
-          holds(log, rest, key, said);
+          holds(log, rest, key, said, await whyOf());
         }
       }
     }
