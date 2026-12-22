@@ -1,0 +1,154 @@
+/**
+ * THE THREE FACTS THE TIMELINE NEEDS BEYOND TOKENS, read off a transcript. Pure; none of it leaves as text.
+ *
+ *  - which command a shell call ran, for {@link commandKindOf} (Claude's `command`, Codex's `cmd`, argv, or the `tools.exec_command`
+ *    calls inside Codex's code-mode script);
+ *  - how a command left running is named and how it ended: the handle in a result, in a poll, and in an end report;
+ *  - who wrote a user message.
+ *
+ * The shapes below are what the harnesses write today (read off real Claude Code and Codex transcripts, and the fixtures here).
+ * A shape this does not know simply yields nothing, so the timeline says "end not recorded" and never guesses.
+ *
+ * The task-id and notification forms are also read by Terminals for its own purposes (`transcript-evidence.ts`); that is
+ * another plugin's internals and is not imported, so a change to either wording must be made in both.
+ */
+import { parseCombinedDelivery, parsePeerEnvelope, parseFerretryNotice } from '@ferretry/core-mailbox/contract';
+import type { ContextMessageFrom } from '../../../contract/index.ts';
+import type { TranscriptJsonValue } from './transcript/types.ts';
+
+const object = (value: TranscriptJsonValue | undefined): { readonly [key: string]: TranscriptJsonValue } | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as { readonly [key: string]: TranscriptJsonValue })
+    : undefined;
+
+/** Tools that run a shell command line, in the spellings Claude Code and Codex use (`exec` is Codex's code mode). */
+const SHELL_TOOLS = new Set([
+  'bash',
+  'shell',
+  'exec_command',
+  'local_shell',
+  'run_shell_command',
+  'execute_bash',
+  'container.exec',
+  'exec',
+]);
+/** The most characters of a Codex script read for its commands. */
+const SCRIPT_MAX = 20_000;
+
+/** The command lines a Codex code-mode script runs through `tools.exec_command({...cmd...})`. */
+function scriptCommands(script: string): string[] {
+  const commands: string[] = [];
+  const text = script.length > SCRIPT_MAX ? script.slice(0, SCRIPT_MAX) : script;
+  for (const found of text.matchAll(/tools\.exec_command\s*\(/gu)) {
+    const from = (found.index ?? 0) + found[0].length;
+    // The argument is an object literal; its `cmd` is a JSON string for every script the harness writes.
+    const cmd = /["']?cmd["']?\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(text.slice(from, from + SCRIPT_MAX));
+    if (cmd?.[1] === undefined) continue;
+    try {
+      const value: unknown = JSON.parse(cmd[1]);
+      if (typeof value === 'string') commands.push(value);
+    } catch {
+      // A string literal that is not JSON is left unread.
+    }
+  }
+  return commands;
+}
+
+/**
+ * The raw command line of a shell call: its `command` or `cmd` string, an argv (`bash -lc <script>` is the script), or the
+ * commands of a Codex script. Not yet masked: the caller masks it before anything reads it.
+ */
+export function shellCommandOf(tool: string, input: TranscriptJsonValue): string | undefined {
+  if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
+  if (typeof input === 'string') {
+    const commands = scriptCommands(input);
+    return commands.length === 0 ? undefined : commands.join('\n');
+  }
+  const fields = object(input);
+  if (fields === undefined) return undefined;
+  const named = fields.command ?? fields.cmd;
+  if (typeof named === 'string') return named;
+  if (Array.isArray(named) && named.every(part => typeof part === 'string')) return named.join(' ');
+  return undefined;
+}
+
+const text = (value: TranscriptJsonValue | undefined): string | undefined =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+
+/**
+ * The raw handle of the command a call POLLS: Codex `wait` (`cell_id`), `write_stdin` (`session_id`), either of them called
+ * from a script, and Claude's `TaskOutput` (`task_id`). The kind is part of the handle so a cell and a session never collide.
+ */
+export function polledHandle(tool: string, input: TranscriptJsonValue): string | undefined {
+  const name = tool.toLowerCase();
+  if (typeof input === 'string') {
+    if (name !== 'exec') return undefined;
+    const body = input.slice(0, SCRIPT_MAX);
+    const session = /tools\.write_stdin\s*\(\s*\{[^}]*?session_id["']?\s*:\s*"?(\d+)/u.exec(body)?.[1];
+    if (session !== undefined) return `session:${session}`;
+    const cell = /tools\.wait\s*\(\s*\{[^}]*?cell_id["']?\s*:\s*"?(\d+)/u.exec(body)?.[1];
+    return cell === undefined ? undefined : `cell:${cell}`;
+  }
+  const fields = object(input);
+  if (fields === undefined) return undefined;
+  if (name === 'wait') return text(fields.cell_id) === undefined ? undefined : `cell:${String(text(fields.cell_id))}`;
+  if (name === 'write_stdin')
+    return text(fields.session_id) === undefined ? undefined : `session:${String(text(fields.session_id))}`;
+  if (name === 'taskoutput')
+    return text(fields.task_id) === undefined ? undefined : `task:${String(text(fields.task_id))}`;
+  return undefined;
+}
+
+/** How far into a result the "left running" headline sits (Codex writes it after two header lines). */
+const HEAD_CHARS = 600;
+
+/** What a result says about its command being left running: Claude's background task, or Codex's cell or session. */
+export function leftRunning(
+  result: string,
+): { readonly kind: 'background' | 'running'; readonly handle: string } | undefined {
+  const head = result.slice(0, HEAD_CHARS);
+  const task = /Command running in background with ID: ([A-Za-z0-9_-]{1,64})/u.exec(head)?.[1];
+  if (task !== undefined) return { kind: 'background', handle: `task:${task}` };
+  const cell = /Script running with cell ID (\d{1,12})/u.exec(head)?.[1];
+  if (cell !== undefined) return { kind: 'running', handle: `cell:${cell}` };
+  const session = /Process running with session ID (\d{1,12})/u.exec(head)?.[1];
+  return session === undefined ? undefined : { kind: 'running', handle: `session:${session}` };
+}
+
+/** Whether a result says the command it ran or polled has finished, and whether it failed. */
+export function endedBy(result: string): { readonly failed: boolean } | undefined {
+  const head = result.slice(0, HEAD_CHARS);
+  const exited = /Process exited with code (-?\d+)/u.exec(result.slice(0, HEAD_CHARS * 2))?.[1];
+  if (exited !== undefined) return { failed: Number(exited) !== 0 };
+  const script = /^Script (completed|failed|terminated)/u.exec(head)?.[1];
+  return script === undefined ? undefined : { failed: script !== 'completed' };
+}
+
+/** How many characters of a message are read for an end report; the report's tags sit at its top. */
+const REPORT_CHARS = 4_000;
+
+/** A message that reports a background command ended (Claude's `<task-notification>`): the raw handle and whether it failed. */
+export function endReport(message: string): { readonly handle: string; readonly failed: boolean } | undefined {
+  const head = message.slice(0, REPORT_CHARS);
+  const body = /<task-notification>([\s\S]*?)(?:<\/task-notification>|$)/u.exec(head)?.[1];
+  if (body === undefined) return undefined;
+  const id = /<task-id>([A-Za-z0-9_-]{1,64})<\/task-id>/u.exec(body)?.[1];
+  if (id === undefined) return undefined;
+  const status = /<status>([a-z_]+)<\/status>/u.exec(body)?.[1];
+  const code = /\(exit code (-?\d+)\)/u.exec(body)?.[1];
+  return { handle: `task:${id}`, failed: status !== 'completed' || (code !== undefined && Number(code) !== 0) };
+}
+
+/**
+ * Who wrote a user message. The harness's own record decides first (`harness`: it wrote the text itself, or it is a Ferretry
+ * notice). A banner of Ferretry's own then says `ferret`. WHAT REMAINS A GUESS: Claude records a message pushed through
+ * Ferretry's channel with a channel origin, but the daemon also types a short message straight into an idle agent, which the
+ * harness records as an ordinary prompt — so a banner is accepted as a ferret's wherever it comes from, and a person who
+ * types one is read as a ferret. Only ever drawn as "waiting for another ferret", never as authority.
+ */
+export function messageFrom(message: { readonly text: string; readonly harness: boolean }): ContextMessageFrom {
+  if (message.harness) return 'harness';
+  if (parseFerretryNotice(message.text) !== null) return 'harness';
+  if (parsePeerEnvelope(message.text) !== null || parseCombinedDelivery(message.text) !== null) return 'ferret';
+  return 'person';
+}

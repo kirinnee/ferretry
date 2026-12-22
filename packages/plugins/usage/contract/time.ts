@@ -42,7 +42,18 @@ export const TimeKindSchema = z.enum(TIME_KINDS);
 export type TimeKind = z.infer<typeof TimeKindSchema>;
 
 /** The finer word of a command, decided by Conversation's reader from the masked command; only this word leaves it. */
-export const TIME_COMMANDS = ['test', 'typecheck', 'lint', 'build', 'install', 'git', 'ci', 'sleep', 'ferret'] as const;
+export const TIME_COMMANDS = [
+  'test',
+  'typecheck',
+  'lint',
+  'build',
+  'install',
+  'git',
+  'ci',
+  'sleep',
+  'ferret',
+  'search',
+] as const;
 export const TimeCommandSchema = z.enum(TIME_COMMANDS);
 
 export const TimeSpanSchema = z.strictObject({

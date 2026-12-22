@@ -87,6 +87,14 @@ export interface CallContribution {
   readonly output: number;
   readonly costMicros: number | undefined;
   readonly costWhy: string | undefined;
+  /** The price split by what it was spent on, and whether its cache write is the cost of a wait that outlived the cache. */
+  readonly parts?: {
+    readonly cached: number;
+    readonly written: number;
+    readonly fresh: number;
+    readonly output: number;
+  };
+  readonly rebuilt?: boolean;
 }
 
 /**
@@ -125,6 +133,17 @@ interface WindowCell {
   unpricedCalls: number;
 }
 
+/** What a stretch of requests cost, in USD micros, by what it was spent on (they add up to its `costMicros`). */
+export interface CostParts {
+  cached: number;
+  /** Cache writes of a request that missed because the wait outlived the cache (`ttl-gap`): the cost of waiting. */
+  rebuilt: number;
+  fresh: number;
+  output: number;
+}
+
+export const noParts = (): CostParts => ({ cached: 0, rebuilt: 0, fresh: 0, output: 0 });
+
 export interface TurnDraft {
   n: number;
   startAt: number;
@@ -134,6 +153,7 @@ export interface TurnDraft {
   inNew: number;
   out: number;
   costMicros: number;
+  parts: CostParts;
   unpricedCalls: number;
   costWhy: string | undefined;
   priceReasons: Record<string, number>;
@@ -159,6 +179,7 @@ interface Totals {
   inNew: number;
   out: number;
   costMicros: number;
+  parts: CostParts;
   unpricedCalls: number;
   costWhy: string | undefined;
   priceReasons: Record<string, number>;
@@ -408,6 +429,7 @@ export const emptyFold = (): FerretFold => ({
     inNew: 0,
     out: 0,
     costMicros: 0,
+    parts: noParts(),
     unpricedCalls: 0,
     costWhy: undefined,
     priceReasons: {},

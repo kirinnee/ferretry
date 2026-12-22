@@ -128,6 +128,16 @@ export default definePlugin({
           "token counts, sizes, prices and short item names; every name was cut and masked by Conversation's reader before it left",
         ),
       }),
+      route('GET /v1/ferrets/:ferretId/time', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a ferret's own times and token cost" },
+        guard: none(
+          "milliseconds, fixed kind words and the short names Context already shows; no command line, message text or path ever left Conversation's reader",
+        ),
+      }),
       route('GET /v1/usage/cost', {
         minimum: 'operator',
         caller: 'any',
