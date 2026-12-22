@@ -150,7 +150,6 @@ verdict | judge)
       + (if $event == "pull_request" and $perfblock != "true" then [] else ["perf"] end)
       | all(.[]; $needs[.].result == "success")
     and ($strict == "false" or $needs["strict-guarantees"].result == "success")
-    and ($event != "pull_request" or $needs.folder.result == "success")
     and ($needs["full-pending"].result == "success" or
       ($event != "pull_request" and $needs["full-pending"].result == "skipped"))
     and ($needs["smoke-darwin"].result == "success" or

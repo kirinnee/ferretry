@@ -722,7 +722,8 @@ describe('a built program is kept before it counts as ready', () => {
     programs.prepare(flake, 'jq');
     expect(programs.building()).toEqual([flake]);
     gate.resolve();
-    await settle();
+    // The build ends on real file work, so wait for the end itself (bounded by the test timeout), never a fixed time.
+    while (programs.building().length > 0) await Bun.sleep(5);
     expect(args[0]?.slice(0, 4)).toEqual(['build', '--out-link', `${store}/builds/k/out`, '--print-out-paths']);
     expect(programs.building()).toEqual([]);
     expect(kept.seen).toEqual([`built ${store}/x-jq`]);
