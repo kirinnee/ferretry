@@ -465,6 +465,26 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     process.pid,
   );
 
+  // Leases whose writer is long gone are removed in small batches: once after boot, then once a day, on the worker lane.
+  // Only a count is logged, never a path or an id.
+  const sweepLeases = async (): Promise<void> => {
+    await ready();
+    await storeLoaded.catch(() => undefined);
+    const removed = await conversationLeases.sweep(async ms => await kernel.clock.sleep(milliseconds(ms)));
+    if (removed > 0) log.info('stale conversation leases were removed', { removed });
+  };
+  for (const [id, schedule] of [
+    ['ferrets.lease-sweep-boot', { onceAfterStart: true }],
+    ['ferrets.lease-sweep', { every: milliseconds(24 * 60 * 60 * 1000) }],
+  ] as const)
+    kernel.jobs.add({
+      id,
+      schedule,
+      lane: 'worker',
+      run: async () =>
+        await sweepLeases().catch(() => log.warn('the stale conversation lease sweep failed and will run again later')),
+    });
+
   const sessionFilesDeps = {
     roots: kernel.roots,
     storage: sessionStore,
