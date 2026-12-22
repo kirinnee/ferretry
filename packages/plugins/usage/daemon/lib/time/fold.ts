@@ -316,7 +316,7 @@ function forgetCall(runs: RunsFold, call: OpenCall): void {
     ms: undefined,
     failed: false,
     offset: call.offset,
-    waiting: isWaitingKind(call.kind),
+    waiting: isWaitingKind(ownOf(call).kind),
   });
 }
 
@@ -452,9 +452,8 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
           endHandle(fold, row, polled, at, !cut);
         }
       } else if (live.includes(polled)) {
-        // The row goes on. A failed exit is the poll's own new run's when one starts: a choice, since a result with one exit
-        // code cannot say which command it was.
-        if (own?.run !== 'opens' && event.exitFailed === true) failRow(row);
+        // The row goes on, so a failed exit is the poll's own new run's (a choice: a result with one exit code cannot say which
+        // command it was): its row below, or its own run when it ended here.
       } else {
         // The polled command ended (a failed exit is its).
         if (event.exitFailed === true || event.ended?.failed === true) failRow(row);
@@ -473,9 +472,9 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
       group: call.group,
       from: call.start,
       ms: cut ? undefined : at - call.start,
-      failed: event.isError || commandFailed,
+      failed: event.isError || (commandFailed && !placed),
       offset: call.offset,
-      waiting: isWaitingKind(call.kind),
+      waiting: isWaitingKind(ownOf(call).kind),
     });
   if (event.isError || (commandFailed && !placed)) markFailed(fold, call.id);
   if (fold.calls.length === 0) trigger(fold, at);

@@ -45,13 +45,16 @@ export function toolName(tool: string): string {
   return mcp === null ? tool : `${mcp[1]}: ${mcp[2]}`;
 }
 
+/** A call shorter than a second says so: "0 s" reads as broken. */
+export const callTime = (ms: number): string => (ms < 1_000 ? 'under 1 s' : formatDuration(ms));
+
 export const groupLabel = (group: CommandGroup): string => GROUP_LABELS[group];
 
 export function callsHeadline(calls: TimeCalls): string {
   const row = calls.slowest[0];
   if (row === undefined) return 'No call has a known time yet.';
   const what = row.group === 'mcp' ? `an MCP call, ${toolName(row.tool)}` : ONE_OF[row.group];
-  const say = `the slowest call took ${formatDuration(row.ms)}: ${what}.`;
+  const say = `the slowest call took ${callTime(row.ms)}: ${what}.`;
   return calls.status === 'partial' ? `Read so far: ${say}` : `${say[0]?.toUpperCase()}${say.slice(1)}`;
 }
 
@@ -111,7 +114,7 @@ export function callNotes(calls: TimeCalls): readonly string[] {
   const rest = [
     rows.some(row => NO_COMMAND.has(row.group)) ? 'Only commands have CPU and memory.' : '',
     words.has('too short') ? 'Under about 10 seconds is too short to measure.' : '',
-    words.has('shared') ? 'Commands that ran side by side share one reading.' : '',
+    words.has('shared') ? 'Shared: other work ran beside it, so its own use cannot be told.' : '',
   ].filter(line => line !== '');
   return [
     ...(numbers

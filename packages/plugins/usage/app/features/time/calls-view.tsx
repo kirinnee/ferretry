@@ -8,8 +8,17 @@ import { type ReactNode, useState } from 'react';
 import type { CallRow, TimeCalls } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
-import { callCells, callNotes, callsHeadline, groupLabel, heaviestList, toolCells, toolName } from './calls-model.ts';
-import { clockStyle, clockText, formatDuration } from './format.ts';
+import {
+  callCells,
+  callNotes,
+  callsHeadline,
+  callTime,
+  groupLabel,
+  heaviestList,
+  toolCells,
+  toolName,
+} from './calls-model.ts';
+import { clockStyle, clockText } from './format.ts';
 import { Section } from './time-section.tsx';
 import { useCallsAnalysis } from './use-time.ts';
 
@@ -87,7 +96,7 @@ function CallTable({
                       </small>
                     </button>
                   </td>
-                  <td data-label="Time">{formatDuration(row.ms)}</td>
+                  <td data-label="Time">{callTime(row.ms)}</td>
                   {meter ? (
                     <>
                       <Cell label="CPU" text={cells.cpu} />
@@ -106,7 +115,7 @@ function CallTable({
 
 function ToolTable({ calls }: { readonly calls: TimeCalls }) {
   const meter = calls.meter.state === 'on';
-  const time = (ms: number | null): string => (ms === null ? '–' : formatDuration(ms));
+  const time = (ms: number | null): string => (ms === null ? '–' : callTime(ms));
   return (
     <Capped rows={calls.tools}>
       {shown => (
@@ -193,7 +202,9 @@ export function CallsView({
       <p className="tm-cap" data-time-state="">
         {calls.status === 'unreadable'
           ? `Calls cannot be read for this ferret: ${calls.note ?? 'its transcript could not be read.'}`
-          : 'No calls yet. They show up here as the ferret works.'}
+          : calls.waited > 0
+            ? 'Only waiting so far.'
+            : 'No calls yet. They show up here as the ferret works.'}
       </p>
     );
   const startMs = Date.parse(calls.startedAt);

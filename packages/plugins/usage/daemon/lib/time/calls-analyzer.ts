@@ -52,6 +52,7 @@ export class TimeCallsAnalyzer {
           tools: [],
           toolsTotal: 0,
           callsTotal: 0,
+          waited: 0,
           meter: { state: 'off', why: NO_METER },
         };
       const fold = finishedTime(advanced.fold, undefined, false);
@@ -66,6 +67,7 @@ export class TimeCallsAnalyzer {
         tools: tools.rows,
         toolsTotal: tools.total,
         callsTotal: callsTotal(fold.runs),
+        waited: fold.runs.waited,
         meter: found.meter,
       };
     });

@@ -103,12 +103,12 @@ ferret were slow or heavy. The row, the reach (a ferret reads its own lineage on
 caller's reach is checked before the call meter is asked**: the meter's port does not check who asks.
 
 - **A call is a run**, by the ONE rule Command cost and Time both call (`daemon/lib/run-rule.ts`; `command-agree.test.ts` holds the two
-  folds to it, and a replay of 440 real Codex transcripts and 7 Claude ones counted the same runs in both): a command left running is
+  folds to it, and it is a guarantee of the rule, not of a replay: the one run rule is what keeps the two counting alike, and a story for each of its cases is a test): a command left running is
   ONE run however many handles it holds, from its call to the first report that it ended (its whole run, never only the call that
   started it); asking it for more output is no run; a call that only asks a person is none. A run whose end nobody recorded is
   counted (`endUnknown`) and never timed. A tool's group word is Command cost's.
 - **Work only.** A run that only waited (a sleep, watching CI, waiting for a ferret: Time's own waiting kinds) is in no list and no
-  table of Calls; those waits are under "This ferret".
+  table of Calls; those waits are under "This ferret". They are only counted (`waited`), so a ferret that did nothing else reads "Only waiting so far."
 - **One pass, bounded, in Time's own fold.** It keeps the 50 slowest runs, the 1,000 longest SHELL runs, and per tool (at most 120)
   a time histogram. The keys are names a transcript chose (a tool called `constructor` is a tool), so the fold uses maps. About 117 bytes a kept record: ~170 KB a ferret at the most; counted in the fold cache's own estimate.
 - **Typical (median) time** comes from fixed buckets, each 1.2 times as wide as the one below, answered by the bucket's middle: the

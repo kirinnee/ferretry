@@ -93,6 +93,8 @@ export const TimeCallsSchema = z.strictObject({
   tools: z.array(ToolRowSchema).max(TIME_CALLS_LIMITS.tools).readonly(),
   toolsTotal: Count,
   callsTotal: Count,
+  /** Runs that only waited (CI, a sleep, another ferret): in no list, only counted, so a ferret that did nothing else can be told so. */
+  waited: Count,
   /**
    * `on`: the meter answered. `off`: it did not, and `why` says so in a sentence (this computer has none, the meter is not
    * running, or its answer failed): every reading is then null.

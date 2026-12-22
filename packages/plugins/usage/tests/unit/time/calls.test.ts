@@ -202,6 +202,7 @@ describe('the bounded tables', () => {
     expect(toolRows(runs, undefined).rows[0]).toMatchObject({ calls: 1, totalMs: 60_000, slowestMs: 60_000 });
     expect(runs.slow.map(run => run.ms)).toEqual([60_000]);
     expect(callsTotal(runs)).toBe(1);
+    expect(runs.waited).toBe(1);
   });
 
   test('a tool named like an inherited property is a tool like any other, and the prototype stays clean', () => {

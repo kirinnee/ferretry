@@ -87,6 +87,7 @@ export const timeCalls = (patch: Partial<TimeCalls> = {}, runs: readonly Run[] =
     tools,
     toolsTotal: tools.length,
     callsTotal: runs.length,
+    waited: 0,
     meter: { state: 'on' },
     ...patch,
   });

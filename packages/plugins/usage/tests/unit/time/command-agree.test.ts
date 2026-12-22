@@ -120,6 +120,34 @@ describe('Calls counts the same runs, and the same time, as Command cost', () =>
           .result(10, 'c3', { endUnrecorded: true }),
     ],
     [
+      "a script that polls a command that goes on and also runs another one that fails: ONE failure, the new run's",
+      () => poll(started('s1'), 10, 'p1', 's1', { running: 's1', exitFailed: true }, { starts: true, command: 'test' }),
+    ],
+    [
+      "a script whose polled command failed and whose own command ended: ONE failure, the polled one's",
+      () =>
+        poll(
+          started('s1'),
+          10,
+          'p1',
+          's1',
+          { exitFailed: true, ended: { failed: true } },
+          { starts: true, command: 'test' },
+        ),
+    ],
+    [
+      'a script that polls a wait and runs a test is a run of work, not of the wait it polled',
+      () =>
+        poll(
+          new Scenario().person(0).call(2, 'c1', 'exec', { command: 'sleep' }).result(3, 'c1', { running: 's1' }),
+          10,
+          'p1',
+          's1',
+          { ended: { failed: false } },
+          { starts: true, command: 'test' },
+        ),
+    ],
+    [
       'a session that comes back in a call naming no poll is the same command, not a run',
       () => started('session:1').call(6, 'c2', 'exec', { command: 'git' }).result(7, 'c2', { running: 'session:1' }),
     ],

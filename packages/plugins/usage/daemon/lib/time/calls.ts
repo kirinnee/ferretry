@@ -48,9 +48,11 @@ export interface RunsFold {
   tools: Map<string, ToolStat>;
   /** Runs of tools that did not fit the table. */
   other: number;
+  /** Runs that only waited: counted, never kept. */
+  waited: number;
 }
 
-export const emptyRuns = (): RunsFold => ({ slow: [], long: [], floor: 0, tools: new Map(), other: 0 });
+export const emptyRuns = (): RunsFold => ({ slow: [], long: [], floor: 0, tools: new Map(), other: 0, waited: 0 });
 
 export const MAX_TOOLS = 120;
 export const LONG_SHELL = 1_000;
@@ -90,7 +92,10 @@ export function recordRun(
   runs: RunsFold,
   run: Omit<RunRecord, 'ms'> & { readonly ms: number | undefined; readonly waiting: boolean },
 ): void {
-  if (run.waiting) return;
+  if (run.waiting) {
+    runs.waited += 1;
+    return;
+  }
   const found = runs.tools.get(run.tool);
   if (found === undefined && runs.tools.size >= MAX_TOOLS) {
     runs.other += 1;

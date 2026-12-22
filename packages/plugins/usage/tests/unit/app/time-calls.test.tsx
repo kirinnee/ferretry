@@ -3,6 +3,7 @@ import { interact, mount } from '@ferretry/app/testing';
 import {
   callCells,
   callNotes,
+  callTime,
   callsHeadline,
   heaviestList,
   toolCells,
@@ -69,16 +70,25 @@ describe('usage#0 Time: the calls', () => {
     const words = (calls: ReturnType<typeof timeCalls>) => callNotes(calls).join(' ');
     // numbers, a shared cell and a call that runs no command are all on the page
     expect(words(timeCalls())).toContain('CPU time adds up all cores');
-    expect(words(timeCalls())).toContain('side by side');
+    expect(words(timeCalls())).toContain('Shared: other work ran beside it, so its own use cannot be told.');
     expect(words(timeCalls())).toContain('Only commands have CPU and memory.');
     // a page of commands that were all measured says nothing about the others
     const measured = timeCalls(
       {},
       RUNS.filter(run => run.reading?.how === 'seen'),
     );
-    expect(words(measured)).not.toMatch(/side by side|too short|Only commands/u);
+    expect(words(measured)).not.toMatch(/Shared|too short|Only commands/u);
     expect(callNotes(timeCalls({ meter: { state: 'off', why: 'No readings right now.' } }))).toEqual([
       'No readings right now.',
+    ]);
+  });
+
+  it('a call under a second says so, never 0 s', () => {
+    expect([callTime(0), callTime(400), callTime(999), callTime(1_000)]).toEqual([
+      'under 1 s',
+      'under 1 s',
+      'under 1 s',
+      '1 s',
     ]);
   });
 
@@ -109,6 +119,9 @@ describe('usage#0 Time: the calls', () => {
     expect(first.view.container.querySelector('[data-label="CPU"]')).toBeNull();
     expect(first.view.container.querySelector('[data-calls-list="heaviest"]')).toBeNull();
     await first.view.unmount();
+    const waiting = await opened(timeCalls({ waited: 3 }, []));
+    expect(waiting.view.container.querySelector('[data-time-state]')?.textContent).toBe('Only waiting so far.');
+    await waiting.view.unmount();
     const empty = await opened(timeCalls({}, []));
     expect(empty.view.container.querySelector('[data-time-state]')?.textContent).toBe(
       'No calls yet. They show up here as the ferret works.',
