@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { failureResponse } from '@ferretry/kernel/host';
+import { LiveWindowLedger } from '@ferretry/std/live-window';
 import { refusedByBrowser } from '../../../app/lib/remote-browser.ts';
 import type { BrowserAction } from '../../../contract/wire/browser.ts';
 import { type FerretBrowserGuard, pageRoutes } from '../../../daemon/pages/routes.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
+import { protectionWindows } from '../../../daemon/protection/windows.ts';
 import { BrowserTransportError } from '../../../daemon/worker/protocol.ts';
 import { callOf, type CallerKind } from '../../support/call.ts';
 import { browserKernel } from '../../support/kernel.ts';
@@ -22,10 +24,11 @@ const OWNS_EVERY_PAGE: FerretBrowserGuard = {
 /** The answer of the real route, over the real service, as the kernel puts it on the wire. */
 async function answer(failure: Error, action: BrowserAction, kind: CallerKind) {
   const tabs = new Tabs();
+  const now = () => Date.parse('2026-12-22T10:00:00.000Z');
   const browser = new BrowserSessionService(
     { get: async id => (id === 's1' ? {} : undefined) },
     { launch: async () => tabs.automation },
-    () => Date.parse('2026-12-22T10:00:00.000Z'),
+    now,
   );
   const page = await browser.openPage('s1', 'app', { url: 'https://app.example.test/' });
   await browser.act('s1', { action: 'activate-page', pageId: page.id });
@@ -34,7 +37,20 @@ async function answer(failure: Error, action: BrowserAction, kind: CallerKind) {
   };
   tabs.automation.resize = refuse;
   tabs.automation.reload = refuse;
-  const routes = pageRoutes(browserKernel().kernel as never, {} as never, browser, OWNS_EVERY_PAGE);
+  // No pairing screen is up, so its guard lets every act through.
+  const protection = protectionWindows({
+    now,
+    connections: () =>
+      ({
+        advertisement: () => ({
+          advertisement: { kind: 'none', refusal: {} },
+          appOrigin: 'https://ferretry.example.test',
+          allowedOrigins: ['https://ferretry.example.test'],
+        }),
+      }) as never,
+    windows: [() => new LiveWindowLedger(now)],
+  });
+  const routes = pageRoutes(browserKernel().kernel as never, {} as never, browser, OWNS_EVERY_PAGE, protection);
   const { call } = callOf({ method: 'POST', path: '/v1/ferrets/s1/browser', body: action, kind });
   (call as { params: unknown }).params = new Map([['ferretId', 's1']]);
   const thrown = await routes['POST /v1/ferrets/:ferretId/browser'](call).then(
