@@ -42,8 +42,6 @@ export const CallRowSchema = z.strictObject({
   to: Ms,
   ms: Ms,
   failed: z.boolean(),
-  /** Time's own word: a sleep, watching CI or waiting for a ferret only waited; every other call worked. */
-  waiting: z.boolean(),
   /** Where its record sits in the transcript (Time's span `offset`): opens the place in the chat. */
   offset: Count,
   /** null: no reading exists (no meter, a tool the meter does not follow, or the call began before it followed the ferret). */
@@ -53,20 +51,23 @@ export type CallRow = z.infer<typeof CallRowSchema>;
 
 export const ToolRowSchema = z.strictObject({
   tool: z.string().max(96),
+  /** A tool that runs shell commands: the only kind that can have CPU and memory. */
+  shell: z.boolean(),
   /** Runs started, those that failed, and those whose end nobody recorded (not in the times). */
   calls: Count,
   failed: Count,
   endUnknown: Count,
+  /** Added up over the runs with a known end. */
+  totalMs: Ms,
   /** The typical (median) time and the slowest. The median comes from fixed buckets 1.2 times apart: its error is under 10%. null: no run had a known end. */
   medianMs: Ms.nullable(),
   slowestMs: Ms.nullable(),
-  /** Added up over this tool's runs among the ferret's 1,000 longest shell runs that have a reading (at least). null: none has one. */
+  /** Added up over this tool's runs among the ferret's 1,000 longest shell runs that have a reading (at least); the peak is the largest of them. null: none has one. */
   cpuMs: Count.nullable(),
-  /** The largest peak among those runs. */
   peakBytes: Count.nullable(),
   /** How many runs the two numbers above are over. */
   read: Count,
-  /** Timed runs of a shell tool that were not among the 1,000 longest the numbers are read over (they stay "at least"); 0 for a tool the meter does not follow. */
+  /** Timed runs of a shell tool that were not among the 1,000 longest the numbers are read over (they stay "at least"); 0 for any other tool. */
   runsLeftOut: Count,
 });
 export type ToolRow = z.infer<typeof ToolRowSchema>;
@@ -79,11 +80,10 @@ export const TimeCallsSchema = z.strictObject({
   status: z.enum(['read', 'partial', 'unreadable']),
   note: z.string().optional(),
   startedAt: InstantSchema.nullable(),
-  /** The slowest runs that worked and the slowest that only waited (`waiting`), slowest first: at most {@link TIME_CALLS_LIMITS}.calls of each kind. */
-  slowest: z
-    .array(CallRowSchema)
-    .max(TIME_CALLS_LIMITS.calls * 2)
-    .readonly(),
+  /** The ferret is still running: the page reads again every few seconds; a stopped one, rarely. */
+  live: z.boolean(),
+  /** The slowest runs, slowest first, at most {@link TIME_CALLS_LIMITS}.calls. A run that only waited (a sleep, watching CI, waiting for a ferret) is in none of this: those are in Time's own timeline. */
+  slowest: z.array(CallRowSchema).max(TIME_CALLS_LIMITS.calls).readonly(),
   /**
    * The heaviest of the ferret's 1,000 longest shell runs that the meter put numbers on: the top 25 by CPU and the top 25 by
    * memory, without doubles, most CPU first. Only runs with a reading, so every row has one.

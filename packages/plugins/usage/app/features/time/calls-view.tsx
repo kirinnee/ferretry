@@ -1,33 +1,53 @@
 /**
- * THE CALLS VIEW of Time: which single calls and which tools of ONE ferret were slow or heavy. A headline, the slowest calls and
- * the heaviest commands (10 rows, then "Show all"), and a table by tool that becomes rows on a phone. Tapping a call zooms the
- * timeline of "This ferret" to it. Tokens and dollars are Context's: one line points there.
- *
- * Every CPU and memory number says "at least"; a call without one is blank. A daemon with no meter shows neither column and says why.
+ * THE CALLS VIEW of Time: which single calls and which tools of ONE ferret were slow or heavy. It shows what worked: a wait for CI,
+ * a sleep or another ferret is under "This ferret". A tap on a call zooms that timeline to it. Tokens and dollars are Context's.
+ * Every CPU and memory number says "at least".
  */
+import { Button, SegmentedChoice } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { CallRow, TimeCalls } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
-import {
-  BLANK_LINE,
-  callsHeadline,
-  groupLabel,
-  readingText,
-  slowestList,
-  someBlank,
-  toolName,
-  toolReading,
-} from './calls-model.ts';
+import { callCells, callNotes, callsHeadline, groupLabel, heaviestList, toolCells, toolName } from './calls-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { Section } from './time-section.tsx';
 import { useCallsAnalysis } from './use-time.ts';
 
 const FIRST = 10;
+const BY = [
+  { value: 'cpu', label: 'By CPU' },
+  { value: 'memory', label: 'By memory' },
+] as const;
 
-const name = (tool: string): { readonly name: string; readonly server: string | null } => toolName(tool);
+/** One table cell; its label shows on a phone unless there is nothing to say ("–"). */
+const Cell = ({ label, text, title }: { label: string; text: string; title?: string | undefined }) => (
+  <td data-empty={text === '–' ? '' : undefined} data-label={label} title={title}>
+    {text}
+  </td>
+);
 
-function CallList({
+/** A list that shows its first rows and, on request, every row that was sent: the button never names more than that. */
+function Capped<T>({
+  rows,
+  children,
+}: {
+  readonly rows: readonly T[];
+  readonly children: (shown: readonly T[]) => JSX.Element;
+}) {
+  const [all, setAll] = useState(false);
+  return (
+    <>
+      {children(all ? rows : rows.slice(0, FIRST))}
+      {rows.length > FIRST && !all ? (
+        <Button className="tm-all" onClick={() => setAll(true)} size="sm" type="button">
+          Show all {rows.length}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+function CallTable({
   rows,
   meter,
   clock,
@@ -40,111 +60,92 @@ function CallList({
   readonly onShow: (row: CallRow) => void;
   readonly kind: 'slowest' | 'heaviest';
 }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, FIRST);
   return (
-    <>
-      {meter ? (
-        <div aria-hidden="true" className="tm-call-head">
-          <span>Call</span>
-          <span>Time</span>
-          <span>CPU</span>
-          <span>Memory</span>
-        </div>
-      ) : null}
-      <ol className="tm-list tm-calls" data-calls-list={kind} data-meter={meter ? 'on' : 'off'}>
-        {shown.map(row => {
-          const reading = readingText(row);
-          const { name: tool, server } = name(row.tool);
-          return (
-            <li key={`${String(row.offset)}:${String(row.from)}`}>
-              <button className="tm-call" onClick={() => onShow(row)} type="button">
-                <span className="tm-item-text">
-                  {groupLabel(row.group)}
-                  <small>
-                    {tool}
-                    {server === null ? '' : ` · ${server}`} · {clock(row.from)}
-                    {row.failed ? <span className="tm-failed-in"> · failed</span> : null}
-                  </small>
-                </span>
-                <span className="tm-n">{formatDuration(row.ms)}</span>
-                {meter ? (
-                  <>
-                    <span title={reading.why ?? undefined} className="tm-n" data-label="CPU">
-                      {reading.cpu}
-                    </span>
-                    <span title={reading.why ?? undefined} className="tm-n" data-label="Memory">
-                      {reading.memory}
-                    </span>
-                  </>
-                ) : null}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-      {rows.length > FIRST && !all ? (
-        <button className="tm-more" onClick={() => setAll(true)} type="button">
-          Show all {rows.length}
-        </button>
-      ) : null}
-    </>
+    <Capped rows={rows}>
+      {shown => (
+        <table className="tm-pt" data-calls-list={kind}>
+          <thead>
+            <tr>
+              {['Call', 'Time', ...(meter ? ['CPU', 'Memory'] : [])].map(head => (
+                <th key={head} scope="col">
+                  {head}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map(row => {
+              const cells = callCells(row);
+              return (
+                <tr key={`${String(row.offset)}:${String(row.from)}`}>
+                  <td>
+                    <button className="tm-call" onClick={() => onShow(row)} type="button">
+                      {groupLabel(row.group)}
+                      <small>
+                        {toolName(row.tool)} · {clock(row.from)}
+                        {row.failed ? <span className="tm-failed-in"> · failed</span> : null}
+                      </small>
+                    </button>
+                  </td>
+                  <td data-label="Time">{formatDuration(row.ms)}</td>
+                  {meter ? (
+                    <>
+                      <Cell label="CPU" text={cells.cpu} />
+                      <Cell label="Memory" text={cells.memory} />
+                    </>
+                  ) : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Capped>
   );
 }
 
 function ToolTable({ calls }: { readonly calls: TimeCalls }) {
-  const [all, setAll] = useState(false);
   const meter = calls.meter.state === 'on';
-  const rows = all ? calls.tools : calls.tools.slice(0, FIRST);
+  const time = (ms: number | null): string => (ms === null ? '–' : formatDuration(ms));
   return (
-    <>
-      <table className="tm-pt" data-calls-tools="">
-        <thead>
-          <tr>
-            <th scope="col">Tool</th>
-            <th scope="col">Calls</th>
-            <th scope="col">Typical</th>
-            <th scope="col">Slowest</th>
-            <th scope="col">Failed</th>
-            {meter ? <th scope="col">CPU</th> : null}
-            {meter ? <th scope="col">Memory</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => {
-            const { name: tool, server } = name(row.tool);
-            const reading = toolReading(row);
-            return (
-              <tr key={row.tool}>
-                <td title={row.tool}>
-                  {tool}
-                  {server === null ? null : <small>{server}</small>}
-                </td>
-                <td data-label="Calls">{row.calls}</td>
-                <td data-label="Typical">{row.medianMs === null ? '' : formatDuration(row.medianMs)}</td>
-                <td data-label="Slowest">{row.slowestMs === null ? '' : formatDuration(row.slowestMs)}</td>
-                <td data-label="Failed">{row.failed}</td>
-                {meter ? (
-                  <td data-label="CPU" title={reading.title}>
-                    {reading.cpu}
-                  </td>
-                ) : null}
-                {meter ? (
-                  <td data-label="Memory" title={reading.title}>
-                    {reading.memory}
-                  </td>
-                ) : null}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {calls.tools.length > FIRST && !all ? (
-        <button className="tm-more" onClick={() => setAll(true)} type="button">
-          Show all {calls.toolsTotal}
-        </button>
-      ) : null}
-    </>
+    <Capped rows={calls.tools}>
+      {shown => (
+        <table className="tm-pt" data-calls-tools="">
+          <thead>
+            <tr>
+              {['Tool', 'Calls', 'Total', 'Typical', 'Slowest', 'Failed', ...(meter ? ['CPU', 'Memory'] : [])].map(
+                head => (
+                  <th key={head} scope="col">
+                    {head}
+                  </th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map(row => {
+              const cells = toolCells(row);
+              return (
+                <tr key={row.tool}>
+                  <td title={row.tool}>{toolName(row.tool)}</td>
+                  <td data-label="Calls">{row.calls}</td>
+                  <td data-label="Total">{time(row.totalMs)}</td>
+                  <td data-label="Typical">{time(row.medianMs)}</td>
+                  <td data-label="Slowest">{time(row.slowestMs)}</td>
+                  <td data-label="Failed">{row.failed}</td>
+                  {meter ? (
+                    <>
+                      <Cell label="CPU" text={cells.cpu} title={cells.title} />
+                      <Cell label="Memory" text={cells.memory} title={cells.title} />
+                    </>
+                  ) : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Capped>
   );
 }
 
@@ -154,6 +155,7 @@ export function CallsView({
   shown,
   pollMs,
   onShow,
+  onWaits,
   openContext,
 }: {
   readonly client: UsageClient;
@@ -162,12 +164,14 @@ export function CallsView({
   readonly pollMs?: number;
   /** Zooms the timeline of "This ferret" to a call. */
   readonly onShow: (row: CallRow) => void;
+  /** Goes to "This ferret", where the waits are. */
+  readonly onWaits: () => void;
   /** Opens Context where this workspace offers it. */
   readonly openContext?: () => void;
 }) {
   const { read, reload } = useCallsAnalysis(client, subject, shown, pollMs);
   const { zone } = useInsightsTimeZone();
-  const [withoutWaiting, setWithoutWaiting] = useState(true);
+  const [by, setBy] = useState<'cpu' | 'memory'>('cpu');
   const calls = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   if (read.kind === 'refused')
     return (
@@ -184,12 +188,12 @@ export function CallsView({
         Reading the calls…
       </p>
     );
-  if (calls.status === 'unreadable' || calls.startedAt === null)
+  if (calls.status === 'unreadable' || calls.startedAt === null || calls.callsTotal === 0)
     return (
       <p className="tm-cap" data-time-state="">
         {calls.status === 'unreadable'
           ? `Calls cannot be read for this ferret: ${calls.note ?? 'its transcript could not be read.'}`
-          : 'No events yet: nothing has been recorded for this ferret.'}
+          : 'No calls yet. They show up here as the ferret works.'}
       </p>
     );
   const startMs = Date.parse(calls.startedAt);
@@ -197,7 +201,6 @@ export function CallsView({
   const day = clockStyle(startMs, startMs + lastMs, 3_600_000, zone).day;
   const clock = (offset: number): string => clockText(startMs + offset, zone, { seconds: false, day });
   const meter = calls.meter.state === 'on';
-  const slowest = slowestList(calls, withoutWaiting);
   return (
     <div data-time-calls="">
       {read.kind === 'ready' && read.since !== undefined ? (
@@ -205,43 +208,23 @@ export function CallsView({
           Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
         </p>
       ) : null}
-      {calls.status === 'partial' ? (
-        <p className="tm-warn" data-time-state="">
-          Read so far. {calls.note ?? 'The end of the transcript is not counted yet.'}
-        </p>
-      ) : null}
       <p className="tm-say" data-time-say="">
         {callsHeadline(calls)}
       </p>
       <Section title="Slowest calls">
-        <label className="tm-check">
-          <input checked={withoutWaiting} onChange={event => setWithoutWaiting(event.target.checked)} type="checkbox" />
-          Without waiting
-        </label>
-        {slowest.length === 0 ? (
-          calls.callsTotal === 0 ? null : (
-            <p className="tm-cap">Only waits are listed: turn off "Without waiting" to see them.</p>
-          )
-        ) : (
-          <CallList clock={clock} kind="slowest" meter={meter} onShow={onShow} rows={slowest} />
-        )}
-        {meter && someBlank(slowest) ? <p className="tm-cap">{BLANK_LINE}</p> : null}
-        {meter ? null : (
-          <p className="tm-cap" data-calls-nometer="">
-            {calls.meter.why}
-          </p>
-        )}
+        <p className="tm-cap">Tap a call to see it on the timeline.</p>
+        <CallTable clock={clock} kind="slowest" meter={meter} onShow={onShow} rows={calls.slowest} />
       </Section>
       {meter && calls.heaviest.length > 0 ? (
         <Section title="Heaviest commands">
-          <CallList clock={clock} kind="heaviest" meter onShow={onShow} rows={calls.heaviest} />
-          <p className="tm-cap">The most CPU and the most memory among the longest commands that were measured.</p>
+          <SegmentedChoice label="Order" layout="fit" onChange={setBy} options={BY} size="sm" value={by} />
+          <CallTable clock={clock} kind="heaviest" meter onShow={onShow} rows={heaviestList(calls, by)} />
         </Section>
       ) : null}
       <Section title="By tool">
         <ToolTable calls={calls} />
         <p className="tm-cap">
-          Memory is the largest single process, at least. Tokens and dollars per tool are in{' '}
+          Tokens and dollars per tool are in{' '}
           {openContext === undefined ? (
             "Context's tool table"
           ) : (
@@ -252,6 +235,20 @@ export function CallsView({
           .
         </p>
       </Section>
+      <div className="tm-notes" data-calls-notes="">
+        {callNotes(calls).map(line => (
+          <p className="tm-cap" key={line}>
+            {line}
+          </p>
+        ))}
+        <p className="tm-cap">
+          Waits for CI, sleep or other ferrets are under{' '}
+          <button className="tm-link" onClick={onWaits} type="button">
+            This ferret
+          </button>
+          .
+        </p>
+      </div>
     </div>
   );
 }

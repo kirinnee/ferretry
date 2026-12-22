@@ -106,13 +106,30 @@ describe('Calls counts the same runs, and the same time, as Command cost', () =>
         }),
     ],
     ['a result cut short is a run with no end', () => poll(started('s1'), 10, 'p1', 's1', { endUnrecorded: true })],
+    [
+      'a poll that also starts a command and leaves nothing running is a run of its own, ending at its result',
+      () => poll(started('s1'), 10, 'p1', 's1', { ended: { failed: false } }, { starts: true, command: 'test' }),
+    ],
+    [
+      'a call that is cut short has no end, and a handle used again is a new command',
+      () =>
+        started('cell:1')
+          .call(6, 'c2', 'exec', { command: 'test' })
+          .result(7, 'c2', { running: 'cell:1' })
+          .call(9, 'c3', 'exec', { command: 'git' })
+          .result(10, 'c3', { endUnrecorded: true }),
+    ],
+    [
+      'a session that comes back in a call naming no poll is the same command, not a run',
+      () => started('session:1').call(6, 'c2', 'exec', { command: 'git' }).result(7, 'c2', { running: 'session:1' }),
+    ],
   ];
   for (const [name, story] of stories)
     test(name, () => {
       const time = emptyTime();
       foldTime(time, story().events);
       const { runs } = finishedTime(time, undefined, true);
-      const mine = Object.values(runs.tools).reduce(
+      const mine = [...runs.tools.values()].reduce(
         (sum, tool) => ({
           runs: sum.runs + tool.calls,
           failed: sum.failed + tool.failed,
@@ -123,7 +140,10 @@ describe('Calls counts the same runs, and the same time, as Command cost', () =>
       );
       const context = emptyFold();
       foldEvents(context, story().events, CATALOG);
-      const rows = commandCostOf(snapshotFold(context)).rows;
+      // Calls leaves out the runs that only waited (a wait for CI, a sleep, waiting for a ferret): Time shows those
+      const rows = commandCostOf(snapshotFold(context)).rows.filter(
+        row => !['ci', 'sleep', 'ferret'].includes(row.group),
+      );
       const theirs = rows.reduce(
         (sum, row) => ({
           runs: sum.runs + row.runs,
@@ -147,13 +167,33 @@ describe('a command that ran in the background is ONE run of its whole length, a
     const time = emptyTime();
     foldTime(time, events);
     const { runs } = finishedTime(time, undefined, true);
-    expect(runs.slow.map(run => [run.tool, run.group, run.ms, run.waiting])).toEqual([
-      ['Bash', 'build', 60_000, false],
-    ]);
+    expect(runs.slow.map(run => [run.tool, run.group, run.ms])).toEqual([['Bash', 'build', 60_000]]);
     const context = emptyFold();
     foldEvents(context, events, CATALOG);
     expect(commandCostOf(snapshotFold(context)).rows.map(row => [row.group, row.runs, row.totalMs])).toEqual([
       ['build', 1, 60_000],
+    ]);
+  });
+});
+
+describe('a background command whose end was reported late is timed by what the report says', () => {
+  test('a queued end written after a much later record still ends the run when it says so (3 s, not 596)', () => {
+    const events = new Scenario()
+      .person(0)
+      .call(1, 'b1', 'Bash', { command: 'build' })
+      .result(2, 'b1', { background: 'task1' })
+      .person(596)
+      .person(4, 'harness', { ended: { task: 'task1', failed: false, queued: true } }).events;
+    const time = emptyTime();
+    foldTime(time, events);
+    const done = finishedTime(time, undefined, true);
+    expect(done.runs.slow.map(run => run.ms)).toEqual([3_000]);
+    // the bar Time draws is the same length: the page and the run agree
+    expect(done.closedBeside.map(row => row.to - row.from)).toEqual([3_000]);
+    const context = emptyFold();
+    foldEvents(context, events, CATALOG);
+    expect(commandCostOf(snapshotFold(context)).rows.map(row => [row.group, row.runs, row.totalMs])).toEqual([
+      ['build', 1, 3_000],
     ]);
   });
 });

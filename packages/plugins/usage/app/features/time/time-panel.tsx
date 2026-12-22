@@ -136,15 +136,28 @@ export function TimePanel({
     chart.current?.scrollIntoView?.({ block: 'center' });
   };
   const showSpan = (span: TimeSpan): void => show(spanKey(span), span.from, span.to, 1_000);
-  // A call tapped in Calls: back to "This ferret", in Duration, zoomed to it.
+  // A call tapped in Calls: back to "This ferret", in Duration. It is zoomed to once THAT ferret's own Time has been read afresh
+  // (the one on screen before was another view's, another ferret's or an older length).
+  const [tapped, setTapped] = useState<{ ferret: string; row: CallRow; seen: string | undefined } | undefined>(
+    undefined,
+  );
   const showCall = (row: CallRow): void => {
+    setFocus(undefined);
     setScope('self');
     setUnit('time');
     setChosen(null);
-    const next = windowOnBar({ from: row.from, to: row.to }, wall, 1_000);
-    setWindows(previous => ({ ...previous, time: isWhole(next, wall) ? null : next }));
-    setReveal(previous => ({ key: `call:${String(row.offset)}`, n: (previous?.n ?? 0) + 1 }));
+    setTapped({ ferret: subject ?? '', row, seen: analysis?.ferret === subject ? analysis?.computedAt : undefined });
   };
+  useEffect(() => {
+    if (tapped === undefined || read.kind !== 'ready') return;
+    const fresh = read.analysis;
+    if (fresh.ferret !== tapped.ferret || fresh.computedAt === tapped.seen) return;
+    const next = windowOnBar({ from: tapped.row.from, to: tapped.row.to }, fresh.wallMs, 1_000);
+    setWindows(previous => ({ ...previous, time: isWhole(next, fresh.wallMs) ? null : next }));
+    setReveal(previous => ({ key: `call:${String(tapped.row.offset)}`, n: (previous?.n ?? 0) + 1 }));
+    setTapped(undefined);
+    chart.current?.scrollIntoView?.({ block: 'center' });
+  }, [tapped, read]);
   const workspace = useFerretWorkspace();
   const openContext = workspace?.shows('context') === true ? () => workspace.showPanel('context') : undefined;
   const showTurn = (turn: TimeTurn): void => {
@@ -211,6 +224,7 @@ export function TimePanel({
         <CallsView
           client={client}
           onShow={showCall}
+          onWaits={() => choosePack('self')}
           shown={shown}
           subject={subject}
           {...(openContext === undefined ? {} : { openContext })}

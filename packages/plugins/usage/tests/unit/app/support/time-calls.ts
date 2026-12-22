@@ -1,88 +1,93 @@
-/** An invented Calls answer for the ferret of `time-analysis.ts`: a 12-minute test run, a 3-minute build with no number, a CI wait, an MCP call. */
-import { type TimeCalls, TimeCallsSchema } from '../../../../contract/index.ts';
+/**
+ * An invented Calls answer built from ONE list of runs, the way the daemon builds it: the slowest list, the heaviest list and the
+ * table all come from the same runs, so one run's numbers are the same in each and the table's sums are the runs' sums.
+ */
+import { type CallRow, type TimeCalls, TimeCallsSchema, type ToolRow } from '../../../../contract/index.ts';
 import { FERRET } from './time-analysis.ts';
 
 const min = (minutes: number): number => Math.round(minutes * 60_000);
 
-const call = (patch: object) => ({
-  tool: 'Bash',
-  group: 'test',
-  from: min(10),
-  to: min(22),
-  ms: min(12),
-  failed: false,
-  waiting: false,
-  offset: 100,
-  reading: { how: 'seen', cpuMs: min(40), peakBytes: 1_200_000_000, why: null },
-  ...patch,
+export interface Run {
+  readonly tool: string;
+  readonly group: CallRow['group'];
+  readonly at: number;
+  readonly ms: number;
+  readonly failed?: boolean;
+  readonly reading?: CallRow['reading'];
+}
+
+const seen = (cpuMin: number, peak: number): CallRow['reading'] => ({
+  how: 'seen',
+  cpuMs: min(cpuMin),
+  peakBytes: peak,
+  why: null,
+});
+const shared = { how: 'shared', cpuMs: null, peakBytes: null, why: 'other' } as const;
+
+export const RUNS: readonly Run[] = [
+  { tool: 'Bash', group: 'test', at: min(10), ms: min(12), reading: seen(40, 1_200_000_000) },
+  { tool: 'Bash', group: 'build', at: min(30), ms: min(3), reading: shared },
+  { tool: 'Bash', group: 'typecheck', at: min(34), ms: min(2), failed: true, reading: seen(9, 2_900_000_000) },
+  { tool: 'mcp__tracker__issue_read', group: 'mcp', at: min(40), ms: 2_000 },
+  { tool: 'mcp__tracker__issue_read', group: 'mcp', at: min(41), ms: 900 },
+  { tool: 'Read', group: 'read', at: min(42), ms: 400 },
+];
+
+const rowOf = (run: Run, at: number): CallRow => ({
+  tool: run.tool,
+  group: run.group,
+  from: run.at,
+  to: run.at + run.ms,
+  ms: run.ms,
+  failed: run.failed === true,
+  offset: 100 + at * 100,
+  reading: run.reading ?? null,
 });
 
-export const timeCalls = (patch: Partial<TimeCalls> = {}): TimeCalls =>
-  TimeCallsSchema.parse({
+const toolOf = (tool: string, runs: readonly Run[]): ToolRow => {
+  const times = runs.map(run => run.ms).sort((a, b) => a - b);
+  const read = runs.flatMap(run => (run.reading?.how === 'seen' ? [run.reading] : []));
+  return {
+    tool,
+    shell: tool === 'Bash',
+    runsLeftOut: 0,
+    calls: runs.length,
+    failed: runs.filter(run => run.failed === true).length,
+    endUnknown: 0,
+    totalMs: times.reduce((sum, ms) => sum + ms, 0),
+    medianMs: times[Math.floor((times.length - 1) / 2)] ?? null,
+    slowestMs: times.at(-1) ?? null,
+    cpuMs: read.length === 0 ? null : read.reduce((sum, row) => sum + (row.cpuMs ?? 0), 0),
+    peakBytes: read.length === 0 ? null : Math.max(...read.map(row => row.peakBytes ?? 0)),
+    read: read.length,
+  };
+};
+
+export const timeCalls = (patch: Partial<TimeCalls> = {}, runs: readonly Run[] = RUNS): TimeCalls => {
+  const byTime = runs.map(rowOf).sort((a, b) => b.ms - a.ms);
+  const tools = [...new Set(runs.map(run => run.tool))]
+    .map(tool =>
+      toolOf(
+        tool,
+        runs.filter(run => run.tool === tool),
+      ),
+    )
+    .sort((a, b) => b.totalMs - a.totalMs);
+  return TimeCallsSchema.parse({
     v: 1,
     ferret: FERRET,
     computedAt: '2026-12-20T12:00:00.000Z',
     status: 'read',
     startedAt: '2026-12-20T09:00:00.000Z',
-    slowest: [
-      call({
-        tool: 'Bash',
-        group: 'ci',
-        ms: min(26),
-        to: min(36),
-        from: min(10),
-        waiting: true,
-        offset: 300,
-        reading: null,
-      }),
-      call({}),
-      call({
-        group: 'build',
-        ms: min(3),
-        from: min(30),
-        to: min(33),
-        offset: 500,
-        reading: { how: 'shared', cpuMs: null, peakBytes: null, why: 'other' },
-      }),
-      call({
-        tool: 'mcp__tracker__issue_read',
-        group: 'mcp',
-        ms: 2_000,
-        from: min(40),
-        to: min(40) + 2_000,
-        offset: 700,
-        reading: null,
-      }),
-    ],
-    heaviest: [call({})],
-    tools: [
-      {
-        tool: 'Bash',
-        calls: 9,
-        failed: 1,
-        endUnknown: 0,
-        medianMs: 20_000,
-        slowestMs: min(26),
-        cpuMs: min(40),
-        peakBytes: 1_200_000_000,
-        read: 1,
-        runsLeftOut: 0,
-      },
-      {
-        tool: 'mcp__tracker__issue_read',
-        calls: 3,
-        failed: 0,
-        endUnknown: 0,
-        medianMs: 900,
-        slowestMs: 2_000,
-        cpuMs: null,
-        peakBytes: null,
-        read: 0,
-        runsLeftOut: 0,
-      },
-    ],
-    toolsTotal: 2,
-    callsTotal: 12,
+    live: false,
+    slowest: byTime,
+    heaviest: byTime
+      .filter(row => row.reading?.how === 'seen')
+      .sort((a, b) => (b.reading?.cpuMs ?? 0) - (a.reading?.cpuMs ?? 0)),
+    tools,
+    toolsTotal: tools.length,
+    callsTotal: runs.length,
     meter: { state: 'on' },
     ...patch,
   });
+};

@@ -89,8 +89,8 @@ function useLiveRead<T>(
 
 const timeLive = (analysis: TimeAnalysis): boolean => analysis.live;
 const packLive = (pack: TimePack): boolean => pack.lanes.some(lane => lane.live);
-/** Calls carry no live flag: a page that is open is read at the live rate, which a daemon answers from its fold. */
-const callsLive = (_calls: TimeCalls): boolean => true;
+/** The daemon says whether the ferret is still running; a stopped one is read rarely, as Time is. */
+const callsLive = (calls: TimeCalls): boolean => calls.live;
 
 /** The calls of one ferret, read only while the Calls view is shown. A ferret still running is read again as Time is. */
 export function useCallsAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {

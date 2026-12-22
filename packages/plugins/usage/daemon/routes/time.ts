@@ -125,6 +125,7 @@ export function buildTime(deps: {
   });
   const calls = new TimeCallsAnalyzer({
     analyzer,
+    get: async ferret => await ferrets.get(ferret),
     meter: deps.meter ?? (() => undefined),
     nowMs: () => kernel.clock.nowMs(),
   });

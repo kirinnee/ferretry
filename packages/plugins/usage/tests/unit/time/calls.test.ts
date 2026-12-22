@@ -8,18 +8,15 @@ import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
-import {
-  emptyRuns,
-  heaviestRows,
-  MAX_TOOLS,
-  type Reading,
-  recordRun,
-  toolRows,
-} from '../../../daemon/lib/time/calls.ts';
+import { emptyRuns, callsTotal, heaviestRows, MAX_TOOLS, recordRun, toolRows } from '../../../daemon/lib/time/calls.ts';
 import { TimeCallsAnalyzer } from '../../../daemon/lib/time/calls-analyzer.ts';
 import { timeCallsHandler } from '../../../daemon/routes/time.ts';
 import { CATALOG, T0 } from '../../support/context-fixtures.ts';
 import { Scenario } from '../../support/time-fixtures.ts';
+
+/** The reader's file token (22 hex characters); the meter keeps its first 16, the tail's source identity. */
+const TOKEN = 'a1b2c3d4e5f60718293a4b';
+const IDENTITY = TOKEN.slice(0, 16);
 
 const run = (tool: string, ms: number | undefined, offset = 0) =>
   ({ tool, group: 'tool', from: 0, ms, failed: false, offset, waiting: false }) as const;
@@ -39,7 +36,7 @@ function rig(events: ContextEvent[], meter?: () => CallMeterApi | undefined, unr
       : ok({
           v: 1,
           spendFromOffset: 0,
-          file: 'f',
+          file: TOKEN,
           checkpoint: 'c',
           from: 0,
           end: 1,
@@ -55,7 +52,12 @@ function rig(events: ContextEvent[], meter?: () => CallMeterApi | undefined, unr
     rates: async () => CATALOG,
     ...clock,
   });
-  return new TimeCallsAnalyzer({ analyzer, meter: meter ?? (() => undefined), nowMs: clock.nowMs });
+  return new TimeCallsAnalyzer({
+    analyzer,
+    get: async () => summary,
+    meter: meter ?? (() => undefined),
+    nowMs: clock.nowMs,
+  });
 }
 
 const story = () =>
@@ -88,6 +90,8 @@ describe('the Calls answer', () => {
     const meter: CallMeterApi = {
       rows: async (ferret, file) => {
         asked.push(`${ferret}:${file}`);
+        // the real store compares the identity exactly: a 22-character token finds nothing
+        if (file !== IDENTITY) return [];
         return [
           reading(200, { how: 'seen', cpuMs: 48_000, peakBytes: 1_000_000, seenMs: 590_000 }),
           reading(400, { why: 'short' }),
@@ -96,7 +100,7 @@ describe('the Calls answer', () => {
     };
     const answer = await rig(story(), () => meter).analyze('a' as FerretId);
     expect(TimeCallsSchema.parse(answer)).toEqual(answer);
-    expect(asked).toEqual(['a:f']);
+    expect(asked).toEqual([`a:${IDENTITY}`]);
     expect(answer.slowest.map(row => [row.tool, row.group, row.ms, row.failed])).toEqual([
       ['Bash', 'test', 600_000, false],
       ['mcp__srv__ping', 'mcp', 2_000, false],
@@ -107,6 +111,7 @@ describe('the Calls answer', () => {
     expect(answer.meter).toEqual({ state: 'on' });
     const bash = answer.tools.find(row => row.tool === 'Bash');
     expect(bash).toMatchObject({
+      shell: true,
       calls: 2,
       failed: 1,
       slowestMs: 600_000,
@@ -115,6 +120,7 @@ describe('the Calls answer', () => {
       read: 1,
     });
     expect(answer.tools.find(row => row.tool === 'mcp__srv__ping')).toMatchObject({
+      shell: false,
       cpuMs: null,
       peakBytes: null,
       read: 0,
@@ -182,8 +188,28 @@ describe('the bounded tables', () => {
     for (let at = 0; at < 200; at += 1) recordRun(runs, run(`t${String(at)}`, at + 1, at));
     expect(runs.slow).toHaveLength(TIME_CALLS_LIMITS.calls);
     expect(runs.slow[0]?.ms).toBe(120);
-    expect(Object.keys(runs.tools)).toHaveLength(MAX_TOOLS);
+    expect(runs.tools.size).toBe(MAX_TOOLS);
     expect(runs.other).toBe(80);
+  });
+
+  test('a run that only waited is in no list and no table', () => {
+    const runs = emptyRuns();
+    recordRun(runs, { ...run('Bash', 1_560_000), waiting: true });
+    recordRun(runs, run('Bash', 60_000, 1));
+    expect(toolRows(runs, undefined).rows[0]).toMatchObject({ calls: 1, totalMs: 60_000, slowestMs: 60_000 });
+    expect(runs.slow.map(run => run.ms)).toEqual([60_000]);
+    expect(callsTotal(runs)).toBe(1);
+  });
+
+  test('a tool named like an inherited property is a tool like any other, and the prototype stays clean', () => {
+    const runs = emptyRuns();
+    for (const tool of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) recordRun(runs, run(tool, 5_000));
+    expect(
+      toolRows(runs, undefined)
+        .rows.map(row => row.tool)
+        .sort(),
+    ).toEqual(['__proto__', 'constructor', 'hasOwnProperty', 'toString']);
+    expect(Object.keys(Object.prototype)).toEqual([]);
   });
 
   test('a run whose end nobody recorded is counted and never timed', () => {
@@ -203,26 +229,25 @@ describe('heaviest, waiting and what was left out', () => {
   const shell = (offset: number, ms: number, extra: object = {}) =>
     ({ tool: 'Bash', group: 'build', from: offset, ms, failed: false, offset, waiting: false, ...extra }) as const;
   const seen = (offset: number, cpuMs: number, peakBytes: number) =>
-    [offset, { how: 'seen', cpuMs, peakBytes, why: null }] as const;
+    [offset, { offset, start: 0, end: 1, seenMs: 1, how: 'seen', cpuMs, peakBytes, why: null }] as const;
 
-  test('a short heavy run is not lost behind 50 long sleeps', () => {
+  test('a short heavy run is not lost behind 60 longer runs that have no number', () => {
     const runs = emptyRuns();
-    for (let at = 0; at < 60; at += 1) recordRun(runs, shell(at, 600_000 + at, { waiting: true }));
+    for (let at = 0; at < 60; at += 1) recordRun(runs, shell(at, 600_000 + at));
     recordRun(runs, shell(900, 15_000));
     recordRun(runs, shell(901, 12_000));
     const readings = new Map([seen(900, 100_000, 1_000), seen(901, 50, 9_000_000)]);
     const heaviest = heaviestRows(runs, 0, readings);
     expect(heaviest.map(row => row.offset)).toEqual([900, 901]);
-    expect(runs.slow.map(run => run.offset)).toEqual([900, 901]);
-    expect(runs.waits).toHaveLength(TIME_CALLS_LIMITS.calls);
+    expect(runs.slow.map(run => run.offset)).not.toContain(900);
   });
 
   test('25 by CPU and 25 by memory, no run twice, and a run without a number never listed', () => {
     const runs = emptyRuns();
     for (let at = 0; at < 100; at += 1) recordRun(runs, shell(at, 20_000 + at));
-    const readings = new Map<number, Reading>([
+    const readings = new Map<number, CallMeterRow>([
       ...Array.from({ length: 99 }, (_, at) => seen(at, at, 99 - at)),
-      [99, { how: 'shared', cpuMs: null, peakBytes: null, why: 'other' }],
+      [99, { offset: 99, start: 0, end: 1, seenMs: null, how: 'shared', cpuMs: null, peakBytes: null, why: 'other' }],
     ]);
     const heaviest = heaviestRows(runs, 0, readings);
     expect(heaviest).toHaveLength(50);

@@ -1,8 +1,9 @@
 /**
- * WHAT THE CALLS VIEW SAYS, as words and numbers. Pure and total: one `TimeCalls` in, the headline, the lists and the table out.
+ * WHAT THE CALLS VIEW SAYS, as words and numbers. Pure and total: one `TimeCalls` in, the headline, the lists and the notes out.
+ * Calls shows what WORKED: a run that only waited (CI, a sleep, another ferret) is under "This ferret".
  *
- * Every CPU or memory number says "at least" (what a meter saw of a running process is a lower bound). A call with no number
- * is blank, never 0, and says why only where it is asked (the cell's own label) and once under the list.
+ * Every CPU or memory number says "at least" (what a meter saw of a running process is a lower bound). A call without one says why
+ * in a short word, never a blank and never 0.
  */
 import type { CallRow, CommandGroup, TimeCalls, ToolRow } from '../../../contract/index.ts';
 import { GROUP_LABELS } from '../commands/commands-model.ts';
@@ -26,14 +27,7 @@ const ONE_OF: Readonly<Record<CommandGroup, string>> = {
   mcp: 'an MCP call',
 };
 
-const WHY_WORDS = {
-  together: 'ran side by side with another call',
-  other: 'other work ran beside it',
-  running: 'went on after its call',
-  short: 'too short to measure',
-} as const;
-
-/** "at least 1.2 GB": decimal units, one decimal under ten. */
+/** "1.2 GB": decimal units, one decimal under ten. */
 export function bytesText(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
   let value = bytes;
@@ -42,62 +36,90 @@ export function bytesText(bytes: number): string {
     value /= 1_000;
     at += 1;
   }
-  const fixed = at > 0 && value < 10 ? value.toFixed(1) : String(Math.round(value));
-  return `${fixed} ${units[at]}`;
+  return `${at > 0 && value < 10 ? value.toFixed(1) : String(Math.round(value))} ${units[at]}`;
 }
 
-/** The server and tool of an MCP tool, as Context shows them; any other tool is its own name. */
-export function toolName(tool: string): { readonly name: string; readonly server: string | null } {
+/** An MCP tool reads "server: tool" as Context shows it; any other tool is its own name. */
+export function toolName(tool: string): string {
   const mcp = /^mcp__(.+?)__(.+)$/u.exec(tool);
-  return mcp === null ? { name: tool, server: null } : { name: mcp[2] as string, server: mcp[1] as string };
+  return mcp === null ? tool : `${mcp[1]}: ${mcp[2]}`;
 }
 
 export const groupLabel = (group: CommandGroup): string => GROUP_LABELS[group];
 
-/** The two numbers of a call, or `blank` with why (null when the meter said nothing at all). */
-export function readingText(row: CallRow): { cpu: string; memory: string; why: string | null } {
-  const found = row.reading;
-  if (found === null || found.how !== 'seen' || found.cpuMs === null || found.peakBytes === null)
-    return { cpu: '', memory: '', why: found?.why == null ? null : WHY_WORDS[found.why] };
-  return {
-    cpu: `at least ${formatDuration(found.cpuMs)}`,
-    memory: `at least ${bytesText(found.peakBytes)}`,
-    why: null,
-  };
-}
-
-/** The slowest call that WORKED: a wait for CI or a sleep is not what slowed the work. */
-export const slowestWorked = (calls: TimeCalls): CallRow | undefined => calls.slowest.find(row => !row.waiting);
-
 export function callsHeadline(calls: TimeCalls): string {
-  const row = slowestWorked(calls);
-  if (row === undefined) return calls.callsTotal === 0 ? 'No call has ended yet.' : 'Nothing but waiting is listed.';
-  const { name, server } = toolName(row.tool);
-  const what =
-    row.group === 'mcp' ? `an MCP call, ${name}${server === null ? '' : ` on ${server}`}` : ONE_OF[row.group];
-  return `The slowest call took ${formatDuration(row.ms)}: ${what}.`;
+  const row = calls.slowest[0];
+  if (row === undefined) return 'No call has a known time yet.';
+  const what = row.group === 'mcp' ? `an MCP call, ${toolName(row.tool)}` : ONE_OF[row.group];
+  const say = `the slowest call took ${formatDuration(row.ms)}: ${what}.`;
+  return calls.status === 'partial' ? `Read so far: ${say}` : `${say[0]?.toUpperCase()}${say.slice(1)}`;
 }
 
-/** The two lists: with waiting left out the page still has the slowest that worked, and "Without waiting" is on by default. */
-export const slowestList = (calls: TimeCalls, withoutWaiting: boolean): readonly CallRow[] =>
-  withoutWaiting ? calls.slowest.filter(row => !row.waiting) : calls.slowest;
+/** The heaviest commands, biggest first by CPU or by memory; only those the meter put numbers on. */
+export const heaviestList = (calls: TimeCalls, by: 'cpu' | 'memory'): readonly CallRow[] =>
+  [...calls.heaviest].sort((a, b) =>
+    by === 'cpu'
+      ? (b.reading?.cpuMs ?? 0) - (a.reading?.cpuMs ?? 0)
+      : (b.reading?.peakBytes ?? 0) - (a.reading?.peakBytes ?? 0),
+  );
 
-/** Whether any listed call has no number: only then is the line about short and side-by-side commands worth saying. */
-export const someBlank = (rows: readonly CallRow[]): boolean => rows.some(row => readingText(row).cpu === '');
+const WHY = { together: 'shared', other: 'shared', short: 'too short', running: 'not measured' } as const;
+const NO_COMMAND: ReadonlySet<CommandGroup> = new Set(['mcp', 'tool', 'read']);
+const isNumbers = (found: CallRow['reading']): boolean =>
+  found?.how === 'seen' && found.cpuMs !== null && found.peakBytes !== null;
 
-export const BLANK_LINE =
-  'Commands under about 10 seconds are too short to measure. Commands that ran side by side share one reading.';
+/** The two cells of a call: numbers, or the short word that says why not ("–" for a call that runs no command). */
+export function callCells(row: CallRow): { cpu: string; memory: string } {
+  const found = row.reading;
+  if (found !== null && found.how === 'seen' && found.cpuMs !== null && found.peakBytes !== null)
+    return { cpu: `at least ${formatDuration(found.cpuMs)}`, memory: `at least ${bytesText(found.peakBytes)}` };
+  const word =
+    found === null
+      ? NO_COMMAND.has(row.group)
+        ? '–'
+        : 'not measured'
+      : found.why === null
+        ? 'not measured'
+        : WHY[found.why];
+  return { cpu: word, memory: word };
+}
 
-/** A tool row's two numbers: blank when none of its runs has one, and a title that says what they are over. */
-export function toolReading(row: ToolRow): { cpu: string; memory: string; title: string | undefined } {
-  if (row.cpuMs === null || row.peakBytes === null) return { cpu: '', memory: '', title: undefined };
-  const left =
-    row.runsLeftOut > 0
-      ? ` ${String(row.runsLeftOut)} of its timed runs are not among the longest 1,000 it is read over.`
-      : '';
+/** A tool's two cells: its numbers, "not measured" for a shell tool with none, "–" for a tool that runs no command. */
+export function toolCells(row: ToolRow): { cpu: string; memory: string; title: string | undefined } {
+  if (row.cpuMs === null || row.peakBytes === null) {
+    const word = row.shell ? 'not measured' : '–';
+    return { cpu: word, memory: word, title: undefined };
+  }
+  const left = row.runsLeftOut > 0 ? ` ${String(row.runsLeftOut)} of its timed runs are not among them.` : '';
   return {
     cpu: `at least ${formatDuration(row.cpuMs)}`,
     memory: `at least ${bytesText(row.peakBytes)}`,
-    title: `CPU added up and the largest memory over ${String(row.read)} commands with a reading.${left}`,
+    title: `Over its ${String(row.read)} longest measured commands.${left}`,
   };
+}
+
+/**
+ * The notes of the page, once, under everything: only what is true of what is listed. A word of a cell is explained only when a
+ * cell says it ("too short", "shared") and "only commands" only when a call that is no command is listed.
+ */
+export function callNotes(calls: TimeCalls): readonly string[] {
+  if (calls.meter.state !== 'on') return [calls.meter.why ?? 'CPU and memory are not measured here.'];
+  const rows = [...calls.slowest, ...calls.heaviest];
+  const cells = rows.map(callCells);
+  const words = new Set(cells.flatMap(cell => [cell.cpu]));
+  const numbers = rows.some(row => isNumbers(row.reading)) || calls.tools.some(tool => tool.cpuMs !== null);
+  const rest = [
+    rows.some(row => NO_COMMAND.has(row.group)) ? 'Only commands have CPU and memory.' : '',
+    words.has('too short') ? 'Under about 10 seconds is too short to measure.' : '',
+    words.has('shared') ? 'Commands that ran side by side share one reading.' : '',
+  ].filter(line => line !== '');
+  return [
+    ...(numbers
+      ? [
+          'CPU time adds up all cores, so it can be more than the run time.',
+          'Memory is the largest single process, at least.',
+        ]
+      : []),
+    ...(rest.length === 0 ? [] : [rest.join(' ')]),
+  ];
 }

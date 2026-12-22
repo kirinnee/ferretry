@@ -672,9 +672,9 @@ describe('a Codex command left running goes beside, followed by all its handles'
   });
 
   test('a live handle that comes back in the result of a call naming no poll is the same command: its row goes on, nothing is overwritten', () => {
-    const base = started('s1')
+    const base = started('session:1')
       .call(10, 'c2', 'exec', { command: 'git' })
-      .result(12, 'c2', { running: 's1', alsoRunning: ['s5'] });
+      .result(12, 'c2', { running: 'session:1', alsoRunning: ['session:5'] });
     const state = finish(fold(base.events));
     // s1 stays the first call's build row (from 2 s, spoken of again at 12 s); only s5, which nobody held, is a row of the new call
     expect(state.closedBeside).toHaveLength(2);
@@ -682,7 +682,7 @@ describe('a Codex command left running goes beside, followed by all its handles'
       expect.objectContaining({ kind: 'build', from: T0 + 2_000, to: T0 + 12_000 }),
     );
     expect(state.closedBeside).toContainEqual(expect.objectContaining({ kind: 'command', from: T0 + 10_000 }));
-    const ended = finish(fold(poll(base, 20, 'p1', 's1', { ended: { failed: false } }).events));
+    const ended = finish(fold(poll(base, 20, 'p1', 'session:1', { ended: { failed: false } }).events));
     expect(ended.closedBeside).toContainEqual(
       expect.objectContaining({ kind: 'build', endKnown: true, to: T0 + 21_000 }),
     );
@@ -744,14 +744,14 @@ describe('a Codex command left running goes beside, followed by all its handles'
   test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
     const many = Array.from({ length: 40 }, (_, n) => `h${String(n)}`);
     const one = fold(started('h0', many.slice(1)).events);
-    expect(Math.max(...Object.values(one.openBeside).map(row => row.handles?.length ?? 0))).toBeLessThanOrEqual(32);
+    expect(Math.max(...[...one.openBeside.values()].map(row => row.handles?.length ?? 0))).toBeLessThanOrEqual(32);
     const scenario = new Scenario().person(0);
     for (let n = 0; n < 700; n += 1)
       scenario
         .call(1 + n, `c${String(n)}`, 'exec', { command: 'build' })
         .result(1 + n, `c${String(n)}`, { running: `x${String(n)}` });
     const state = fold(scenario.events);
-    expect(Object.keys(state.openBeside).length).toBeLessThanOrEqual(512);
+    expect(state.openBeside.size).toBeLessThanOrEqual(512);
     expect(totalMs(finish(state))).toBe(wallOf(finish(state)));
   });
 });
@@ -818,7 +818,7 @@ describe('handles that move, multiply and never end', () => {
       }
       const where = `seed ${String(seed)}`;
       const state = fold(s.events, 1 + pick(5));
-      expect(Object.keys(state.openBeside).length, where).toBeLessThanOrEqual(512);
+      expect(state.openBeside.size, where).toBeLessThanOrEqual(512);
       const done = finish(state);
       for (const [index, span] of done.spans.slice(1).entries())
         expect(span.from, where).toBe((done.spans[index] as Span).to);
