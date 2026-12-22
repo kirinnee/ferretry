@@ -40,6 +40,49 @@ const SCRIPT_MAX = 20_000;
  * string is JSON. A template with `${}` gives its literal beginning (`bun test ${file}` is "bun test "), which is what decides
  * a command's kind. A string that is cut off, or no string at all, gives `undefined`. One linear pass, at most `SCRIPT_MAX` characters.
  */
+/** The word that stands in the text of a command where a template had `${...}`. It names no program and no subcommand. */
+const PLACEHOLDER = '_ph_';
+const MAX_NESTING = 16;
+
+/**
+ * Where the `${...}` that opened just before `at` ends: the index after its closing brace, counting nested braces, strings and
+ * templates (to `MAX_NESTING` deep); -1 when it is not matched. Nothing in it is evaluated.
+ */
+function skipExpression(text: string, at: number, depth: number): number {
+  if (depth > MAX_NESTING) return -1;
+  const end = Math.min(text.length, at + SCRIPT_MAX);
+  let open = 1;
+  for (let i = at; i < end; i += 1) {
+    const char = text[i];
+    if (char === '{') open += 1;
+    else if (char === '}') {
+      open -= 1;
+      if (open === 0) return i + 1;
+    } else if (char === '"' || char === "'") {
+      for (i += 1; i < end && text[i] !== char; i += 1) if (text[i] === '\\') i += 1;
+    } else if (char === '`') {
+      i = skipTemplate(text, i + 1, end, depth + 1);
+      if (i < 0) return -1;
+    }
+  }
+  return -1;
+}
+
+/** The index of the closing backtick of the template that opened just before `at` (its `${}` skipped), or -1. */
+function skipTemplate(text: string, at: number, end: number, depth: number): number {
+  for (let i = at; i < end; i += 1) {
+    const char = text[i];
+    if (char === '\\') i += 1;
+    else if (char === '`') return i;
+    else if (char === '$' && text[i + 1] === '{') {
+      const after = skipExpression(text, i + 2, depth);
+      if (after < 0) return -1;
+      i = after - 1;
+    }
+  }
+  return -1;
+}
+
 function literalAt(text: string, at: number): string | undefined {
   const start = text.startsWith('String.raw`', at) ? at + 'String.raw'.length : at;
   const quote = text[start];
@@ -59,8 +102,13 @@ function literalAt(text: string, at: number): string | undefined {
       } catch {
         return undefined;
       }
-    } else if (quote === '`' && char === '$' && text[at2 + 1] === '{') return value;
-    else value += char;
+    } else if (quote === '`' && char === '$' && text[at2 + 1] === '{') {
+      // One plain word stands where `${...}` stood, so the text around it still reads as a command. Not matched: stop here.
+      const after = skipExpression(text, at2 + 2, 0);
+      if (after < 0) return value;
+      value += PLACEHOLDER;
+      at2 = after - 1;
+    } else value += char;
   }
   return undefined;
 }

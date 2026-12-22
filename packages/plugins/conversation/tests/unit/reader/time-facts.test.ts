@@ -115,17 +115,27 @@ describe('the command of a Codex script that is no plain JSON string', () => {
     expect(run('cmd: String.raw`bun run typecheck`')).toBe('bun run typecheck');
   });
 
-  test('a template with ${}: its literal beginning decides, and nothing is evaluated', () => {
-    expect(run('cmd: `bun test ${file} --bail`')).toBe('bun test ');
-    expect(commandKindOf(run('cmd: `bun test ${file}`') as string)).toBe('test');
-    // nothing before the first ${}: there is no beginning to judge
-    expect(run('cmd: `${tool} test`')).toBeUndefined();
+  test('a template with ${}: one plain word stands where each ${...} stood, and nothing is evaluated', () => {
+    // at the end, in the middle, at the start
+    expect(commandKindOf(run('cmd: `bun test ${file} --bail`') as string)).toBe('test');
+    expect(commandKindOf(run('cmd: `cd ${dir} && bun test`') as string)).toBe('test');
+    expect(commandKindOf(run('cmd: `${prefix} && bun run build`') as string)).toBe('build');
+    // nested braces, strings with a brace in them, and a template inside the expression are counted to the matching brace
+    expect(commandKindOf(run('cmd: `cd ${a ? \`x${b}\` : "}"} && bun test ${{ k: { v: 1 } }.k.v}`') as string)).toBe(
+      'test',
+    );
+    // the text around is what the kind reads: the placeholder is no program and no subcommand
+    expect(commandKindOf(run('cmd: `${tool} test`') as string)).toBeUndefined();
+    expect(commandKindOf(run('cmd: `${tool}`') as string)).toBeUndefined();
+    expect(commandKindOf(run('cmd: `git ${args}`') as string)).toBe('git');
+    // not matched: stop where it opened, as before
+    expect(run('cmd: `bun test ${file`')).toBe('bun test ');
   });
 
   test('a name is read only when it is a const with a literal in the same script', () => {
     expect(run('cmd: command', 'const command = `bun run build`;\n')).toBe('bun run build');
     expect(run('cmd', "const cmd = 'cargo test';\n")).toBe('cargo test');
-    expect(run('cmd', 'const cmd = `git status ${flag}`;\n')).toBe('git status ');
+    expect(run('cmd', 'const cmd = `git status ${flag}`;\n')).toBe('git status _ph_');
     // anything else stays without a kind: a computed value, a parameter, no declaration at all
     expect(run('cmd', 'const cmd = pick();\n')).toBeUndefined();
     expect(run('cmd')).toBeUndefined();
@@ -140,7 +150,7 @@ describe('the command of a Codex script that is no plain JSON string', () => {
   test('a script of several commands keeps its one line per command, the unreadable ones left out', () => {
     const script =
       'await tools.exec_command({ cmd: "git status" }); await tools.exec_command({ cmd: `bun test ${f}` }); await tools.exec_command({ cmd: pick() });';
-    expect(shellCommandOf('exec', script)).toBe('git status\nbun test ');
+    expect(shellCommandOf('exec', script)).toBe('git status\nbun test _ph_');
   });
 
   test('only the first characters of a script are read: a command named after them, or a literal that runs past them, has no kind', () => {
