@@ -43,6 +43,8 @@ interface World {
   unreadable?: boolean;
   /** A told record that can be neither read nor written. */
   toldBroken?: boolean;
+  /** How many of the next notices fail to go (Asks refused the raise): each is tried again at the next tick. */
+  notifyFails?: number;
   /** Sessions the Warden moves to another login instead of their being stopped. Absent: no mover is wired. */
   movable?: Set<string>;
   relocated?: string[];
@@ -92,6 +94,10 @@ function serviceOver(
     },
     alternative: async () => 'home',
     notify: async notice => {
+      if ((world.notifyFails ?? 0) > 0) {
+        world.notifyFails = (world.notifyFails ?? 0) - 1;
+        throw new Error('asks refused the raise');
+      }
       world.notices.push(notice);
     },
     told: {
@@ -250,6 +256,29 @@ describe('BudgetService', () => {
     world.live.push({ id: 's4', name: 'late', agent: 'liftoff' });
     await service.tick();
     should(world.stopped).eql(['s1', 's2', 's4']);
+    should(world.notices).have.length(1);
+  });
+
+  it('should still name the ferrets it stopped when the first notice could not go, and tell once it can', async () => {
+    const world = { ...freshWorld(), notifyFails: 1 };
+    const ledger = new Ledger();
+    const service = serviceOver(world, ledger);
+    ledger.spend('2026-10-30T09:00:00Z', 61);
+
+    // The first tick stops both ferrets; its notice is refused, so nothing is told and nothing is recorded as told.
+    await service.tick();
+    should(world.stopped).eql(['s1', 's2']);
+    should(world.notices).have.length(0);
+    should(world.told).eql([]);
+
+    // The next tick finds nothing running, yet the notice still names what was stopped (never "no ferret was running").
+    await service.tick();
+    should(world.notices).have.length(1);
+    should(world.notices[0]?.stopped.map(session => session.name)).eql(['hadi', 'marin']);
+    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+
+    // And once it went, it is not said again.
+    await service.tick();
     should(world.notices).have.length(1);
   });
 

@@ -165,8 +165,9 @@ machine, past its $B hard limit`, so its cause record (`fy status <ferret>`) nam
 **Ferretry never moves a ferret at a hard limit.** The hard limit only stops. The Warden's setting "move when its login
 passes its hard budget" (`budget_exceeded` in `autoMove.when`) is **not active yet**: Usage never asks the Warden to move a
 ferret at a hard limit, so no surface offers it, the defaults leave it out, and `fy config check` says "not active yet" for
-a `warden.yaml` that still names it (the file is read as written, never refused). The notice names the way on instead:
-`fy migrate <id> -a <runtime>` with a runtime of the same kind on a login within its budget. A ferret stopped for its budget is not
+a `warden.yaml` that still names it (the file is read as written, never refused). The notice says the way on instead: start the
+same work on another login (it names one that is not held), or wait for the reset and `fy resume <id>`, or raise the limit. A person
+who wants an existing ferret on another login moves it with `fy ferret move <id> -a <runtime>`. A ferret stopped for its budget is not
 a crash: the Warden does not revive it and auto-resume after a restart skips it.
 
 The budget check runs on its **own timer**, not the Warden sweep, so it holds with the Warden switched off, and

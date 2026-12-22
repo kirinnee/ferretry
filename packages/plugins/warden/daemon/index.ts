@@ -10,8 +10,7 @@ import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-m
 import { wardenRoutes } from './routes.ts';
 import { mergeWardenRoutes } from './lib/feature-routes.ts';
 import { kernelSecretSender } from './adapters/index.ts';
-import type { BehindEvent } from './lib/mcp-behind.ts';
-import type { SpendCapEvent } from './lib/spend-cap-leads.ts';
+import { toEach, wardenListeners } from './lib/event-listeners.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenSubsystem, stopwatch } from './subsystem.ts';
@@ -75,8 +74,7 @@ export default implementDaemon(manifest, {
     });
     const featureRoutes: Record<string, RouteHandler> = {};
     const launchListeners: ((ferret: string, left: boolean) => void)[] = [];
-    const behindListeners: ((event: BehindEvent) => Promise<void>)[] = [];
-    const capListeners: ((event: SpendCapEvent) => Promise<void>)[] = [];
+    const { behind: behindListeners, cap: capListeners } = wardenListeners();
     const subsystem = createWardenSubsystem({
       routes: featureRoutes,
       launchListeners,
@@ -145,12 +143,8 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        'mcp.ferrets-behind': async payload => {
-          for (const listener of behindListeners) await listener(payload);
-        },
-        'usage.budget-reached': async payload => {
-          for (const listener of capListeners) await listener(payload);
-        },
+        'mcp.ferrets-behind': toEach(behindListeners),
+        'usage.budget-reached': toEach(capListeners),
       },
       hooks: {
         'auto-resume.decide': input => subsystem.takeBootRecovery(input),
