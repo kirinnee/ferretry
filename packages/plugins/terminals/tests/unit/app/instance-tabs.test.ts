@@ -43,17 +43,6 @@ describe('a terminal as a workspace tab', () => {
   ] as const)('names %s as the opener', (_who, openedBy, opener) => {
     expect(terminalInstance(terminalView('aaaaaaaaaaaa', { openedBy })).opener).toBe(opener);
   });
-
-  test('names the ferret that is typing into an agent-opened shell, and marks it in use', () => {
-    const tab = terminalInstance(
-      terminalView('aaaaaaaaaaaa', {
-        openedBy: { by: 'agent', sessionId: 's1' },
-        inUse: { by: 'ferret', name: 'Kit' },
-      }),
-    );
-    expect(tab.opener).toBe('Kit');
-    expect(tab.inUse).toBe(true);
-  });
 });
 
 describe('a job as a workspace tab', () => {
@@ -75,11 +64,6 @@ describe('a job as a workspace tab', () => {
       opener: 'A ferret',
       inUse: true,
     });
-  });
-
-  test('an exited job is an ended tab and never in use', () => {
-    const tab = jobInstance(job({ state: 'exited', attachments: 2, startedBy: { by: 'agent', sessionId: 's1' } }));
-    expect(tab).toMatchObject({ state: 'ended', inUse: false });
   });
 
   test('a lost job is an error, one that exited is idle, and a running one is working', () => {

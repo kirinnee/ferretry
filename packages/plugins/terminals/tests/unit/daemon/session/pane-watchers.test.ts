@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { peopleAttached } from '../../../../daemon/lib/session/console/index.ts';
 import { PaneLook, type PaneLookPorts } from '../../../../daemon/lib/session/pane-look.ts';
-import { parseAttachedClients, sessionClientsArguments } from '../../../../daemon/lib/tmux/commands.ts';
+import { parseAttachedClients } from '../../../../daemon/lib/tmux/commands.ts';
 
 /**
  * WHO HAS A FERRET'S OWN PANE OPEN (the Warden's "held" for an interactive ferret): the app's Console (its polling lease)
- * plus every person's tmux client on the session. A read that fails is never "nobody".
+ * plus every person's tmux client on the session. A read that fails is never "nobody". The counted read is proved through
+ * the whole daemon half by `pane-watchers-wiring.test.ts`.
  */
 const look = (
   over: { readonly console?: boolean; readonly clients?: () => Promise<number | undefined> | number | undefined } = {},
@@ -16,11 +17,6 @@ const look = (
   } as unknown as PaneLookPorts);
 
 describe('who has the own pane open', () => {
-  it('should count every attached tmux client, with or without a Console', async () => {
-    expect(await look({ clients: () => 2 }).watchers('f1')).toEqual({ kind: 'read', watchers: 2 });
-    expect(await look({ console: true, clients: () => 1 }).watchers('f1')).toEqual({ kind: 'read', watchers: 2 });
-  });
-
   it('should say unreadable, never nobody, when the clients cannot be read', async () => {
     const unreadable = await look({ clients: () => undefined }).watchers('f1');
     const thrown = await look({
@@ -45,13 +41,6 @@ describe('who has the own pane open', () => {
 });
 
 describe('the tmux clients of a ferret’s session', () => {
-  it('should count a person’s clients and never the daemon’s own control-mode ones', () => {
-    expect(parseAttachedClients('')).toBe(0);
-    expect(parseAttachedClients('1 client-12\n1 client-13\n')).toBe(0);
-    expect(parseAttachedClients('0 /dev/pts/3\n1 client-12\n')).toBe(1);
-    expect(parseAttachedClients('0 /dev/pts/3\n0 /dev/pts/9\n')).toBe(2);
-  });
-
   it('should read a listing it cannot understand as unreadable, never as nobody', () => {
     expect(parseAttachedClients('no server running on /tmp/x')).toBeUndefined();
     expect(parseAttachedClients('0 /dev/pts/3\nerror')).toBeUndefined();
@@ -59,22 +48,8 @@ describe('the tmux clients of a ferret’s session', () => {
 });
 
 describe('the people attached to a ferret’s session', () => {
-  const tmuxAnswering = (code: number, stdout: string) => {
-    const asked: (readonly string[])[] = [];
-    return {
-      asked,
-      execute: async (args: readonly string[]) => {
-        asked.push(args);
-        return { code, stdout, stderr: '' };
-      },
-    };
-  };
-
-  it('should ask for the session’s clients and count the people among them', async () => {
-    const tmux = tmuxAnswering(0, '0 /dev/pts/3\n1 client-12\n');
-
-    expect(await peopleAttached(tmux, 'fy-a')).toBe(1);
-    expect(tmux.asked).toEqual([sessionClientsArguments('fy-a')]);
+  const tmuxAnswering = (code: number, stdout: string) => ({
+    execute: async (_args: readonly string[]) => ({ code, stdout, stderr: '' }),
   });
 
   it('should say unreadable when tmux refused, or answered something that is not a listing', async () => {
