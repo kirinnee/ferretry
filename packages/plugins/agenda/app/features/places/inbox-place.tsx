@@ -129,7 +129,12 @@ export function InboxPlace({
           </button>
         ))}
       </fieldset>
-      <PlaceStatus empty={EMPTY[filter]} list={showing.list} none={rows.length === 0} />
+      <PlaceStatus
+        empty={EMPTY[filter]}
+        list={showing.list}
+        none={rows.length === 0}
+        pose={filter === 'needs' ? 'cheer' : 'sit'}
+      />
       <ul className="fy-asks__rows">
         {rows.map(row => (
           <InboxRow

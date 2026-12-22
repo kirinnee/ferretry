@@ -174,6 +174,7 @@ describe('with nothing to show', () => {
   it('first run: one sentence, and Add a registry', async () => {
     const view = await open(() => page([], { lists: [] }));
     expect(q('[data-find-empty]')?.dataset.findEmpty).toBe('first-run');
+    expect(q('[data-find-empty] [data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('peek');
     expect(q('[data-find-status]')?.textContent).toBe('');
     await click(q('[data-find-next]'));
     expect(view.adds).toEqual(['add']);
@@ -200,6 +201,7 @@ describe('with nothing to show', () => {
           : page([item(1)]),
     );
     expect(q('[data-find-empty]')?.dataset.findEmpty).toBe('indexing');
+    expect(q('[data-empty-ferret]')).toBeNull();
     for (let turn = 0; turn < 8 && calls.length < 3; turn += 1) {
       await interact(async () => {
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -217,6 +219,7 @@ describe('with nothing to show', () => {
     try {
       await open(() => new Error('network'));
       expect(q('[data-find-empty]')?.dataset.findEmpty).toBe('offline');
+      expect(q('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('worried');
       expect(q('[data-find-next]')?.textContent).toBe('Try again');
     } finally {
       if (online === undefined) Reflect.deleteProperty(globalThis.navigator, 'onLine');
@@ -225,6 +228,7 @@ describe('with nothing to show', () => {
     document.body.replaceChildren();
     await open(() => new DaemonCallError(0, 'carrier', 'closed', undefined, true));
     expect(q('[data-find-empty]')?.dataset.findEmpty).toBe('unreachable');
+    expect(q('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('sleep');
   });
 });
 

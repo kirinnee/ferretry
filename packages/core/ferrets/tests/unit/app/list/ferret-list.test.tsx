@@ -221,6 +221,7 @@ describe('the ferret list as a column', () => {
     expect(away.querySelector('.fy-sbar__empty')?.textContent).toBe(
       'No live ferrets — 1 stopped. Switch on Show stopped in the ⋯ menu.',
     );
+    expect(away.querySelector('.fy-sbar__empty [data-empty-ferret="sleep"]')).not.toBeNull();
   });
 
   it('S-0405 narrows by kind with live counts, and says plainly when a kind has nothing', async () => {

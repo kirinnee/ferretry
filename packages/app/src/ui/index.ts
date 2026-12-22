@@ -8,7 +8,9 @@ export * from './primitives.tsx';
 export * from './bottom-sheet.tsx';
 export * from './brand-mark.tsx';
 export type { FerretProps } from './ferret/ferret.tsx';
-export { Ferret } from './ferret/lazy-ferret.tsx';
+/** The mascot. Its drawing is a lazy chunk (`ferret/app-ferret.ts`), so it is not in the entry chunk. */
+export { Ferret } from './ferret/app-ferret.ts';
+export * from './empty-ferret.tsx';
 export * from './cache-updating.tsx';
 export * from './chunk-error-boundary.tsx';
 export * from './command-bar.tsx';

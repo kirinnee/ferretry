@@ -15,7 +15,7 @@
  */
 
 import { useAppHook, useDeviceControls, useOptionalRouter } from '@ferretry/app';
-import { Loading, StaleMark } from '@ferretry/app/ui';
+import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   FERRETS_LIST_SCOPE_HOOK,
@@ -254,7 +254,8 @@ export function FerretListBody({
       )}
       <div className="fy-sbar__list scroll-thin" {...freeze.handlers}>
         {empty ? (
-          <div className="fy-sbar__empty">
+          <div className="fy-sbar__empty fy-room" data-with-ferret="">
+            <EmptyFerret aside pose="sleep" />
             <p className="m-0">{emptyMessage(filter, view.hiddenStopped)}</p>
             {showAllOffer(filter, view) === 0 ? null : (
               <button

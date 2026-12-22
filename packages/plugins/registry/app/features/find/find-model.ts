@@ -283,6 +283,10 @@ export function emptyState({ filter, answer, failure }: EmptyInput): EmptyState 
   };
 }
 
+/** The ferret that keeps an empty screen company, when its state is one a ferret can say something true about. */
+export const ferretOf = (kind: EmptyState['kind']): 'peek' | 'worried' | 'sleep' | undefined =>
+  kind === 'first-run' ? 'peek' : kind === 'offline' ? 'worried' : kind === 'unreachable' ? 'sleep' : undefined;
+
 /** Whether every list the engine asked failed, so a screen with no rows says so rather than "nothing found". */
 export const everyListFailed = (lists: readonly RegistryFindList[]): boolean =>
   lists.length > 0 && lists.every(list => list.state === 'failed');

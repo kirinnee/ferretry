@@ -179,8 +179,10 @@ describe('the Inbox', () => {
   it('says “All done” on a clear screen, a different sentence for each empty filter', async () => {
     const { root } = await draw({ open: [] }, 'inbox');
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. Nothing needs an answer.');
+    expect(root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('cheer');
     await click(root, '[data-inbox-filter="updates"]');
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. No updates.');
+    expect(root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('sit');
   });
 
   it('answers in place with ONE tap: the agenda’s one answer path is called once, however often the button is pressed', async () => {

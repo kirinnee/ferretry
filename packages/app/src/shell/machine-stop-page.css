@@ -21,9 +21,6 @@
   background: var(--surface);
   color: var(--fg);
 }
-.fy-stop__mark {
-  color: var(--fg-soft);
-}
 .fy-stop__headline {
   margin: 4px 0 0;
   font-size: calc(var(--fy-text-scale, 1) * 1.6rem);

@@ -117,6 +117,7 @@ describe.each([
     const { paired } = await open({ at: PAIR_AGAIN_AFTER_MS, remembered, carriers: [RELAY] });
     const before = JSON.stringify(paired);
     expect(root?.querySelector('[data-machine-stop]')).not.toBeNull();
+    expect(root?.querySelector('[data-machine-stop] [data-empty-ferret="worried"]')).not.toBeNull();
     expect(html()).toContain('data-pair-again-button');
     expect(text()).toContain(LINE);
     expect(text().toLowerCase()).not.toContain('replaced');

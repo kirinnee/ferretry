@@ -22,13 +22,13 @@ const projects = [
   { id: OTHER, name: 'elsewhere', path: '/work/elsewhere' },
 ] as never;
 
-const draw = async (search: string, searches: string[], phone = false) => {
+const draw = async (search: string, searches: string[], phone = false, empty = false) => {
   const queries: unknown[] = [];
   const store = new DaemonBoardStore(
     fakePort({
       ...servedBoard(async (_daemon, query) => {
         queries.push(query);
-        return boardAnswer([boardTask('F1', { laneId: 'new', lane: 'new', title: 'One' })], {
+        return boardAnswer(empty ? [] : [boardTask('F1', { laneId: 'new', lane: 'new', title: 'One' })], {
           projectId: PROJECT,
         });
       }),
@@ -44,7 +44,7 @@ const draw = async (search: string, searches: string[], phone = false) => {
       onNavigate={() => undefined}
       onSearch={next => searches.push(next)}
       phone={phone}
-      pinProject={PROJECT as never}
+      pinProject={empty ? undefined : (PROJECT as never)}
       search={search}
       store={store}
     />,
@@ -52,6 +52,14 @@ const draw = async (search: string, searches: string[], phone = false) => {
   await settleUntil(() => queries.length > 0, 'the first read', interact);
   return { root: view.container, queries };
 };
+
+describe('a board with nothing on it', () => {
+  it('has a thinking ferret above its line', async () => {
+    const { root } = await draw('', [], false, true);
+    await settleUntil(() => root.querySelector('.fy-board__empty-state') !== null, 'the empty board', interact);
+    expect(root.querySelector('.fy-board__empty-state [data-empty-ferret="think"]')).not.toBeNull();
+  });
+});
 
 describe('a project’s board, pinned', () => {
   it('reads this project from the first render, even when the address names another or none', async () => {
