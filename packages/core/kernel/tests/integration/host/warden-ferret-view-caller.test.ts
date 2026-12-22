@@ -211,6 +211,23 @@ test('audit A fix 4 an unrelated running Warden is a boolean, never an id', asyn
   }
 });
 
+test("audit A fix 4 the owner's open machine notices (#4278) are the owner's: a ferret's status has no notices field", async () => {
+  const w = await world();
+  const { host } = w;
+  try {
+    // The owner read them (an empty list is a read of none) ...
+    expect((await w.status()).notices).toEqual([]);
+    // ... a ferret's answer is built field by field: the key is absent, never `[]` and never the owner's list.
+    for (const caller of [w.lead, w.helper, w.victim]) {
+      const own = await w.status(caller);
+      expect(Object.hasOwn(own, 'notices')).toBe(false);
+      expect(JSON.stringify(own)).not.toContain('notices');
+    }
+  } finally {
+    await host.stop();
+  }
+});
+
 test("audit A fix 4 a ferret's own lineage rows stay readable, with no other lineage beside them", async () => {
   const w = await world();
   const { host, lead, helper, victim } = w;
