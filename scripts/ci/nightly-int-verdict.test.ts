@@ -829,3 +829,26 @@ test('a covering run whose integration is green but whose performance tests fail
     expect(result.status, `${perf}: ${result.stderr}`).toBe(status);
   }
 });
+
+test('the perf tier is a matrix of parts: any part that did not end green keeps a green integration from vouching', () => {
+  for (const [parts, status] of [
+    [['success', 'success', 'success'], 0],
+    [['success', 'skipped', 'success'], 0],
+    [['success', 'cancelled', 'success'], 1],
+    [['success', 'failure', 'success'], 1],
+    [['success', 'success', 'timed_out'], 1],
+  ] as const) {
+    const t = setup();
+    writeFileSync(
+      join(t.dir, 'jobs.json'),
+      JSON.stringify({
+        jobs: [
+          { name: 'Integration Tests', conclusion: 'success' },
+          ...parts.map((conclusion, index) => ({ name: `Performance Tests (${String(index + 1)})`, conclusion })),
+        ],
+      }),
+    );
+    const result = t.run(['guard', 'success', 'skipped', 'false', '5'], { GITHUB_EVENT_NAME: 'push', ...GUARD_FAST });
+    expect(result.status, `${parts.join(',')}: ${result.stderr}`).toBe(status);
+  }
+});

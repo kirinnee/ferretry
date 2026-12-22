@@ -26,6 +26,7 @@ for f in "$@"; do
   case "$base" in
     flaky*) [[ $count -eq 1 ]] && failed=true ;;
     bad*) failed=true ;;
+    slowbad*) failed=true; sleep 1.1 ;;
     crash*) crash=true ;;
     noload*) # a file that fails to load: no test case at all, the process fails
       status=1; continue ;;
@@ -133,6 +134,26 @@ test('main, a file that failed to load beside a file that named its failure: bot
   expect(r.runs('noload.test.ts')).toBe(2);
   expect(r.runs('bad.test.ts')).toBe(2);
   expect(r.summary).toContain('perf-failed: packages/x/tests/perf/bad.test.ts packages/x/tests/perf/noload.test.ts');
+});
+
+test('main, the re-run phase has a time budget: a failing file not started when it is spent is NOT re-run, stays failed and is named', () => {
+  const r = tier(['packages/x/tests/perf/slowbad1.test.ts', 'packages/x/tests/perf/slowbad2.test.ts'], {
+    FY_PERF_RERUN_SECONDS: '1',
+    FY_CI_PERF_PARALLEL: '1',
+  });
+  expect(r.status).toBe(1);
+  // the first re-run starts inside the budget; the second finds it spent
+  expect(r.runs('slowbad1.test.ts') + r.runs('slowbad2.test.ts')).toBe(3);
+  expect(r.summary).toContain('NOT re-run (out of time');
+  expect(r.summary).toContain(
+    'perf-failed: packages/x/tests/perf/slowbad1.test.ts packages/x/tests/perf/slowbad2.test.ts',
+  );
+});
+
+test('FY_PERF_RERUN_SECONDS must be a whole number', () => {
+  const r = tier(['packages/x/tests/perf/bad.test.ts'], { FY_PERF_RERUN_SECONDS: 'soon' });
+  expect(r.status).toBe(2);
+  expect(r.out).toContain('FY_PERF_RERUN_SECONDS must be a whole number');
 });
 
 test('pull request: report-only exits 0, shows the over-budget line, the files and the times, re-runs nothing', () => {

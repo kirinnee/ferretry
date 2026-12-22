@@ -16,6 +16,9 @@ set -euo pipefail
 # Env:   FY_CI_PERF_PARALLEL   processes for the first attempt (default 1)
 #        FY_PERF_REPORT_ONLY   `true` on a pull request; anything else blocks
 #        FY_PERF_RUN_FILES     the executable that runs one process (default scripts/ci/perf-run-files.sh)
+#        FY_PERF_RERUN_SECONDS the blocking re-run phase's time budget (default 0 = none): a failing file not yet started when it is
+#                              spent is NOT re-run and stays failed, named "not re-run (out of time)" - the job ends with a verdict
+#                              and the names instead of being cancelled by its cap with neither
 #        FY_PERF_OUT           where the reports go (default coverage/perf, the uploaded artifact)
 files=("$@")
 [[ ${#files[@]} -ge 1 ]] || { echo "❌ usage: $0 <test-file>..." >&2 && exit 2; }
@@ -149,8 +152,16 @@ fi
 say "↻ perf: re-running ${#failed_files[@]} failing file(s) once, one process each"
 twice=()
 flaked=()
+rerun_budget="${FY_PERF_RERUN_SECONDS:-0}"
+[[ ${rerun_budget} =~ ^[0-9]+$ ]] || { echo "❌ FY_PERF_RERUN_SECONDS must be a whole number of seconds (0 = no budget)" >&2 && exit 2; }
+rerun_started="$(date +%s)"
 for index in "${!failed_files[@]}"; do
   file="${failed_files[index]}"
+  if [[ ${rerun_budget} -gt 0 && $(($(date +%s) - rerun_started)) -ge ${rerun_budget} ]]; then
+    say "- ${file}: NOT re-run (out of time: the re-run budget of ${rerun_budget} s is spent); it stays failed"
+    twice+=("${file}")
+    continue
+  fi
   dir="${out}/attempt-2/file-${index}"
   mkdir -p "${dir}"
   status=0
