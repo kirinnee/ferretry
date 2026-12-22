@@ -143,6 +143,13 @@ describe('files API', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('a "has it changed?" question that is not answered in time FAILS, so the asking backs off instead of waiting for ever', async () => {
+    const client = { call: () => new Promise(() => undefined) } as unknown as ReturnType<typeof fsClient>;
+    await expect(fsApi.follow(scopeOf(client, 'same/ferret'), 'a.ts', 'a'.repeat(64), undefined, 10)).rejects.toThrow(
+      'did not answer',
+    );
+  });
+
   it('says a root walk that is not bound yet (503 plugin_unavailable) is unavailable on this machine, not a retry', async () => {
     resetFsProbes();
     const { scope } = setup({

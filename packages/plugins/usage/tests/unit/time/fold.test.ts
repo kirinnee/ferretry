@@ -672,9 +672,9 @@ describe('a Codex command left running goes beside, followed by all its handles'
   });
 
   test('a live handle that comes back in the result of a call naming no poll is the same command: its row goes on, nothing is overwritten', () => {
-    const base = started('s1')
+    const base = started('session:1')
       .call(10, 'c2', 'exec', { command: 'git' })
-      .result(12, 'c2', { running: 's1', alsoRunning: ['s5'] });
+      .result(12, 'c2', { running: 'session:1', alsoRunning: ['session:5'] });
     const state = finish(fold(base.events));
     // s1 stays the first call's build row (from 2 s, spoken of again at 12 s); only s5, which nobody held, is a row of the new call
     expect(state.closedBeside).toHaveLength(2);
@@ -682,7 +682,15 @@ describe('a Codex command left running goes beside, followed by all its handles'
       expect.objectContaining({ kind: 'build', from: T0 + 2_000, to: T0 + 12_000 }),
     );
     expect(state.closedBeside).toContainEqual(expect.objectContaining({ kind: 'command', from: T0 + 10_000 }));
-    const ended = finish(fold(poll(base, 20, 'p1', 's1', { ended: { failed: false } }).events));
+    // the same command coming back FAILED marks the row it went on in
+    const failed = new Scenario()
+      .person(0)
+      .call(2, 'c1', 'exec', { command: 'build' })
+      .result(3, 'c1', { running: 'session:1' })
+      .call(10, 'c2', 'exec', { command: 'git' })
+      .result(12, 'c2', { running: 'session:1', exitFailed: true });
+    expect(finish(fold(failed.events)).closedBeside.map(row => row.failed)).toEqual([true]);
+    const ended = finish(fold(poll(base, 20, 'p1', 'session:1', { ended: { failed: false } }).events));
     expect(ended.closedBeside).toContainEqual(
       expect.objectContaining({ kind: 'build', endKnown: true, to: T0 + 21_000 }),
     );
@@ -744,14 +752,14 @@ describe('a Codex command left running goes beside, followed by all its handles'
   test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
     const many = Array.from({ length: 40 }, (_, n) => `h${String(n)}`);
     const one = fold(started('h0', many.slice(1)).events);
-    expect(Math.max(...Object.values(one.openBeside).map(row => row.handles?.length ?? 0))).toBeLessThanOrEqual(32);
+    expect(Math.max(...[...one.openBeside.values()].map(row => row.handles?.length ?? 0))).toBeLessThanOrEqual(32);
     const scenario = new Scenario().person(0);
     for (let n = 0; n < 700; n += 1)
       scenario
         .call(1 + n, `c${String(n)}`, 'exec', { command: 'build' })
         .result(1 + n, `c${String(n)}`, { running: `x${String(n)}` });
     const state = fold(scenario.events);
-    expect(Object.keys(state.openBeside).length).toBeLessThanOrEqual(512);
+    expect(state.openBeside.size).toBeLessThanOrEqual(512);
     expect(totalMs(finish(state))).toBe(wallOf(finish(state)));
   });
 });
@@ -818,7 +826,7 @@ describe('handles that move, multiply and never end', () => {
       }
       const where = `seed ${String(seed)}`;
       const state = fold(s.events, 1 + pick(5));
-      expect(Object.keys(state.openBeside).length, where).toBeLessThanOrEqual(512);
+      expect(state.openBeside.size, where).toBeLessThanOrEqual(512);
       const done = finish(state);
       for (const [index, span] of done.spans.slice(1).entries())
         expect(span.from, where).toBe((done.spans[index] as Span).to);
@@ -839,6 +847,29 @@ describe('handles that move, multiply and never end', () => {
       ]);
       expect(after.calls, where).toHaveLength(0);
     }
+  });
+});
+
+describe('names a transcript chose are names like any other', () => {
+  test('a tool called constructor and handles called __proto__ and toString fold, and nothing leaks onto Object.prototype', () => {
+    const base = new Scenario()
+      .person(0)
+      .call(1, 'c1', 'constructor', { command: 'test' })
+      .result(5, 'c1')
+      .call(6, 'c2', 'exec', { command: 'build' })
+      .result(7, 'c2', { running: '__proto__', alsoRunning: ['toString'] });
+    const ended = base
+      .call(20, 'p1', 'write_stdin', { polls: '__proto__' })
+      .result(30, 'p1', { ended: { failed: false } })
+      .call(31, 'p2', 'write_stdin', { polls: 'toString' })
+      .result(32, 'p2', { ended: { failed: false } });
+    const state = finish(fold(ended.events));
+    expect([...state.runs.tools.keys()].sort()).toEqual(['constructor', 'exec']);
+    expect(state.runs.tools.get('constructor')).toMatchObject({ calls: 1, sumMs: 4_000 });
+    expect(state.closedBeside.map(row => row.endKnown)).toEqual([true]);
+    expect(state.openBeside.size).toBe(0);
+    expect(Object.keys(Object.prototype)).toEqual([]);
+    expect(({} as Record<string, unknown>).toString).toBe(Object.prototype.toString);
   });
 });
 

@@ -92,7 +92,7 @@ pre-commit-lib.run {
       enable = true;
       name = "Contract registry agreement";
       entry = validator "scripts/validate/contract-registry.sh";
-      files = "^(docs/standards/(contracts/README|linting/index)\\.md|nix/pre-commit\\.nix|scripts/ci/test\\.sh|scripts/validate/.*\\.sh)$";
+      files = "^(docs/standards/(contracts/README|linting/index)\\.md|nix/pre-commit\\.nix|scripts/ci/test\\.sh|scripts/validate/.*\\.(sh|ts))$";
       pass_filenames = false;
       language = "system";
     };

@@ -166,14 +166,14 @@ describe('warden.yaml through the kernel config write port', () => {
   const doorOf = (state: 'valid' | 'held', result: ConfigWriteOutcome) =>
     Object.assign(wardenConfig({ caps: { jevUsdPerDay: 5 } }), {
       fileState: () => ({ state, inEffect: true, sentences: [] }) as never,
-      write: async () => result,
+      writeAsOwner: async () => result,
       remove: async (): Promise<ConfigWriteOutcome> => ({ kind: 'written', etag: 'fixture', loosened: [] }),
     });
 
   test('a save that lands writes nothing held and says so with no sentences', async () => {
     const store = new ConfigWardenConfigStore(doorOf('valid', { kind: 'written', etag: 'e', loosened: [] }));
 
-    expect(await store.write({} as never, {} as never)).toEqual([]);
+    expect(await store.write({ enabled: false } as never, { enabled: false } as never)).toEqual([]);
   });
 
   test('a save while another edit waits for the owner is refused before anything is written', async () => {
@@ -185,13 +185,13 @@ describe('warden.yaml through the kernel config write port', () => {
   test('a save over a file that moved since the kernel read it writes nothing and says to try again', async () => {
     const store = new ConfigWardenConfigStore(doorOf('valid', { kind: 'conflict', etag: 'e' } as never));
 
-    await expect(store.write({} as never, {} as never)).rejects.toThrow('Try again');
+    await expect(store.write({ enabled: false } as never, { enabled: false } as never)).rejects.toThrow('Try again');
   });
 
   test('a refusal with no issue messages falls back to the reason the kernel gave', async () => {
     const store = new ConfigWardenConfigStore(doorOf('valid', { kind: 'refused', reason: 'schema', issues: [] }));
 
-    await expect(store.write({} as never, {} as never)).rejects.toThrow('schema');
+    await expect(store.write({ enabled: false } as never, { enabled: false } as never)).rejects.toThrow('schema');
   });
 });
 

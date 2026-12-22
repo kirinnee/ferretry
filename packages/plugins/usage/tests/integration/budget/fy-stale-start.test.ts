@@ -44,6 +44,16 @@ async function world(seed = SEED) {
       vault: new FakeVault(),
     },
   } as any);
+  // The route REQUIRES the etag: a hand-made save of a test names none and gets the one the view carries now (fy always sends its own).
+  const rawRequest = host.request.bind(host);
+  (host as any).request = async (method: string, path: string, init?: any) => {
+    if (method === 'PATCH' && path === '/v1/usage/budget' && init?.body !== undefined && !('etag' in init.body)) {
+      const view = (await rawRequest('GET', '/v1/usage/budgets')).json() as { etag: string };
+      return await rawRequest(method, path, { ...init, body: { ...init.body, etag: view.etag } });
+    }
+    return await rawRequest(method, path, init);
+  };
+
   const sent: any[] = [];
   const log: string[] = [];
   let hook: ((route: string) => Promise<void>) | undefined;
@@ -204,6 +214,93 @@ test('R3c --json after a saved budget and a failed zone read: outcome failed, th
   await w.fy({ 'daily-hard': '15', 'time-zone': 'Asia/Tokyo', json: true });
   const out = JSON.parse(w.out.at(-1) ?? '{}') as Record<string, unknown>;
   expect(out).toMatchObject({ outcome: 'failed', budgetOutcome: 'applied', timeZoneOutcome: 'failed' });
+  await w.host.stop();
+});
+
+test('N1e --json after a 409 whose read again fails: no budget is named (null), never the old one', async () => {
+  const w = await world();
+  let patched = false;
+  w.setHook(async (route: string) => {
+    if (route.startsWith('PATCH') && !patched) {
+      patched = true;
+      await w.host.request('PATCH', '/v1/usage/budget', {
+        body: { login: 'work', budget: { daily: { hard: 20 }, weekly: { hard: 60 } } },
+      });
+    } else if (patched && route.startsWith('GET /v1/usage/budgets')) throw new Error('the daemon went away');
+  });
+  await w.fy({ 'daily-hard': '10', json: true });
+  const out = JSON.parse(w.out.at(-1) ?? '{}') as Record<string, unknown>;
+  expect(out).toMatchObject({ outcome: 'failed', budget: null });
+  await w.host.stop();
+});
+
+const lowerWeekly = (w: Awaited<ReturnType<typeof world>>, hard: number) =>
+  w.host.request('PATCH', '/v1/usage/budget', {
+    body: { login: 'work', budget: { daily: { hard: 20 }, weekly: { hard } } },
+  });
+const lastJson = (w: Awaited<ReturnType<typeof world>>) => JSON.parse(w.out.at(-1) ?? '{}') as Record<string, any>;
+
+test('F1d --json after a plain successful budget save names the budget the ANSWER says is in effect (daily 10), not the one read first', async () => {
+  const w = await world();
+  expect(await w.fy({ 'daily-hard': '10', json: true })).toBe(0);
+  const out = lastJson(w);
+  expect(out).toMatchObject({ outcome: 'applied', budgetOutcome: 'applied' });
+  expect(out.budget?.daily?.hard).toBe(10);
+  await w.host.stop();
+});
+
+test('F1a --json, the zone only: a 409, read again, saved: the budget named is what is in effect now (weekly 60), never the one read first (100)', async () => {
+  const w = await world();
+  let patched = false;
+  w.setHook(async (route: string) => {
+    if (route.startsWith('PATCH') && !patched) {
+      patched = true;
+      await lowerWeekly(w, 60);
+    }
+  });
+  expect(await w.fy({ 'time-zone': 'Asia/Tokyo', json: true })).toBe(0);
+  const out = lastJson(w);
+  expect(out).toMatchObject({ outcome: 'applied', timeZoneOutcome: 'applied' });
+  expect(out.budget?.weekly?.hard).toBe(60);
+  await w.host.stop();
+});
+
+test('F1b --json, the budget 409 twice (another login moves the file each time; 50 is in effect): the old 100 is never named', async () => {
+  const w = await world();
+  let patches = 0;
+  w.setHook(async (route: string) => {
+    if (!route.startsWith('PATCH')) return;
+    patches += 1;
+    if (patches === 1) await lowerWeekly(w, 50);
+    else
+      await w.host.request('PATCH', '/v1/usage/budget', {
+        body: { login: 'other', budget: { daily: { hard: 5 + patches } } },
+      });
+  });
+  expect(await w.fy({ 'daily-hard': '10', json: true })).toBe(1);
+  const out = lastJson(w);
+  expect(out).toMatchObject({ outcome: 'failed' });
+  expect(out.budget?.weekly?.hard).toBe(50);
+  await w.host.stop();
+});
+
+test('F1c --json, the budget 409 and the read again fails, then the zone call reads fine (60 in effect): the budget is that one, never the old 100', async () => {
+  const w = await world();
+  let patched = false;
+  let failedRead = false;
+  w.setHook(async (route: string) => {
+    if (route.startsWith('PATCH') && !patched) {
+      patched = true;
+      await lowerWeekly(w, 60);
+    } else if (patched && !failedRead && route.startsWith('GET /v1/usage/budgets')) {
+      failedRead = true;
+      throw new Error('the daemon went away');
+    }
+  });
+  await w.fy({ 'daily-hard': '10', 'time-zone': 'Asia/Tokyo', json: true });
+  const out = lastJson(w);
+  expect(out.budget?.weekly?.hard, JSON.stringify(out)).toBe(60);
+  expect(out.budget?.weekly?.hard).not.toBe(100);
   await w.host.stop();
 });
 

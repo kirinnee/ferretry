@@ -132,7 +132,7 @@ const consensus = (same: readonly PrLink[]): PrLink => {
 };
 
 /**
- * The freshest observation of every PR any task links, by the board's own link rule (`cachedElsewhere`: the freshest `polledAt` of a
+ * The freshest observation of every PR any task links, by the board's own link rule (`cachedElsewhere`: the furthest look, then the freshest `polledAt`, of a
  * task with the same repository (any case) and number). Computed over EVERY readable task, shaped or not, before anything is filtered
  * by open or ready: an unshaped task's observation is still GitHub's word on the same PR.
  */

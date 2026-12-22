@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { FileFleetProvisioner } from '../../../daemon/adapters/file-provisioner.ts';
 import type { ApplyLock, SharedHistoryPooling } from '../../../daemon/adapters/ports.ts';
 import { STAGE_PREFIX } from '../../../daemon/adapters/mutation-journal.ts';
+import { applyFailureSummary } from '../../../daemon/lib/service/wire.ts';
+import { failedApplySentence } from '../../../daemon/lib/service/failed-apply.ts';
 import { FleetApplyFailureError, type FleetApplyPlan } from '../../../daemon/lib/provisioning.ts';
 import type { SharedHistoryPreview, SharedHistoryRequest } from '../../../daemon/lib/shared-history.ts';
 import { cleanupWorlds, fleetWorld, type FleetWorld } from '../../unit/support/fleet-world.ts';
@@ -357,6 +359,40 @@ describe('settings operations', () => {
     expect(failure.message).toMatch(/it could not be parsed/u);
     expect(await readFile(existing, 'utf8')).toBe('{broken');
   });
+
+  it.each([
+    ['json', 'settings.json', '{"a": PLANTED-TEXT-0004}', /could not be parsed/u],
+    ['toml', 'config.toml', 'note = "PLANTED-TEXT-0005"\nmodel = = "PLANTED-TEXT-0006"\n', /line 2, column \d+/u],
+  ] as const)(
+    'apply-failure messages carry the position, not the file text (%s settings file): wire outcome, sentence and log line',
+    async (format, name, body, position) => {
+      const world = await fleetWorld();
+      await mkdir(join(world.fleet, 'assets'), { recursive: true });
+      await mkdir(join(world.fleet, 'homes', 'one'), { recursive: true });
+      await writeFile(join(world.fleet, 'assets', 'layer.json'), '{"model":"opus"}');
+      await writeFile(join(world.fleet, 'homes', 'one', name), body);
+
+      const failure = await failureOf(
+        world.provisioner().apply(
+          planFor(world, [
+            settings(world, {
+              path: join(world.fleet, 'homes', 'one', name),
+              format,
+              layers: [{ from: 'inline', settings: { model: 'opus' } }],
+            }),
+          ]),
+        ),
+      );
+
+      // What the wire carries, what failedApplySentence shows, and what the daemon log gets (the error's own message).
+      const wire = JSON.stringify(applyFailureSummary(failure));
+      expect(wire).not.toContain('PLANTED');
+      expect(failedApplySentence(failure)).not.toContain('PLANTED');
+      expect(failure.message).not.toContain('PLANTED');
+      expect(failure.message).toContain(name);
+      expect(failure.message).toMatch(position);
+    },
+  );
 
   it.skipIf(process.getuid?.() === 0)('refuses to merge over a settings file it cannot read', async () => {
     const world = await fleetWorld();

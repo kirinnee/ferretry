@@ -1,6 +1,7 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { CAPABILITIES, GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountSwitchDifferences } from './contract/account-switch.ts';
+import { dockerSignInDifferences } from './contract/docker-sign-in.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
@@ -423,6 +424,24 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/docker-sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // Off is written at once; on is held for the owner by the config judge (a loosening), so this route claims no passkey itself.
+      route('PUT /v1/accounts/docker-sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW_CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('PUT /v1/accounts/:id/switch', {
         minimum: 'operator',
@@ -1136,7 +1155,8 @@ export default definePlugin({
         ],
       }),
       verb('account run', {
-        summary: 'use an API-key account for npm queries or publish /absolute/prepared.tgz (docker unavailable)',
+        summary:
+          'use an API-key account for npm queries, npm publish of /absolute/prepared.tgz, or docker push and pull',
         args: [
           { name: 'tool', help: 'npm or docker' },
           { name: 'args', help: "the program's own arguments, after --", variadic: true },
@@ -1434,8 +1454,10 @@ export default definePlugin({
     // `downloads`: the SSH key agents' sockets, public keys and one pinned `known_hosts` per server. `agent-homes`: the exact scope of the `ssh` shim. `imports`: the fenced read-only root tarballs are snapshotted through for the npm phase.
     roots: ['downloads', 'agent-homes', 'imports'],
     setMode: true,
-    // `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin), `ssh-keygen -y` (a pasted key's public half, on stdin), `ssh-keyscan` (the host keys a server shows, for the owner to confirm); `ps` lists processes once at boot (macOS). `npm` and `node`: only the constrained npm phase runs.
-    spawn: ['ssh-agent', 'ssh-add', 'ssh-keygen', 'ssh-keyscan', 'ps', 'npm', 'node'],
+    // `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin), `ssh-keygen -y` (a pasted key's public half, on stdin), `ssh-keyscan` (the host keys a server shows, for the owner to confirm); `ps` lists processes once at boot (macOS). `npm` and `node`: only the constrained npm phase runs; : only the constrained push and pull.
+    spawn: ['ssh-agent', 'ssh-add', 'ssh-keygen', 'ssh-keyscan', 'ps', 'npm', 'node', 'docker'],
+    // docker's registry login is answered over a peer-attested socket the kernel checks (docs/secrets.md): Accounts alone may hold this.
+    helperChannel: true,
     // The real programs are found outside the state home (never a shim of a ferret's).
     hostFacts: true,
     which: true,
@@ -1468,6 +1490,7 @@ export default definePlugin({
           ...accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
           ...accountSwitchDifferences(before ?? {}, after),
           ...signInApprovalDifferences(before ?? {}, after),
+          ...dockerSignInDifferences(before ?? {}, after),
         ],
       }) as ConfigDef,
     ],

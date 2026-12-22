@@ -23,7 +23,12 @@ import {
   mediaTypeOf,
   parseMediaRange,
 } from '../../../../contract/media-bytes.ts';
-import { type FsSaveAnswer, type FsSaveRequest, FerretFileEndpoints } from '../../../../contract/file-save.ts';
+import {
+  FS_VERSION_PATTERN,
+  FerretFileEndpoints,
+  type FsSaveAnswer,
+  type FsSaveRequest,
+} from '../../../../contract/file-save.ts';
 import { SESSION_FILE_INDEX_VERSION, type SessionFileIndexResponse } from '../../protocol/session-search.ts';
 import {
   type ByteWindow,
@@ -124,6 +129,9 @@ function fileQuery(context: RouteContext): void {
   const format = queryValue(context.request, 'format');
   if (format !== undefined && format !== 'base64')
     throw new ApiError(400, 'query parameter "format" must be "base64"', 'invalid_format');
+  const known = queryValue(context.request, 'known');
+  if (known !== undefined && !FS_VERSION_PATTERN.test(known))
+    throw new ApiError(400, 'query parameter "known" must be a version: 64 lowercase hex characters', 'invalid_known');
 }
 
 async function list(filesystem: SessionFilesystem, deps: FileBrowserDeps, context: RouteContext): Promise<ApiResponse> {
@@ -278,7 +286,9 @@ async function file(
   // A flag-only view (denied, ignored, too large, binary) carries no bytes: it is served without the vault.
   if (view.content === undefined && view.base64 === undefined) return jsonResponse(view);
   // The vault opens HERE and only here (after every gate); a vault that cannot open serves no bytes (fail closed).
-  return await deps.redaction.read(async scope => await fileResponse(view, scope, fence !== undefined));
+  return await deps.redaction.read(
+    async scope => await fileResponse(view, scope, fence !== undefined, queryValue(context.request, 'known')),
+  );
 }
 
 /**
@@ -323,7 +333,12 @@ async function save(
 }
 
 /** The one place file bytes leave the daemon: text masked through the read's scope, character for character. */
-async function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): Promise<ApiResponse> {
+async function fileResponse(
+  view: FsFileView,
+  scope: RedactionScope,
+  agent: boolean,
+  known?: string,
+): Promise<ApiResponse> {
   const text = view.content === undefined ? undefined : await redactedFile(view.content, scope);
   const raw = view.base64 === undefined ? undefined : Buffer.from(view.base64, 'base64');
   const media = raw !== undefined && (mediaTypeOf(view.path) !== undefined || looksBinary(raw) || !isUtf8(raw));
@@ -342,6 +357,9 @@ async function fileResponse(view: FsFileView, scope: RedactionScope, agent: bool
     version !== undefined &&
     view.content !== undefined &&
     (await holdsPrivateValue(Buffer.from(view.content, 'utf8'), scope, redacted));
+  // `known`: the read above ran IN FULL (fence, grants, the secret check, the vault). Only now, for a file that is not masked
+  // and still has the version the caller holds, the text is left out. A masked file never answers with a version.
+  if (known !== undefined && !masked && version === known) return jsonResponse({ unchanged: true, version });
   return jsonResponse({
     ...served,
     ...(masked ? { readOnly: 'masked' } : readOnly === undefined ? {} : { readOnly }),

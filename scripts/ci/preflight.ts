@@ -6,24 +6,30 @@
  *   ./scripts/ci/preflight.sh              on a test server: remote.sh <lane> <full sha> ./scripts/ci/preflight.sh
  *   bun scripts/ci/preflight.ts --plan     only print what it would run, from the diff (no tests)
  *
- * WHAT IT JUDGES, from `base...HEAD` (FY_PREFLIGHT_BASE, default origin/rebuild/5.0-after):
- *   - the 5.0 checks (`scripts/validate/rebuild-checks.sh`, the a-rebuild-checks hook: route-security.json, manifests, guarantees, ports...)
- *     whenever a package, a gen or validate script changed;
+ * WHAT IT JUDGES. ALWAYS, whatever the diff (a docs-only one too: doc-paths and no-fy-render read docs):
+ *   - THE GATES CI's Static job runs, all but tsc and the builds: each hook of `scripts/ci/gate-hooks.ts quick`, through the same `parallel.sh` and `gate-hook.sh` CI uses,
+ *     4 at once (the 5.0 checks, the test tiers, biome, no-sync-io, no-unbounded, the contract registry...), then `scripts/ci/counter-gates.sh`
+ *     (CI's Counter Gates job: the blocking-call ledger and the counter tests), and Static's `format` (treefmt) and `guards` (config/static-tests.txt) parts. Each red hook is its own gap: its id, the script it runs, the
+ *     end of its log. An empty or unreadable hook list, or a hook that left no result, is a gap too. It copies no list: a hook added to the
+ *     config runs here as soon as CI runs it, and one that is neither run nor left out with a reason in `gate-hooks.ts` turns both red.
+ * And from `base...HEAD` (FY_PREFLIGHT_BASE, default origin/rebuild/5.0-after):
  *   - the INTEGRATION ledger for each changed `adapters/` file: the int groups that own the integration tests of its package or that
  *     name it run (`scripts/ci/test.sh int <group>`), then `coverage-ledger.sh int` judges THOSE FILES by the real rule (100% in ONE group);
  *   - the UNIT ledger for each changed `lib/` file, the same way (`test.sh unit <group>`, `coverage-ledger.sh unit`);
  *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
- * It copies no rule: the checks, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
- * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the strict guarantee proof from test results, the whole-repo ledgers,
- * SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
+ * It copies no rule: the gates, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
+ * NOT judged here: tsc and both knip runs (the READY job runs them beside this), Static's `build` part, the commit-message and push
+ * hooks (each has its own moment; the list with the reasons is LEFT_OUT in `gate-hooks.ts`), the Folder Checks (one-folder, composition
+ * guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
  *
  * Which groups: a file reaches 100% in ONE group, so the groups run are the owners (config/test-groups.json, the CI owner rule) of every
  * test of that tier that lives in the file's package or imports it by name. A file only a test in another package reaches is the one gap
  * this heuristic can miss, and the report names the groups it ran so the author can add the group.
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readHooks, scriptOf } from './gate-hooks.ts';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
 export type Kind = 'adapter' | 'lib';
@@ -36,9 +42,6 @@ export interface Pick {
 }
 
 export interface Plan {
-  readonly checks: boolean;
-  /** Any non-doc file changed or deleted: the test-tiers gate (groups, seconds, segment budget, browser-test cap, slow files) is judged. */
-  readonly tiers: boolean;
   readonly manifests: readonly string[];
   readonly picks: readonly Pick[];
   readonly extraUnit: ReadonlyMap<string, readonly string[]>;
@@ -141,17 +144,10 @@ export const plan = (
       const owner = ownersOf('int', test, groups.int)[0];
       if (owner !== undefined) visualGroups.set(owner, [...(visualGroups.get(owner) ?? []), test]);
     }
-  const checks = touched.some(f =>
-    /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
-  );
   const isDoc = (f: string): boolean => f.startsWith('docs/') || f.endsWith('.md');
-  // The tiers gate scans EVERY file under packages/ and scripts/ (a README there is read for a probe-port helper or a real-time escape), so only docs/ and a
-  // root *.md are exempt from it; any other change runs it (a minute, static).
-  const tiers = touched.some(f => !(f.startsWith('docs/') || /^[^/]+\.md$/u.test(f)));
-  // Files the gate judges COMPLETELY (a table or budget it checks end to end): not "not judged". test-groups.json (the ledger's one-group rule),
-  // test-quarantine.json and ci.yaml (action pins, job ceilings) have other gates the gate does not run, so they stay named.
+  // Files the test-tiers gate (always run now) judges COMPLETELY (a table or budget it checks end to end): not "not judged". test-groups.json (the
+  // ledger's one-group rule) and test-quarantine.json are read by it but judged by other things, so they stay named.
   const tiersRead = (f: string): boolean =>
-    tiers &&
     /^config\/(test-seconds\.tsv|ci-budget\.json|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(f);
   const pickedFiles = new Set(picks.map(pick => pick.file));
   const testGroups = new Map<Tier, Map<string, string[]>>();
@@ -204,8 +200,6 @@ export const plan = (
     );
   }
   return {
-    checks,
-    tiers,
     manifests,
     picks,
     extraUnit,
@@ -230,8 +224,7 @@ export const groupsOf = (p: Plan, tier: Tier): string[] => {
 
 export const render = (p: Plan): string => {
   const lines = [
-    `5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`,
-    `test tiers gate (scripts/validate/test-tiers.sh): ${p.tiers ? 'yes' : 'no (docs only, or nothing changed)'}`,
+    'static gates: every hook of scripts/ci/gate-hooks.ts quick (always, whatever the diff), then scripts/ci/counter-gates.sh',
   ];
   for (const pick of p.picks)
     lines.push(`${pick.tier} ledger: ${pick.file} <- groups ${[...pick.groups.keys()].join(', ') || '(none)'}`);
@@ -303,6 +296,96 @@ const trouble = (text: string): string => {
   return [...found, '   ...', ...lines.filter(line => line.trim() !== '').slice(-4)].join('\n');
 };
 
+/** One hook's result as `parallel.sh` records it (`<hook>.tsv`: part, exit, seconds). */
+export interface HookResult {
+  readonly exit: string;
+  readonly seconds: string;
+}
+
+/**
+ * The gaps of the static gates: each red hook its own gap (the id, the script it runs, the end of its log), and every hook that was
+ * asked for and left no result, or a result that is not an exit code, a gap too. An empty hook list is a gap: nothing was judged.
+ * Pure: the caller reads the results and the logs.
+ */
+export const gateGaps = (
+  hooks: readonly string[],
+  result: (hook: string) => HookResult | undefined,
+  script: (hook: string) => string,
+  logEnd: (hook: string) => string,
+): string[] => {
+  if (hooks.length === 0)
+    return ['static gates: the hook list is empty, so no gate was judged (scripts/ci/gate-hooks.ts quick)'];
+  const gaps: string[] = [];
+  for (const hook of hooks) {
+    const got = result(hook);
+    if (got === undefined)
+      gaps.push(`static gate ${hook}: left no result (it never finished); its script: ${script(hook)}`);
+    else if (got.exit !== '0')
+      gaps.push(
+        `static gate ${hook} FAILED (exit ${got.exit}, ${got.seconds} s); script: ${script(hook)}; log coverage/preflight/gates/${hook}.log:\n${logEnd(hook)}`,
+      );
+  }
+  return gaps;
+};
+
+/**
+ * EVERY GATE CI's Static job runs, the same way: `gate-hooks.ts quick` names the hooks, `parallel.sh` runs `gate-hook.sh` over them (at most
+ * FY_CI_GATE_PARALLEL at once, 4 by default), each with the validator PATH its hook config gives it. Then CI's Counter Gates job.
+ */
+const runGates = (): { gaps: string[]; hooks: number; seconds: number } => {
+  const started = Date.now();
+  const listed = sh(['bun', 'scripts/ci/gate-hooks.ts', 'quick']);
+  const hooks = listed.out.split('\n').filter(Boolean);
+  if (!listed.ok || hooks.length === 0)
+    return {
+      gaps: [
+        `static gates: the hook list could not be read (bun scripts/ci/gate-hooks.ts quick, exit ${String(listed.code)}):\n${tail(listed.text, 12)}`,
+      ],
+      hooks: 0,
+      seconds: 0,
+    };
+  const dir = 'coverage/preflight/gates';
+  const width = /^[1-9]\d*$/u.test(process.env.FY_CI_GATE_PARALLEL ?? '')
+    ? (process.env.FY_CI_GATE_PARALLEL as string)
+    : '4';
+  // SKIP is cleared so no hook is skipped by the caller's environment; parallel.sh writes <hook>.log and <hook>.tsv for each hook.
+  const ran = sh(
+    ['./scripts/ci/parallel.sh', dir, width, './scripts/ci/gate-hook.sh', '--', ...hooks],
+    { SKIP: '' },
+    'coverage/preflight/gates.log',
+  );
+  const scripts = new Map(readHooks().map(hook => [hook.id, scriptOf(hook.entry)] as const));
+  const gaps = gateGaps(
+    hooks,
+    hook => {
+      const file = `${dir}/${hook}.tsv`;
+      if (!existsSync(file)) return undefined;
+      const [, exit = '', seconds = '?'] = readFileSync(file, 'utf8').trim().split('\t');
+      return exit === '' ? undefined : { exit, seconds };
+    },
+    hook => scripts.get(hook) ?? '(not in the hook config)',
+    hook => {
+      try {
+        return tail(readFileSync(`${dir}/${hook}.log`, 'utf8'), 14);
+      } catch {
+        return '(no log)';
+      }
+    },
+  );
+  // Static's own parts beside the pool, as CI runs them: treefmt on a copy of the tree (about 12 s) and the whole-tree checkers of
+  // config/static-tests.txt (about 25 s). SKIP is cleared here too: `SKIP=treefmt` would be a green format part that looked at nothing.
+  for (const part of ['format', 'guards']) {
+    const log = `${dir}/part-${part}.log`;
+    const r = sh(['./scripts/ci/quick-part.sh', part], { SKIP: '' }, log);
+    if (!r.ok)
+      gaps.push(`static part ${part} FAILED (scripts/ci/quick-part.sh ${part}); log ${log}:\n${trouble(r.text)}`);
+  }
+  // A run that failed with every hook green is still a failure: parallel.sh itself broke (no limit, no command): say so.
+  if (!ran.ok && gaps.length === 0)
+    gaps.push(`static gates: parallel.sh failed with no red hook:\n${tail(ran.text, 12)}`);
+  return { gaps, hooks: hooks.length, seconds: Math.round((Date.now() - started) / 1000) };
+};
+
 const gitFinder = (): Finder => {
   const spec = (tier: Tier): string =>
     tier === 'int' ? 'packages/**/tests/integration/**' : 'packages/**/tests/unit/**';
@@ -329,7 +412,7 @@ const gitFinder = (): Finder => {
 };
 
 const NOT_JUDGED =
-  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
+  "Not judged here: tsc and both knip runs (the READY job runs them beside this), Static's build part (scripts/ci/build-checks.sh), the commit-message and push hooks (the list, with a reason each: LEFT_OUT in scripts/ci/gate-hooks.ts), the Folder Checks (one-folder, composition guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
@@ -339,8 +422,12 @@ const main = async (): Promise<number> => {
     const fetched = sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
     if (!fetched.ok)
       console.error(`⚠️  could not fetch rebuild/5.0-after; using the local ${base}: ${tail(fetched.text, 2)}`);
-  } else if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
-    sh(['git', 'fetch', '--quiet', 'origin']);
+  } else {
+    // Two hooks (a-unit-budgets, a-no-closed-harness) compare with origin/rebuild/5.0-after whatever the base is, so it is refreshed here too.
+    sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
+    if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
+      sh(['git', 'fetch', '--quiet', 'origin']);
+  }
   const diff = readDiff(base);
   if (!diff.ok) {
     console.error(`❌ NOT READY: ${diff.error}`);
@@ -359,28 +446,23 @@ const main = async (): Promise<number> => {
   mkdirSync('coverage/scripts/preflight-gen', { recursive: true });
   const startedAt = Date.now() - 1000;
   const gaps = [...p.gaps];
-  if (p.checks) {
-    console.log('▶️  5.0 checks');
-    const r = sh(['./scripts/validate/rebuild-checks.sh'], {}, 'coverage/preflight/checks.log');
-    if (!r.ok)
-      gaps.push(
-        `5.0 checks failed (scripts/validate/rebuild-checks.sh; route-security, manifests, guarantees...):\n${tail(r.text, 20)}`,
-      );
-  }
-  if (p.tiers) {
-    console.log('▶️  test tiers gate');
-    // Through the pre-commit hook GitHub runs (a-test-tiers), which has ONLY the validator runtime on its PATH: a tool the devshell has and the hook does not
-    // (curl, diff, node, tar...) is red there and would be green when the script is run bare. The hook config is generated by the devshell.
-    const r = sh(
-      ['pre-commit', 'run', 'a-test-tiers', '--all-files'],
-      { SKIP: '' },
-      'coverage/preflight/test-tiers.log',
+  // Always, whatever the diff: the gates read the whole tree (docs included), and a hook that needs no change to judge is a second or two.
+  console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
+  const gates = runGates();
+  gaps.push(...gates.gaps);
+  console.log(
+    `${gates.gaps.length === 0 ? '✅' : '❌'} static gates: ${String(gates.hooks)} hook(s) in ${String(gates.seconds)} s`,
+  );
+  console.log('▶️  counter gates (scripts/ci/counter-gates.sh)');
+  const counterStarted = Date.now();
+  const counters = sh(['./scripts/ci/counter-gates.sh'], {}, 'coverage/preflight/counter-gates.log');
+  if (!counters.ok)
+    gaps.push(
+      `counter gates failed (scripts/ci/counter-gates.sh: the blocking-call ledger and the counter tests):\n${trouble(counters.text)}`,
     );
-    if (!r.ok)
-      gaps.push(
-        `test tiers gate failed (scripts/validate/test-tiers.sh: tiers, test-groups, test-seconds, segment budget, browser-test cap, slow files):\n${tail(r.text, 20)}`,
-      );
-  }
+  console.log(
+    `${counters.ok ? '✅' : '❌'} counter gates in ${String(Math.round((Date.now() - counterStarted) / 1000))} s`,
+  );
   if (p.manifests.length > 0) {
     console.log('▶️  scripts/gen tests (a manifest changed)');
     const r = sh(
@@ -476,7 +558,7 @@ const main = async (): Promise<number> => {
   }
 
   if (gaps.length === 0) {
-    const judged = `${p.checks ? '5.0 checks, ' : ''}${p.tiers ? 'test tiers gate, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)`;
+    const judged = `${String(gates.hooks)} static gate(s), counter gates, ${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)`;
     const open = [...p.notes, ...p.unjudged.map(file => `${file} is not judged by anything here`)];
     // Plain READY only when nothing in the diff went unjudged: a note, a changed test or an unjudged file is named in the LAST lines.
     console.log(

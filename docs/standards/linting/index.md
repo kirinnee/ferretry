@@ -23,7 +23,9 @@ In CI the same hooks run split by where they are cheapest (`scripts/ci/gate-hook
 the generated config, so there is no second inventory): Quick runs `treefmt` over every file plus every
 other hook as its own bucket, in parallel; the `Full Gates` job runs `a-deadcode`, `a-deadcode-production`
 and `a-route-agreement` serially (Knip needs more than 4GB). `treefmt` runs in Quick only.
-`scripts/test/ci-sets.ts` proves the two sets together are exactly the configured hooks.
+`scripts/test/ci-sets.ts` proves the two sets together are exactly the configured hooks. The preflight (`scripts/ci/preflight.sh`) runs the
+same `quick` list; the few hooks it and the pool do not run are named, with a reason each, in `LEFT_OUT` in `gate-hooks.ts`, and a configured hook that is
+neither run nor listed there is an error.
 
 ## Hook inventory
 
