@@ -5,6 +5,8 @@ import type {
   AccountLookAlike,
   AccountHintList,
   GeneratedPassword,
+  PasswordChangeResult,
+  RaisePasswordChangeRequest,
   GeneratePasswordRequest,
   AccountSummary,
   AddSignInRequest,
@@ -33,6 +35,12 @@ export interface IAccountGateway {
   /** The daemon makes a password and keeps it as the current one. The answer is its length, never the value. */
   generatePassword(id: string, body: GeneratePasswordRequest): Promise<GeneratedPassword>;
   removeAccount(id: string): Promise<RemovedAccount>;
+  /** W4-1b: the owner's own change of a password on its site (their call is the yes); never a value in either direction. */
+  changePassword(id: string, body: RaisePasswordChangeRequest): Promise<PasswordChangeResult>;
+  /** W4-1b: where the site changes a password (`null` forgets it). */
+  setChangeUrl(id: string, changeUrl: string | null): Promise<void>;
+  /** W4-1b: a typed-but-unproven new password becomes the current one, or is forgotten. */
+  actOnPending(id: string, act: 'promote' | 'discard'): Promise<{ readonly acted: boolean }>;
   /** Fold `from` into `id`: its sign-ins and 2FA keys move; the daemon refuses different seeds or an overlapping place. */
   merge(id: string, from: string): Promise<AccountSummary>;
   /** Record that `id` and `from` are NOT one account, so they are never offered as look-alikes of each other. */

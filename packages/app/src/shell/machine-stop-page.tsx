@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { BrandMark } from '../ui/brand-mark.tsx';
+import { EmptyFerret } from '../ui/empty-ferret.tsx';
 import { HOME_HREF, pairAgainHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
@@ -14,6 +14,9 @@ import './machine-stop-page.css';
  * one sentence of why, one main button, and quieter ways out. The headline takes focus when the page appears (a screen reader
  * reads it once, from the focus: the page adds no live region of its own), and a reference line is for a person helping.
  */
+/** The stops that are nobody's trouble (a first visit, a reload or an update away): a calm ferret, not a worried one. */
+const RESTS: ReadonlySet<StopFacts['kind']> = new Set(['not-paired', 'needs-reload', 'needs-update']);
+
 export function MachineStopPage({ daemon, facts }: { readonly daemon: string | undefined; readonly facts: StopFacts }) {
   const { runtime, views, routes } = useShell();
   useRuntimeVersion(runtime);
@@ -43,7 +46,7 @@ export function MachineStopPage({ daemon, facts }: { readonly daemon: string | u
   return (
     <section className="fy-stop" data-machine-stop={stop.kind} aria-labelledby="fy-stop-headline">
       <div className="fy-stop__card">
-        <BrandMark size={28} className="fy-stop__mark" />
+        <EmptyFerret pose={RESTS.has(stop.kind) ? 'sit' : 'worried'} start />
         <h1 id="fy-stop-headline" ref={headline} tabIndex={-1} className="fy-stop__headline">
           {stop.headline}
         </h1>

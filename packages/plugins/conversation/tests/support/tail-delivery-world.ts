@@ -3,6 +3,7 @@ import {
   type AttemptSettled,
   type DeliverRequest,
   type HarnessPaneDelivery,
+  type HarnessProtocolSendResult,
   type SendProof,
   type TailDeliveryRequest,
   type TailEvent,
@@ -37,6 +38,8 @@ export function tailDeliveryWorld(
     readonly remote?: boolean;
     readonly mainState?: StatePort;
     readonly attemptState?: StatePort;
+    /** A harness's own protocol send, in place of the invented one: its server, not this world, then holds what arrived. */
+    readonly protocol?: (text: string) => Promise<HarnessProtocolSendResult>;
   } = {},
 ) {
   const id = parseSessionId('invented-recipient');
@@ -165,6 +168,7 @@ export function tailDeliveryWorld(
       observe: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false, queueEmpty: true }),
       heldAt: async () => ok(undefined),
       sendProtocol: async (text: string) => {
+        if (options.protocol !== undefined) return await options.protocol(text);
         const sendId = currentPhysical?.sendId ?? active;
         const fault = faults.get(sendId);
         if (fault?.refuse === true) return { outcome: 'unavailable', reason: 'Invented proven zero-byte refusal.' };
@@ -283,6 +287,12 @@ export function tailDeliveryWorld(
       records.push(receipt.record);
       for (const listener of listeners) listener({ type: 'record', record: receipt.record });
       if (duplicate) for (const listener of listeners) listener({ type: 'record', record: receipt.record });
+      await drain();
+    },
+    /** A record the harness's own transcript showed, as the Tail publishes it. */
+    publish: async (record: TailRecord) => {
+      records.push(record);
+      for (const listener of listeners) listener({ type: 'record', record });
       await drain();
     },
     repeatPhysical: async (request: TailDeliveryRequest) => await bridge.deliver(request),

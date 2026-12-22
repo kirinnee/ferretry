@@ -15,6 +15,7 @@ export * from './identity-link-view.ts';
 export * from './identity-links.ts';
 export * from './login-entries.ts';
 export * from './login-recipes.ts';
+export * from './password-change.ts';
 export * from './password-history.ts';
 export * from './phone-approval.ts';
 export * from './recipe-hosts.ts';
