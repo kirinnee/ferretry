@@ -74,7 +74,7 @@ test('the signal CLI cannot turn an owner stop into a completion', async () => {
   const late = await cli(['signal', 'done', 'late', '--session', 'owner-stopped', '--json']);
   expect(late.code, late.err).toBe(0);
   expect(JSON.parse(late.out).finishedAt).toBeUndefined();
-  const read = await cli(['show', 'owner-stopped', '--json']);
+  const read = await cli(['status', 'owner-stopped', '--json']);
   expect(read.code, read.err).toBe(0);
   expect(JSON.parse(read.out).finishedAt).toBeUndefined();
 });
