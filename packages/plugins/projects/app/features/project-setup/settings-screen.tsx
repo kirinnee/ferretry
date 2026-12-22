@@ -412,7 +412,12 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                   choice !== null &&
                   choice !== waitingMerge &&
                   !(heldChoice !== null && consent.round === heldAtRound && choice === heldChoice) &&
-                  !(inForce === undefined && choice === appliedChoice) &&
+                  // Saved here while what is in force could not be read: the false "Saved" goes by itself once the file says something else.
+                  !(
+                    inForce === undefined &&
+                    choice === appliedChoice &&
+                    (consent.round.phase === 'reading' || (consent.round.file?.merge ?? choice) === choice)
+                  ) &&
                   (inForce === undefined || choice !== inForce || waitingMerge !== null)
                 }
                 onSave={() => (merge === null ? undefined : saveMerge(merge))}

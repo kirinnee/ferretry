@@ -1432,6 +1432,47 @@ describe('ProjectSettings: the home profile', () => {
       await mounted.unmount();
     });
 
+    it('"Keep Ask me" is the same outlined button as "Keep it off" (not a plain-text ghost one) and stands under the waiting words', async () => {
+      const { client, state } = daemon({ [CONSENT]: () => ({ setting: 'ask', repos: [] }) });
+      state.text = ALWAYS_FILE;
+      state.exists = true;
+      state.pending = true;
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => c.querySelector('[data-merging-keep="ask"]') !== null, 'the Keep button', interact);
+      const keep = must(c.querySelector('[data-merging-keep="ask"]'), 'Keep');
+      expect(keep.getAttribute('data-variant')).not.toBe('ghost');
+      expect(keep.getAttribute('data-size')).not.toBe('sm');
+      expect(keep.parentElement?.className).toContain('justify-items-start');
+      await mounted.unmount();
+    });
+
+    it('Never saved while the consent read FAILS, then Always is confirmed elsewhere and the read still fails: the false "Saved" goes and Save is on, so Never can be sent again', async () => {
+      const { client, state } = daemon({
+        [CONSENT]: refusal(503, 'Git accounts is off'),
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          state.text = text;
+          state.exists = true;
+          return { path, etag: 'e2', outcome: 'applied' };
+        },
+      });
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => c.querySelector('[data-merging-error]') !== null, 'the read problem', interact);
+      await press(must(radio(c, 2), 'the never choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-saved="merging"]') !== null, 'the tick', interact);
+      expect(byLabel(c, 'Save merging').disabled).toBe(true);
+      // Elsewhere Always was confirmed: the file now says it, nothing waits, and the consent read still fails.
+      state.text = ALWAYS_FILE;
+      state.pending = false;
+      await interact(async () => emit(client, frame));
+      await settleUntil(() => !byLabel(c, 'Save merging').disabled, 'Save on again', interact);
+      expect(c.querySelector('[data-saved="merging"]')).toBeNull();
+      await mounted.unmount();
+    });
+
     it('"Keep Ask me" saves by itself, ONE write', async () => {
       const puts: string[] = [];
       const { client, state } = daemon({
