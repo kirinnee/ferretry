@@ -78,7 +78,17 @@ function CostChart({ chart }: { readonly chart: CommandChart }) {
  */
 export function CommandsView({ cost }: { readonly cost: CommandCost }) {
   const cool = useDataView() === 'cool';
-  if (cost.rows.length === 0) return <p className="cmd-cap">No command was run in the transcripts read.</p>;
+  if (cost.rows.length === 0)
+    return (
+      <>
+        <p className="cmd-cap">No command was run in the transcripts read.</p>
+        {cost.partial === null ? null : (
+          <p className="cmd-warn" data-command-partial="">
+            Partial: {cost.partial.why}
+          </p>
+        )}
+      </>
+    );
   const sheet = commandSheet(cost);
   // The ring already shows the shares, so beside it the table has no bars; bars are the picture when there is no ring.
   const chart = cool ? commandChart(cost, vizTone) : undefined;
@@ -160,7 +170,7 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
             <td className="r cmd-wide">—</td>
             <td className="r cmd-wide">—</td>
             <td className="r" data-cell="cost">
-              {estimatedUsd(sheet.elseMicros)}
+              {sheet.inputUnpriced ? <span className="cmd-mut">unpriced</span> : estimatedUsd(sheet.elseMicros)}
             </td>
             {bars ? <td className="cmd-wide" /> : null}
           </tr>
@@ -172,8 +182,14 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
             <td className="cmd-wide" />
             <td className="cmd-wide" />
             <td className="r" data-cell="cost">
-              {sheet.inputAtLeast ? <span className="cmd-mut">at least </span> : null}
-              {usdText(sheet.inputMicros)}
+              {sheet.inputUnpriced ? (
+                <span className="cmd-mut">unpriced</span>
+              ) : (
+                <>
+                  {sheet.inputAtLeast ? <span className="cmd-mut">at least </span> : null}
+                  {usdText(sheet.inputMicros)}
+                </>
+              )}
             </td>
             {bars ? <td className="cmd-wide" /> : null}
           </tr>

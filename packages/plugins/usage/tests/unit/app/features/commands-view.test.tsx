@@ -111,3 +111,23 @@ describe('usage#0 Commands on the Context page', () => {
     });
   });
 });
+
+describe('usage#0 Commands when the input cannot be priced', () => {
+  it("says unpriced in both last rows, never $0.00, and gives a cut transcript's reason even with no commands", async () => {
+    const cut = { partial: { why: 'A transcript was cut short.' } };
+    const nothing = commandCost([commandRow('test', { usdFirst: null, usdCarried: null })], {
+      other: 0,
+      inputUsdMicros: 0,
+      ...cut,
+    });
+    await withView(<CommandsView cost={nothing} />, async page => {
+      expect(cell(page.container, 'everything-else', 'cost')).toBe('unpriced');
+      expect(cell(page.container, 'billed-input', 'cost')).toBe('unpriced');
+      expect(page.container.textContent).not.toContain('$0.00');
+    });
+    await withView(<CommandsView cost={commandCost([], cut)} />, async page => {
+      expect(page.container.textContent).toContain('No command was run in the transcripts read.');
+      expect(page.container.textContent).toContain('A transcript was cut short.');
+    });
+  });
+});

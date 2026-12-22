@@ -62,6 +62,8 @@ export interface CommandSheet {
   readonly lines: readonly CommandLine[];
   /** The billed input is a floor too: a request had no price, or a figure was cut short. */
   readonly inputAtLeast: boolean;
+  /** Nothing of the input could be priced: the total is unknown, never $0.00. */
+  readonly inputUnpriced: boolean;
   /** The input no command explains. */
   readonly elseMicros: number;
   readonly inputMicros: number;
@@ -92,6 +94,7 @@ export function commandSheet(cost: CommandCost): CommandSheet {
       };
     }),
     inputAtLeast: inputIsFloor(cost),
+    inputUnpriced: inputIsFloor(cost) && cost.inputUsdMicros === 0,
     elseMicros: cost.otherInputUsdMicros,
     inputMicros: cost.inputUsdMicros,
     partial: cost.partial?.why ?? null,
@@ -111,7 +114,7 @@ const listed = (labels: readonly string[]): string =>
 function overText(row: CommandGroupRow): string {
   if (row.totalMs === 0 && row.endUnknown > 0)
     return `over ${runsText(row.runs)} (no end recorded for ${String(row.endUnknown)})`;
-  return `over ${runsText(row.runs)} and ${durationText(row.totalMs)}`;
+  return `over ${runsText(row.runs)} and ${row.endUnknown > 0 ? 'at least ' : ''}${durationText(row.totalMs)}`;
 }
 
 /**
@@ -127,6 +130,13 @@ export function commandSentence(cost: CommandCost): string {
   const top = Math.max(0, ...priced.map(entry => entry.usd));
   if (top > 0) {
     const leaders = priced.filter(entry => entry.usd === top);
+    // A row with no price, or only some of one, may really be the dearest: "the most" is then claimed of what could be priced.
+    // (A leader's own floor is already said by its "at least".)
+    const lead = rows.some(
+      row => !leaders.some(entry => entry.row === row) && (commandGroupUsd(row) === null || row.unpricedRequests > 0),
+    )
+      ? 'Of what could be priced, '
+      : '';
     const first = leaders[0]!;
     const amount = `${isFloor(cost, first.row) ? 'at least ' : ''}${estimatedUsd(top)}`;
     const input =
@@ -134,17 +144,21 @@ export function commandSentence(cost: CommandCost): string {
         ? ` of ${inputIsFloor(cost) ? 'at least ' : ''}${usdText(cost.inputUsdMicros)} input`
         : '';
     if (leaders.length > 1)
-      return `${listed(leaders.map(entry => GROUP_LABELS[entry.row.group]))} tie for the most: ${amount} each${input}.`;
+      return `${lead}${listed(leaders.map(entry => GROUP_LABELS[entry.row.group]))} tie for the most: ${amount} each${input}.`;
     const verb = SINGULAR.has(first.row.group) ? 'costs' : 'cost';
-    return `${GROUP_LABELS[first.row.group]} ${verb} the most: ${amount}${input}, ${overText(first.row)}.`;
+    return `${lead}${GROUP_LABELS[first.row.group]} ${verb} the most: ${amount}${input}, ${overText(first.row)}.`;
   }
   const longest = rows.reduce<CommandGroupRow | undefined>(
     (best, row) => (best === undefined || row.totalMs > best.totalMs ? row : best),
     undefined,
   );
   if (longest === undefined) return 'No command was run in the transcripts read.';
-  const took = longest.totalMs === 0 ? 'no end was recorded' : `${durationText(longest.totalMs)}`;
-  return `Nothing could be priced. ${GROUP_LABELS[longest.group]} took the longest: ${took} over ${runsText(longest.runs)}.`;
+  const took =
+    longest.totalMs === 0
+      ? 'no end was recorded'
+      : `${longest.endUnknown > 0 ? 'at least ' : ''}${durationText(longest.totalMs)}`;
+  const unbilled = priced.length > 0 ? 'No command output has been billed yet.' : 'Nothing could be priced.';
+  return `${unbilled} ${GROUP_LABELS[longest.group]} took the longest: ${took} over ${runsText(longest.runs)}.`;
 }
 
 export interface CommandSlice {

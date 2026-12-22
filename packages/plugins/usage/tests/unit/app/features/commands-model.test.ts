@@ -99,3 +99,43 @@ describe('usage#0 donut or bars', () => {
     }
   });
 });
+
+describe('usage#0 what the sentence will not claim', () => {
+  const zero = { usdFirst: 0, usdCarried: 0 };
+
+  it('says nothing was billed yet, not "could not be priced", when every price is zero', () => {
+    const cost = commandCost([commandRow('test', { ...zero, runs: 3, totalMs: 90_000 })], { other: 5_000_000 });
+    expect(commandSentence(cost)).toBe(
+      'No command output has been billed yet. Tests took the longest: 1m 30s over 3 runs.',
+    );
+  });
+
+  it('claims "the most" only of what could be priced, when a row is unpriced or a floor', () => {
+    const unpriced = commandRow('test', { usdFirst: null, usdCarried: null, unpricedRequests: 900 });
+    const git = commandRow('git', { usdFirst: 10_000, usdCarried: 0 });
+    expect(commandSentence(commandCost([git, unpriced]))).toStartWith('Of what could be priced, Git costs the most: ');
+    const tied = [commandRow('build'), commandRow('lint'), commandRow('test', { usdFirst: null, usdCarried: null })];
+    expect(commandSentence(commandCost(tied))).toStartWith('Of what could be priced, Builds and Lint and format tie');
+    expect(commandSentence(commandCost([commandRow('git')]))).toStartWith('Git costs the most');
+  });
+
+  it('puts "at least" on the input total when it is cut, and says unpriced rather than $0.00', () => {
+    const cut = { partial: { why: 'A transcript was cut short.' } };
+    expect(commandSentence(commandCost([commandRow('git')], cut))).toContain('of at least $7.00 input');
+    const nothing = commandCost([commandRow('test', { usdFirst: null, usdCarried: null })], {
+      other: 0,
+      inputUsdMicros: 0,
+      ...cut,
+    });
+    expect(commandSentence(nothing)).not.toContain('$0');
+    const sheet = commandSheet(nothing);
+    expect(sheet.inputAtLeast).toBe(true);
+    expect(sheet.inputUnpriced).toBe(true);
+    expect(commandSheet(commandCost([commandRow('git')])).inputUnpriced).toBe(false);
+  });
+
+  it('says "at least" on the time when some runs have no recorded end', () => {
+    const row = commandRow('test', { runs: 41, totalMs: 60_000, endUnknown: 40 });
+    expect(commandSentence(commandCost([row]))).toContain('over 41 runs and at least 1m 0s.');
+  });
+});
