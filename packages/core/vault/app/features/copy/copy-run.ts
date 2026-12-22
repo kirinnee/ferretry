@@ -1,0 +1,315 @@
+/**
+ * ONE COPY, FROM THE FIRST PRESS TO THE LAST ANSWER (docs/secrets.md › Copying secrets to another machine).
+ *
+ * TWO SEPARATE PRESSES, so no browser blocks the second passkey prompt (a prompt needs the person's own tap, and a browser lets
+ * one tap raise one):
+ *
+ *   1. {@link CopyRun.send}: the picked machine opens an offer; THIS machine checks it and seals the ticked things to it, behind
+ *      this machine's passkey. The sealed copy is held in this object's memory.
+ *   2. {@link CopyRun.save}: the picked machine opens the sealed copy once and files it, behind its own passkey when it wants one.
+ *
+ * THE OFFER AND THE BUNDLE LIVE HERE, IN MEMORY, AND NOWHERE ELSE: not in storage, an address, a log, an error text or an attribute
+ * of the page. {@link CopyRun.drop} forgets them, and leaving the panel calls it. They are never part of {@link RunState}, which
+ * is what the page draws.
+ *
+ * NO REQUEST IS EVER SENT AGAIN BY ITSELF. A press that ends on a dropped connection is NOT KNOWN, and says so; it is neither
+ * "failed" nor "done". Only the person's own next press sends anything, and only when the answer so far makes that safe.
+ *
+ * WHAT A CANCELLED PASSKEY SPENDS: nothing. Both routes refuse a missing passkey before they seal or file anything, so a cancelled
+ * prompt leaves the offer (and the sealed copy) usable until it runs out, and the words say exactly that and the time.
+ */
+import type { SealedSecretBundle, SecretImportOffer, SecretImportResult } from '../../../contract/index.ts';
+import type { VaultClient } from '../../shell.tsx';
+import { listSecrets } from '../secrets/secrets-api.ts';
+import {
+  checkBundle,
+  checkOffer,
+  type CopyAsk,
+  type CopyEnds,
+  fileImport,
+  openImport,
+  sealExport,
+} from './copy-wire.ts';
+
+/** What the page draws. Names, sentences and instants only: never the offer, the bundle or a value. */
+export type RunState =
+  | { readonly phase: 'ready'; readonly notice?: string; readonly openUntil?: number }
+  | { readonly phase: 'sending' }
+  | { readonly phase: 'sealed'; readonly openUntil: number; readonly notice?: string }
+  | { readonly phase: 'saving'; readonly openUntil: number }
+  | { readonly phase: 'done'; readonly result: SecretImportResult }
+  /** `copy_incomplete`: the daemon's own sentence. */
+  | { readonly phase: 'partway'; readonly says: string }
+  /** The answer to the second press never arrived: what is there now is read from the other machine's lists. */
+  | { readonly phase: 'unknown'; readonly here: ReadBack | undefined }
+  /** The offer ran out (or the daemon says it did) at `at`. */
+  | { readonly phase: 'expired'; readonly at: number }
+  /** The copy ended without saving: the sentence says why and what was or was not sent. */
+  | { readonly phase: 'stopped'; readonly says: string };
+
+/** What the other machine holds NOW of what was ticked, read after a lost answer. `undefined`: that read failed too. */
+export interface ReadBack {
+  readonly secrets: readonly string[] | undefined;
+  readonly accounts: readonly string[] | undefined;
+}
+
+/** What the run needs from outside: the two machines' clients, how to press on the other one, and the clock. */
+export interface RunPorts {
+  readonly here: VaultClient;
+  readonly target: VaultClient;
+  /** The picked row's own press: it asks for the unlock first when the machine wants one, and gives `undefined` when that is dismissed. */
+  readonly press: <T>(act: () => Promise<T>) => Promise<T | undefined>;
+  readonly ends: CopyEnds;
+  readonly now: () => number;
+  /** The titles of the accounts the other machine lists now (its own Accounts, through the hook); absent where Accounts is off. */
+  readonly targetAccounts?: () => Promise<readonly string[]>;
+}
+
+type Failure =
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'lost' }
+  | { readonly kind: 'refused'; readonly code: string; readonly says: string }
+  | { readonly kind: 'odd' };
+
+/** A refusal the daemon answered has a status and a machine code; a dropped connection is marked `carrier`; nothing else is read. */
+function failureOf(error: unknown): Failure {
+  if (typeof error !== 'object' || error === null) return { kind: 'odd' };
+  const { status, code, message, carrier } = error as Record<string, unknown>;
+  if (carrier === true) return { kind: 'lost' };
+  if (typeof status !== 'number' || typeof code !== 'string') return { kind: 'odd' };
+  if ((status === 403 && code === 'grant_step_up_required') || (status === 401 && code === 'unlock_required'))
+    return { kind: 'cancelled' };
+  return { kind: 'refused', code, says: typeof message === 'string' && message !== '' ? message : 'It was refused.' };
+}
+
+/** A zod or program error is never shown: its message can echo what it failed to read. */
+const ODD = 'Something unexpected happened in this app. Nothing was saved. Start again.';
+
+const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+export class CopyRun {
+  readonly #ports: RunPorts;
+  readonly #ask: CopyAsk;
+  readonly #listeners = new Set<() => void>();
+  #state: RunState = { phase: 'ready' };
+  #offer: SecretImportOffer | undefined;
+  #bundle: SealedSecretBundle | undefined;
+  #busy = false;
+  #saveLost = false;
+
+  constructor(ports: RunPorts, ask: CopyAsk) {
+    this.#ports = ports;
+    this.#ask = ask;
+  }
+
+  get state(): RunState {
+    return this.#state;
+  }
+
+  /** What was ticked: names and handles, the same the page already shows. */
+  get ask(): CopyAsk {
+    return this.#ask;
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  };
+
+  #set(next: RunState): void {
+    this.#state = next;
+    for (const listener of [...this.#listeners]) listener();
+  }
+
+  /** Forgets the offer and the sealed copy. Idempotent. */
+  drop(): void {
+    this.#offer = undefined;
+    this.#bundle = undefined;
+  }
+
+  #end(next: RunState): void {
+    this.drop();
+    this.#set(next);
+  }
+
+  #openUntil(): number | undefined {
+    return this.#offer === undefined ? undefined : Date.parse(this.#offer.expiresAt);
+  }
+
+  /** Called by the page's own timer as well as by each press: an offer that ran out is said so, and forgotten. */
+  checkExpiry(): boolean {
+    const until = this.#openUntil();
+    if (until === undefined || this.#ports.now() < until) return false;
+    if (this.#state.phase === 'ready' || this.#state.phase === 'sealed') this.#end({ phase: 'expired', at: until });
+    return this.#state.phase === 'expired';
+  }
+
+  /** PRESS 1. */
+  async send(): Promise<void> {
+    if (this.#busy || (this.#state.phase !== 'ready' && this.#state.phase !== 'sealed')) return;
+    this.checkExpiry();
+    if (this.#state.phase === 'expired') return;
+    this.#busy = true;
+    try {
+      await this.#send();
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  async #send(): Promise<void> {
+    const { ends } = this.#ports;
+    this.#set({ phase: 'sending' });
+    if (this.#offer === undefined) {
+      let offer: SecretImportOffer | undefined;
+      try {
+        offer = await this.#ports.press(() => openImport(this.#ports.target, ends.here, this.#ask.names));
+      } catch (error) {
+        const failure = failureOf(error);
+        if (failure.kind === 'cancelled')
+          return this.#set({ phase: 'ready', notice: `Not unlocked. Nothing was sent.` });
+        if (failure.kind === 'lost')
+          return this.#end({
+            phase: 'stopped',
+            says: `The connection to ${ends.pickedName} dropped. Nothing was sent and nothing was copied. Start again.`,
+          });
+        if (failure.kind === 'refused')
+          return this.#end({ phase: 'stopped', says: `${ends.pickedName} said: ${failure.says} Nothing was sent.` });
+        return this.#end({ phase: 'stopped', says: ODD });
+      }
+      if (offer === undefined)
+        return this.#set({ phase: 'ready', notice: `${ends.pickedName} was not unlocked. Nothing was sent.` });
+      const mismatch = checkOffer(offer, ends, this.#ask);
+      if (mismatch !== undefined) return this.#end({ phase: 'stopped', says: mismatch });
+      this.#offer = offer;
+    }
+    const offer = this.#offer;
+    if (offer === undefined) return;
+    const until = Date.parse(offer.expiresAt);
+    try {
+      const response = await sealExport(this.#ports.here, offer, this.#ask);
+      const mismatch = checkBundle(response, offer, ends, this.#ask);
+      if (mismatch !== undefined) return this.#end({ phase: 'stopped', says: mismatch });
+      this.#bundle = response.bundle;
+      this.#set({ phase: 'sealed', openUntil: until });
+    } catch (error) {
+      const failure = failureOf(error);
+      if (failure.kind === 'cancelled')
+        return this.#set({
+          phase: 'ready',
+          openUntil: until,
+          notice: `Passkey cancelled. Nothing was sent. The offer stays open until ${clock(until)}.`,
+        });
+      if (failure.kind === 'lost')
+        return this.#end({
+          phase: 'stopped',
+          says: `The connection dropped while this machine was sealing the copy. Nothing was saved on ${ends.pickedName}. Start again.`,
+        });
+      if (failure.kind === 'refused') {
+        if (failure.code === 'offer_expired') return this.#end({ phase: 'expired', at: until });
+        return this.#end({ phase: 'stopped', says: `${failure.says} Nothing was saved on ${ends.pickedName}.` });
+      }
+      return this.#end({ phase: 'stopped', says: ODD });
+    }
+  }
+
+  /** PRESS 2. */
+  async save(): Promise<void> {
+    if (this.#busy || this.#state.phase !== 'sealed') return;
+    if (this.checkExpiry()) return;
+    const bundle = this.#bundle;
+    const until = this.#openUntil();
+    if (bundle === undefined || until === undefined) return;
+    this.#busy = true;
+    const { ends } = this.#ports;
+    try {
+      this.#set({ phase: 'saving', openUntil: until });
+      let result: SecretImportResult | undefined;
+      try {
+        result = await this.#ports.press(() => fileImport(this.#ports.target, bundle));
+      } catch (error) {
+        const failure = failureOf(error);
+        if (failure.kind === 'cancelled')
+          return this.#set({
+            phase: 'sealed',
+            openUntil: until,
+            notice: `Passkey cancelled. Nothing was saved on ${ends.pickedName}. The copy waits until ${clock(until)}.`,
+          });
+        if (failure.kind === 'lost') {
+          this.#saveLost = true;
+          return await this.#unknown();
+        }
+        if (failure.kind === 'refused') {
+          if (failure.code === 'copy_incomplete') return this.#end({ phase: 'partway', says: failure.says });
+          if (failure.code === 'import_spent' && this.#saveLost) return await this.#unknown();
+          if (failure.code === 'offer_expired') return this.#end({ phase: 'expired', at: until });
+          return this.#end({ phase: 'stopped', says: failure.says });
+        }
+        return this.#end({ phase: 'stopped', says: ODD });
+      }
+      if (result === undefined)
+        return this.#set({
+          phase: 'sealed',
+          openUntil: until,
+          notice: `${ends.pickedName} was not unlocked. Nothing was saved. The copy waits until ${clock(until)}.`,
+        });
+      this.#end({ phase: 'done', result });
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  /** The second press got no answer: read what the other machine holds now, and say it is not known. */
+  async #unknown(): Promise<void> {
+    this.drop();
+    this.#set({ phase: 'unknown', here: undefined });
+    this.#set({ phase: 'unknown', here: await this.#readBack() });
+  }
+
+  /** Re-reads the other machine's lists. Only reads; it sends no copy. */
+  async #readBack(): Promise<ReadBack> {
+    const { target, targetAccounts } = this.#ports;
+    let held: readonly string[] | undefined;
+    try {
+      const list = await listSecrets(target);
+      held = this.#ask.names.filter(name =>
+        list.secrets.some(secret => secret.scope === undefined && secret.name === name),
+      );
+    } catch {
+      held = undefined;
+    }
+    let accounts: readonly string[] | undefined;
+    if (this.#ask.accounts !== undefined && targetAccounts !== undefined) {
+      try {
+        accounts = await targetAccounts();
+      } catch {
+        accounts = undefined;
+      }
+    }
+    return { secrets: held, accounts };
+  }
+}
+
+/** Two-word names for the phases a screen reader announces. */
+export const phaseWords = (state: RunState): string => {
+  switch (state.phase) {
+    case 'ready':
+      return 'Ready to send';
+    case 'sending':
+      return 'Sending';
+    case 'sealed':
+      return 'Ready to save';
+    case 'saving':
+      return 'Saving';
+    case 'done':
+      return 'Copied';
+    case 'partway':
+      return 'Stopped part-way';
+    case 'unknown':
+      return 'Not known';
+    case 'expired':
+      return 'Offer ran out';
+    case 'stopped':
+      return 'Stopped';
+  }
+};
