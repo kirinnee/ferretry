@@ -796,6 +796,8 @@ const selectedCardsHovered = async (
 };
 
 describe('r11 FR3 · the Appearance page, every style', () => {
+  // The hover read walks all 16 styles card by card: a default run reads it in dark (the desktop-dark cell), the nightly full grid in both.
+  const HOVER_SCHEMES = fullGrid() ? (['light', 'dark'] as const) : (['dark'] as const);
   for (const { viewport, scheme } of cells(MATRIX))
     it(`no specimen card has its text clipped by its own rounded corner, all ${CATALOGUE_STYLES.length} styles (${viewport.name} ${scheme})`, async () => {
       const { tab, problems, close } = await open(viewport, { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
@@ -818,7 +820,7 @@ describe('r11 FR3 · the Appearance page, every style', () => {
       }
     });
 
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of HOVER_SCHEMES)
     it(`a selected choice card keeps its text >= 4.5:1 against its fill while hovered, all ${CATALOGUE_STYLES.length} styles (${scheme})`, async () => {
       const { tab, problems, close } = await open(VIEWPORTS[0], { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
       try {
