@@ -357,3 +357,14 @@
 .fy-spf__head .fy-spf__ferret[data-pose='cheer'] {
   margin-inline-end: 14px;
 }
+/* In the first run nothing is cut: a choice's sentence may be the warning itself (a line clamp cut one at 390 px). */
+.fy-spf__body .fy-cl__value {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  overflow: visible;
+}
+/* A choose-one list shows its empty ring too, so a page with nothing chosen reads as a question and not as a card. */
+.fy-spf__body .fy-cl[data-mode='one'] .fy-cl__row:not([data-selected='true']) .fy-cl__tick {
+  border-color: var(--border-strong);
+}
