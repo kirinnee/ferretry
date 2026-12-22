@@ -298,9 +298,6 @@ const shard3 = [
   'packages/plugins/codex/tests/integration/rollouts-pooled.test.ts',
   'packages/plugins/codex/tests/integration/runtimes-kit-permission-mode.test.ts',
   'packages/plugins/codex/tests/integration/signal-hook.test.ts',
-  'packages/plugins/onboarding/tests/integration/app/end-page-defaults.visual.test.ts',
-  'packages/plugins/onboarding/tests/integration/app/end-page.visual.test.ts',
-  'packages/plugins/onboarding/tests/integration/app/living-background.visual.test.ts',
   'packages/plugins/streaming/tests/integration/daemon/live-reply-drafts-real-redaction.test.ts',
   'packages/plugins/streaming/tests/integration/daemon/live-reply-drafts.test.ts',
 ];
