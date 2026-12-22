@@ -415,7 +415,7 @@
   position: absolute;
   text-align: left;
 }
-.fy-pk-node[data-root] {
+.fy-pk-node[data-here] {
   border-color: var(--accent);
 }
 .fy-pk-node[data-tone='needs'] {
@@ -479,13 +479,12 @@
   opacity: 0.7;
   text-transform: uppercase;
 }
+/* The zoom and Fit buttons are a strip ABOVE the canvas, never over it: a card at the top right is never covered. */
 .fy-pk-controls {
   display: flex;
   gap: 2px;
-  position: absolute;
-  right: 6px;
-  top: 6px;
-  z-index: 3;
+  justify-content: flex-end;
+  padding-bottom: 4px;
 }
 
 /* ── the ledger: one dense table, hairlines only ── */
@@ -686,4 +685,87 @@
   font-size: var(--text-xs);
   font-weight: 500;
   margin: 6px 0 2px;
+}
+
+/* ── parent → child: the arrowhead, the figures lines and "You are here" ── */
+.fy-pk-links .fy-pk-arrow {
+  fill: var(--border-strong);
+  opacity: 0.9;
+  stroke: none;
+}
+.fy-pk-links path[marker-end] {
+  opacity: 0.9;
+  stroke-width: 1.5;
+}
+.fy-pk-l3,
+.fy-pk-l4 {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  font-size: var(--text-xs);
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.fy-pk-l3 > span,
+.fy-pk-l4 > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-pk-by {
+  margin-left: auto;
+}
+.fy-pk-node[data-here] {
+  overflow: visible;
+}
+.fy-pk-here {
+  background: var(--accent);
+  border-radius: var(--radius-control);
+  color: var(--bg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 6px;
+  position: absolute;
+  right: 10px;
+  top: -9px;
+}
+.fy-pk-node[data-here] {
+  border-width: 2px;
+}
+.fy-pk-by-line {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  padding-left: 14px;
+}
+
+/* One more line per row of the list: turns, tokens and context, and the "You are here" badge beside "started by". */
+.fy-pk-prow-f {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  padding-left: 14px;
+}
+.fy-pk-by-line {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fy-pk-here-chip {
+  background: var(--accent);
+  border-radius: var(--radius-control);
+  color: var(--bg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 6px;
+}
+/* The figures line breaks between its three facts, never inside one ("context 81% / now"). */
+.fy-pk-prow-f > span {
+  white-space: nowrap;
+}
+/* "N ferrets above are not counted" is said in every column, a phone's too (the not-priced note beside it is the one a phone folds away). */
+.fy-pk-above-note {
+  color: var(--muted);
 }

@@ -137,7 +137,7 @@ const sqlite = (): SqliteHandle => {
 /** The made-up /proc: one command under the agent (pid 1) that has used CPU and memory for as long as the test says. */
 function machine() {
   const m = { t: T0 + 10_000, cpu: 0, procs: [] as P[] };
-  const agent: P = { pid: 1, start: 5, startMs: 0, ppid: 0, sid: 1, cpu: 0, kids: 0, pages: 1 };
+  const agent: P = { pid: 1, start: 5, startMs: 0, ppid: 0, sid: 1, cpu: 0, kids: 0, pages: 1, word: 'other' };
   const reads: MeterReads = {
     clock: () => m.t,
     look: async root => {
@@ -263,7 +263,17 @@ describe('a call goes in through the Tail and its CPU and memory come out of Cal
 
       // the command starts when its call is heard, uses CPU for two minutes of the made-up machine, and its result is heard
       await give(shell[0]);
-      m.procs.push({ pid: 50, start: 50, startMs: m.t + 100, ppid: 1, sid: 50, cpu: 0, kids: 0, pages: 100 });
+      m.procs.push({
+        pid: 50,
+        start: 50,
+        startMs: m.t + 100,
+        ppid: 1,
+        sid: 50,
+        cpu: 0,
+        kids: 0,
+        pages: 100,
+        word: 'other',
+      });
       for (let second = 1; second <= 120; second += 1) {
         m.t += 1_000;
         (m.procs[0] as { cpu: number }).cpu = second * 90; // 90 ticks a second: 0.9 of a core
