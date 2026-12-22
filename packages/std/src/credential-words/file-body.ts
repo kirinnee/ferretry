@@ -155,8 +155,11 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
   for (let match = assignment.exec(text); match !== null; match = assignment.exec(text)) {
     const key = match[1] ?? '';
     const tail = key.split('.').at(-1) ?? key;
-    const sealed = namesSealedField(tail);
-    if (!sealed && !namesCredential(tail) && !secretNamed(tail) && !namesPassword(tail)) continue;
+    const credentialNamed = namesCredential(tail) || secretNamed(tail) || namesPassword(tail);
+    // A key that is ONLY a sealed field's (`iv`, `ciphertext`) hides what the one predicate hides and nothing else: a type
+    // or a schema name written after it (`iv: Uint8Array;`) is code, not a value.
+    const sealedOnly = !credentialNamed && namesSealedField(tail);
+    if (!credentialNamed && !sealedOnly) continue;
     // `${secret:NAME}` is a pointer to the store, not a key named `secret` holding `NAME`.
     if (text.charAt(match.index - 1) === '{' && text.charAt(match.index - 2) === '$') continue;
     const at = match.index + match[0].length;
@@ -178,7 +181,7 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
       while (end > at && closer(text.charCodeAt(end - 1))) end--;
     }
     const value = text.slice(start, end);
-    if (!literalSecret(value, start !== at) && !(sealed && sealedFieldSecret(tail, value))) continue;
+    if (!(sealedOnly ? sealedFieldSecret(tail, value) : literalSecret(value, start !== at))) continue;
     ranges.push({ start, end });
     assignment.lastIndex = Math.max(end, match.index + 1);
   }

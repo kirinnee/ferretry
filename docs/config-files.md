@@ -347,6 +347,18 @@ grant's answer; what a read shows has no "raw" class. The owner at the machine r
   password and a URL's secret-named query parameter are cut, value only: the flag, the key, the URL's user and host
   and every `${secret:NAME}` pointer stay. The rule is the one the Runtimes screens follow for a component's flags
   ([secrets.md](secrets.md#secret-shaped-values-in-a-files-text)).
+- **The one settings rule decides the rest** (`hiddenValue`, `@ferretry/std/credential-words`; the Runtimes screens ask
+  it too). After the word cutter, a string it left whole is hidden when that rule says so: a value under a sealed
+  field's key (`iv`, `ciphertext`) and a key-like run (a long base64 or hex-looking run with enough variety). In a
+  text with blanks (an instruction, a note) only the run is cut and the words around it stay; a text with no blanks is
+  cut whole. **Still readable here, as before:** a bare 40/64-character hex (a commit id, a content hash), a dashed
+  name of three or more words (`review-loop-manager-for-large-pull-requests`), a `/nix/store/<hash>-name` path, a
+  model name, a path and a URL with no credentials. **Newly hidden here, and said plainly:** a UUID (or a string that is
+  one), an id such as `fy_daemon_<32 characters>`, and any other long key-like run. A file with a value hidden whole
+  cannot be saved back as whole text (the mark is refused, below) or exported; edit that key at the machine, or
+  patch another key. **Open gaps, the same on every earlier version:** a key-like run in a comment, in a mapping
+  KEY, anywhere in a file that does not parse (the unparsed check does not ask the rule), and a sealed field's value
+  written as a block scalar (`iv: |`) or as `iv: {value: …}` are still shown. After 5.0.
 - **Comments, key order and layout stay.** Only the changed scalars are rewritten. The YAML library's round trip
   normalises the spacing of a flow list and the spacing before a trailing comment. A text with nothing to hide is
   returned byte for byte.

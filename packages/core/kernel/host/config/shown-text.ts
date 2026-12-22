@@ -6,7 +6,8 @@
  * no "raw" class: the owner at the machine reads the raw file with their editor.
  *
  * - A text that holds a raw secret, or is over the cap, or that no mask can prove safe, is WITHHELD whole.
- * - Any other text is shown with each value that a credential name or a token shape marks cut to `‹hidden›`: per part,
+ * - Any other text is shown with each value that a credential name, a token shape or the settings masking rule
+ *   (`hiddenValue`: a key-like run, a sealed field's value) marks cut to `‹hidden›`: per part,
  *   value only (a flag's spelling, a key's name, a URL's user and host stay). The words are cut by the one word cutter,
  *   `@ferretry/std/credential-words` ({@link shownWord}); the rest of the text is rebuilt by `editConfigText`, which sets only the
  *   scalars that changed: every comment, the key order and the block layout stay, and the YAML library's round trip
@@ -29,6 +30,7 @@ import {
   rawTextMayHold,
   shownWord,
   shownWords,
+  unnamedRanges,
 } from '@ferretry/std/credential-words';
 
 /** Why a text is not shown at all. */
@@ -106,6 +108,8 @@ interface Cut {
   readonly path: readonly (string | number)[];
   readonly original: string;
   readonly shown: string;
+  /** What the word cutter alone made of it, before the one predicate cut more: the parts IT removed are searched for too. */
+  readonly cutter: string;
 }
 
 /**
@@ -125,18 +129,37 @@ function shownItem(value: string, before: string | undefined): string {
  * No value is spared for LOOKING like a secret's name (`API_KEY: FIXTUREKEY`): nothing in a file says a literal is a
  * name and not a value, and a pointer is already spared by its own shape (`${secret:NAME}`).
  */
-function shownString(value: string, key: string | undefined): string {
-  if (key !== undefined && looksSecretShown(key, value)) return HIDDEN_VALUE_TEXT;
-  return stillHidden(shownItem(value, undefined), key);
+function shownString(value: string, key: string | undefined): Judged {
+  if (key !== undefined && looksSecretShown(key, value)) return { shown: HIDDEN_VALUE_TEXT, cutter: HIDDEN_VALUE_TEXT };
+  const cutter = shownItem(value, undefined);
+  return { shown: stillHidden(cutter, key), cutter };
+}
+
+/** A string as it may be shown, and what the word cutter alone made of it. */
+interface Judged {
+  readonly shown: string;
+  readonly cutter: string;
 }
 
 /**
  * A word the cutter left whole, judged by THE ONE predicate ({@link hiddenValue}: the name rule, the sealed-field rule, the
  * key-like run, list nesting) so a door shows what every settings entry shows. What the cutter already cut is judged as it
- * now reads, so a flag's value goes and its spelling stays.
+ * now reads, so a flag's value goes and its spelling stays. This door reads a bare 40/64-hex and a name that reads as
+ * words (`show`), as it always did: they are no credential and a file that names a commit or a package stays readable.
+ * In a text with blanks (an instruction, a note) only the run is cut, never the words around it.
  */
-const stillHidden = (shown: string, key: string | undefined): string =>
-  shown !== HIDDEN_VALUE_TEXT && hiddenValue(key ?? '', shown) ? HIDDEN_VALUE_TEXT : shown;
+function stillHidden(shown: string, key: string | undefined): string {
+  if (shown === HIDDEN_VALUE_TEXT || !hiddenValue(key ?? '', shown, 'show', 'show')) return shown;
+  const runs = HAS_BLANK.test(shown) ? unnamedRanges(shown, 'show', 'show') : [];
+  if (runs.length === 0) return HIDDEN_VALUE_TEXT;
+  let out = '';
+  let at = 0;
+  for (const { start, end } of runs) {
+    out += shown.slice(at, start) + HIDDEN_VALUE_TEXT;
+    at = end;
+  }
+  return out + shown.slice(at);
+}
 
 /** A scalar as the words a mask judges: a string, or a number as it is written (`DB_PASSWORD: 93817263540`). */
 const scalarText = (node: unknown): string | undefined =>
@@ -145,16 +168,16 @@ const scalarText = (node: unknown): string | undefined =>
 /** The value with every string as it may be shown, and the scalars that changed. */
 function maskedValue(value: unknown): { readonly value: unknown; readonly cuts: readonly Cut[] } {
   const cuts: Cut[] = [];
-  const record = (path: readonly (string | number)[], original: string, shown: string): string => {
-    if (shown !== original) cuts.push({ path, original, shown });
-    return shown;
+  const record = (path: readonly (string | number)[], original: string, judged: Judged): string => {
+    if (judged.shown !== original) cuts.push({ path, original, shown: judged.shown, cutter: judged.cutter });
+    return judged.shown;
   };
   const walk = (node: unknown, path: readonly (string | number)[]): unknown => {
     const key = path.findLast(part => typeof part === 'string');
     const text = scalarText(node);
     if (text !== undefined) {
-      const shown = shownString(text, key);
-      return shown === text ? node : record(path, text, shown);
+      const judged = shownString(text, key);
+      return judged.shown === text ? node : record(path, text, judged);
     }
     if (Array.isArray(node)) {
       // A list of strings is read as a command line: each word is judged with the word before it.
@@ -163,8 +186,9 @@ function maskedValue(value: unknown): { readonly value: unknown; readonly cuts: 
         const word = scalarText(item);
         if (word === undefined) return walk(item, here);
         const secretKey = key !== undefined && looksSecretShown(key, word);
-        const shown = secretKey ? HIDDEN_VALUE_TEXT : stillHidden(shownItem(word, scalarText(node[index - 1])), key);
-        return shown === word ? item : record(here, word, shown);
+        const cutter = secretKey ? HIDDEN_VALUE_TEXT : shownItem(word, scalarText(node[index - 1]));
+        const shown = secretKey ? HIDDEN_VALUE_TEXT : stillHidden(cutter, key);
+        return shown === word ? item : record(here, word, { shown, cutter });
       });
     }
     if (node !== null && typeof node === 'object')
@@ -257,7 +281,7 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
   }
   const searched = new Set(
     cuts
-      .flatMap(cut => removedParts(cut.original, cut.shown))
+      .flatMap(cut => [...removedParts(cut.original, cut.shown), ...removedParts(cut.original, cut.cutter)])
       .filter(part => part.length >= MIN_SEARCHED_LENGTH && !part.includes(HIDDEN_VALUE_TEXT)),
   );
   const meant = stringsIn(value);

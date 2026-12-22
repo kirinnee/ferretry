@@ -61,16 +61,49 @@ export type PublicIds = 'show' | 'hide';
 const PUBLIC_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu;
 
 /**
+ * What a surface does with a long run that only READS AS WORDS: a dashed name of three or more words
+ * (`review-loop-manager-for-large-pull-requests`, an npm or profile name) or a `/nix/store/<hash>-name` path. The
+ * configuration read SHOWS them (`show`: they were always readable there and are no credential); every other surface
+ * keeps its own reading (`hide`, the default). A UUID, a hash or any run with a noisy piece is judged the same under both.
+ */
+export type ReadableNames = 'show' | 'hide';
+
+/** A word of a dashed name: lowercase letters with a vowel. */
+const NAME_WORD = /^(?=[a-z]*[aeiouy])[a-z]{2,15}$/u;
+
+/** A short number or version piece of a dashed name: `5`, `2024`, `v2`, `4o`. */
+const NAME_NUMBER = /^(?:\d{1,4}|[a-z]\d{1,2}|\d{1,2}[a-z])$/u;
+
+/** A store path's own hash (32 characters) and name. */
+const STORE_PATH = /^\/nix\/store\/[0-9a-z]{32}-/u;
+
+/** Whether a run is a dashed name of words, or a store path. */
+function readsAsName(run: string): boolean {
+  if (STORE_PATH.test(run)) return true;
+  if (run.includes('/')) return false;
+  const pieces = run.split('-');
+  return (
+    pieces.every(piece => NAME_WORD.test(piece) || NAME_NUMBER.test(piece)) &&
+    pieces.filter(piece => NAME_WORD.test(piece)).length >= 3
+  );
+}
+
+/**
  * The key-like runs of `text` ({@link unnamedSecretRanges}); with `publicIds: 'show'` a run that is exactly a Git object
- * id or a content hash is left out. THE ONE place that difference is decided, so no surface keeps a copy of it.
+ * id or a content hash is left out, and with `names: 'show'` a run that reads as a name ({@link ReadableNames}) is left
+ * out. THE ONE place those differences are decided, so no surface keeps a copy of them.
  */
 export const unnamedRanges = (
   text: string,
   publicIds: PublicIds,
+  names: ReadableNames = 'hide',
 ): readonly { readonly start: number; readonly end: number }[] =>
-  publicIds === 'hide'
+  publicIds === 'hide' && names === 'hide'
     ? unnamedSecretRanges(text)
-    : unnamedSecretRanges(text).filter(({ start, end }) => !PUBLIC_ID.test(text.slice(start, end)));
+    : unnamedSecretRanges(text).filter(({ start, end }) => {
+        const run = text.slice(start, end);
+        return !(publicIds === 'show' && PUBLIC_ID.test(run)) && !(names === 'show' && readsAsName(run));
+      });
 
 /** A value in words: a string as it is, anything else as its JSON text. */
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : (JSON.stringify(value) ?? ''));
@@ -78,15 +111,21 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value : 
 /**
  * Whether a value shown under `name` is hidden. `name` is the key the document holds it by (a dotted settings key such
  * as `permissions.defaultMode` is judged as written and by its last part); `value` is the PARSED value, a string or
- * anything a settings document holds. `publicIds` is {@link PublicIds}; every settings surface keeps the default, `hide`.
+ * anything a settings document holds. `publicIds` is {@link PublicIds} and `names` is {@link ReadableNames}; the configuration
+ * read passes `show` for both, every other surface keeps the default, `hide`.
  * A hidden value is never shown, in whole or in part.
  */
-export function hiddenValue(name: string, value: unknown, publicIds: PublicIds = 'hide'): boolean {
+export function hiddenValue(
+  name: string,
+  value: unknown,
+  publicIds: PublicIds = 'hide',
+  names: ReadableNames = 'hide',
+): boolean {
   const text = textOf(value);
   return (
     namedSecret(name, text) ||
     refusedByWriteRule(name, value) ||
     holdsNamedSecret(value) ||
-    unnamedRanges(text, publicIds).length > 0
+    unnamedRanges(text, publicIds, names).length > 0
   );
 }
