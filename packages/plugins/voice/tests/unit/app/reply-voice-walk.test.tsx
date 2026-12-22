@@ -221,10 +221,10 @@ describe('a random walk over the reply voice row', () => {
         'adminEleven',
         'adminKokoro',
       ] as const;
-      let previous: (typeof steps)[number] | null = null;
+      let previous = '';
       for (let count = 0; count < STEPS; count += 1) {
         // Right after the machine changed behind the page's back, the person is likelier to press: that is the case that costs money.
-        const behind = previous === 'adminEleven' || previous === 'confirm' || previous === 'fix';
+        const behind: boolean = previous === 'adminEleven' || previous === 'confirm' || previous === 'fix';
         const step: (typeof steps)[number] =
           behind && next() < 0.6 ? 'machine' : (steps[Math.floor(next() * steps.length)] ?? 'phone');
         previous = step;
