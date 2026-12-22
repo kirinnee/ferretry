@@ -7,11 +7,19 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
-import { FerretSummarySchema } from '@ferretry/core-ferrets/contract';
+import { endedWhy, FerretSummarySchema } from '@ferretry/core-ferrets/contract';
 import { every as repeatEvery } from '../../lib/every.ts';
 import { wardenClientOf } from '../../lib/warden-client.ts';
 import type { FerretWhy } from './ferret-why.tsx';
-import { CausesAnswerSchema, latestStop, ladderStepOf, stepChip, stoppedBy, stoppedChip } from './ferret-why-model.ts';
+import {
+  CausesAnswerSchema,
+  endedChip,
+  latestStop,
+  ladderStepOf,
+  stepChip,
+  stoppedBy,
+  stoppedChip,
+} from './ferret-why-model.ts';
 
 const FERRETS_ROUTE = 'GET /v1/ferrets' as const;
 const CAUSES_ROUTE = 'GET /v1/ferrets/:ferretId/causes' as const;
@@ -28,6 +36,9 @@ export async function readFerretWhy(client: PluginClient, ferret: string): Promi
   const row = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(candidate => candidate.id === ferret);
   if (row === undefined) return null;
   if (row.state === 'stopped') {
+    // An end nobody chose (a crash, a signal) is the ferret's latest end: it outranks an older stop from before a revive.
+    const ended = endedWhy(row.cause);
+    if (ended !== undefined) return { kind: 'stopped', actor: 'ended', chip: endedChip(ended) };
     const answer = CausesAnswerSchema.parse(await client.call<unknown>(CAUSES_ROUTE, { params: { ferretId: ferret } }));
     const stop = latestStop(answer.causes);
     if (stop === undefined) return null;
