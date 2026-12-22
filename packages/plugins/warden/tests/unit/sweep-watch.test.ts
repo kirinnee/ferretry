@@ -18,7 +18,14 @@ function world() {
   const pulse = new SweepPulse(() => clock.mono);
   const writes: string[] = [];
   const raised: MachineRaise[] = [];
-  const fail = { raise: false, resolve: false, hang: false, hangResolve: false, delayRaise: false };
+  const fail = {
+    raise: false,
+    resolve: false,
+    hang: false,
+    hangResolve: false,
+    delayRaise: false,
+    raiseThenThrow: false,
+  };
   const lateResolves: (() => void)[] = [];
   const lateRaises: (() => void)[] = [];
   /** The notice as the agenda would hold it: raised by a raise, closed by a resolve. */
@@ -39,6 +46,7 @@ function world() {
         writes.push(`raise ${ref}`);
         board.open = true;
         raised.push(request);
+        if (fail.raiseThenThrow) throw new Error('the listed-state write was refused');
       },
       resolve: async ref => {
         if (fail.hangResolve)
@@ -319,7 +327,15 @@ describe('the sweep watch', () => {
     should(w.writes.at(-1)).equal(`resolve ${SWEEP_STUCK_REF}`);
   });
 
-  it('should close a notice whose raise committed AFTER a healthy sweep resolved its key, at the next healthy look', async () => {
+  /** One healthy sweep: it completes, and the watch looks. */
+  const healthySweep = async (w: ReturnType<typeof world>): Promise<void> => {
+    w.pulse.begin();
+    w.pulse.step();
+    w.pulse.end(true);
+    await w.watch.look();
+  };
+
+  it('should close a notice whose raise committed AFTER a healthy sweep resolved its key, at the next healthy sweep', async () => {
     const w = world();
     w.pulse.begin();
     w.advance(SWEEP_QUIET_MS);
@@ -339,43 +355,48 @@ describe('the sweep watch', () => {
     for (const release of w.lateRaises) release();
     await new Promise(resolve => setTimeout(resolve, 0));
     should(w.board.open).be.true();
-    // Later healthy looks resolve it again, once.
-    await w.watch.look();
+    // The agenda, not the watch, says what is open: the NEXT healthy sweep resolves the key again, whatever the order things committed in.
+    await healthySweep(w);
     should(w.board.open).be.false();
-    const resolves = w.writes.filter(line => line.startsWith('resolve')).length;
-    await w.watch.look();
-    await w.watch.look();
-    should(w.writes.filter(line => line.startsWith('resolve'))).have.length(resolves);
+    await healthySweep(w);
+    await healthySweep(w);
     should(w.board.open).be.false();
   });
 
-  it('should say the notice again when a resolve that timed out lands AFTER a newer raise (a raise generation)', async () => {
+  it('should close a notice that landed after the resolve returned and then failed its own bookkeeping, at the next healthy sweep', async () => {
     const w = world();
     w.pulse.begin();
     w.advance(SWEEP_QUIET_MS);
+    // The agenda raises the notice, then its listed-state write rejects: the raise reports a failure although the notice stands.
+    w.fail.raiseThenThrow = true;
     await w.watch.look();
-    w.pulse.end(true);
-    // The first resolve is slow: its look gives up, the resolve itself is still in the air.
-    w.fail.hangResolve = true;
-    const closing = w.watch.look();
-    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
-    w.fire();
-    await closing;
-    should(w.journal.at(-1)).equal('warden.sweep_stuck_close_failed');
-    // The next look resolves, and the sweep hangs again at once: a newer notice is raised.
-    w.fail.hangResolve = false;
-    w.pulse.begin();
-    w.advance(SWEEP_QUIET_MS);
+    should(w.board.open).be.true();
+    should(w.journal).eql(['warden.sweep_stuck_raise_failed']);
+    await healthySweep(w);
+    should(w.board.open).be.false();
+    // Another delayed landing, after that resolve: still closed by the sweep after.
+    w.board.open = true;
+    await healthySweep(w);
+    should(w.board.open).be.false();
+  });
+
+  it('should resolve the key once per completed sweep, not once per look, and write nothing while no sweep completed', async () => {
+    const w = world();
+    await healthySweep(w);
     await w.watch.look();
-    should(w.writes.filter(line => line.startsWith('raise'))).have.length(2);
-    // Now the old resolve lands: it may have closed the newer notice, so it is raised once more at the next look.
-    for (const release of w.lateResolves) release();
-    await new Promise(resolve => setTimeout(resolve, 0));
     await w.watch.look();
-    should(w.writes.filter(line => line.startsWith('raise'))).have.length(3);
-    // And a notice that nothing outran is left alone.
-    await w.watch.look();
-    should(w.writes.filter(line => line.startsWith('raise'))).have.length(3);
+    should(w.writes).eql([`resolve ${SWEEP_STUCK_REF}`]);
+    await healthySweep(w);
+    should(w.writes).eql([`resolve ${SWEEP_STUCK_REF}`, `resolve ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should keep no marker of its own: every healthy sweep resolves, whatever this watch did or did not raise', async () => {
+    const w = world();
+    w.board.open = true;
+    for (let sweep = 0; sweep < 3; sweep += 1) await healthySweep(w);
+    should(w.board.open).be.false();
+    should(w.writes.filter(line => line.startsWith('resolve'))).have.length(3);
+    should(w.writes.filter(line => line.startsWith('raise'))).have.length(0);
   });
 
   it('should write nothing once disarming has started: not the notice, not its close', async () => {

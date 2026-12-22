@@ -21,7 +21,7 @@ import type {
   WardenEscalationRaise,
 } from './lib/index.ts';
 import type { AgendaSource } from './lib/protocol.ts';
-import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/machine-notices.ts';
+import type { ListedNoticesStore, MachineAgendaPort, MachineEpisodePort, MachineRaise } from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
@@ -377,7 +377,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
    * same item while the list changes, nothing written when it is the same, raised again after the owner closed it only
    * when a member JOINED (one not listed before, across restarts: `listed` is kept on disk), and closed when the cause clears. A refusal throws.
    */
-  machineNotices(listed: ListedNoticesStore): MachineAgendaPort {
+  machineNotices(listed: ListedNoticesStore): MachineAgendaPort & MachineEpisodePort {
     return {
       raiseOrUpdate: async (ref: string, request: MachineRaise, members: readonly string[] = []) => {
         const key = RaiseKeySchema.parse(ref);
@@ -391,15 +391,42 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         await this.close(await this.openByKey(RaiseKeySchema.parse(ref)));
         await listed.forget(ref);
       },
+      raiseOnce: async (ref: string, request: MachineRaise, episode: string) => {
+        // A PLAIN key (not a standing one) names its ask for life: the second raise of an episode is answered with the ask it
+        // already holds, closed or not, so a dismissal is final for its episode and Asks, not a read, decides it.
+        const key = RaiseKeySchema.parse(`${ref}:${episode}`);
+        await this.asks.raise(
+          this.noticeInput(
+            { kind: 'machine' },
+            {
+              subject: request.title ?? request.subject,
+              why: request.why,
+              howToResolve: request.howToResolve,
+              context: [request.subject, request.context]
+                .filter(part => part !== undefined && part !== '')
+                .join('\n\n'),
+            },
+            request.ping === true,
+          ),
+          { requestId: requestIdOf('raise-once', key), raiseKey: key },
+        );
+      },
       standing: async (ref: string) => {
-        const {
-          rows: [latest],
-        } = await this.asks.find({ key: RaiseKeySchema.parse(ref), state: [...ASK_STATES], limit: 1 });
-        if (latest === undefined) return { open: false };
-        if (latest.state === 'open') return { open: true };
-        // A close time that cannot be read is no time: the caller keeps to the day of the last raise.
-        const closedAt = (await this.asks.show(latest.id))?.closedAt;
-        return closedAt === undefined ? { open: false } : { open: false, closedAtMs: Date.parse(closedAt) };
+        const rows = await findAll(this.asks, {
+          keyPrefix: RaiseKeySchema.parse(`${ref}:`),
+          state: [...ASK_STATES],
+        });
+        if (rows.length === 0) return { raised: false, open: false };
+        if (rows.some(row => row.state === 'open')) return { raised: true, open: true };
+        // A close time that cannot be read is no time: the caller treats the notice as closed just now.
+        const closed: number[] = [];
+        for (const row of rows) {
+          const closedAt = (await this.asks.show(row.id))?.closedAt;
+          const ms = closedAt === undefined ? Number.NaN : Date.parse(closedAt);
+          if (!Number.isFinite(ms)) return { raised: true, open: false };
+          closed.push(ms);
+        }
+        return { raised: true, open: false, closedAtMs: Math.max(...closed) };
       },
     };
   }

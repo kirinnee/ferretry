@@ -1,58 +1,64 @@
 import { describe, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import should from 'should';
 import type { WatchedDialog } from '../../daemon/lib/dialog-watch.ts';
 import {
   apartFromHooksReview,
-  HOOKS_ASKED_REF,
   type HooksScreen,
   HooksTrust,
   hooksTrustAsk,
   hooksTrustRef,
 } from '../../daemon/lib/hooks-trust.ts';
-import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from '../../daemon/lib/machine-notices.ts';
+import type { MachineEpisodePort, MachineRaise, NoticeStanding } from '../../daemon/lib/machine-notices.ts';
 
 // 2026-12-21 12:00 in Pacific (20:00 UTC); a Pacific day later is +24 h, and 23:30 Pacific is a few hours on.
 const DAY = Date.parse('2026-12-21T20:00:00.000Z');
 const HOUR = 3_600_000;
 
-function world(options: { readonly withoutStanding?: boolean } = {}) {
-  const raised: { ref: string; request: MachineRaise; members: readonly string[] | undefined }[] = [];
+/** The agenda as Asks keeps it: a notice per (ref, episode), made once and never reopened, whoever asks. */
+function world() {
+  const raised: { ref: string; episode: string; request: MachineRaise }[] = [];
+  const asks = new Map<string, { open: boolean; closedAtMs?: number | undefined }>();
   const journal: string[] = [];
-  const fail = { raise: false, write: false };
-  let asked: string[] = [];
+  const fail = { raise: false, standing: false };
   const clock = { now: DAY };
-  const standing: { value: { open: boolean; closedAtMs?: number } | 'unreadable' } = { value: { open: true } };
-  const notices: Pick<MachineAgendaPort, 'raiseOrUpdate' | 'standing'> = {
-    raiseOrUpdate: async (ref, request, members) => {
-      if (fail.raise) throw new Error('the agenda refused');
-      raised.push({ ref, request, members });
-    },
-    ...(options.withoutStanding === true
-      ? {}
-      : {
-          standing: async () => {
-            if (standing.value === 'unreadable') throw new Error('unreadable');
-            return standing.value;
-          },
-        }),
-  };
-  const listed: ListedNoticesStore = {
-    read: async ref => new Set(ref === HOOKS_ASKED_REF ? asked : []),
-    write: async (ref, members) => {
-      if (fail.write) throw new Error('unwritable');
-      if (ref === HOOKS_ASKED_REF) asked = [...members];
-    },
-    forget: async () => undefined,
-  };
   const state = { armed: true };
+  const hold: { standing?: Promise<void> } = {};
+  const notices: MachineEpisodePort = {
+    raiseOnce: async (ref, request, episode) => {
+      if (fail.raise) throw new Error('the agenda refused');
+      const key = `${ref}:${episode}`;
+      if (asks.has(key)) return;
+      asks.set(key, { open: true });
+      raised.push({ ref, episode, request });
+    },
+    standing: async (ref): Promise<NoticeStanding> => {
+      if (fail.standing) throw new Error('unreadable');
+      const rows = [...asks].filter(([key]) => key.startsWith(`${ref}:`)).map(([, row]) => row);
+      const answer: NoticeStanding =
+        rows.length === 0
+          ? { raised: false, open: false }
+          : rows.some(row => row.open)
+            ? { raised: true, open: true }
+            : rows.some(row => row.closedAtMs === undefined)
+              ? { raised: true, open: false }
+              : { raised: true, open: false, closedAtMs: Math.max(...rows.map(row => row.closedAtMs ?? 0)) };
+      await hold.standing;
+      return answer;
+    },
+  };
   const trust = new HooksTrust({
     notices,
-    listed,
     journal: type => void journal.push(type),
     armed: () => state.armed,
     nowMs: () => clock.now,
   });
-  return { trust, raised, journal, fail, state, clock, standing, asked: () => asked };
+  /** The owner dismisses everything open under `ref`, at `at` (default: now); `at: null` is a close with no readable time. */
+  const dismiss = (ref: string, at: number | null = clock.now): void => {
+    for (const [key, row] of asks)
+      if (key.startsWith(`${ref}:`) && row.open) asks.set(key, { open: false, closedAtMs: at ?? undefined });
+  };
+  return { trust, raised, journal, fail, state, clock, asks, dismiss, hold, notices };
 }
 
 const screen = (ferret: string, login: string | undefined, autonomous = true): HooksScreen => ({
@@ -60,6 +66,7 @@ const screen = (ferret: string, login: string | undefined, autonomous = true): H
   login,
   autonomous,
 });
+const WORK = 'warden:hooks-trust:work';
 
 describe('the notice about Codex trusting Ferretry’s hooks', () => {
   it('should raise ONE notice for the login and let the autonomous ferret’s screen be declined once it stands', async () => {
@@ -67,11 +74,10 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
     should(w.raised).have.length(1);
     const [ask] = w.raised;
-    should(ask?.ref).equal('warden:hooks-trust:work');
-    should(ask?.members).eql(['work|2026-12-21']);
+    should(ask?.ref).equal(WORK);
+    should(ask?.episode).equal('2026-12-21');
     should(ask?.request.howToResolve).match(/press 2/u);
     should(ask?.request.notice).be.true();
-    should(w.asked()).eql(['work|2026-12-21']);
     should(w.journal).eql(['warden.hooks_trust_asked']);
   });
 
@@ -85,46 +91,49 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     should(hooksTrustRef('a b/c')).equal('warden:hooks-trust:a_b_c');
   });
 
-  it('should raise once a day while the screen stands, never close, and not again the same Pacific day', async () => {
+  it('should raise once while the notice stands, however many days the screen is seen, and never close it', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work'), screen('f2', 'work')]);
     await w.trust.look([screen('f2', 'work')]);
     w.clock.now += 2 * HOUR;
     await w.trust.look([screen('f2', 'work')]);
+    w.clock.now += 24 * HOUR;
+    should(await w.trust.look([screen('f2', 'work')])).eql(['f2']);
     should(w.raised).have.length(1);
   });
 
-  it('should NOT close the notice when no ferret shows the screen any more, and ask again only on a LATER Pacific day', async () => {
+  it('should NOT close the notice when no ferret shows the screen any more, and ask again only on a LATER day after a dismissal', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work')]);
     await w.trust.look([]);
-    should(w.asked()).eql(['work|2026-12-21']);
-    // The owner dismissed it; the screen is seen again the same day: nothing.
-    await w.trust.look([screen('f1', 'work')]);
+    w.dismiss(WORK);
+    // The owner dismissed it; the screen is seen again the same day: nothing, and the screen is still declined.
+    should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
     should(w.raised).have.length(1);
     // The next Pacific day it is raised again.
     w.clock.now += 24 * HOUR;
     await w.trust.look([screen('f1', 'work')]);
-    should(w.raised).have.length(2);
-    should(w.asked()).eql(['work|2026-12-22']);
+    should(w.raised.map(row => row.episode)).eql(['2026-12-21', '2026-12-22']);
   });
 
-  it('should count the day in Pacific time, never UTC: 20:00 UTC and 23:00 UTC are one day, 08:00 UTC the next UTC day is not another', async () => {
+  it('should count the day in Pacific time, never UTC', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work')]);
+    w.dismiss(WORK);
     w.clock.now = Date.parse('2026-12-22T07:00:00.000Z');
     await w.trust.look([screen('f1', 'work')]);
     should(w.raised).have.length(1);
+    w.dismiss(WORK, Date.parse('2026-12-21T20:00:00.000Z'));
     w.clock.now = Date.parse('2026-12-22T09:00:00.000Z');
     await w.trust.look([screen('f1', 'work')]);
     should(w.raised).have.length(2);
   });
 
-  it('should keep one record per login', async () => {
+  it('should keep one notice per login', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work')]);
     await w.trust.look([screen('f2', 'home')]);
-    should(w.asked()).eql(['work|2026-12-21', 'home|2026-12-21']);
+    should(w.raised.map(row => row.ref)).eql([WORK, 'warden:hooks-trust:home']);
   });
 
   it('should NOT let a screen be declined when the notice could not be raised, and try again at the next look', async () => {
@@ -136,54 +145,38 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
   });
 
-  it('should keep yesterday’s record, and still decline, when today’s raise fails', async () => {
+  it('should still decline when a LATER day’s raise fails, the login having been asked before', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work')]);
+    w.dismiss(WORK);
     w.clock.now += 24 * HOUR;
     w.fail.raise = true;
     should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
-    should(w.asked()).eql(['work|2026-12-21']);
     w.fail.raise = false;
     await w.trust.look([screen('f1', 'work')]);
-    should(w.asked()).eql(['work|2026-12-22']);
+    should(w.raised).have.length(2);
   });
 
-  it('should NOT let a screen be declined when the notice was raised but not recorded', async () => {
-    const w = world();
-    w.fail.write = true;
-    should(await w.trust.look([screen('f1', 'work')])).eql([]);
-  });
-
-  it('should write nothing new once disarming has started', async () => {
+  it('should write nothing once disarming has started', async () => {
     const w = world();
     w.state.armed = false;
     should(await w.trust.look([screen('f1', 'work')])).eql([]);
     should(w.raised).eql([]);
-    should(w.asked()).eql([]);
   });
 
-  it('should finish a notice write already started when disarming begins, and start no other', async () => {
+  it('should write nothing when the disarm lands DURING the standing read: the check is the last thing before the write', async () => {
     const w = world();
-    const hold: { release?: () => void } = {};
-    const gate = new Promise<void>(resolve => {
-      hold.release = resolve;
+    let release: () => void = () => undefined;
+    w.hold.standing = new Promise<void>(resolve => {
+      release = resolve;
     });
-    const trust = new HooksTrust({
-      notices: {
-        raiseOrUpdate: async () => {
-          w.state.armed = false;
-          await gate;
-        },
-      },
-      listed: { read: async () => new Set<string>(), write: async () => undefined, forget: async () => undefined },
-      journal: type => void w.journal.push(type),
-      armed: () => w.state.armed,
-      nowMs: () => DAY,
-    });
-    const look = trust.look([screen('f1', 'work'), screen('f2', 'home')]);
-    hold.release?.();
-    should(await look).eql(['f1']);
-    should(w.journal).eql(['warden.hooks_trust_asked']);
+    const look = w.trust.look([screen('f1', 'work')]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    w.state.armed = false;
+    release();
+    should(await look).eql([]);
+    should(w.raised).eql([]);
+    should(w.journal).eql([]);
   });
 
   it('should leave a ferret a person drives on its screen, and raise for its login all the same', async () => {
@@ -203,6 +196,12 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     await Promise.all([w.trust.look([screen('f1', 'work')]), w.trust.look([screen('f1', 'work')])]);
     should(w.journal).eql(['warden.hooks_trust_asked']);
   });
+
+  it('should write a notice in ONE place only: a single raiseOnce call, behind the armed check', () => {
+    const source = readFileSync(new URL('../../daemon/lib/hooks-trust.ts', import.meta.url), 'utf8');
+    should(source.match(/\.raiseOnce\(/gu)).have.length(1);
+    should(source.match(/\.raiseOrUpdate\(/gu) ?? []).have.length(0);
+  });
 });
 
 describe('the dialog look and the review screen', () => {
@@ -218,15 +217,13 @@ describe('the dialog look and the review screen', () => {
   });
 });
 
-describe('the cooldown runs from the day the owner dismissed the notice', () => {
-  const EARLY = Date.parse('2026-12-21T09:00:00.000Z');
-
-  it('should NOT reopen on the day it was dismissed, though it was raised on an earlier day, and reopen on the day after', async () => {
+describe('a dismissal is final for its day, whoever reads and whenever', () => {
+  it('should NOT reopen on the day it was dismissed, though it was raised on an earlier day, and reopen the day after', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work')]);
     // Next Pacific day: dismissed before the first look of that day.
     w.clock.now += 24 * HOUR;
-    w.standing.value = { open: false, closedAtMs: w.clock.now - HOUR };
+    w.dismiss(WORK, w.clock.now - HOUR);
     should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
     should(w.raised).have.length(1);
     w.clock.now += 2 * HOUR;
@@ -234,14 +231,13 @@ describe('the cooldown runs from the day the owner dismissed the notice', () => 
     should(w.raised).have.length(1);
     w.clock.now += 24 * HOUR;
     await w.trust.look([screen('f1', 'work')]);
-    should(w.raised).have.length(2);
-    should(w.raised[1]?.members).eql(['work|2026-12-23']);
+    should(w.raised.map(row => row.episode)).eql(['2026-12-21', '2026-12-23']);
   });
 
   it('should reopen the day after a dismissal made on the very day it was raised', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work')]);
-    w.standing.value = { open: false, closedAtMs: w.clock.now + HOUR };
+    w.dismiss(WORK, w.clock.now + HOUR);
     w.clock.now += 24 * HOUR;
     await w.trust.look([screen('f1', 'work')]);
     should(w.raised).have.length(2);
@@ -249,39 +245,61 @@ describe('the cooldown runs from the day the owner dismissed the notice', () => 
 
   it('should count the dismissal in Pacific time, never UTC', async () => {
     const w = world();
-    w.clock.now = EARLY;
     await w.trust.look([screen('f1', 'work')]);
-    // 02:00 UTC next day is still the SAME Pacific evening of the 21st.
+    // 05:00 UTC next day is still the SAME Pacific evening of the 21st.
     w.clock.now = Date.parse('2026-12-22T05:00:00.000Z');
-    w.standing.value = { open: false, closedAtMs: Date.parse('2026-12-22T04:00:00.000Z') };
+    w.dismiss(WORK, Date.parse('2026-12-22T04:00:00.000Z'));
     await w.trust.look([screen('f1', 'work')]);
     should(w.raised).have.length(1);
   });
 
-  it('should keep to the day of the last raise when the close time is not known, or the notice was never raised', async () => {
+  it('should fail CLOSED: a dismissal whose time cannot be read counts as dismissed today, so nothing reopens', async () => {
     const w = world();
     await w.trust.look([screen('f1', 'work')]);
+    w.dismiss(WORK, null);
     w.clock.now += 24 * HOUR;
-    w.standing.value = { open: false };
-    await w.trust.look([screen('f1', 'work')]);
-    should(w.raised).have.length(2);
-  });
-
-  it('should keep to the day of the last raise when the port cannot say where the notice stands', async () => {
-    const w = world({ withoutStanding: true });
-    await w.trust.look([screen('f1', 'work')]);
-    w.clock.now += 24 * HOUR;
-    await w.trust.look([screen('f1', 'work')]);
-    should(w.raised).have.length(2);
-  });
-
-  it('should raise nothing, say so, and still let the declined screen go when the standing cannot be read', async () => {
-    const w = world();
-    await w.trust.look([screen('f1', 'work')]);
-    w.clock.now += 24 * HOUR;
-    w.standing.value = 'unreadable';
     should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
     should(w.raised).have.length(1);
+  });
+
+  it('should raise nothing, decline nothing and say so when the standing cannot be read', async () => {
+    const w = world();
+    await w.trust.look([screen('f1', 'work')]);
+    w.dismiss(WORK);
+    w.clock.now += 24 * HOUR;
+    w.fail.standing = true;
+    should(await w.trust.look([screen('f1', 'work')])).eql([]);
+    should(w.raised).have.length(1);
     should(w.journal).eql(['warden.hooks_trust_asked', 'warden.hooks_trust_standing_unreadable']);
+  });
+
+  it('should not reopen a notice the owner dismisses after the standing read returned it open, in the same look', async () => {
+    const w = world();
+    await w.trust.look([screen('f1', 'work')]);
+    w.clock.now += 24 * HOUR;
+    let release: () => void = () => undefined;
+    w.hold.standing = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const look = w.trust.look([screen('f1', 'work')]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // The read already said "open"; the dismissal lands before the look goes on.
+    w.dismiss(WORK, w.clock.now);
+    release();
+    should(await look).eql(['f1']);
+    should(w.raised).have.length(1);
+    w.hold.standing = undefined;
+    await w.trust.look([screen('f1', 'work')]);
+    should(w.raised).have.length(1);
+  });
+
+  it('should never raise one day’s notice twice: the agenda answers the second raise with the ask it holds', async () => {
+    const w = world();
+    await w.trust.look([screen('f1', 'work')]);
+    w.dismiss(WORK);
+    await w.trust.look([screen('f1', 'work')]);
+    await w.notices.raiseOnce(WORK, hooksTrustAsk('work'), '2026-12-21');
+    should(w.raised).have.length(1);
+    should(w.asks.get(`${WORK}:2026-12-21`)?.open).be.false();
   });
 });
