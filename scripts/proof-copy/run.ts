@@ -183,7 +183,7 @@ async function openPhone(browser: Browser, tag: string, view: { w: number; h: nu
   page.on("websocket", socket => log(`[${tag}] websocket ${socket.url().slice(0, 80)}`));
   page.on('pageerror', error => log(`[${tag}] pageerror: ${scrub(String(error).slice(0, 200))}`));
   page.on('console', message => {
-    if (message.type() === 'error') log(`[${tag}] console.error: ${scrub(message.text().slice(0, 200))}`);
+    if (message.type() !== "debug") log(`[${tag}] console.error: ${scrub(message.text().slice(0, 200))}`);
   });
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable', { enableUI: false });
@@ -234,6 +234,8 @@ async function nudge(p: Phone): Promise<void> {
 
 async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
   const fragment = await mint(d);
+  const probe = await (async () => { await p.page.goto(`${APP}/manifest.webmanifest`).catch(() => undefined); return await p.page.evaluate(async url => { const out: string[] = []; try { const r = await fetch(`${url}/v1/health`); out.push(`health ${r.status}`); } catch (e) { out.push(`health failed: ${String(e)}`); } try { const w = new WebSocket(url.replace("http", "ws") + "/v1/rendezvous/x/client"); await new Promise(res => { w.onopen = () => { out.push("ws open"); res(0); }; w.onerror = () => { out.push("ws error"); res(0); }; w.onclose = e => { out.push(`ws close ${e.code}`); res(0); }; setTimeout(() => res(0), 4000); }); } catch (e) { out.push(`ws threw ${String(e)}`); } return out.join("; "); }, d.url); })();
+  log(`[${p.tag}] page-to-daemon probe: ${probe}`);
   await p.page.goto(`${APP}/pair`, { waitUntil: 'domcontentloaded' });
   await p.page.evaluate(f => {
     window.location.hash = f;
