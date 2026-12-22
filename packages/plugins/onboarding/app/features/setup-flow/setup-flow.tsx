@@ -189,6 +189,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             permissionsStanding={standing}
             optionalTools={optionalTools}
             lateInstalls={lateInstalls}
+            onTakeOver={flow.tookOver}
           />
         );
       }

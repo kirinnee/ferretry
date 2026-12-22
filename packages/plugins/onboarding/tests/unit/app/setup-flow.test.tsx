@@ -2722,9 +2722,56 @@ describe('steps the setup never asks (asked: false)', () => {
     );
     const row = view?.container.querySelector('[data-defaults-row="voice.speedups"]');
     expect(row?.getAttribute('data-defaults-state')).toBe('later');
-    expect(row?.textContent).toContain('Set up');
-    // A row left for later says so in its accessible name too, then its action.
-    expect(nameOf('voice.speedups')).toBe('Speed-ups Left for later Set up');
+    // Not applied: no tick, and the line says only what is true. The link still says Change (there is a setting to look at).
+    expect(row?.querySelector('[data-mark="none"]')).not.toBeNull();
+    expect(nameOf('voice.speedups')).toBe('Speed-ups Not set yet. Change');
+  });
+
+  // 2d: a row tells what is TRUE. The default's own words stand only when THIS run applied the default, the write was answered as in
+  // effect, and nobody pressed Change since; everything else is the neutral line (never a reading, so always true).
+  const noteOf = (key: string): string | undefined =>
+    view?.container.querySelector(`[data-defaults-row="${key}"] .fy-end__note`)?.textContent ?? undefined;
+
+  it('2d (applied here): the default words stand, with a tick', async () => {
+    reset();
+    await reachEnd(setup({ machines: [machine()] }));
+    expect(noteOf('voice.speedups')).toBe('Off until you add a key.');
+    expect(noteOf('warden.warden')).toBe('Watches your ferrets with rules only: free, and no key needed.');
+  });
+
+  it('2d (found / earlier run): setup opened again another day says only what is always true, and writes nothing', async () => {
+    reset();
+    view = await mount(setup({ machines: [machine('done')] }).tree);
+    await settleAll();
+    expect(defaults.writes).toEqual([]);
+    expect(noteOf('voice.speedups')).toBe('Already set up on this machine.');
+    expect(noteOf('warden.warden')).toBe('Already set up on this machine.');
+    expect(
+      view.container.querySelector('[data-defaults-row="voice.speedups"]')?.getAttribute('data-defaults-state'),
+    ).toBe('set');
+  });
+
+  it('2d (device row): the same neutral line says "on this device"', async () => {
+    reset();
+    const base = machine('done');
+    const look = unasked('onboarding', 'appearance', 'Appearance', 7, 'client');
+    const ledger = new Map<string, string>([
+      [CLIENT_LEDGER_KEY, JSON.stringify({ format: 1, steps: { 'onboarding.appearance': { at: AT, daemons: [A] } } })],
+    ]);
+    view = await mount(setup({ machines: [{ ...base, steps: [...base.steps, look] }], storage: ledger }).tree);
+    await settleAll();
+    expect(noteOf('onboarding.appearance')).toBe('Already set up on this device.');
+  });
+
+  it('2d (Change pressed): the person took the row over, so it no longer claims the default, though this run applied it', async () => {
+    reset();
+    await reachEnd(setup({ machines: [machine()] }));
+    expect(noteOf('voice.speedups')).toBe('Off until you add a key.');
+    await press('[data-defaults-change="voice.speedups"]');
+    await settle();
+    expect(noteOf('voice.speedups')).toBe('Already set up on this machine.');
+    // Only that row: the other default of this run still says what this run did.
+    expect(noteOf('warden.warden')).toBe('Watches your ferrets with rules only: free, and no key needed.');
   });
 });
 

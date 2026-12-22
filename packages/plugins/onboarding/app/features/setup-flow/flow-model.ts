@@ -401,6 +401,7 @@ export function summaryOf(
         phase: 'daemon' as const,
         ...(step.asked === false ? { asked: false as const } : {}),
         ...(step.key in outcomes ? { ranHere: true as const } : {}),
+        ...(step.asked === false && outcomes[step.key] === 'done' ? { appliedHere: true as const } : {}),
         state: outcomes[step.key] ?? step.state ?? 'pending',
       })),
   );
@@ -416,6 +417,7 @@ export function summaryOf(
         group: segment.group,
         phase: 'client' as const,
         ...(step.asked === false ? { asked: false as const } : {}),
+        ...(step.asked === false && outcomes[step.key] === 'done' ? { appliedHere: true as const } : {}),
         state:
           outcomes[step.key] ??
           (step.skip === 'already-set'

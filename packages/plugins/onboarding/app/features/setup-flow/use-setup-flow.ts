@@ -177,6 +177,8 @@ export interface SetupFlow {
   readonly toSettle: readonly FlowStep[];
   /** A defaulted step ended: record it (done, found, skipped or left for later). */
   readonly settled: (step: FlowStep, how: Settled) => void;
+  /** The person pressed Change on a default's closing row (see the closing page). */
+  readonly tookOver: (key: string) => void;
   /** The offers the closing page makes (an `asked: false` offer step not yet answered): GitHub. */
   readonly offers: readonly FlowStep[];
   /** Tries every unsaved answer again. */
@@ -512,6 +514,10 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
   const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
   const settled = useCallback((step: FlowStep, how: Settled): void => answer(step, how), [answer]);
+  /** The person pressed Change on a default's row: it is theirs now, so the row stops claiming this run applied it. */
+  const tookOver = useCallback((key: string): void => {
+    setOutcomes(known => (known[key] === 'done' ? { ...known, [key]: 'found' } : known));
+  }, []);
   const page = pages.find(candidate => candidate.key === live.at);
   const hidden = passedOver(live);
   const firstAfter = page === undefined ? live : advance(live, pages, answered);
@@ -593,6 +599,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     runtimesRead,
     toSettle,
     settled,
+    tookOver,
     offers,
     retrySave,
     retryStep,
