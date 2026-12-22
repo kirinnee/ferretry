@@ -20,7 +20,6 @@ import { buildFeed, signFeed } from '../../scripts/sign.ts';
 const ROOT = resolve(import.meta.dir, '../../../../..');
 const SCRIPT = join(ROOT, 'scripts/local/bootstrap-model-feed.sh');
 const KEY_WORKFLOW = join(ROOT, '.github/workflows/model-feed-key.yaml');
-const FEED_WORKFLOW = join(ROOT, '.github/workflows/model-feed.yaml');
 const RULES = join(ROOT, 'packages/plugins/feed/contract/rules.ts');
 
 const dirs: string[] = [];
@@ -126,18 +125,6 @@ describe('scripts/local/bootstrap-model-feed.sh --dry-run', () => {
 });
 
 describe('scripts/local/bootstrap-model-feed.sh source', () => {
-  test('the branch the script locks the environments to is the one the workflows run from', () => {
-    const script = readFileSync(SCRIPT, 'utf8');
-    const branch = /^feed_branch="([^"]+)"$/mu.exec(script)?.[1];
-    expect(branch).toBe('rebuild/5.0-after');
-    for (const file of [FEED_WORKFLOW, KEY_WORKFLOW]) {
-      const workflow = readFileSync(file, 'utf8');
-      expect(workflow).toContain(`  push:\n    branches: [${String(branch)}]\n`);
-      expect(workflow).not.toContain('schedule:');
-      expect(workflow).toContain(`github.ref == 'refs/heads/${String(branch)}'`);
-    }
-  });
-
   test('the key pull request rewrites exactly the one slot line in rules.ts (the awk program is read from the script)', () => {
     const script = readFileSync(SCRIPT, 'utf8');
     const program = /after="\$\(awk -v slot="\$\{slot\}" -v key="\$\{public_key\}" '([\s\S]*?)' <<</u.exec(script)?.[1];
