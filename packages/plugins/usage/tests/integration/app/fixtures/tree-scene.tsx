@@ -30,7 +30,7 @@ const tiny = (word: 'rg' | 'fd' | 'jq' | 'sed', seenMs: number) => ({
   runs: 2,
 });
 const tree = (() => {
-  if (scene === 'empty') return { groups: [], unmeasured: 0, leftOut: 0 };
+  if (scene === 'empty') return { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 };
   if (scene !== 'more') return TREE;
   const [first, ...rest] = TREE.groups;
   return {
@@ -38,6 +38,13 @@ const tree = (() => {
     groups: [
       first && {
         ...first,
+        alone: [
+          ...first.alone,
+          { word: 'rg', ms: 20_000 },
+          { word: 'fd', ms: 15_000 },
+          { word: 'jq', ms: 9_000 },
+          { word: 'sed', ms: 6_000 },
+        ],
         nodes: [...first.nodes, tiny('rg', 20_000), tiny('fd', 15_000), tiny('jq', 9_000), tiny('sed', 6_000)],
       },
       ...rest,
@@ -49,6 +56,7 @@ const client = fakeClient({
   'GET /v1/ferrets/:ferretId/time': () => timeAnalysis({ computedAt: new Date().toISOString() as never }),
   'GET /v1/ferrets/:ferretId/time/calls': () =>
     timeCalls({
+      live: true,
       tree: tree as never,
       ...(scene === 'off' ? { meter: { state: 'off', why: 'none here' } } : {}),
     } as never),

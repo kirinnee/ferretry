@@ -225,8 +225,13 @@ export function CallsView({
         {callsHeadline(calls)}
       </p>
       <FoldPage page="usage-time-calls">
-        <Fold className="tm-sec" id="command-tree" summary={treeSummary(calls.tree, meter)} title="Command tree">
-          <CommandTreeBody tree={calls.tree} />
+        <Fold
+          className="tm-sec"
+          id="command-tree"
+          summary={treeSummary(calls.tree, { meter: calls.meter, live: calls.live })}
+          title="Command tree"
+        >
+          <CommandTreeBody state={{ meter: calls.meter, live: calls.live }} tree={calls.tree} />
         </Fold>
       </FoldPage>
       <Section title="Slowest calls">

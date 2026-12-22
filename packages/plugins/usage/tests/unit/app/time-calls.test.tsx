@@ -199,7 +199,7 @@ describe('usage#0 Time: the command tree', () => {
     const fold = view.container.querySelector('[data-fold="command-tree"]') as HTMLElement;
     expect(fold.querySelector('[data-fold-toggle]')?.getAttribute('aria-expanded')).toBe('false');
     expect(nbsp(fold.querySelector('[data-fold-summary]')?.textContent)).toBe(
-      'Type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.',
+      '12 measured type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.',
     );
     expect(view.container.querySelector('[data-command-tree]')).toBeNull();
     await view.unmount();
@@ -209,7 +209,7 @@ describe('usage#0 Time: the command tree', () => {
     fresh();
     const { view } = await opened(timeCalls({ tree: TREE }));
     await toggle(view);
-    expect(say(view)).toBe('Type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.');
+    expect(say(view)).toBe('12 measured type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.');
     expect(view.container.querySelectorAll('[data-tree-table]')).toHaveLength(1);
     expect(rowIds(view)).toEqual(['kind:typecheck', 'typecheck|direnv', 'typecheck|#told', 'kind:test']);
     expect([...view.container.querySelectorAll('[data-tree-table] th')].map(each => each.textContent)).toEqual([
@@ -229,7 +229,11 @@ describe('usage#0 Time: the command tree', () => {
     );
     expect(view.container.querySelector('[data-tree-filter]')).toBeNull(); // the filter is closed at first
     expect(toggleText(view)).toBe('Filter');
-    expect(view.container.querySelector('[data-tree-legend]')?.textContent).toContain('Solid bar');
+    expect(nbsp(view.container.querySelector('[data-tree-key]')?.textContent)).toBe('ItselfWhat it started'); // two swatches above the table
+    const table = view.container.querySelector('[data-tree-table]') as Element;
+    const legend = view.container.querySelector('[data-tree-legend]') as Element;
+    expect(legend.textContent).toContain('Itself: about the time');
+    expect(table.compareDocumentPosition(legend) & 4).toBeTruthy(); // the small print is under the table
     expect(opener(view, 'kind:typecheck').getAttribute('aria-expanded')).toBe('true');
     expect(opener(view, 'kind:test').getAttribute('aria-expanded')).toBe('false');
     expect(row(view, 'typecheck|#told').querySelector('button')).toBeNull();
@@ -261,7 +265,7 @@ describe('usage#0 Time: the command tree', () => {
     await toggle(view);
     await choose(view.container, 'By processor');
     expect(rowIds(view).filter(id => id.startsWith('kind:'))).toEqual(['kind:test', 'kind:typecheck']);
-    expect(view.container.querySelector('[data-tree-legend]')?.textContent).toStartWith('Solid bar: processor time');
+    expect(view.container.querySelector('[data-tree-legend]')?.textContent).toStartWith('Itself: processor time');
     await view.unmount();
   });
 
@@ -289,7 +293,7 @@ describe('usage#0 Time: the command tree', () => {
       [...view.container.querySelectorAll('[data-tree-filter] button')].map(each => each.getAttribute('aria-pressed')),
     ).toEqual(['true', 'true']); // every kind starts on
     await tick(view, 'Type checks'); // switched off: tests are what is left
-    expect(say(view)).toStartWith('Tests took 21 min');
+    expect(say(view)).toStartWith('5 measured tests took 21 min');
     expect(toggleText(view)).toBe('Filter: tests');
     expect(rowIds(view).filter(id => id.startsWith('kind:'))).toEqual(['kind:test']);
     expect(view.container.querySelector('[data-tree-away-line]')).toBeNull();
@@ -305,7 +309,15 @@ describe('usage#0 Time: the command tree', () => {
       'typecheck|direnv>bash>nix',
     ]);
     expect(toggleText(view)).toBe('Filter: nix');
-    expect(say(view)).toContain('nix itself about 8 min');
+    expect(say(view)).toBe('nix itself: about 8 min of the 48 min type checks took.');
+    // the rows above the hit are open and have no button; the hit opens and shows what runs UNDER it
+    expect(row(view, 'typecheck|direnv').querySelector('button')).toBeNull();
+    expect(row(view, 'kind:typecheck').querySelector('button')).toBeNull();
+    expect(rowIds(view)).not.toContain('typecheck|direnv>bash>nix>bun');
+    await interact(() => opener(view, 'typecheck|direnv>bash>nix').click());
+    expect(rowIds(view)).toContain('typecheck|direnv>bash>nix>bun');
+    await interact(() => opener(view, 'typecheck|direnv>bash>nix').click());
+    expect(rowIds(view)).not.toContain('typecheck|direnv>bash>nix>bun');
     await type(view, 'zzz');
     expect(view.container.querySelector('[data-tree-none]')?.textContent).toContain('Nothing matches this filter.');
     await interact(() => (view.container.querySelector('.tm-clear') as HTMLElement).click());
@@ -313,29 +325,32 @@ describe('usage#0 Time: the command tree', () => {
     await view.unmount();
   });
 
-  it('says plainly when the meter is off or nothing was measured, and that it is measured from now on', async () => {
+  it('says one thing, closed and open, when there is nothing to show: why the meter is off, measured from now on, or nothing for a stopped ferret', async () => {
     fresh();
+    const summary = (held: Held): string | null | undefined =>
+      held.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent;
     const off = await opened(timeCalls({ meter: { state: 'off', why: 'none here' } }));
-    expect(off.view.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent).toBe(
-      'Not measured here: the call meter is not running.',
-    );
+    expect(summary(off.view)).toBe('none here');
+    await toggle(off.view);
+    expect(off.view.container.querySelector('[data-tree-say]')?.textContent).toBe('none here');
     await off.view.unmount();
     fresh();
-    const none = await opened(timeCalls({ tree: { groups: [], unmeasured: 4, leftOut: 1 } }));
-    expect(none.view.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent).toBe(
-      'Measured from now on.',
+    const stopped = await opened(timeCalls({ tree: { groups: [], unmeasured: 4, leftOut: 1, noEnd: 2 } }));
+    expect(summary(stopped.view)).toBe('Nothing was measured for this ferret.');
+    await toggle(stopped.view);
+    expect(stopped.view.container.querySelector('[data-tree-say]')?.textContent).toBe(
+      'Nothing was measured for this ferret.',
     );
-    await toggle(none.view);
-    expect(none.view.container.textContent).toContain(
-      'Measured from now on. Commands show up here as the ferret works.',
-    );
-    expect(none.view.container.textContent).toContain('4 long shell runs have no tree');
-    expect(none.view.container.querySelector('[data-tree-table]')).toBeNull();
-    await none.view.unmount();
+    expect(stopped.view.container.textContent).toContain('4 shell runs have no tree');
+    expect(stopped.view.container.textContent).toContain('2 shell runs have no known end');
+    expect(stopped.view.container.querySelector('[data-tree-table]')).toBeNull();
+    await stopped.view.unmount();
     fresh();
-    const empty = await opened(timeCalls({}));
-    await toggle(empty.view);
-    expect(empty.view.container.textContent).toContain('Measured from now on.');
-    await empty.view.unmount();
+    const live = await opened(timeCalls({ live: true }));
+    const text = 'Measured from now on. Commands show up here as the ferret works.';
+    expect(summary(live.view)).toBe(text);
+    await toggle(live.view);
+    expect(live.view.container.querySelector('[data-tree-say]')?.textContent).toBe(text);
+    await live.view.unmount();
   });
 });

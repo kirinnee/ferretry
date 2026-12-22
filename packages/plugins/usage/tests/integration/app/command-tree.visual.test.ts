@@ -30,7 +30,7 @@ const dir = process.env.FY_CMDTREE_SHOTS_DIR;
 const MAX_PX = 1_900;
 /** The page is as tall as a long section, so no row is clipped by the window (the app scrolls inside it). */
 const TALL = 2_400;
-const SCALE = { 390: 2, 1_280: 1.5 } as const;
+const SCALE = { 390: 1.5, 1_280: 1.5 } as const;
 const picture = async (page: Page, name: string, scale: number) => {
   if (dir === undefined) return;
   const rect = await page.locator(SECTION).evaluate(el => {
@@ -81,6 +81,13 @@ for (const width of [390, 1_280] as const)
             await settled(page);
             expect(await sideways(page)).toBe(0);
             await picture(page, name('7-filter-program'), scale);
+            // what runs UNDER the hit stays: nix was opened above, so bun under it is in the table
+            expect(await page.locator('[data-tree-row="typecheck|direnv>bash>nix>bun"]').count()).toBe(1);
+            await page.locator('[data-tree-filter] input').fill('');
+            await page.getByRole('radio', { name: 'By processor' }).click();
+            await settled(page);
+            expect(await sideways(page)).toBe(0);
+            await picture(page, name('9-by-processor'), scale);
             expect(run.errors).toEqual([]);
           },
           context,

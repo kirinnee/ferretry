@@ -52,7 +52,7 @@ export class TimeCallsAnalyzer {
           heaviest: [],
           tools: [],
           toolsTotal: 0,
-          tree: { groups: [], unmeasured: 0, leftOut: 0 },
+          tree: { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 },
           callsTotal: 0,
           waited: 0,
           meter: { state: 'off', why: NO_METER },

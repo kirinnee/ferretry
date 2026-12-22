@@ -3,18 +3,21 @@ import {
   awayLine,
   awayText,
   buildTree,
-  EMPTY_TEXT,
   filterSummary,
   filterTree,
   firstOpen,
   groupId,
+  hasMatch,
   isFiltered,
   kindIsOn,
   kindName,
+  keyLabels,
   legendLine,
   NO_FILTER,
+  nothingText,
   notTold,
   numbersLine,
+  programMatch,
   programTable,
   toggleKind,
   type TreeFilter,
@@ -39,8 +42,18 @@ const node = (words: TreeNode['words'], over: Partial<TreeNode> = {}): TreeNode 
   runs: 1,
   ...over,
 });
+const aloneOf = (nodes: readonly TreeNode[]): TreeGroup['alone'] => {
+  const per = new Map<TreeNode['words'][number], number>();
+  for (const each of nodes)
+    per.set(
+      each.words.at(-1) as TreeNode['words'][number],
+      (per.get(each.words.at(-1) as TreeNode['words'][number]) ?? 0) + each.selfMs,
+    );
+  return [...per].filter(([, ms]) => ms > 0).map(([word, ms]) => ({ word, ms }));
+};
 const group = (nodes: TreeNode[], over: Partial<TreeGroup> = {}): TreeGroup => ({
   group: 'build',
+  alone: aloneOf(nodes),
   runs: 1,
   wallMs: 10_000,
   cpuMs: nodes.reduce((sum, each) => sum + each.cpuMs, 0),
@@ -48,7 +61,7 @@ const group = (nodes: TreeNode[], over: Partial<TreeGroup> = {}): TreeGroup => (
   nodes,
   ...over,
 });
-const treeOf = (...groups: TreeGroup[]): CommandTree => ({ groups, unmeasured: 0, leftOut: 0 });
+const treeOf = (...groups: TreeGroup[]): CommandTree => ({ groups, unmeasured: 0, leftOut: 0, noEnd: 0 });
 const filter = (over: Partial<TreeFilter>): TreeFilter => ({ ...NO_FILTER, ...over });
 const ids = (rows: readonly TreeRow[]): string[] => rows.map(row => row.id);
 const open = (...each: string[]): ReadonlySet<string> => new Set(each);
@@ -62,10 +75,11 @@ const ALL_KINDS: readonly CommandGroup[] = ['typecheck', 'test', 'build'];
 describe('what the kinds and words are called', () => {
   it('names every meter word a person reads, and the rest as themselves', () => {
     expect(wordLabel('nix')).toBe('nix');
+    expect(kindName('ci')).toBe('Waits for CI');
     expect(wordLabel('other')).toBe('Other programs');
     expect(wordLabel('short')).toBe('Programs too quick to see, and the last seconds of ended ones');
     expect(kindName('typecheck')).toBe('Type checks');
-    expect(kindName('ferret')).toBe('Waiting for other ferrets');
+    expect(kindName('ferret')).toBe('Waits for other ferrets');
   });
 });
 
@@ -97,21 +111,26 @@ describe('the filter', () => {
     expect(filterSummary(filter({ kinds: new Set(['test' as const]), program: 'bun' }))).toBe('Filter: tests · bun');
   });
 
-  it('keeps the kinds that are on, and with a program typed the matching stacks and the stacks above them, with the kind’s processor time following', () => {
+  it('keeps the kinds that are on and nothing else: a program typed leaves every total alone', () => {
     expect(filterTree(TREE, NO_FILTER)).toEqual(TREE);
     expect(filterTree(TREE, filter({ kinds: new Set(['test' as const]) })).groups.map(each => each.group)).toEqual([
       'test',
     ]);
-    const nix = filterTree(TREE, filter({ program: 'NIX' }));
-    expect(nix.groups.map(each => each.group)).toEqual(['typecheck']); // tests ran no nix: gone
-    const kept = (nix.groups[0] as TreeGroup).nodes.map(each => each.words.join('>'));
-    expect(kept).toEqual(['direnv', 'direnv>bash', 'direnv>bash>nix']); // the place of the hit stays clear; what nix started does not
-    expect((nix.groups[0] as TreeGroup).cpuMs).toBe(2_000 + 1_000 + 38_000); // and the totals follow
-    expect((nix.groups[0] as TreeGroup).wallMs).toBe(typecheck.wallMs);
-    expect(notTold(nix.groups[0] as TreeGroup)).toBe(0);
-    // what a person reads for a word matches too
-    expect(filterTree(TREE, filter({ program: 'quick' })).groups.map(each => each.group)).toEqual(['typecheck']);
-    expect(filterTree(TREE, filter({ program: 'zzz' })).groups).toEqual([]);
+    expect(filterTree(TREE, filter({ program: 'nix' }))).toEqual(TREE);
+  });
+
+  it('matches the word or what a person reads for it, and knows when nothing matches', () => {
+    expect(programMatch(NO_FILTER)).toBeUndefined();
+    const nix = programMatch(filter({ program: ' NIX ' }));
+    expect(nix?.('nix')).toBe(true);
+    expect(nix?.('bun')).toBe(false);
+    expect(programMatch(filter({ program: 'quick' }))?.('short')).toBe(true);
+    expect(hasMatch(TREE, NO_FILTER)).toBe(true);
+    expect(hasMatch(TREE, filter({ program: 'nix' }))).toBe(true);
+    expect(hasMatch(TREE, filter({ program: 'zzz' }))).toBe(false);
+    expect(hasMatch(filterTree(TREE, filter({ kinds: new Set(['test' as const]) })), filter({ program: 'nix' }))).toBe(
+      false,
+    );
   });
 });
 
@@ -125,7 +144,19 @@ describe('the words over the table', () => {
   });
 
   it('says the answer in one sentence: the kind, then up to three programs by the time they had nothing running under them', () => {
-    expect(nbsp(treeSentence(TREE))).toBe('Type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.');
+    // some runs have no numbers: it says the runs are the measured ones
+    expect(nbsp(treeSentence(TREE))).toBe(
+      '12 measured type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.',
+    );
+    expect(nbsp(treeSentence({ ...TREE, unmeasured: 0 }))).toBe(
+      '12 type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.',
+    );
+    // a program typed: only the programs that match, of the time of the kind
+    expect(nbsp(treeSentence(TREE, filter({ program: 'nix' })))).toBe(
+      'nix itself: about 8 min of the 48 min type checks took.',
+    );
+    expect(nbsp(treeSentence(TREE, filter({ program: 'zzz' })))).toBeUndefined();
+    expect(nbsp(treeSentence(TREE, filter({ program: 'quick' })))).toBe('12 measured type checks took 48 min.'); // the meter's own words are never named
     expect(treeSentence(treeOf())).toBeUndefined();
     const waiting = treeOf(
       group(
@@ -141,7 +172,18 @@ describe('the words over the table', () => {
       'Type checks took 48 min: direnv itself about 6 min, nix 6 min, bun 20 s.',
     );
     const filtered = nbsp(treeSentence(TREE, filter({ kinds: new Set(['test' as const, 'typecheck' as const]) })));
-    expect(filtered).toBe('Type checks and tests took 1 h 9 min: bun itself about 49 min, nix 8 min, direnv 4 min.');
+    expect(filtered).toBe(
+      '17 measured type checks and tests took 1 h 9 min: bun itself about 49 min, nix 8 min, direnv 4 min.',
+    );
+    // the same minute once: the exact time of a program is the contract's `alone`, never a sum of stacks side by side
+    const sideBySide = treeOf(
+      group([node(['bun'], { selfMs: 600_000 }), node(['bash', 'bun'], { selfMs: 600_000 })], {
+        group: 'lint',
+        wallMs: 600_000,
+        alone: [{ word: 'bun', ms: 600_000 }],
+      }),
+    );
+    expect(nbsp(treeSentence(sideBySide))).toBe('Lint and format runs took 10 min: bun itself about 10 min.');
     // nothing was alone, or only the meter's own words: just the time
     expect(nbsp(treeSentence(treeOf(group([node(['other'], { selfMs: 5_000 }), node(['bash'], { selfMs: 0 })]))))).toBe(
       'Builds took 10 s.',
@@ -149,26 +191,40 @@ describe('the words over the table', () => {
   });
 
   it('gives the closed fold its one line', () => {
-    expect(treeSummary(TREE, false)).toBe('Not measured here: the call meter is not running.');
-    expect(treeSummary(treeOf(), true)).toBe('Measured from now on.');
-    expect(nbsp(treeSummary(TREE, true))).toStartWith('Type checks took 48 min: bun itself about 31 min');
-    expect(EMPTY_TEXT).toContain('Commands show up here as the ferret works.');
+    const on = { meter: { state: 'on' as const }, live: true };
+    const off = { meter: { state: 'off' as const, why: 'No readings right now: none here.' }, live: true };
+    // closed and open say the same thing: why the meter is off, in its own words; else running, nothing yet; else a stopped ferret
+    expect(treeSummary(TREE, off)).toBe('No readings right now: none here.');
+    expect(nothingText(off)).toBe('No readings right now: none here.');
+    expect(nothingText({ meter: { state: 'off' }, live: false })).toBe(
+      'The call meter is not running on this computer.',
+    );
+    expect(treeSummary(treeOf(), on)).toBe('Measured from now on. Commands show up here as the ferret works.');
+    expect(nothingText(on)).toBe(treeSummary(treeOf(), on));
+    expect(treeSummary(treeOf(), { ...on, live: false })).toBe('Nothing was measured for this ferret.');
+    expect(nbsp(treeSummary(TREE, on))).toStartWith('12 measured type checks took 48 min: bun itself about 31 min');
   });
 
   it('says what the bars and numbers are, once, for each view and order', () => {
-    expect(legendLine('time', 'kind')).toContain('Solid bar: about the time');
-    expect(legendLine('cpu', 'kind')).toStartWith('Solid bar: processor time of the program itself');
+    expect(legendLine('time', 'kind')).toStartWith('Itself: about the time');
+    expect(legendLine('cpu', 'kind')).toStartWith('Itself: processor time of the program itself');
+    expect(legendLine('time', 'kind')).not.toContain('Striped');
+    expect(keyLabels('kind')).toEqual(['Itself', 'What it started']); // the two swatches above the table
+    expect(keyLabels('program')).toEqual(['Itself']);
     expect(legendLine('time', 'program')).toContain('over all kinds of work');
+    expect(legendLine('time', 'kind')).toContain('Programs that run side by side each count their own time');
     expect(legendLine('cpu', 'program')).toContain('over all kinds of work');
   });
 
   it('counts what the tree could not cover', () => {
-    expect(treeFootnote(TREE)).toBe('2 long shell runs have no tree (too short, shared or not measured).');
-    expect(treeFootnote({ groups: [], unmeasured: 0, leftOut: 3 })).toBe('3 shorter shell runs are not in it.');
-    expect(treeFootnote({ groups: [], unmeasured: 1, leftOut: 2 })).toBe(
-      '1 long shell runs have no tree (too short, shared or not measured); 2 shorter shell runs are not in it.',
+    expect(treeFootnote(TREE)).toBe('2 shell runs have no tree (too short, shared or not measured).');
+    expect(treeFootnote({ groups: [], unmeasured: 0, leftOut: 3, noEnd: 0 })).toBe(
+      '3 shorter shell runs are not in it.',
     );
-    expect(treeFootnote({ groups: [], unmeasured: 0, leftOut: 0 })).toBeUndefined();
+    expect(treeFootnote({ groups: [], unmeasured: 1, leftOut: 2, noEnd: 4 })).toBe(
+      '1 shell runs have no tree (too short, shared or not measured); 4 shell runs have no known end; 2 shorter shell runs are not in it.',
+    );
+    expect(treeFootnote({ groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 })).toBeUndefined();
   });
 });
 
@@ -185,6 +241,8 @@ describe('the stacks as a tree', () => {
     expect(top?.underCpuMs).toBe(6_000);
     expect(top?.seenMs).toBe(9_000);
     expect(top?.selfMs).toBe(0);
+    expect(top?.measured).toBe(false);
+    expect(built[0]?.kids[0]?.measured).toBe(true);
     expect(top?.peak).toBeNull();
     expect(top?.runs).toBe(3);
     expect(top?.kids.map(kid => kid.words.join('>'))).toEqual(['nix>bun', 'nix>git']);
@@ -276,6 +334,22 @@ describe('the table of kinds', () => {
     expect(row(rows, 'typecheck|direnv>bash>nix>bun>short').label).toBe(
       'Programs too quick to see, and the last seconds of ended ones',
     );
+    expect(row(rows, 'typecheck|direnv>bash>nix>bun>short').time).toBe('–'); // the meter's own words never show a time
+    expect(row(rows, 'typecheck|direnv>bash>nix>bun>short').own).toBe('–'); // nor an itself
+    // a parent no stack names has no numbers of its own: a dash, never "under 1 s"
+    const parent = treeTable(
+      treeOf(group([node(['nix', 'bun'], { cpuMs: 5_000, seenMs: 9_000, selfMs: 9_000 })])),
+      'time',
+      open('kind:build'),
+    );
+    expect(row(parent, 'build|nix')).toMatchObject({ own: '–', cpu: '–' });
+    const odd = treeTable(
+      treeOf(group([node(['bash'], { seenMs: 2_000, selfMs: 9_000 })])),
+      'time',
+      open('kind:build'),
+    );
+    expect(row(odd, 'build|bash').time).toBe('–'); // itself above the time it was alive: no Time
+    expect(nbsp(row(odd, 'build|bash').own)).toBe('9 s');
     // a leaf is never open, even when its id is in the set
     const leaf = treeTable(TREE, 'time', open('kind:typecheck', 'typecheck|direnv>bash>nix>git'));
     expect(ids(leaf)).toEqual(ids(treeTable(TREE, 'time', open('kind:typecheck'))));
@@ -348,6 +422,10 @@ describe('the table of kinds', () => {
     expect(ids(many)).toEqual(['kind:build', 'build|bash', 'build|bash>short', 'build|bash#more']);
     expect(row(many, 'build|bash#more')).toMatchObject({
       kind: 'more',
+      time: '–', // rows that ran beside each other have no time of their own, so no percent and no bar either
+      sharePct: '–',
+      ownFrac: 0,
+      waitFrac: 0,
       label: '3 more, under 1%',
       openable: true,
       open: false,
@@ -395,11 +473,42 @@ describe('the table of kinds', () => {
     expect(ids(single)).toEqual(['kind:build', 'build|bash', 'build|bash>git']);
   });
 
-  it('opens every row while a program is typed, so a hit shows in its place', () => {
-    const shown = filterTree(TREE, filter({ program: 'bun' }));
-    const rows = treeTable(shown, 'time', new Set(), true);
-    expect(ids(rows).some(id => id.endsWith('>bun'))).toBe(true);
-    expect(ids(rows)).toContain('kind:test');
+  it('with a program typed keeps what is above, the hit and what runs UNDER it, whole, on the same base as without it', () => {
+    const nix = programMatch(filter({ program: 'nix' }));
+    const rows = treeTable(TREE, 'time', new Set(), false, nix);
+    expect(ids(rows)).toEqual([
+      'kind:typecheck',
+      'typecheck|direnv',
+      'typecheck|direnv>bash',
+      'typecheck|direnv>bash>nix',
+    ]);
+    // the kind keeps its own totals and the base of the percents: nothing moves because a program is typed
+    const plain = treeTable(TREE, 'time', open('kind:typecheck'));
+    expect(row(rows, 'kind:typecheck')).toMatchObject({
+      cpu: row(plain, 'kind:typecheck').cpu,
+      sharePct: row(plain, 'kind:typecheck').sharePct,
+      time: row(plain, 'kind:typecheck').time,
+      forced: true,
+    });
+    // above the hit: open, no button; the hit itself opens and closes as always
+    expect(row(rows, 'typecheck|direnv')).toMatchObject({ forced: true, open: true });
+    expect(row(rows, 'typecheck|direnv>bash>nix')).toMatchObject({ forced: false, open: false, openable: true });
+    const opened = treeTable(TREE, 'time', open('typecheck|direnv>bash>nix'), false, nix);
+    expect(ids(opened)).toContain('typecheck|direnv>bash>nix>bun'); // what runs under nix can be reached
+    expect(ids(opened).some(id => id.startsWith('typecheck|direnv>bash>nix>git'))).toBe(true);
+    expect(nbsp(row(opened, 'typecheck|direnv>bash>nix>bun').cpu)).toBe('22 min'); // whole numbers
+    expect(row(opened, 'typecheck|direnv>bash>nix').ownFrac).toBeCloseTo(
+      row(
+        treeTable(TREE, 'time', open('kind:typecheck', 'typecheck|direnv', 'typecheck|direnv>bash'), false),
+        'typecheck|direnv>bash>nix',
+      ).ownFrac,
+      9,
+    );
+    expect(ids(rows)).not.toContain('typecheck|#told'); // the part nobody was told about is not the program's
+    expect(ids(rows)).not.toContain('kind:test'); // tests ran no nix
+    // a hit on a stack at the top: no ancestor, and a word that is a hit twice
+    const top = treeTable(TREE, 'time', new Set(), false, programMatch(filter({ program: 'direnv' })));
+    expect(row(top, 'typecheck|direnv')).toMatchObject({ forced: false });
   });
 
   it('holds on random trees: the programs under a kind plus "not told apart" add up to the kind’s row, and a child is never above its parent', () => {
@@ -475,6 +584,7 @@ describe('the table of programs', () => {
     expect(nbsp(nix.cpu)).toBe('38 s');
     expect(nix.memory).toBe('380 MB');
     expect(nix.runs).toBe('12');
+    expect(row(rows, 'word:short')).toMatchObject({ own: '–' }); // the meter's own words have no time of their own
     const told = rows.at(-1) as TreeRow;
     expect(told).toMatchObject({ kind: 'not-told', label: 'Not told apart', own: '–' });
     expect(nbsp(told.cpu)).toBe('1.7 min'); // 23 s in type checks and 79 s in tests
@@ -491,6 +601,17 @@ describe('the table of programs', () => {
     const rows = programTable(TREE, 'cpu', new Set());
     expect((rows[0] as TreeRow).id).toBe('word:bun');
     expect(ids(programTable(TREE, 'cpu', new Set(), true))).toContain('word:nix|typecheck');
+    // one base for both views: the processor time of the kinds, with "Not told apart" counted and given its percent
+    const cpuRows = programTable(TREE, 'cpu', new Set());
+    const all = 2_400 + 1_460;
+    expect(row(cpuRows, 'word:bun').ownFrac).toBeCloseTo((1_300 + 2_300) / all, 5);
+    expect(row(cpuRows, 'word:#told').sharePct).toBe(`${String(Math.round(((23 + 79) / all) * 100))}%`);
+    expect(row(cpuRows, 'word:#told').ownFrac).toBeCloseTo((23 + 79) / all, 5);
+    // a program typed: only the rows that match, with their full numbers, no "Not told apart"
+    const hit = programTable(TREE, 'time', new Set(), false, programMatch(filter({ program: 'nix' })));
+    expect(ids(hit)).toEqual(['word:nix']);
+    expect(nbsp(hit[0]?.cpu)).toBe('38 s');
+    expect(hit[0]?.sharePct).toBe(row(programTable(TREE, 'time', new Set()), 'word:nix').sharePct);
     expect(programTable(treeOf(), 'time', new Set())).toEqual([]);
     const flat = programTable(treeOf(group([node(['bash'], { selfMs: 0, cpuMs: 0 })])), 'time', new Set());
     expect(flat.map(each => [each.ownFrac, each.sharePct])).toEqual([[0, '0%']]);

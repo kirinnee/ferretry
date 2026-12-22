@@ -59,7 +59,73 @@ describe('the command tree of one ferret', () => {
       { words: ['nix'], cpuMs: 150, seenMs: 48_000, selfMs: 10_000, peakBytes: 500, runs: 2 },
       { words: ['nix', 'bun'], cpuMs: 1_300, seenMs: 37_000, selfMs: 37_000, peakBytes: 2_000, runs: 2 },
     ]);
-    expect(tree).toMatchObject({ unmeasured: 0, leftOut: 0 });
+    expect(tree).toMatchObject({ unmeasured: 0, leftOut: 0, noEnd: 0 });
+    // the time with nothing under it, once per run and word: nix 9 s of a 40 s run, bun 31 s; then 1 s and 6 s of the second
+    expect(tree.groups[0]?.alone).toEqual([
+      { word: 'bun', ms: 37_000 },
+      { word: 'nix', ms: 10_000 },
+    ]);
+  });
+
+  test('counts the same minute once per run and program, also with other runs in the kind; two programs side by side each keep theirs', () => {
+    const runs = emptyRuns();
+    recordRun(runs, shell(1, 'lint', 600_000)); // 10 minutes, bun three times side by side
+    recordRun(runs, shell(2, 'lint', 300_000)); // 5 minutes, bun and git side by side
+    for (let n = 3; n < 13; n++) recordRun(runs, shell(n, 'lint', 60_000)); // ten more runs in the kind
+    const readings = new Map<number, CallMeterRow>([
+      [
+        1,
+        reading(1, [
+          stack(['bash', 'bun'], 10, 600_000, 600_000),
+          stack(['bun'], 10, 600_000, 600_000),
+          stack(['bash', 'nix', 'bun'], 10, 600_000, 600_000),
+        ]),
+      ],
+      [2, reading(2, [stack(['bun'], 10, 300_000, 300_000), stack(['git'], 10, 300_000, 300_000)])],
+    ]);
+    for (let n = 3; n < 13; n++) readings.set(n, reading(n, [stack(['bun'], 1, 60_000, 20_000)]));
+    const group = commandTree(runs, readings).groups[0];
+    expect(group?.alone).toEqual([
+      { word: 'bun', ms: 600_000 + 300_000 + 10 * 20_000 }, // 10 min once, 5 min once, and the ten small ones
+      { word: 'git', ms: 300_000 }, // beside bun, it keeps its own five minutes
+    ]);
+    // the stacks keep their own numbers
+    expect(group?.nodes.find(node => node.words.join('>') === 'bash>bun')?.selfMs).toBe(600_000);
+  });
+
+  test('never says a program had more time alone than its kind ran: on seeded random runs', () => {
+    let seed = 11;
+    const next = (): number => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) % 2_147_483_648;
+      return Math.abs(seed) / 2_147_483_648;
+    };
+    const words = ['nix', 'bun', 'git', 'bash', 'direnv'] as const;
+    for (let round = 0; round < 40; round++) {
+      const runs = emptyRuns();
+      const readings = new Map<number, CallMeterRow>();
+      for (let n = 1; n <= 1 + Math.floor(next() * 8); n++) {
+        recordRun(runs, shell(n, 'test', 1_000 + Math.floor(next() * 600_000)));
+        const stacks = Array.from({ length: 1 + Math.floor(next() * 6) }, () =>
+          stack(
+            [words[Math.floor(next() * words.length)] as (typeof words)[number]],
+            1,
+            1,
+            Math.floor(next() * 900_000),
+          ),
+        );
+        readings.set(n, reading(n, stacks));
+      }
+      for (const group of commandTree(runs, readings).groups)
+        for (const { word, ms } of group.alone)
+          expect(ms <= group.wallMs ? '' : `${word} ${String(ms)} > ${String(group.wallMs)}`).toBe('');
+    }
+  });
+
+  test('counts the shell runs whose end is not known', () => {
+    const runs = emptyRuns();
+    recordRun(runs, shell(1, 'test', 5_000));
+    (runs.tools.get('Bash') as { endUnknown: number }).endUnknown += 3;
+    expect(commandTree(runs, new Map()).noEnd).toBe(3);
   });
 
   test('keeps a program that mostly waits (long time, little CPU) above many small ones', () => {
@@ -113,7 +179,7 @@ describe('the command tree of one ferret', () => {
       [3, reading(3, [stack(['bash'], 1, 1, 1)], { cpuMs: null })],
       [4, reading(4, [stack(['bash'], 10, 9_000, 9_000)], { tree: null })],
     ]);
-    expect(commandTree(runs, readings)).toEqual({ groups: [], unmeasured: 4, leftOut: 7 });
-    expect(commandTree(runs, undefined)).toEqual({ groups: [], unmeasured: 4, leftOut: 7 });
+    expect(commandTree(runs, readings)).toEqual({ groups: [], unmeasured: 4, leftOut: 7, noEnd: 0 });
+    expect(commandTree(runs, undefined)).toEqual({ groups: [], unmeasured: 4, leftOut: 7, noEnd: 0 });
   });
 });

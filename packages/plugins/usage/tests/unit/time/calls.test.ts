@@ -144,6 +144,7 @@ describe('the Calls answer', () => {
           wallMs: 600_000,
           cpuMs: 48_000,
           away: 1,
+          alone: [{ word: 'bun', ms: 500_000 }],
           nodes: [
             { words: ['bash', 'bun'], cpuMs: 40_000, seenMs: 590_000, selfMs: 500_000, peakBytes: 1_000_000, runs: 1 },
           ],
@@ -151,6 +152,7 @@ describe('the Calls answer', () => {
       ],
       unmeasured: 1,
       leftOut: 0,
+      noEnd: 0,
     });
   });
 

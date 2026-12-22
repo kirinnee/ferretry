@@ -103,6 +103,14 @@ export const TreeGroupSchema = z.strictObject({
   cpuMs: Count,
   /** Of the runs, those that ran a program that may have worked elsewhere (nix, docker, ssh, aws): what it built there is NOT measured. */
   away: Count,
+  /**
+   * For each program (the closed word), the time it ran with nothing running under it, counted ONCE per run: stacks that ran side by
+   * side add up to no more than the run's own time. Added over the runs. A word with no such time is absent.
+   */
+  alone: z
+    .array(z.strictObject({ word: z.enum(CALL_WORDS), ms: Ms }))
+    .max(CALL_WORDS.length)
+    .readonly(),
   nodes: z.array(TreeNodeSchema).max(TIME_CALLS_LIMITS.treeNodes).readonly(),
 });
 export type TreeGroup = z.infer<typeof TreeGroupSchema>;
@@ -114,6 +122,8 @@ export const CommandTreeSchema = z.strictObject({
   unmeasured: Count,
   /** Timed shell runs that were not among the kept ones: not in any number above. */
   leftOut: Count,
+  /** Shell runs whose end is not known: they are in no number of the tree. */
+  noEnd: Count,
 });
 export type CommandTree = z.infer<typeof CommandTreeSchema>;
 

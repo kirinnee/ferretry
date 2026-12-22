@@ -56,6 +56,13 @@ export const TREE: CommandTree = {
       wallMs: min(48),
       cpuMs: sec(1_460),
       away: 12,
+      alone: [
+        { word: 'bun', ms: min(31) },
+        { word: 'nix', ms: min(8) },
+        { word: 'direnv', ms: min(4) },
+        { word: 'git', ms: min(2) },
+        { word: 'bash', ms: min(1) },
+      ],
       nodes: [
         node(['direnv'], 2, 47, 4, 40_000_000, 12),
         node(['direnv', 'bash'], 1, 46, 1, 30_000_000, 12),
@@ -71,6 +78,11 @@ export const TREE: CommandTree = {
       wallMs: min(21),
       cpuMs: sec(2_400),
       away: 0,
+      alone: [
+        { word: 'bun', ms: min(18) },
+        { word: 'bash', ms: min(1) },
+        { word: 'git', ms: min(1) },
+      ],
       nodes: [
         node(['bash'], 1, 20, 1, 20_000_000, 5),
         node(['bash', 'bun'], 2_300, 19, 18, 2_400_000_000, 5),
@@ -80,6 +92,7 @@ export const TREE: CommandTree = {
   ],
   unmeasured: 2,
   leftOut: 0,
+  noEnd: 0,
 };
 
 export const RUNS: readonly Run[] = [
@@ -144,7 +157,7 @@ export const timeCalls = (patch: Partial<TimeCalls> = {}, runs: readonly Run[] =
       .sort((a, b) => (b.reading?.cpuMs ?? 0) - (a.reading?.cpuMs ?? 0)),
     tools,
     toolsTotal: tools.length,
-    tree: { groups: [], unmeasured: 0, leftOut: 0 },
+    tree: { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 },
     callsTotal: runs.length,
     waited: 0,
     meter: { state: 'on' },

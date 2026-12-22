@@ -549,10 +549,35 @@
 .tm-timehead {
   display: none;
 }
+.tm-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-md);
+  margin: var(--gap-sm) 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.tm-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.tm-key i {
+  display: block;
+  width: 24px;
+  height: 6px;
+  border-radius: var(--radius-control);
+}
+.tm-pt.tm-tree td:first-child {
+  padding-left: 0;
+}
+.tm-pt.tm-tree .tm-tname {
+  padding-left: calc(var(--indent, 0) * var(--gap-md));
+}
 .tm-bar {
   display: flex;
   height: 6px;
-  margin: 0 0 var(--gap-xs) 22px;
+  margin: 0 0 var(--gap-xs) 0;
   border-radius: var(--radius-control);
   background: var(--surface-2);
   overflow: hidden;
@@ -609,7 +634,7 @@
   }
   .tm-line {
     display: block;
-    margin: 0 0 var(--gap-xs) 22px;
+    margin: 0 0 var(--gap-xs) calc(22px + var(--indent, 0) * var(--gap-md));
     color: var(--muted);
     font-size: var(--text-xs);
   }

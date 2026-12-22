@@ -9,13 +9,17 @@ import { type CSSProperties, type ReactNode, useMemo, useState } from 'react';
 import type { CommandGroup, CommandTree } from '../../../contract/index.ts';
 import {
   awayLine,
-  EMPTY_TEXT,
   filterSummary,
   filterTree,
   firstOpen,
   kindIsOn,
   kindName,
+  keyLabels,
+  type MeterState,
+  nothingText,
+  hasMatch,
   legendLine,
+  programMatch,
   NO_FILTER,
   numbersLine,
   programTable,
@@ -61,7 +65,7 @@ function Row({
   readonly withTime: boolean;
   readonly toggle: () => void;
 }) {
-  const toggles = row.openable;
+  const toggles = row.openable && row.forced !== true;
   return (
     <tr data-depth={row.depth} data-open={row.open ? '' : undefined} data-tree-kind={row.kind} data-tree-row={row.id}>
       <td style={{ '--indent': row.depth } as CSSProperties}>
@@ -178,21 +182,24 @@ function Filter({
 }
 
 /** The tree itself, drawn only while its section is open. */
-export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
+export function CommandTreeBody({ tree, state }: { readonly tree: CommandTree; readonly state: MeterState }) {
   const [order, setOrder] = useState<TreeOrder>('time');
   const [view, setView] = useState<TreeView>('kind');
   const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => firstOpen(tree));
+  // Until a row is tapped the biggest kind is open, whenever the first data comes (an empty tree at first does not freeze it closed).
+  const [tapped, setTapped] = useState<ReadonlySet<string> | undefined>(undefined);
+  const open = tapped ?? firstOpen(tree);
   const [panel, setPanel] = useState(false);
   const shown = useMemo(() => filterTree(tree, filter), [tree, filter]);
-  const typed = filter.program.trim() !== '';
+  const match = useMemo(() => programMatch(filter), [filter]);
   const rows = useMemo(
-    () => (view === 'kind' ? treeTable(shown, order, open, typed) : programTable(shown, order, open, typed)),
-    [view, shown, order, open, typed],
+    () =>
+      view === 'kind' ? treeTable(shown, order, open, false, match) : programTable(shown, order, open, false, match),
+    [view, shown, order, open, match],
   );
   const flip = (id: string): void =>
-    setOpen(current => {
-      const next = new Set(current);
+    setTapped(() => {
+      const next = new Set(open);
       if (!next.delete(id)) next.add(id);
       return next;
     });
@@ -201,7 +208,7 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
     return (
       <div data-command-tree="">
         <p className="tm-say" data-tree-say="">
-          {EMPTY_TEXT}
+          {nothingText(state)}
         </p>
         {note === undefined ? null : <p className="tm-cap">{note}</p>}
       </div>
@@ -234,15 +241,15 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
           <Filter change={setFilter} filter={filter} kinds={tree.groups.map(group => group.group)} />
         </div>
       ) : null}
-      {away === undefined ? null : (
-        <p className="tm-cap tm-away" data-tree-away-line="">
-          {away}
-        </p>
-      )}
-      <p className="tm-cap" data-tree-legend="">
-        {legendLine(order, view)}
+      <p aria-hidden="true" className="tm-key" data-tree-key="">
+        {keyLabels(view).map((label, at) => (
+          <span key={label}>
+            <i className={at === 0 ? 'tm-bar-own' : 'tm-bar-wait'} />
+            {label}
+          </span>
+        ))}
       </p>
-      {shown.groups.length === 0 ? (
+      {shown.groups.length === 0 || !hasMatch(shown, filter) ? (
         <p className="tm-cap" data-tree-none="">
           Nothing matches this filter.{' '}
           <button className="tm-clear" onClick={() => setFilter(NO_FILTER)} type="button">
@@ -256,6 +263,14 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
           </p>
           <Table flip={flip} order={order} rows={rows} view={view} />
         </>
+      )}
+      <p className="tm-cap" data-tree-legend="">
+        {legendLine(order, view)}
+      </p>
+      {away === undefined ? null : (
+        <p className="tm-cap tm-away" data-tree-away-line="">
+          {away}
+        </p>
       )}
       {note === undefined ? null : <p className="tm-cap">{note}</p>}
     </div>

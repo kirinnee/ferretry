@@ -23,6 +23,8 @@ interface Acc {
   wallMs: number;
   cpuMs: number;
   away: number;
+  /** Per program, the time with nothing running under it, once per run (see the contract's `alone`). */
+  alone: Map<CallWord, number>;
   nodes: Map<string, Item>;
 }
 
@@ -83,11 +85,17 @@ export function commandTree(runs: RunsFold, readings: Readings): CommandTree {
       unmeasured += 1;
       continue;
     }
-    const acc = groups.get(run.group) ?? { runs: 0, wallMs: 0, cpuMs: 0, away: 0, nodes: new Map() };
+    const acc = groups.get(run.group) ?? { runs: 0, wallMs: 0, cpuMs: 0, away: 0, alone: new Map(), nodes: new Map() };
     acc.runs += 1;
     acc.wallMs += run.ms;
     acc.cpuMs += found.cpuMs;
     if (found.away === true) acc.away += 1;
+    const here = new Map<CallWord, number>();
+    for (const stack of found.tree) {
+      const word = stack.words.at(-1) as CallWord;
+      here.set(word, (here.get(word) ?? 0) + stack.selfMs);
+    }
+    for (const [word, ms] of here) acc.alone.set(word, (acc.alone.get(word) ?? 0) + Math.min(ms, run.ms)); // stacks side by side count once
     for (const stack of found.tree)
       add(acc, stack.words, {
         cpuMs: stack.cpuMs,
@@ -106,6 +114,10 @@ export function commandTree(runs: RunsFold, readings: Readings): CommandTree {
       wallMs: acc.wallMs,
       cpuMs: acc.cpuMs,
       away: acc.away,
+      alone: [...acc.alone]
+        .filter(([, ms]) => ms > 0)
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([word, ms]) => ({ word, ms })),
       nodes: nodesOf(acc),
     }),
   );
@@ -113,5 +125,6 @@ export function commandTree(runs: RunsFold, readings: Readings): CommandTree {
     groups: rows.sort((a, b) => b.wallMs - a.wallMs || a.group.localeCompare(b.group)),
     unmeasured,
     leftOut: Math.max(0, shellRuns - runs.long.length),
+    noEnd: [...runs.tools].reduce((total, [tool, stat]) => total + (isShellTool(tool) ? stat.endUnknown : 0), 0),
   };
 }

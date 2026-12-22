@@ -50,9 +50,9 @@ const KIND_NAME: Readonly<Record<CommandGroup, string>> = {
   git: 'Git commands',
   search: 'Searches',
   read: 'File reads',
-  ci: 'Waiting for CI',
+  ci: 'Waits for CI',
   sleep: 'Sleeps',
-  ferret: 'Waiting for other ferrets',
+  ferret: 'Waits for other ferrets',
   'other-command': 'Other commands',
   tool: 'Other tools',
   mcp: 'MCP tools',
@@ -81,29 +81,33 @@ export const notTold = (group: TreeGroup): number =>
   Math.max(0, group.cpuMs - sum(group.nodes.map(node => node.cpuMs)));
 
 /**
- * The tree under a filter. A kind not ticked goes. With a program typed, a stack stays when its own program matches (the word or what
- * a person reads for it) and so do the stacks above it (its place stays clear); a kind with no such stack goes, and its processor
- * time is then what the kept stacks hold, so "Not told apart" is nothing and the totals follow the filter. The kind's time stays the
- * time of its runs.
+ * The tree under the kinds that are on. The program typed does NOT change it: every kind keeps its totals and the one base of the
+ * percents stays that of the ticked kinds, so a hit is read against the same whole (see {@link programMatch}).
  */
-export function filterTree(tree: CommandTree, filter: TreeFilter): CommandTree {
+export const filterTree = (tree: CommandTree, filter: TreeFilter): CommandTree => ({
+  ...tree,
+  groups: tree.groups.filter(group => kindIsOn(filter, group.group)),
+});
+
+/** Whether a word matches the program typed (the word, or what a person reads for it); undefined when nothing is typed. */
+export function programMatch(filter: TreeFilter): ((word: CallWord) => boolean) | undefined {
   const text = needle(filter);
-  const groups = tree.groups
-    .filter(group => kindIsOn(filter, group.group))
-    .flatMap((group): TreeGroup[] => {
-      if (text === '') return [group];
-      const hit = (node: TreeNode): boolean =>
-        lastWord(node).includes(text) || wordLabel(lastWord(node)).toLowerCase().includes(text);
-      const hits = group.nodes.filter(hit);
-      const keep = group.nodes.filter(
-        node =>
-          hit(node) ||
-          hits.some(found => found.words.length > node.words.length && stackId(found).startsWith(`${stackId(node)}>`)),
-      );
-      if (hits.length === 0) return [];
-      return [{ ...group, nodes: keep, cpuMs: sum(keep.map(node => node.cpuMs)) }];
-    });
-  return { ...tree, groups };
+  return text === '' ? undefined : word => word.includes(text) || wordLabel(word).toLowerCase().includes(text);
+}
+
+/** Whether the program typed is in some stack of the kinds shown. */
+export const hasMatch = (tree: CommandTree, filter: TreeFilter): boolean => {
+  const match = programMatch(filter);
+  return match === undefined || tree.groups.some(group => group.nodes.some(node => match(lastWord(node))));
+};
+
+/** The stacks a program typed leaves in a kind: the hits, what they started and the stacks above them, whole; none when there is no hit. */
+function related(nodes: readonly TreeNode[], match: (word: CallWord) => boolean): TreeNode[] {
+  const hits = nodes.filter(node => match(lastWord(node)));
+  if (hits.length === 0) return [];
+  const under = (below: TreeNode, above: TreeNode): boolean =>
+    below.words.length > above.words.length && stackId(below).startsWith(`${stackId(above)}>`);
+  return nodes.filter(node => hits.some(found => found === node || under(found, node) || under(node, found)));
 }
 
 /** The quiet grey line about work that can happen outside the ferret (never an alarm on a row): in how many of the runs shown a program that may have done it ran. */
@@ -122,40 +126,66 @@ export function awayLine(tree: CommandTree): string | undefined {
  * biggest first. No measured run: undefined.
  */
 export function treeSentence(tree: CommandTree, filter: TreeFilter = NO_FILTER): string | undefined {
-  const groups = isFiltered(filter) ? tree.groups : tree.groups.slice(0, 1);
+  const match = programMatch(filter);
+  const withHit =
+    match === undefined ? tree.groups : tree.groups.filter(group => related(group.nodes, match).length > 0);
+  const groups = isFiltered(filter) ? withHit : withHit.slice(0, 1);
   if (groups.length === 0) return undefined;
-  const names = groups.map((group, at) => (at === 0 ? kindName(group.group) : lower(kindName(group.group))));
-  const head = `${joinNames(names)} took ${callTime(sum(groups.map(group => group.wallMs)))}`;
+  const count = sum(groups.map(group => group.runs));
+  const partial = tree.unmeasured > 0 || tree.leftOut > 0 || tree.noEnd > 0;
+  const kinds = joinNames(groups.map(group => lower(kindName(group.group))));
+  const time = callTime(sum(groups.map(group => group.wallMs)));
+  // "12 measured type checks took 48 min" when some runs have no numbers, "12 type checks took ..." when all have
+  const what = count > 1 ? `${String(count)} ${partial ? 'measured ' : ''}${kinds}` : kinds;
+  const head = `${count > 1 ? what : `${what.slice(0, 1).toUpperCase()}${what.slice(1)}`} took ${time}`;
+  // The same minute once per run and program (calls-tree.ts did it): what stacks side by side held counts as the run's own time.
   const own = new Map<CallWord, number>();
-  for (const group of groups)
-    for (const node of group.nodes) own.set(lastWord(node), (own.get(lastWord(node)) ?? 0) + node.selfMs);
+  for (const group of groups) for (const { word, ms } of group.alone) own.set(word, (own.get(word) ?? 0) + ms);
   const named = [...own]
-    .filter(([word, ms]) => ms > 0 && !REST.has(word))
+    .filter(([word, ms]) => ms > 0 && !REST.has(word) && (match === undefined || match(word)))
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 3);
+  if (match !== undefined && named.length > 0)
+    return `${named.map(([word, ms]) => `${word} itself: about ${callTime(ms)}`).join(', ')} of the ${time} ${kinds} took.`;
   if (named.length === 0) return `${head}.`;
   const parts = named.map(([word, ms], at) => `${word}${at === 0 ? ' itself about' : ''} ${callTime(ms)}`);
   return `${head}: ${parts.join(', ')}.`;
 }
 
-/** The closed fold's one line: the sentence, or what is true when there is nothing to say yet. */
-export function treeSummary(tree: CommandTree, meterOn: boolean): string {
-  if (!meterOn) return 'Not measured here: the call meter is not running.';
-  return treeSentence(tree) ?? 'Measured from now on.';
+/** What the call meter said about this ferret (the page's own `meter`) and whether the ferret is still running (`live`). */
+export interface MeterState {
+  readonly meter: { readonly state: 'on' | 'off'; readonly why?: string | undefined };
+  readonly live: boolean;
 }
 
-/** What a person reads when nothing was measured: it starts now, and what could not be measured is said. */
-export const EMPTY_TEXT = 'Measured from now on. Commands show up here as the ferret works.';
+/**
+ * The ONE thing said when the tree has nothing to show, closed and open: why the meter is off, in its own words; else a running ferret
+ * that has nothing yet; else "Nothing was measured for this ferret".
+ */
+export function nothingText(state: MeterState): string {
+  if (state.meter.state === 'off') return state.meter.why ?? 'The call meter is not running on this computer.';
+  return state.live
+    ? 'Measured from now on. Commands show up here as the ferret works.'
+    : 'Nothing was measured for this ferret.';
+}
+
+/** The closed fold's one line: the sentence, or the one thing said when there is nothing to show. */
+export function treeSummary(tree: CommandTree, state: MeterState): string {
+  if (state.meter.state === 'off') return nothingText(state);
+  return treeSentence(tree) ?? nothingText(state);
+}
 
 /** The one line that tells what the bars and numbers are (the heads carry no "at least" or "about"). */
 export function legendLine(order: TreeOrder, view: TreeView): string {
-  if (view === 'program')
-    return order === 'time'
-      ? 'Bar: about the time a program had nothing running under it, over all kinds of work. Processor and memory are of the program itself: processor is at least, memory is the largest single process.'
-      : 'Bar: processor time of the program itself, at least, over all kinds of work. Memory is the largest single process, never a sum.';
+  const over = view === 'program' ? ', over all kinds of work' : '';
   return order === 'time'
-    ? 'Solid bar: about the time a program had nothing running under it. Striped bar: the time in what it started. Processor and memory are of the program itself: processor is at least, memory is the largest single process.'
-    : 'Solid bar: processor time of the program itself, at least. Striped bar: that of what it started. Memory is the largest single process, never a sum.';
+    ? `Itself: about the time a program had nothing running under it${over}. Programs that run side by side each count their own time. Processor and memory are of the program itself: processor is at least, memory is the largest single process.`
+    : `Itself: processor time of the program itself, at least${over}. Memory is the largest single process, never a sum.`;
+}
+
+/** The two swatches of the key above the table: solid is the program itself, striped is what it started (a program row has only the first). */
+export function keyLabels(view: TreeView): readonly string[] {
+  return view === 'kind' ? ['Itself', 'What it started'] : ['Itself'];
 }
 
 /** The words on the Filter button: what is on, or just "Filter". */
@@ -179,6 +209,8 @@ export interface TreeRow {
   /** Something is under it that can be shown. */
   readonly openable: boolean;
   readonly open: boolean;
+  /** A program is typed and this row is above a hit: it is open and has no button (the hit and what is under it open and close as always). */
+  readonly forced?: boolean;
   /** Text for each column: `–` where it was not measured; `null` where the row has no such column (a kind has no "itself"). */
   readonly time: string;
   readonly own: string | null;
@@ -205,6 +237,8 @@ interface Built {
   readonly underCpuMs: number;
   readonly seenMs: number;
   readonly selfMs: number;
+  /** A stack of its own was measured here; a parent no stack names has no processor time or "itself" of its own (a dash, never 0). */
+  readonly measured: boolean;
   /** The program's own largest process. */
   readonly peak: number | null;
   readonly runs: number;
@@ -242,6 +276,7 @@ export function buildTree(nodes: readonly TreeNode[]): Built[] {
       underCpuMs: sum(kids.map(kid => kid.cpuMs + kid.underCpuMs)),
       seenMs: Math.max(own?.seenMs ?? 0, ...kids.map(kid => kid.seenMs)),
       selfMs: own?.selfMs ?? 0,
+      measured: own !== undefined,
       peak: own?.peakBytes ?? null,
       runs: Math.max(own?.runs ?? 0, ...kids.map(kid => kid.runs)),
       kids,
@@ -262,7 +297,13 @@ export const firstOpen = (tree: CommandTree): ReadonlySet<string> =>
  * meter's own words `short` and `other` are never folded. Every percent and every bar is of ONE base: all the command time on the page
  * (or all its processor time), so a child is never above its parent.
  */
-export function treeTable(tree: CommandTree, order: TreeOrder, open: ReadonlySet<string>, openAll = false): TreeRow[] {
+export function treeTable(
+  tree: CommandTree,
+  order: TreeOrder,
+  open: ReadonlySet<string>,
+  openAll = false,
+  match?: (word: CallWord) => boolean,
+): TreeRow[] {
   const by = (time: number, cpu: number): number => (order === 'time' ? time : cpu);
   const base = sum(tree.groups.map(group => by(group.wallMs, group.cpuMs)));
   const share = (value: number): string => pct(base <= 0 ? 0 : Math.min(1, value / base));
@@ -275,10 +316,20 @@ export function treeTable(tree: CommandTree, order: TreeOrder, open: ReadonlySet
   );
   const rows: TreeRow[] = [];
   for (const group of groups) {
-    const built = buildTree(group.nodes);
+    const kept = match === undefined ? group.nodes : related(group.nodes, match);
+    if (kept.length === 0) continue; // a program typed: only the kinds it ran in
+    const built = buildTree(kept);
     const id = groupId(group.group);
-    const told = notTold(group);
-    const isOpen = openAll || open.has(id);
+    // Rows above a hit stay open so the hit shows in its place.
+    const above = new Set<string>();
+    if (match !== undefined)
+      for (const node of kept)
+        if (match(lastWord(node)))
+          for (let n = 1; n < node.words.length; n++) above.add(`${group.group}|${node.words.slice(0, n).join('>')}`);
+    const told = match === undefined ? notTold(group) : 0; // a program typed: the part nobody was told about is not its
+    const dash = (item: Built, text: string): string =>
+      item.measured && !REST.has(item.words.at(-1) as CallWord) ? text : '–';
+    const isOpen = openAll || open.has(id) || match !== undefined;
     const kindValue = by(group.wallMs, group.cpuMs);
     rows.push({
       id,
@@ -287,6 +338,7 @@ export function treeTable(tree: CommandTree, order: TreeOrder, open: ReadonlySet
       label: kindName(group.group),
       openable: built.length > 0 || told > 0,
       open: isOpen,
+      forced: match !== undefined,
       time: callTime(group.wallMs),
       own: null,
       cpu: callTime(group.cpuMs),
@@ -307,7 +359,7 @@ export function treeTable(tree: CommandTree, order: TreeOrder, open: ReadonlySet
         order === 'time' ? bar(selfMs, Math.max(0, seenMs - selfMs)) : bar(cpu, under);
       const emit = (item: Built): void => {
         const rowId = `${group.group}|${item.words.join('>')}`;
-        const isItemOpen = item.kids.length > 0 && (openAll || open.has(rowId));
+        const isItemOpen = item.kids.length > 0 && (openAll || open.has(rowId) || above.has(rowId));
         rows.push({
           id: rowId,
           kind: 'node',
@@ -315,9 +367,10 @@ export function treeTable(tree: CommandTree, order: TreeOrder, open: ReadonlySet
           label: wordLabel(item.words.at(-1) as CallWord),
           openable: item.kids.length > 0,
           open: isItemOpen,
-          time: callTime(item.seenMs),
-          own: callTime(item.selfMs),
-          cpu: callTime(item.cpuMs),
+          forced: above.has(rowId),
+          time: REST.has(item.words.at(-1) as CallWord) || item.selfMs > item.seenMs ? '–' : callTime(item.seenMs),
+          own: dash(item, callTime(item.selfMs)),
+          cpu: item.measured ? callTime(item.cpuMs) : '–',
           memory: memoryText(item.peak),
           runs: String(item.runs),
           cpuMs: item.cpuMs,
@@ -339,14 +392,15 @@ export function treeTable(tree: CommandTree, order: TreeOrder, open: ReadonlySet
         label: `${String(folded.length)} more, under 1%`,
         openable: true,
         open: isMoreOpen,
-        time: callTime(seen),
+        time: '–', // rows that ran beside or after each other have no time of their own
         own: callTime(total.self),
         cpu: callTime(total.cpu),
         memory: memoryText(folded.reduce<number | null>((peak, item) => larger(peak, item.peak), null)),
         runs: String(Math.max(...folded.map(item => item.runs))),
         cpuMs: total.cpu,
-        ...barOf(total.self, seen, total.cpu, sum(folded.map(item => item.underCpuMs))),
-        sharePct: share(sum(folded.map(key))),
+        ownFrac: 0, // a joined row has no time of its own, so no percent and no bar: its rows ran beside or after each other
+        waitFrac: 0,
+        sharePct: '–',
       });
       if (isMoreOpen) for (const item of folded) emit(item);
     };
@@ -382,6 +436,7 @@ export function programTable(
   order: TreeOrder,
   open: ReadonlySet<string>,
   openAll = false,
+  match?: (word: CallWord) => boolean,
 ): TreeRow[] {
   interface One {
     own: number;
@@ -398,12 +453,17 @@ export function programTable(
       const word = lastWord(node);
       const acc = words.get(word) ?? { own: 0, cpu: 0, peak: null, runs: 0, kinds: new Map<CommandGroup, One>() };
       const kind = acc.kinds.get(group.group) ?? { own: 0, cpu: 0, peak: null, runs: 0 };
-      kind.own += node.selfMs;
       kind.cpu += node.cpuMs;
       kind.peak = larger(kind.peak, node.peakBytes);
       kind.runs = Math.max(kind.runs, node.runs);
       acc.kinds.set(group.group, kind);
       words.set(word, acc);
+    }
+  // The time with nothing under it, once per run and program: calls-tree.ts counted it (stacks side by side are one minute).
+  for (const group of tree.groups)
+    for (const { word, ms } of group.alone) {
+      const kind = words.get(word)?.kinds.get(group.group);
+      if (kind !== undefined) kind.own = ms;
     }
   for (const acc of words.values())
     for (const kind of acc.kinds.values()) {
@@ -414,11 +474,15 @@ export function programTable(
     }
   const key = (item: One): number => (order === 'time' ? item.own : item.cpu);
   const ranked = [...words].sort((a, b) => key(b[1]) - key(a[1]) || a[0].localeCompare(b[0]));
-  const total = sum(ranked.map(([, acc]) => key(acc)));
+  const kindsCpu = sum(tree.groups.map(group => group.cpuMs));
+  // One base for the table: all the time programs had alone, or all the processor time of the kinds (what no program was told for too).
+  const total = order === 'time' ? sum(ranked.map(([, acc]) => key(acc))) : kindsCpu;
   const bar = (item: One): Pick<TreeRow, 'ownFrac' | 'waitFrac'> => ({ ownFrac: part(key(item), total), waitFrac: 0 });
   const rows: TreeRow[] = [];
   for (const [word, acc] of ranked) {
+    if (match !== undefined && !match(word)) continue; // a program typed: only the programs that match, with their full numbers
     const id = `word:${word}`;
+    const rest = REST.has(word); // the meter's own words have no time of their own to say
     const isOpen = openAll || open.has(id);
     rows.push({
       id,
@@ -428,7 +492,7 @@ export function programTable(
       openable: acc.kinds.size > 0,
       open: isOpen,
       time: '–',
-      own: callTime(acc.own),
+      own: rest ? '–' : callTime(acc.own),
       cpu: callTime(acc.cpu),
       memory: memoryText(acc.peak),
       runs: String(acc.runs),
@@ -447,7 +511,7 @@ export function programTable(
         openable: false,
         open: false,
         time: '–',
-        own: callTime(kind.own),
+        own: rest ? '–' : callTime(kind.own),
         cpu: callTime(kind.cpu),
         memory: memoryText(kind.peak),
         runs: String(kind.runs),
@@ -456,7 +520,7 @@ export function programTable(
         sharePct: pct(part(key(kind), total)),
       });
   }
-  const told = sum(tree.groups.map(notTold));
+  const told = match === undefined ? sum(tree.groups.map(notTold)) : 0;
   if (told > 0)
     rows.push({
       id: 'word:#told',
@@ -471,9 +535,9 @@ export function programTable(
       memory: '–',
       runs: '–',
       cpuMs: told,
-      ownFrac: 0,
+      ownFrac: order === 'cpu' ? part(told, total) : 0,
       waitFrac: 0,
-      sharePct: '–',
+      sharePct: order === 'cpu' ? pct(part(told, total)) : '–',
     });
   return rows;
 }
@@ -493,9 +557,8 @@ export function numbersLine(row: TreeRow): string {
 /** One line under the table about the runs it could not cover; undefined when it covers all. */
 export function treeFootnote(tree: CommandTree): string | undefined {
   const parts = [
-    tree.unmeasured > 0
-      ? `${String(tree.unmeasured)} long shell runs have no tree (too short, shared or not measured)`
-      : '',
+    tree.unmeasured > 0 ? `${String(tree.unmeasured)} shell runs have no tree (too short, shared or not measured)` : '',
+    tree.noEnd > 0 ? `${String(tree.noEnd)} shell runs have no known end` : '',
     tree.leftOut > 0 ? `${String(tree.leftOut)} shorter shell runs are not in it` : '',
   ].filter(part => part !== '');
   return parts.length === 0 ? undefined : `${parts.join('; ')}.`;
