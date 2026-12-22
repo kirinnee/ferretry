@@ -45,8 +45,12 @@ export type SecurityDocument =
 /** Where the settings live and how a change is saved. A save that cannot happen throws; nothing is applied. */
 interface SecurityDocumentPort {
   read(): SecurityDocument;
-  /** Writes the whole `security` section. */
-  write(settings: SecuritySettings): Promise<void>;
+  /** Saves ONLY these fields (each differs from what is in effect); the adapter puts nothing else into the file. */
+  write(
+    changed: Partial<SecuritySettings>,
+    widening: readonly SecuritySettingField[],
+    mayStill: () => boolean,
+  ): Promise<void>;
 }
 
 export interface SecurityCaller {
@@ -58,6 +62,8 @@ export interface SecurityCaller {
    * widen, inside the patch queue and before the write; never read from a body and never a snapshot of admission.
    */
   readonly claimFreshPasskey?: () => boolean;
+  /** Whether this caller still holds the right to change these settings, asked again in the queue and in the kernel's judge. */
+  readonly mayStill: () => boolean;
 }
 
 interface SecuritySettingsChange {
@@ -140,7 +146,7 @@ export class SecuritySettingsService {
 
   async #patchNow(patch: SecuritySettingsPatch, caller: SecurityCaller): Promise<SecurityPatchOutcome> {
     const read = this.#read();
-    // A damaged document is not a base to change; only the machine may replace it, whole.
+    // A document that is not in effect is not a base to change: nobody saves into it, the machine included.
     if (read.source === 'damaged' && !caller.hostLocal) return { ok: false, refusal: 'unavailable' };
     const current = read.settings;
     const next: SecuritySettings = { ...current, ...patch };
@@ -152,13 +158,19 @@ export class SecuritySettingsService {
       // CLAIMED here, in the queue and before the write, never read from the admission snapshot: of two requests
       // admitted on ONE proof (two widens, or a widen and a config loosening) exactly one takes it. No restore: a write
       // that then fails has used the proof up, and the person confirms again.
+      // The right FIRST, then the proof: a refusal here spends no proof.
+      if (!caller.mayStill()) return { ok: false, refusal: 'widen-remote', fields: widened };
       if (caller.claimFreshPasskey?.() !== true) return { ok: false, refusal: 'passkey-required', fields: widened };
     }
     const changes = SECURITY_SETTING_FIELDS.filter(field => current[field] !== next[field]).map(
       field => `security.${field}=${String(current[field])}->${String(next[field])}`,
     );
     if (remoteWiden) changes.push(PASSKEY_WIDEN_JOURNAL_LINE);
-    if (changes.length > 0) await this.deps.document.write(next);
+    const changed = Object.fromEntries(
+      SECURITY_SETTING_FIELDS.filter(field => current[field] !== next[field]).map(field => [field, next[field]]),
+    ) as Partial<SecuritySettings>;
+    // The yes covers ONLY the fields this save widens, which Gate allowed above: the machine itself, or a claimed fresh passkey.
+    if (changes.length > 0) await this.deps.document.write(changed, widened, caller.mayStill);
     // Recorded even when nothing moved, as the grant journal records an empty patch: an attempt is part of the history.
     await this.deps.history.record({
       at: this.deps.clock.now() as GrantAuditEntryView['at'],

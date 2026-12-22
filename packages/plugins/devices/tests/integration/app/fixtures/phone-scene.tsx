@@ -7,6 +7,7 @@
  *   ?holder=free|person
  *   ?ended=1   (the stream ends with a sentence after its first picture)
  *   ?refused=1 (the daemon refuses the list: no device grant)
+ *   ?empty=1   (the list is empty: no phone is running on any worker)
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createRoot } from 'react-dom/client';
@@ -16,7 +17,7 @@ import { PhonesPanel } from '../../../../app/features/phones-panel.tsx';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const kind = (params.get('kind') ?? 'android') as PhoneView['kind'];
-const SHAPES = { android: [360, 720], ios: [390, 844], watchos: [184, 224] } as const;
+const SHAPES = { android: [360, 720], ios: [390, 844], ipados: [410, 570], watchos: [184, 224] } as const;
 const [width, height] = SHAPES[kind];
 
 const phone: PhoneView = {
@@ -59,6 +60,7 @@ const client: PluginClient = {
     if (params.get('refused') === '1') {
       throw Object.assign(new Error('refused'), { status: 403, code: 'grant_required' });
     }
+    if (route === 'GET /v1/devices' && params.get('empty') === '1') return { phones: [] };
     if (route === 'GET /v1/devices')
       return { phones: [{ ...phone, holder: holder.current, heldByYou: holder.current === 'person' }] };
     if (route.endsWith('/control')) {
