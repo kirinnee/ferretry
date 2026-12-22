@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -128,70 +128,72 @@ const colours = async (tab: Page, selector: string, property: string): Promise<s
     { query: selector, name: property },
   );
 
-for (const size of SIZES)
-  for (const mode of ['light', 'dark'] as const)
-    describe(`the shared menu at ${size.name} in ${mode}`, () => {
-      it('has a >=3:1 edge against the page and readable rows; hover is a wash; the keyboard cursor draws a >=3:1 ring', async () => {
-        const { tab, close } = await open(size, mode);
-        try {
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-menu.png`) });
-          const page = await channels(tab, await colours(tab, 'body', 'background-color'));
-          const menu = await tab.evaluate(() => {
-            const element = document.querySelector('[role="menu"]') as HTMLElement;
-            const style = getComputedStyle(element);
-            return { edge: style.borderTopColor, bg: style.backgroundColor, width: style.borderTopWidth };
-          });
-          expect(Number.parseFloat(menu.width), 'the edge is drawn').toBeGreaterThanOrEqual(1);
-          const edge = await channels(tab, menu.edge);
-          expect(contrast(edge, page), 'the popover edge against the page (WCAG 1.4.11)').toBeGreaterThanOrEqual(3);
-          const surface = await channels(tab, menu.bg);
-          if (mode === 'dark')
-            expect(luminance(surface), 'a dark menu is raised off its page').toBeGreaterThan(luminance(page));
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). */
+for (const { size, mode } of cells(
+  SIZES.flatMap(size => (['light', 'dark'] as const).map(mode => ({ size, mode, width: size.width }))),
+))
+  describe(`the shared menu at ${size.name} in ${mode}`, () => {
+    it('has a >=3:1 edge against the page and readable rows; hover is a wash; the keyboard cursor draws a >=3:1 ring', async () => {
+      const { tab, close } = await open(size, mode);
+      try {
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-menu.png`) });
+        const page = await channels(tab, await colours(tab, 'body', 'background-color'));
+        const menu = await tab.evaluate(() => {
+          const element = document.querySelector('[role="menu"]') as HTMLElement;
+          const style = getComputedStyle(element);
+          return { edge: style.borderTopColor, bg: style.backgroundColor, width: style.borderTopWidth };
+        });
+        expect(Number.parseFloat(menu.width), 'the edge is drawn').toBeGreaterThanOrEqual(1);
+        const edge = await channels(tab, menu.edge);
+        expect(contrast(edge, page), 'the popover edge against the page (WCAG 1.4.11)').toBeGreaterThanOrEqual(3);
+        const surface = await channels(tab, menu.bg);
+        if (mode === 'dark')
+          expect(luminance(surface), 'a dark menu is raised off its page').toBeGreaterThan(luminance(page));
 
-          const row = tab.locator('[role="menuitem"]').nth(1);
-          const ink = await channels(tab, await row.evaluate(node => getComputedStyle(node).color));
-          expect(contrast(ink, surface), 'row text on the menu').toBeGreaterThanOrEqual(4.5);
+        const row = tab.locator('[role="menuitem"]').nth(1);
+        const ink = await channels(tab, await row.evaluate(node => getComputedStyle(node).color));
+        expect(contrast(ink, surface), 'row text on the menu').toBeGreaterThanOrEqual(4.5);
 
-          // Hover: a pointer over a row changes its fill (and is not the cursor's accent fill).
-          await row.hover();
-          const hovered = await channels(tab, await row.evaluate(node => getComputedStyle(node).backgroundColor));
-          expect(contrast(hovered, surface), 'a hovered row is distinguishable from the menu').toBeGreaterThan(1.05);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-menu-hover.png`) });
+        // Hover: a pointer over a row changes its fill (and is not the cursor's accent fill).
+        await row.hover();
+        const hovered = await channels(tab, await row.evaluate(node => getComputedStyle(node).backgroundColor));
+        expect(contrast(hovered, surface), 'a hovered row is distinguishable from the menu').toBeGreaterThan(1.05);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-menu-hover.png`) });
 
-          // Keyboard: the cursor row draws the shared focus ring, in the focus colour, >=3:1 against the row.
-          await tab.keyboard.press('ArrowDown');
-          await tab.keyboard.press('ArrowDown');
-          const ring = await tab.evaluate(() => {
-            const focused = document.activeElement as HTMLElement;
-            const style = getComputedStyle(focused);
-            return {
-              role: focused.getAttribute('role'),
-              style: style.outlineStyle,
-              width: style.outlineWidth,
-              color: style.outlineColor,
-              bg: style.backgroundColor,
-              ownColor: getComputedStyle(document.documentElement).getPropertyValue('--focus-color'),
-            };
-          });
-          expect(ring.role).toBe('menuitem');
-          expect(ring.style, 'a ring is drawn on the cursor row').toBe('solid');
-          expect(Number.parseFloat(ring.width), 'at least the 2px focus width').toBeGreaterThanOrEqual(2);
-          const ringColour = await channels(tab, ring.color);
-          expect(
-            contrast(ringColour, await channels(tab, ring.bg === 'rgba(0, 0, 0, 0)' ? menu.bg : ring.bg)),
-            'the ring against its row',
-          ).toBeGreaterThanOrEqual(3);
-          // ONE highlight: the pointer still rests on the other row, but only the keyboard row reads as active.
-          expect(
-            await row.evaluate(node => getComputedStyle(node).backgroundColor),
-            'a row the pointer rests on is not a second highlight while the ring is elsewhere',
-          ).toBe('rgba(0, 0, 0, 0)');
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-menu-focus.png`) });
-        } finally {
-          await close();
-        }
-      });
+        // Keyboard: the cursor row draws the shared focus ring, in the focus colour, >=3:1 against the row.
+        await tab.keyboard.press('ArrowDown');
+        await tab.keyboard.press('ArrowDown');
+        const ring = await tab.evaluate(() => {
+          const focused = document.activeElement as HTMLElement;
+          const style = getComputedStyle(focused);
+          return {
+            role: focused.getAttribute('role'),
+            style: style.outlineStyle,
+            width: style.outlineWidth,
+            color: style.outlineColor,
+            bg: style.backgroundColor,
+            ownColor: getComputedStyle(document.documentElement).getPropertyValue('--focus-color'),
+          };
+        });
+        expect(ring.role).toBe('menuitem');
+        expect(ring.style, 'a ring is drawn on the cursor row').toBe('solid');
+        expect(Number.parseFloat(ring.width), 'at least the 2px focus width').toBeGreaterThanOrEqual(2);
+        const ringColour = await channels(tab, ring.color);
+        expect(
+          contrast(ringColour, await channels(tab, ring.bg === 'rgba(0, 0, 0, 0)' ? menu.bg : ring.bg)),
+          'the ring against its row',
+        ).toBeGreaterThanOrEqual(3);
+        // ONE highlight: the pointer still rests on the other row, but only the keyboard row reads as active.
+        expect(
+          await row.evaluate(node => getComputedStyle(node).backgroundColor),
+          'a row the pointer rests on is not a second highlight while the ring is elsewhere',
+        ).toBe('rgba(0, 0, 0, 0)');
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-menu-focus.png`) });
+      } finally {
+        await close();
+      }
     });
+  });
 
 /**
  * EVERY theme, light and dark (the list is the families' `data-theme` ids; a family without a light palette of its own wears

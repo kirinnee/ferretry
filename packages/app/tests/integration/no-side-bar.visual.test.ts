@@ -20,7 +20,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -76,6 +76,8 @@ const VARIANTS = [
 ] as const;
 const SCHEMES = ['light', 'dark'] as const;
 type Variant = (typeof VARIANTS)[number];
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). */
+const GRID = cells(VARIANTS.flatMap(variant => SCHEMES.map(scheme => ({ variant, scheme, width: variant.width }))));
 
 const open = async (variant: Variant, scheme: (typeof SCHEMES)[number], path: string, ready: string) => {
   const context = await browser.newContext({
@@ -208,118 +210,102 @@ const shot = async (page: Page, variant: Variant, scheme: string, name: string):
 };
 
 describe('no accent side bar on a selected item', () => {
-  for (const variant of VARIANTS)
-    for (const scheme of SCHEMES) {
-      const where = `${variant.name} ${scheme}`;
+  for (const { variant, scheme } of GRID) {
+    const where = `${variant.name} ${scheme}`;
 
-      it(`the settings nav's current tab reads by fill and weight, not a bar (${where})`, async () => {
-        const { page, close } = await open(
-          variant,
-          scheme,
-          '/d/ws/settings/access/devices',
-          '[data-add-device-surface]',
-        );
-        try {
-          // A phone opens the list first; the desktop shows the nav beside the page.
-          const nav = '.fy-settings-nav';
-          if ((await page.locator(`${nav} .fy-tab--active, ${nav} [aria-current=page]`).count()) === 0)
-            await page
-              .waitForSelector(`${nav} .fy-tab--active, ${nav} [aria-current=page]`, { timeout: 10_000 })
-              .catch(() => {});
-          const measured = await probe(page, nav);
-          await shot(page, variant, scheme, 'settings-nav');
-          // A phone opens the list of tabs, where no tab is current yet; the desktop draws the nav beside the page.
-          if (!variant.phone) expect(measured.marked).toBeGreaterThan(0);
-          expect(measured.bars).toEqual([]);
-          if (!variant.phone) expect(measured.fills.some(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
-          if (!variant.phone) expect(Math.max(...measured.weights)).toBeGreaterThanOrEqual(600);
-        } finally {
-          await close();
-        }
-      });
+    it(`the settings nav's current tab reads by fill and weight, not a bar (${where})`, async () => {
+      const { page, close } = await open(variant, scheme, '/d/ws/settings/access/devices', '[data-add-device-surface]');
+      try {
+        // A phone opens the list first; the desktop shows the nav beside the page.
+        const nav = '.fy-settings-nav';
+        if ((await page.locator(`${nav} .fy-tab--active, ${nav} [aria-current=page]`).count()) === 0)
+          await page
+            .waitForSelector(`${nav} .fy-tab--active, ${nav} [aria-current=page]`, { timeout: 10_000 })
+            .catch(() => {});
+        const measured = await probe(page, nav);
+        await shot(page, variant, scheme, 'settings-nav');
+        // A phone opens the list of tabs, where no tab is current yet; the desktop draws the nav beside the page.
+        if (!variant.phone) expect(measured.marked).toBeGreaterThan(0);
+        expect(measured.bars).toEqual([]);
+        if (!variant.phone) expect(measured.fills.some(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
+        if (!variant.phone) expect(Math.max(...measured.weights)).toBeGreaterThanOrEqual(600);
+      } finally {
+        await close();
+      }
+    });
 
-      it(`an Access notice carries its tone as a dot, not a bar (${where})`, async () => {
-        const { page, close } = await open(
-          variant,
-          scheme,
-          '/d/ws/settings/access/security',
-          '[data-security-settings]',
-        );
-        try {
-          expect(await page.locator('.fy-acc-notice').count()).toBeGreaterThan(0);
-          const measured = await probe(page, '.fy-acc');
-          await shot(page, variant, scheme, 'access-notice');
-          expect(measured.marked).toBeGreaterThan(0);
-          expect(measured.bars).toEqual([]);
-          // A notice without an icon draws one 8px round dot before its sentence.
-          for (const dot of measured.dots) {
-            expect(dot.width).toBe(8);
-            expect(dot.height).toBe(8);
-          }
-        } finally {
-          await close();
+    it(`an Access notice carries its tone as a dot, not a bar (${where})`, async () => {
+      const { page, close } = await open(variant, scheme, '/d/ws/settings/access/security', '[data-security-settings]');
+      try {
+        expect(await page.locator('.fy-acc-notice').count()).toBeGreaterThan(0);
+        const measured = await probe(page, '.fy-acc');
+        await shot(page, variant, scheme, 'access-notice');
+        expect(measured.marked).toBeGreaterThan(0);
+        expect(measured.bars).toEqual([]);
+        // A notice without an icon draws one 8px round dot before its sentence.
+        for (const dot of measured.dots) {
+          expect(dot.width).toBe(8);
+          expect(dot.height).toBe(8);
         }
-      });
+      } finally {
+        await close();
+      }
+    });
 
-      it(`the Secrets "names a secret this daemon does not hold" notice is a fill, not a bar (${where})`, async () => {
-        const { page, close } = await open(
-          variant,
-          scheme,
-          '/d/ws/settings/vault/secrets',
-          '[data-testid="secrets-unresolved"]',
-        );
-        try {
-          const measured = await probe(page, '[data-testid="secrets-card"]');
-          await shot(page, variant, scheme, 'secrets-notice');
-          expect(measured.marked).toBe(1);
-          expect(measured.bars).toEqual([]);
-          expect(measured.fills.every(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
-        } finally {
-          await close();
-        }
-      });
+    it(`the Secrets "names a secret this daemon does not hold" notice is a fill, not a bar (${where})`, async () => {
+      const { page, close } = await open(
+        variant,
+        scheme,
+        '/d/ws/settings/vault/secrets',
+        '[data-testid="secrets-unresolved"]',
+      );
+      try {
+        const measured = await probe(page, '[data-testid="secrets-card"]');
+        await shot(page, variant, scheme, 'secrets-notice');
+        expect(measured.marked).toBe(1);
+        expect(measured.bars).toEqual([]);
+        expect(measured.fills.every(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
+      } finally {
+        await close();
+      }
+    });
 
-      it(`the lit column of a layout preview is a fill, not a bar (${where})`, async () => {
-        const { page, close } = await open(variant, scheme, '/d/ws/settings/layouts/layout', '.fy-ls-col');
-        try {
-          const measured = await probe(page, '.fy-ls-col');
-          await shot(page, variant, scheme, 'layout-preview');
-          expect(measured.marked).toBeGreaterThan(0);
-          expect(measured.bars).toEqual([]);
-          expect(measured.fills.some(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
-        } finally {
-          await close();
-        }
-      });
+    it(`the lit column of a layout preview is a fill, not a bar (${where})`, async () => {
+      const { page, close } = await open(variant, scheme, '/d/ws/settings/layouts/layout', '.fy-ls-col');
+      try {
+        const measured = await probe(page, '.fy-ls-col');
+        await shot(page, variant, scheme, 'layout-preview');
+        expect(measured.marked).toBeGreaterThan(0);
+        expect(measured.bars).toEqual([]);
+        expect(measured.fills.some(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
+      } finally {
+        await close();
+      }
+    });
 
-      it(`an open or kept conversation row is a fill, not a bar (${where})`, async () => {
-        const { page, close } = await open(
-          variant,
-          scheme,
-          '/d/ws/settings/access/devices',
-          '[data-add-device-surface]',
-        );
-        try {
-          await page.evaluate(() => {
-            const list = document.createElement('ul');
-            list.id = 'convo-probe';
-            list.style.cssText =
-              'position:fixed;inset:16px auto auto 16px;width:320px;margin:0;padding:0;list-style:none;z-index:99;background:var(--surface)';
-            list.innerHTML = [
-              '<li class="fy-convo-item" data-open><div class="fy-convo-row"><span class="fy-convo-title">Fix the shop-cart page</span></div></li>',
-              '<li class="fy-convo-item" data-selected><div class="fy-convo-row"><span class="fy-convo-title">Notes day</span></div></li>',
-              '<li class="fy-convo-item"><div class="fy-convo-row"><span class="fy-convo-title">Plain row</span></div></li>',
-            ].join('');
-            document.body.append(list);
-          });
-          const measured = await probe(page, '#convo-probe');
-          await shot(page, variant, scheme, 'conversation-links');
-          expect(measured.marked).toBe(2);
-          expect(measured.bars).toEqual([]);
-          expect(measured.fills.every(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
-        } finally {
-          await close();
-        }
-      });
-    }
+    it(`an open or kept conversation row is a fill, not a bar (${where})`, async () => {
+      const { page, close } = await open(variant, scheme, '/d/ws/settings/access/devices', '[data-add-device-surface]');
+      try {
+        await page.evaluate(() => {
+          const list = document.createElement('ul');
+          list.id = 'convo-probe';
+          list.style.cssText =
+            'position:fixed;inset:16px auto auto 16px;width:320px;margin:0;padding:0;list-style:none;z-index:99;background:var(--surface)';
+          list.innerHTML = [
+            '<li class="fy-convo-item" data-open><div class="fy-convo-row"><span class="fy-convo-title">Fix the shop-cart page</span></div></li>',
+            '<li class="fy-convo-item" data-selected><div class="fy-convo-row"><span class="fy-convo-title">Notes day</span></div></li>',
+            '<li class="fy-convo-item"><div class="fy-convo-row"><span class="fy-convo-title">Plain row</span></div></li>',
+          ].join('');
+          document.body.append(list);
+        });
+        const measured = await probe(page, '#convo-probe');
+        await shot(page, variant, scheme, 'conversation-links');
+        expect(measured.marked).toBe(2);
+        expect(measured.bars).toEqual([]);
+        expect(measured.fills.every(fill => fill !== 'rgba(0, 0, 0, 0)')).toBe(true);
+      } finally {
+        await close();
+      }
+    });
+  }
 });

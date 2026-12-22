@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -72,6 +72,12 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 type Viewport = (typeof VIEWPORTS)[number];
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. */
+const SAMPLE = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(mode => ({ viewport, mode, width: viewport.width }))),
+);
+const modesAt = (viewport: Viewport): readonly ('light' | 'dark')[] =>
+  SAMPLE.filter(row => row.viewport.phone === viewport.phone).map(row => row.mode);
 
 const open = async (viewport: Viewport, mode: 'light' | 'dark', query: string, ready: string) => {
   const context = await browser.newContext({
@@ -103,36 +109,35 @@ const shot = async (tab: Page, name: string): Promise<void> => {
 };
 
 describe('a ferret with a pending ask', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const) {
-      it(`at ${viewport.name} in ${mode}: agenda mode on — the Agenda pill sits above the composer and counts the ask`, async () => {
-        const { tab, close } = await open(viewport, mode, 'agenda=on&asks=2', '[data-agenda-line]');
-        try {
-          await shot(tab, `${viewport.name}-${mode}-agenda-on`);
-          const pill = await tab.evaluate(() => {
-            const line = document.querySelector('[data-agenda-line]')?.getBoundingClientRect();
-            const composer = document
-              .querySelector('[data-session-input] textarea, [data-session-input] [contenteditable]')
-              ?.getBoundingClientRect();
-            return {
-              text: document.querySelector('[data-agenda-line]')?.textContent ?? '',
-              lineBottom: line?.bottom ?? -1,
-              composerTop: composer?.top ?? -1,
-            };
-          });
-          expect(pill.text).toContain('2 need you');
-          expect(pill.lineBottom, 'the pill is above the composer').toBeLessThanOrEqual(pill.composerTop);
-          // The line is drawn, so the toggle (a desk has one; a phone has chips instead) carries no badge.
-          expect(await tab.locator('[data-side-toggle-count]').count(), 'no badge beside the pill').toBe(0);
-          if (!viewport.phone)
-            expect(await tab.locator('[data-side-toggle]').getAttribute('aria-label')).toBe('Show side panels');
-        } finally {
-          await close();
-        }
-      });
-    }
+  for (const { viewport, mode } of SAMPLE) {
+    it(`at ${viewport.name} in ${mode}: agenda mode on — the Agenda pill sits above the composer and counts the ask`, async () => {
+      const { tab, close } = await open(viewport, mode, 'agenda=on&asks=2', '[data-agenda-line]');
+      try {
+        await shot(tab, `${viewport.name}-${mode}-agenda-on`);
+        const pill = await tab.evaluate(() => {
+          const line = document.querySelector('[data-agenda-line]')?.getBoundingClientRect();
+          const composer = document
+            .querySelector('[data-session-input] textarea, [data-session-input] [contenteditable]')
+            ?.getBoundingClientRect();
+          return {
+            text: document.querySelector('[data-agenda-line]')?.textContent ?? '',
+            lineBottom: line?.bottom ?? -1,
+            composerTop: composer?.top ?? -1,
+          };
+        });
+        expect(pill.text).toContain('2 need you');
+        expect(pill.lineBottom, 'the pill is above the composer').toBeLessThanOrEqual(pill.composerTop);
+        // The line is drawn, so the toggle (a desk has one; a phone has chips instead) carries no badge.
+        expect(await tab.locator('[data-side-toggle-count]').count(), 'no badge beside the pill').toBe(0);
+        if (!viewport.phone)
+          expect(await tab.locator('[data-side-toggle]').getAttribute('aria-label')).toBe('Show side panels');
+      } finally {
+        await close();
+      }
+    });
+  }
 
-  for (const mode of ['light', 'dark'] as const)
+  for (const mode of modesAt(VIEWPORTS[0]))
     it(`at 1280 in ${mode}: agenda mode off — no line, and the closed side toggle carries the count`, async () => {
       const { tab, close } = await open(VIEWPORTS[0], mode, 'agenda=off&asks=3', '[data-side-toggle-count]');
       try {
@@ -152,7 +157,7 @@ describe('a ferret with a pending ask', () => {
       }
     });
 
-  for (const mode of ['light', 'dark'] as const)
+  for (const mode of modesAt(VIEWPORTS[1]))
     it(`at 390 in ${mode}: agenda mode off — the phone has chips, no toggle, and the page does not overflow`, async () => {
       const { tab, close } = await open(VIEWPORTS[1], mode, 'agenda=off&asks=3', '[data-session-input]');
       try {

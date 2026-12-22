@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -104,7 +104,7 @@ const boxes = async (tab: Page, selector: string): Promise<Box[]> =>
   }, selector);
 
 describe('C59 the shared answer row', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: ActionRow, two answers: phone stacked full width, desktop the two ends of one row, one size`, async () => {
       const { tab, close } = await open(variant, 'row');
       try {

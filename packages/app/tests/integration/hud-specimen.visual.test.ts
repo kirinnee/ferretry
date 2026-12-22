@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { COLOUR_TOOLS, type ColourTools, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, COLOUR_TOOLS, type ColourTools, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -71,6 +71,10 @@ const WIDTHS = [
 const PALETTES = ['studio', 'mission', 'neo', 'hacker', 'vaporwave', 'vintage', 'contrast'] as const;
 const SHOT_PALETTES = new Set<string>(['studio', 'vaporwave', 'vintage']);
 const MODES = ['light', 'dark'] as const;
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. A palette is a state, so every palette keeps its cells. */
+const SAMPLE = cells(WIDTHS.flatMap(width => MODES.map(mode => ({ width: width.width, mode }))));
+const modesAt = (width: (typeof WIDTHS)[number]) =>
+  SAMPLE.filter(row => row.width === width.width).map(row => row.mode);
 
 const open = async (
   width: (typeof WIDTHS)[number],
@@ -109,7 +113,7 @@ const shot = async (tab: Page, name: string): Promise<void> => {
 describe('the HUD specimen', () => {
   for (const width of WIDTHS) {
     for (const palette of PALETTES) {
-      for (const mode of MODES) {
+      for (const mode of modesAt(width)) {
         const name = `${width.width}-${palette}-${mode}`;
         it(`${name}: no overflow, panel brackets, scan-lines under the content, Orbitron labels, readable body text`, async () => {
           const { tab, problems, close } = await open(width, palette, mode, '', 'on');
@@ -170,7 +174,7 @@ describe('the HUD specimen states', () => {
     '[role="radiogroup"] label:has(input:not(:checked))',
   ] as const;
   for (const palette of PALETTES)
-    for (const mode of MODES) {
+    for (const mode of modesAt(WIDTHS[0])) {
       it(`${palette}-${mode}: a focused control draws a ring of at least 2px and 3:1; hover and press are shot`, async () => {
         const { tab, close } = await open(WIDTHS[0], palette, mode);
         try {

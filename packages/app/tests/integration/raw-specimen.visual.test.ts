@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { PALETTE_IDS } from '../../src/theme/catalog.ts';
-import { COLOUR_TOOLS, type ColourTools, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, COLOUR_TOOLS, type ColourTools, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -95,6 +95,9 @@ afterAll(async () => {
 const DESKTOP = { width: 1_280, height: 900, phone: false } as const;
 const PHONE = { width: 390, height: 1_840, phone: true } as const;
 const MODES = ['light', 'dark'] as const;
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. A palette is a state, so every palette keeps its cells. */
+const SAMPLE = cells([DESKTOP, PHONE].flatMap(view => MODES.map(mode => ({ view, mode, width: view.width }))));
+const modesAt = (view: typeof DESKTOP | typeof PHONE) => SAMPLE.filter(row => row.view === view).map(row => row.mode);
 /** Every palette is checked on the desktop page; the phone page (the overflow risk) on a spread of three. */
 const PHONE_PALETTES = ['neo', 'studio', 'hacker'] as const;
 
@@ -126,8 +129,8 @@ const shot = async (tab: Page, name: string): Promise<void> => {
 
 describe('the Raw Brutalism specimen', () => {
   const cases = [
-    ...PALETTE_IDS.flatMap(palette => MODES.map(mode => ({ view: DESKTOP, palette, mode }))),
-    ...PHONE_PALETTES.flatMap(palette => MODES.map(mode => ({ view: PHONE, palette, mode }))),
+    ...PALETTE_IDS.flatMap(palette => modesAt(DESKTOP).map(mode => ({ view: DESKTOP, palette, mode }))),
+    ...PHONE_PALETTES.flatMap(palette => modesAt(PHONE).map(mode => ({ view: PHONE, palette, mode }))),
   ];
   for (const { view, palette, mode } of cases) {
     const name = `${view.width}-${palette}-${mode}`;
@@ -220,7 +223,7 @@ describe('the Raw Brutalism specimen focus', () => {
     '[role="radiogroup"] label:has(input:not(:checked))',
   ] as const;
   for (const palette of FOCUS_PALETTES)
-    for (const mode of MODES) {
+    for (const mode of modesAt(DESKTOP)) {
       it(`${palette}-${mode}: a focused control draws a ring of at least 2px and 3:1`, async () => {
         const { tab, close } = await open(DESKTOP, 'raw', palette, mode);
         try {

@@ -20,7 +20,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { LOADING_FADE_MS, LOADING_MIN_MS } from '../../src/ui/loading-gate.ts';
-import { NEXT_SPINNER_LOG, type NextSpinnerRun, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import {
+  cells,
+  NEXT_SPINNER_LOG,
+  type NextSpinnerRun,
+  sceneBuilder,
+  sharedChromium,
+} from '../support/browser/index.ts';
 import { actionsUnderColumn, columnCentre } from '../support/browser/stepper-layout.ts';
 
 setDefaultTimeout(60_000);
@@ -85,6 +91,8 @@ const VARIANTS: readonly Viewport[] = [
   { name: '390-light', width: 390, height: 800, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 800, phone: true, scheme: 'dark' },
 ];
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). */
+const SAMPLE = cells(VARIANTS);
 
 const open = async (variant: Viewport, scene: string) => {
   const context = await browser.newContext({
@@ -176,7 +184,7 @@ const near = (actual: number, expected: number, tolerance: number): void => {
 };
 
 describe('r11 O2: step page layout, stacked choices left and demo right', () => {
-  for (const variant of VARIANTS.filter(v => !v.phone)) {
+  for (const variant of SAMPLE.filter(v => !v.phone)) {
     it(`${variant.name}: cards stack in one column, demo on the right, footer buttons are as wide as their labels, 12px apart, 44px tall`, async () => {
       const { tab, problems, close } = await open(variant, 'stack');
       try {
@@ -229,7 +237,7 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
     });
   }
 
-  for (const variant of VARIANTS.filter(v => v.phone)) {
+  for (const variant of SAMPLE.filter(v => v.phone)) {
     it(`${variant.name}: demo above the first card and <= 140px, actions stacked (Next full width, 48px, on top), no horizontal scroll`, async () => {
       const { tab, problems, close } = await open(variant, 'stack');
       try {
@@ -327,7 +335,7 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
   }
 
   // C59 O8-4c: a step that is busy (onboarding's cover) draws the page loader in the middle of the area between the heading and the footer.
-  for (const variant of VARIANTS)
+  for (const variant of SAMPLE)
     it(`${variant.name}: the busy loader sits in the vertical middle of the step's area, not at the top`, async () => {
       const { tab, close } = await open(variant, 'covered');
       try {
@@ -445,7 +453,7 @@ describe('r11-1c C3: the Next button spinner is gated like a page loader', () =>
 });
 
 describe('O11 R5 (O8-2): one column and one footer on every page', () => {
-  for (const variant of VARIANTS.filter(v => !v.phone)) {
+  for (const variant of SAMPLE.filter(v => !v.phone)) {
     it(`${variant.name}: a page with a demo and a page with none put the heading, the choices and Next in the same place`, async () => {
       const place = async (scene: string) => {
         const { tab, close } = await open(variant, scene);

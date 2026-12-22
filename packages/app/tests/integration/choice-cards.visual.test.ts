@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -201,7 +201,7 @@ describe('ChoiceCards layout', () => {
     }
   });
 
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     for (const count of [2, 3, 5]) {
       it(`${variant.name}: ${count} cards, no page overflow, shot`, async () => {
         const { tab, problems, close } = await open(variant, `&scene=cards&n=${count}`);
@@ -317,7 +317,7 @@ describe('ChoiceCards motion in the real CSS', () => {
 });
 
 describe('StepPageFrame in a real browser', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: footer buttons are >= 44px tall, ${variant.phone ? 'sticky and in view' : 'right aligned'}`, async () => {
       const { tab, problems, close } = await open(variant, variant.phone ? '&scene=frame&tall=1' : '&scene=frame');
       try {

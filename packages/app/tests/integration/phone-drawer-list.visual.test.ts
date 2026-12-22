@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -67,6 +67,13 @@ afterAll(async () => {
 type Viewport = { readonly name: string; readonly width: number; readonly height: number; readonly phone: boolean };
 const PHONE: Viewport = { name: '390', width: 390, height: 844, phone: true };
 const WIDE: Viewport = { name: '1280', width: 1_280, height: 800, phone: false };
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. */
+const SAMPLE = cells(
+  [PHONE, WIDE].flatMap(viewport =>
+    (['light', 'dark'] as const).map(mode => ({ viewport, mode, width: viewport.width })),
+  ),
+);
+const modesAt = (viewport: Viewport) => SAMPLE.filter(row => row.viewport === viewport).map(row => row.mode);
 // A Galaxy Fold: folded (344 wide), unfolded (673 to 884 wide, either side of the 768 phone/wide line), both ways up.
 const FOLD: readonly Viewport[] = [
   [344, 882],
@@ -169,7 +176,7 @@ describe('exactly ONE ferret list is on screen at every width, the Ferrets page 
         }
       });
   it('1280: the Ferrets page says where the list is, in light and dark', async () => {
-    for (const mode of ['light', 'dark'] as const) {
+    for (const mode of modesAt(WIDE)) {
       const { tab, close } = await open(WIDE, '/d/ws/ferrets', mode);
       try {
         await tab.waitForSelector('.fy-drawer [data-sbar-session]', { timeout: 3_000 }).catch(() => undefined);
@@ -181,7 +188,7 @@ describe('exactly ONE ferret list is on screen at every width, the Ferrets page 
     }
   });
   it('390: the Ferrets page keeps its own list under a shut menu, in light and dark', async () => {
-    for (const mode of ['light', 'dark'] as const) {
+    for (const mode of modesAt(PHONE)) {
       const { tab, close } = await open(PHONE, '/d/ws/ferrets', mode, false);
       try {
         await tab.waitForSelector('[data-ferret-list]', { timeout: 3_000 }).catch(() => undefined);
@@ -223,7 +230,7 @@ describe('the drawer lists the ferrets', () => {
     { viewport: WIDE, path: '/d/ws/ferrets', page: 'the Ferrets page' },
   ] as const;
   for (const { viewport, path, page } of cases)
-    for (const mode of ['light', 'dark'] as const)
+    for (const mode of modesAt(viewport))
       it(`${viewport.name}, ${mode}: on ${page} the drawer's list holds the active and the ended ferrets, in their projects`, async () => {
         const { tab, close } = await open(viewport, path, mode);
         try {

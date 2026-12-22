@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -67,6 +67,9 @@ const VIEWPORTS = [
 type Viewport = { readonly name: string; readonly width: number; readonly height: number; readonly phone: boolean };
 const INSETS = [0, 34] as const;
 const MODES = ['light', 'dark'] as const;
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. An inset is a state, so every inset keeps its cells. */
+const SAMPLE = cells(VIEWPORTS.flatMap(viewport => MODES.map(mode => ({ width: viewport.width, mode }))));
+const modesAt = (viewport: Viewport) => SAMPLE.filter(row => row.width === viewport.width).map(row => row.mode);
 
 const open = async (viewport: Viewport, inset: number, mode: (typeof MODES)[number], path: string, ready: string) => {
   const browser = await sharedChromium();
@@ -124,7 +127,7 @@ const shot = async (tab: Page, name: string): Promise<void> => {
 describe('the home indicator is paid once', () => {
   for (const viewport of VIEWPORTS) {
     for (const inset of INSETS) {
-      for (const mode of MODES) {
+      for (const mode of modesAt(viewport)) {
         it(`${viewport.name}, inset ${inset}, ${mode}: the composer's surface runs to the screen edge and its field sits one inset above it`, async () => {
           const { tab, close } = await open(
             viewport,
@@ -168,7 +171,7 @@ describe('the home indicator is paid once', () => {
 
 describe('every other surface that meets the bottom edge pays the home indicator once', () => {
   for (const inset of INSETS) {
-    for (const mode of MODES) {
+    for (const mode of modesAt(VIEWPORTS[0])) {
       it(`390, inset ${inset}, ${mode}: a screen that ends in content stops one inset above the edge (the shell pays it)`, async () => {
         const { tab, close } = await open(VIEWPORTS[0], inset, mode, '/d/ws/agenda?relay=0', 'main');
         try {
@@ -233,7 +236,7 @@ const edges = async (tab: Page) =>
 
 describe('the phone with the Bottom bar setting pays the home indicator once, in the bar', () => {
   for (const inset of INSETS) {
-    for (const mode of MODES) {
+    for (const mode of modesAt(VIEWPORTS[0])) {
       it(`390, bottom bar, inset ${inset}, ${mode}: the bar reaches the edge and pays max(8, inset); the composer above it pays only its own padding`, async () => {
         const { tab, close } = await open(
           VIEWPORTS[0],
@@ -284,7 +287,7 @@ describe('the wide layout with an inset (a tablet) lets every column reach the e
   ] as const;
   for (const viewport of WIDE_VIEWPORTS) {
     for (const inset of INSETS) {
-      for (const mode of MODES) {
+      for (const mode of modesAt(VIEWPORTS[1])) {
         it(`${viewport.name}, inset ${inset}, ${mode}: the sidebar and the page column run to the screen edge, each padding its content by the inset`, async () => {
           const { tab, close } = await open(viewport, inset, mode, '/d/ws/agenda?relay=0', 'main');
           try {
