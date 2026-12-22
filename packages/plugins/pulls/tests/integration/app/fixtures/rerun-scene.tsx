@@ -12,7 +12,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { CiRunPage } from '../../../../app/features/ci-run/ci-run-page.tsx';
 import { CiTab } from '../../../../app/features/ci-run/ci-runs-list.tsx';
-import type { CiClient } from '../../../../app/features/ci-run/ci-api.ts';
+import type { PullsClient } from '../../../../app/lib/client.ts';
 import type { CiRun } from '../../../../contract/wire.ts';
 import { checkRun, failedRun, NOW, passingRun } from '../../../fixtures/ci-run-views.ts';
 import { CANCELLED_RUN } from '../../../fixtures/flame-runs.ts';
@@ -31,7 +31,7 @@ const red: CiRun =
   which === 'cancelled' ? CANCELLED_RUN : which === 'check' ? { ...checkRun(), status: 'failed' } : failedRun();
 const all: readonly CiRun[] = [failedRun(), passingRun(), { ...checkRun(), id: 4242, status: 'failed' }];
 
-const client: CiClient = {
+const client: PullsClient = {
   call: (async (route: string) => {
     if (route === RERUN) {
       if (answer === 'refused')
@@ -41,7 +41,7 @@ const client: CiClient = {
       return answer === 'unknown' ? { kind: 'unknown' } : { kind: 'sent', replayed: false };
     }
     return route.includes('/runs/:runId') ? red : all;
-  }) as CiClient['call'],
+  }) as PullsClient['call'],
 };
 
 const scope = { project: '11111111-1111-4111-8111-111111111111', repo: { owner: 'octo', name: 'hello' } };

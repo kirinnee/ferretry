@@ -9,7 +9,7 @@
  */
 import { createRoot } from 'react-dom/client';
 import { PullFilesView } from '../../../app/features/diff/index.ts';
-import type { PullsClient } from '../../../app/features/diff/use-pull-files.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { tickStorageKey, viewedKey } from '../../../app/features/diff/viewed.ts';
 import type { PullFile, PullFilesAnswer } from '../../../contract/index.ts';
 

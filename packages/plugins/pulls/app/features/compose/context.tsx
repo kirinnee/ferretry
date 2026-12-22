@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext } from 'react';
 import type { PendingComment, PosterAnswer } from '../../../contract/index.ts';
 import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
-import type { PullAddress, PullsClient } from './api.ts';
+import type { PullAddress, PullsClient } from '../../lib/client.ts';
 import type { PendingEntry } from './pending.ts';
 import type { DiffRange } from './quote.ts';
 

@@ -1,1 +1,1 @@
-export { type DetailDeps, detailHandler } from './routes.ts';
+export { detailHandler } from './routes.ts';

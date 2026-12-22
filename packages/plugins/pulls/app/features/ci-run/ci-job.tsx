@@ -20,7 +20,8 @@ import {
   STEPS_FIRST_PAGE,
   stepSpan,
 } from './ci-format.ts';
-import type { CiClient, CiScope } from './ci-api.ts';
+import type { PullsClient } from '../../lib/client.ts';
+import type { CiScope } from './ci-api.ts';
 import { JobLogView } from './ci-log.tsx';
 import { STATUS_FILL, StatusIcon, STATUS_TEXT } from './ci-status.tsx';
 
@@ -111,7 +112,7 @@ export interface CiJobViewProps {
   /** The step number that took longest in the whole run, when it is in this job. */
   readonly slowestStep: number | undefined;
   /** What reads a log; with it, a failed job offers "Show log". Without it the job only links to GitHub. */
-  readonly logs?: { readonly client: CiClient; readonly scope: CiScope };
+  readonly logs?: { readonly client: PullsClient; readonly scope: CiScope };
 }
 
 export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, logs }: CiJobViewProps) {

@@ -8,7 +8,7 @@
  */
 import { ScreenHrefProvider } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
-import type { ReleasesClient } from '../../../../app/features/releases/api.ts';
+import type { PullsClient } from '../../../../app/lib/client.ts';
 import { ReleasesSection } from '../../../../app/features/releases/releases-section.tsx';
 import { ReleasesAnswerSchema } from '../../../../contract/index.ts';
 
@@ -97,12 +97,12 @@ const long = [
   },
 ];
 
-const client: ReleasesClient = {
+const client: PullsClient = {
   call: (async (route: string) => {
     if (route === 'GET /v1/pulls/:project/releases')
       return ReleasesAnswerSchema.parse({ project: PROJECT, repos: kind === 'long' ? long : states });
     throw new Error(`unexpected ${route}`);
-  }) as ReleasesClient['call'],
+  }) as PullsClient['call'],
 };
 
 const root = document.getElementById('root');

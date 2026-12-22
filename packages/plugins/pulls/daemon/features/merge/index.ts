@@ -1,1 +1,1 @@
-export { type MergeServices, mergeHandlers } from './routes.ts';
+export { mergeHandlers } from './routes.ts';

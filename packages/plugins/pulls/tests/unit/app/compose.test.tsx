@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { useState } from 'react';
 import { interact, type Mounted, mount, must, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { PullPageAnswerSchema, type ReviewThread } from '../../../contract/index.ts';
-import type { PullAddress, PullsClient } from '../../../app/features/compose/api.ts';
+import type { PullAddress, PullsClient } from '../../../app/lib/client.ts';
 import { useCompose } from '../../../app/features/compose/context.tsx';
 import { ComposeDock, OpenComment } from '../../../app/features/compose/index.ts';
 import { ReplyBox } from '../../../app/features/compose/reply-box.tsx';

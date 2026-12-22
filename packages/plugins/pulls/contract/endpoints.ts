@@ -46,7 +46,6 @@ const TINY = 1024;
 
 /** What `PATCH /v1/pulls/watch/:project` answers. Only `held` is read: the screen reads the truth again after a change. */
 export const WatchPatchAnswerSchema = z.looseObject({ held: z.array(z.string().max(500)).max(20).optional() });
-export type WatchPatchAnswer = z.infer<typeof WatchPatchAnswerSchema>;
 
 export const WatchEndpoints = endpoints({
   /** Every project's watch. `?passive=1` reads without counting as an open screen. */
@@ -81,7 +80,7 @@ export const WebhookEndpoints = endpoints({
 
 // ─── CI ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const CiRunsAnswerSchema = z.array(CiRunSchema).max(256);
+const CiRunsAnswerSchema = z.array(CiRunSchema).max(256);
 
 export const CiEndpoints = endpoints({
   /** `?pr=<n>` or `?branch=<name>`: every run of that head commit, newest first. */
@@ -112,10 +111,7 @@ export const PullEndpoints = endpoints({
   branches: endpoint('GET /v1/pulls/:project/:repo/branches', { response: BranchPullsAnswerSchema, names }),
   releases: endpoint('GET /v1/pulls/:project/releases', { response: ReleasesAnswerSchema, names }),
   issues: endpoint('GET /v1/pulls/:project/issues', { response: IssuesAnswerSchema, names }),
-  issue: endpoint('GET /v1/pulls/:project/:repo/issues/:number', {
-    response: IssuePageAnswerSchema,
-    names: { ...names, number: 'number' },
-  }),
+  issue: endpoint('GET /v1/pulls/:project/:repo/issues/:number', { response: IssuePageAnswerSchema, names }),
   /** A Board card made from an issue: `201` when new, `200` when the issue already has one. */
   makeCard: endpoint('POST /v1/pulls/:project/:repo/issues/:number/task', {
     request: MakeCardRequestSchema,
