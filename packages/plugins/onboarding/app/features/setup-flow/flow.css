@@ -159,9 +159,11 @@
   color: var(--warn);
 }
 
-/* "Decide later" is a way out a person must find with a thumb: a real 44px button, not a link line. */
+/* "Decide later" is a way out a person must find with a thumb: a real 44px button on its own line, not a link line. */
 :root .fy-decide-later {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
+  margin-top: 8px;
   align-items: center;
   min-height: 44px;
   padding: 0 12px;
