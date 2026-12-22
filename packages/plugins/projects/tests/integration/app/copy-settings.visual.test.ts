@@ -159,7 +159,7 @@ const GRID = [
   )
   .map(row => ({ ...row, width: row.viewport.width }));
 
-for (const { look, viewport, scheme } of cells(GRID))
+for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
   describe(`copy settings: ${look.style} ${viewport.name} ${scheme}`, () => {
     for (const state of STATES)
       it(state.name, () =>

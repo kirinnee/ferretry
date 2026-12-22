@@ -122,14 +122,14 @@ const ROWS = [
     return entry === undefined
       ? []
       : [
-          { entry, width: 390, mode: phone },
-          { entry, width: 1_440, mode: phone === 'light' ? 'dark' : 'light' },
+          { look: entry, width: 390, mode: phone },
+          { look: entry, width: 1_440, mode: phone === 'light' ? 'dark' : 'light' },
         ];
   }),
   ...STYLES.flatMap(entry =>
-    WIDTHS.flatMap(width => (['light', 'dark'] as const).map(mode => ({ entry, width, mode }))),
+    WIDTHS.flatMap(width => (['light', 'dark'] as const).map(mode => ({ look: entry, width, mode }))),
   ),
-] as readonly { readonly entry: (typeof STYLES)[number]; readonly width: number; readonly mode: 'light' | 'dark' }[];
+] as readonly { readonly look: (typeof STYLES)[number]; readonly width: number; readonly mode: 'light' | 'dark' }[];
 
 /** The sampled rows grouped back into one page per width x scheme, each walking its looks on that live page. */
 const groups = (): readonly {
@@ -138,10 +138,10 @@ const groups = (): readonly {
   readonly looks: readonly (typeof STYLES)[number][];
 }[] => {
   const out: { width: number; mode: 'light' | 'dark'; looks: (typeof STYLES)[number][] }[] = [];
-  for (const row of cells(ROWS)) {
+  for (const row of cells(ROWS, { sample: ['look'] })) {
     const found = out.find(group => group.width === row.width && group.mode === row.mode);
-    if (found === undefined) out.push({ width: row.width, mode: row.mode, looks: [row.entry] });
-    else if (!found.looks.includes(row.entry)) found.looks.push(row.entry);
+    if (found === undefined) out.push({ width: row.width, mode: row.mode, looks: [row.look] });
+    else if (!found.looks.includes(row.look)) found.looks.push(row.look);
   }
   return out;
 };

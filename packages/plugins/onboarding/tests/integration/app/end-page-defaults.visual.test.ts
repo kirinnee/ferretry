@@ -147,11 +147,11 @@ const measureLook = async (
  */
 const LEAD = ['genz', 'neumorphism'] as const;
 const LOOK_ROWS = [
-  { entry: STYLES.find(entry => entry.id === LEAD[0]), width: 390, mode: 'light' },
-  { entry: STYLES.find(entry => entry.id === LEAD[1]), width: 1_440, mode: 'dark' },
-  ...STYLES.flatMap(entry => WIDTHS.flatMap(width => MODES.map(mode => ({ entry, width, mode })))),
-].filter(row => row.entry !== undefined) as readonly {
-  readonly entry: (typeof STYLES)[number];
+  { look: STYLES.find(entry => entry.id === LEAD[0]), width: 390, mode: 'light' },
+  { look: STYLES.find(entry => entry.id === LEAD[1]), width: 1_440, mode: 'dark' },
+  ...STYLES.flatMap(entry => WIDTHS.flatMap(width => MODES.map(mode => ({ look: entry, width, mode })))),
+].filter(row => row.look !== undefined) as readonly {
+  readonly look: (typeof STYLES)[number];
   readonly width: number;
   readonly mode: 'light' | 'dark';
 }[];
@@ -159,10 +159,10 @@ const LOOK_ROWS = [
 /** The sampled rows grouped into one page per width x scheme, each walking its looks on that live page. */
 const pages = (): readonly { width: number; mode: 'light' | 'dark'; looks: (typeof STYLES)[number][] }[] => {
   const out: { width: number; mode: 'light' | 'dark'; looks: (typeof STYLES)[number][] }[] = [];
-  for (const row of cells(LOOK_ROWS)) {
+  for (const row of cells(LOOK_ROWS, { sample: ['look'] })) {
     const found = out.find(group => group.width === row.width && group.mode === row.mode);
-    if (found === undefined) out.push({ width: row.width, mode: row.mode, looks: [row.entry] });
-    else if (!found.looks.includes(row.entry)) found.looks.push(row.entry);
+    if (found === undefined) out.push({ width: row.width, mode: row.mode, looks: [row.look] });
+    else if (!found.looks.includes(row.look)) found.looks.push(row.look);
   }
   return out;
 };

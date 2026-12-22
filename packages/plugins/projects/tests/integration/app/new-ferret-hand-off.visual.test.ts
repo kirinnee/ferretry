@@ -313,11 +313,12 @@ describe('New ferret on a phone: every control is a 44 px touch target, and the 
 const BROWSE_ROWS = cells(
   [...STYLES]
     .sort((a, b) => Number(b === 'neumorphism') - Number(a === 'neumorphism'))
-    .flatMap(style => CELLS.map(cell => ({ ...cell, style }))),
+    .flatMap(look => CELLS.map(cell => ({ ...cell, look }))),
+  { sample: ['look'] },
 );
 
 describe('New ferret: Browse… opens the folder finder, whose toolbar fits the screen in every style', () => {
-  for (const { viewport, scheme, style } of BROWSE_ROWS)
+  for (const { viewport, scheme, look: style } of BROWSE_ROWS)
     it(`keeps every toolbar control on screen at a 44x44 touch size (${viewport.name}, ${scheme}, ${style})`, () =>
       withTab(viewport, scheme, style, async (tab, shot) => {
         await modeButton(tab, 'Folder').click();

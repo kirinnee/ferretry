@@ -275,7 +275,7 @@ const uniqueRows = GRID.filter(
     ) === index,
 );
 
-for (const { look, viewport, scheme } of cells(uniqueRows))
+for (const { look, viewport, scheme } of cells(uniqueRows, { sample: ['look'] }))
   describe(`project settings: ${look.style} ${viewport.name} ${scheme}`, () => {
     for (const state of STATES.filter(each => !each.phoneOnly || viewport.phone))
       it(state.name, () =>
