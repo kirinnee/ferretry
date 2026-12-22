@@ -370,6 +370,17 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     should(tabs.pages.filter(page => page.id === handed.id)).have.length(0);
   });
 
+  it('should stop the browser a screen is watching when a person presses Stop: only an END spares a watched page', async () => {
+    const { service } = harness();
+    await service.openPage('s1', 'app');
+    await attach(service, 's1');
+
+    await service.act('s1', { action: 'stop' });
+
+    should(service.overview().state).equal('stopped');
+    should((await service.status('s1')).pages).deepEqual([]);
+  });
+
   it('should close Chrome itself when a stop leaves no session holding a page (fy browser stop, cli-check #37)', async () => {
     const { tabs, service } = harness();
     await service.openPage('s1', 'app');

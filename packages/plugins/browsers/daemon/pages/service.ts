@@ -752,8 +752,9 @@ export class BrowserSessionService implements BrowserSubsystem {
     let kept = 0;
     for (const page of this.owned(run, sessionId))
       await this.exclusive(page.id, async () => {
-        // A screen on the page is a person looking at it now; a keep that cannot answer keeps the page (it is asked again).
-        const watched = [...run.viewers].some(viewer => viewer.pageId === page.id);
+        // Only an END (it names what to keep) spares what a person is on: a screen on the page is a person looking at it now,
+        // and a keep that cannot answer keeps the page (it is asked again). A person's own Stop closes everything, as it always did.
+        const watched = keep !== undefined && [...run.viewers].some(viewer => viewer.pageId === page.id);
         if (watched || (keep !== undefined && (await keep(page.id).catch(() => true)))) {
           kept++;
           return;

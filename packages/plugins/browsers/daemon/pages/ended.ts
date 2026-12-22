@@ -44,6 +44,10 @@ export interface EndedPorts {
 export class EndedBrowsers {
   private readonly settling = new Map<string, () => void>();
   private readonly waiting = new Set<string>();
+  /** How many times each ferret has come back: an end that began before the last one is stale. */
+  private readonly came = new Map<string, number>();
+  /** The ferrets that are gone for good (removed, archived): their state is not read again. */
+  private readonly final = new Set<string>();
   private retry: (() => void) | undefined;
   private stopped = false;
 
@@ -59,6 +63,7 @@ export class EndedBrowsers {
     }
     this.cancelSettle(ferret);
     if (end === 'now') {
+      this.final.add(ferret);
       void this.end(ferret);
       return;
     }
@@ -91,11 +96,19 @@ export class EndedBrowsers {
   private back(ferret: string): void {
     this.cancelSettle(ferret);
     this.waiting.delete(ferret);
+    this.final.delete(ferret);
+    this.came.set(ferret, (this.came.get(ferret) ?? 0) + 1);
   }
 
   private async end(ferret: string): Promise<void> {
     if (this.stopped) return;
+    // A ferret that came back while this was in flight owes nothing: it is read again before and after, never taken on trust.
+    const came = this.came.get(ferret) ?? 0;
+    // A removed or archived ferret is gone whatever its last state says; a stopped one must still be stopped.
+    const state = this.final.has(ferret) ? undefined : await this.ports.stateOf(ferret).catch(() => 'unknown');
+    if (state !== undefined && state !== 'stopped') return this.back(ferret);
     const left = await this.ports.release(ferret).catch(() => 0);
+    if ((this.came.get(ferret) ?? 0) !== came) return;
     if (left > 0) this.waiting.add(ferret);
     else this.waiting.delete(ferret);
     this.rearm();

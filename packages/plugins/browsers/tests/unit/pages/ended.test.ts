@@ -109,6 +109,55 @@ describe('a ferret that ended keeps no browser running', () => {
     should(w.released).have.length(3);
   });
 
+  it('should not close a page for a ferret that came back while its release was in flight, and not ask again for it', async () => {
+    let state: string | undefined = 'stopped';
+    let release: (left: number) => void = () => undefined;
+    const released: string[] = [];
+    let now = 0;
+    const timers: { at: number; action: () => void }[] = [];
+    const ended = new EndedBrowsers({
+      release: async ferret => {
+        released.push(ferret);
+        return await new Promise<number>(resolve => {
+          release = resolve;
+        });
+      },
+      stateOf: async () => state,
+      after: (ms, action) => {
+        timers.push({ at: now + ms, action });
+        return () => undefined;
+      },
+    });
+    ended.changed(change('f1', 'stopped', 'stopped'));
+    now += STOP_SETTLE_MS;
+    for (const timer of timers.splice(0)) timer.action();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    should(released).deepEqual(['f1']);
+    // The ferret is working again while the release is still running, and a person holds a page.
+    state = 'working';
+    ended.changed(change('f1', 'working', 'state'));
+    release(1);
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    now += PERSON_RETRY_MS * 3;
+    for (const timer of timers.splice(0)) timer.action();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    should(released).deepEqual(['f1']);
+  });
+
+  it('should read a stopped ferret again on every retry, and give up once it is working', async () => {
+    let state: string | undefined = 'stopped';
+    const w = world(
+      () => 1,
+      () => state,
+    );
+    w.ended.changed(change('f1', 'stopped', 'stopped'));
+    await w.advance(STOP_SETTLE_MS);
+    should(w.released).deepEqual(['f1']);
+    state = 'idle';
+    await w.advance(PERSON_RETRY_MS);
+    should(w.released).deepEqual(['f1']);
+  });
+
   it('should stop owing a held page its close when the ferret comes back, and ask no more after stop()', async () => {
     const w = world(() => 1);
     w.ended.changed(change('f1', 'stopped', 'archived'));
