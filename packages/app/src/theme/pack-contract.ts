@@ -396,8 +396,14 @@ export const PalettePackSchema = z.strictObject({
   blurb: z.string().min(1).max(120),
   /** Picker order: a field on the pack, not a central list. */
   order: z.number().int(),
-  /** Exactly one palette pack carries it once there is any palette pack. */
+  /** Exactly one palette pack carries it once there is any palette pack: the palette a device that never chose starts on. */
   default: z.literal(true).optional(),
+  /**
+   * Exactly one palette pack carries it once there is any palette pack: its dark block is the unqualified dark baseline
+   * (what a page with no `data-palette` draws in dark mode, a scene for one), so it states every token the others override.
+   * It is not the default palette: which look a person starts on and which tokens the bare stylesheet carries are two facts.
+   */
+  baseline: z.literal(true).optional(),
   light: PaletteTokens,
   dark: PaletteTokens,
   /** Gradient-mesh glows, drawn into `--surface-mesh`. */

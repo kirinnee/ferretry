@@ -102,7 +102,7 @@ export function ferretsUnknown(
         ? 'Not known: the memory watcher has made no look.'
         : `The last look at memory was at ${lastLook}. That is too old to show.`;
     case 'loading':
-      return 'Ferretry is still loading its list of ferrets.';
+      return 'Ferretry does not have its full list of ferrets.';
     case 'unavailable':
       return 'Not known: Ferretry could not read it.';
   }
@@ -160,7 +160,7 @@ export function waitingLine(view: SystemView, at: (iso: string) => string): Sect
       : [
           stopped.length === 1
             ? `${stopped[0]?.name} had a process stopped, ${at(stopped[0]?.at ?? '')}`
-            : `${String(stopped.length)} ferrets had a process stopped, newest ${at(stopped[0]?.at ?? '')}`,
+            : `${String(stopped.length)} processes stopped for too much memory, newest ${at(stopped[0]?.at ?? '')}`,
         ]),
     ...(hold === null || waiting.restarts === null || waiting.stopped === null ? ['not all known'] : []),
   ];

@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import { type DeviceTheme, PALETTES, STYLES } from '@ferretry/app';
+import { DEFAULT_THEME_PREFERENCE, type DeviceTheme, PALETTES, STYLES } from '@ferretry/app';
 import { AppearanceChoices } from '../../../app/features/setup-flow/appearance-page.tsx';
 
 ensureDom();
@@ -89,6 +89,29 @@ describe('the Appearance page order', () => {
       await interact(() => (card as HTMLElement).click());
     }
     expect(calls).toEqual(['style:neo', 'palette:aurora', 'mode:dark', 'text:larger', 'motion:reduced']);
+  });
+});
+
+describe('the look a person starts with', () => {
+  it('shows Paint and Watercolour as the chosen cards for a device that never chose, and going on writes nothing', async () => {
+    calls.length = 0;
+    const starting = { ...theme, preference: DEFAULT_THEME_PREFERENCE } as unknown as DeviceTheme;
+    view = await mount(
+      <AppearanceChoices
+        theme={starting}
+        motion="system"
+        setMotion={id => calls.push(`motion:${id}`)}
+        step={undefined}
+      />,
+    );
+    const checked = (label: string): string[] =>
+      [...(view?.container.querySelectorAll(`[aria-label="${label}"] [data-selected="true"]`) ?? [])].map(
+        card => card.getAttribute('data-choice') ?? '',
+      );
+    expect(checked('Style')).toEqual(['paint']);
+    expect(checked('Palette')).toEqual(['watercolour']);
+    // Looking at the page, and leaving it, press nothing: no setter ran.
+    expect(calls).toEqual([]);
   });
 });
 

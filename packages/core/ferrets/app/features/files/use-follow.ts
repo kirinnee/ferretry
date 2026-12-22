@@ -23,12 +23,32 @@ export const FOLLOW_BACKOFF_MAX_MS = 60_000;
 export interface FollowTimers {
   readonly set: (run: () => void, ms: number) => unknown;
   readonly clear: (handle: unknown) => void;
+  /** What time it is for these timers (a test turns its own clock); the real clock when absent. */
+  readonly now?: () => number;
 }
 
 const REAL_TIMERS: FollowTimers = {
   set: (run, ms) => setTimeout(run, ms),
   clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
+
+/** Waits `ms` on the follow clock, and ends at once when asking stops (the signal aborts). */
+export const followPause = (ms: number, signal: AbortSignal, timers: FollowTimers = REAL_TIMERS): Promise<void> =>
+  new Promise<void>(resolve => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const handle = timers.set(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    const stop = (): void => {
+      timers.clear(handle);
+      resolve();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+  });
 
 /** The wait before the next question, after `failures` failed ones in a row. */
 export const followDelayMs = (running: boolean, failures: number): number =>
@@ -44,13 +64,33 @@ export interface FollowLoop {
   readonly timers?: FollowTimers;
 }
 
+/** How asking is stopped, and how its pace is planned again. */
+export type Following = (() => void) & {
+  /**
+   * The ferret has just STARTED working: the wait already begun was planned for a quiet ferret (up to ten seconds), so it is
+   * planned again at the working pace, keeping any back-off after failures. A question on its way, or a wait already at the working
+   * pace, is not touched, so there are never two questions at once. (A ferret that stops working changes nothing: the wait
+   * after the next question reads it.)
+   */
+  readonly replan: () => void;
+};
+
 /** Starts asking. Answers how to stop: the wait is cancelled and a question on its way is told to stop (its answer is dropped). */
-export const startFollowing = ({ ask, running, atOnce, timers = REAL_TIMERS }: FollowLoop): (() => void) => {
+export const startFollowing = ({ ask, running, atOnce, timers = REAL_TIMERS }: FollowLoop): Following => {
   const control = new AbortController();
   let handle: unknown;
   let failures = 0;
+  const clock = timers.now ?? Date.now;
+  /** When the wait now begun is due (on the timers' own clock), so that planning again can compare with what is LEFT of it. */
+  let dueAt: number | undefined;
   const wait = (): void => {
-    handle = timers.set(() => void tick(), followDelayMs(running(), failures));
+    const planned = followDelayMs(running(), failures);
+    dueAt = clock() + planned;
+    handle = timers.set(() => {
+      handle = undefined;
+      dueAt = undefined;
+      void tick();
+    }, planned);
   };
   const tick = async (): Promise<void> => {
     if (control.signal.aborted) return;
@@ -64,10 +104,19 @@ export const startFollowing = ({ ask, running, atOnce, timers = REAL_TIMERS }: F
   };
   if (atOnce) void tick();
   else wait();
-  return () => {
+  const stop = (): void => {
     control.abort();
     if (handle !== undefined) timers.clear(handle);
   };
+  const replan = (): void => {
+    if (control.signal.aborted || handle === undefined) return;
+    const again = followDelayMs(running(), failures);
+    // Only when the new wait is shorter than what is left of the old one: a question already due soon is never made later.
+    if (dueAt === undefined || again >= dueAt - clock()) return;
+    timers.clear(handle);
+    wait();
+  };
+  return Object.assign(stop, { replan });
 };
 
 export interface UseFollowing {
@@ -85,6 +134,7 @@ export const useFollowing = ({ on, running, ask, timers }: UseFollowing): void =
   // Whether asking was running and was switched off: only then does coming back ask at once. A file that has only just opened was read
   // a moment ago, so its first question waits a turn like every other.
   const phase = useRef<'never' | 'on' | 'off'>('never');
+  const loop = useRef<Following | undefined>(undefined);
   useEffect(() => {
     if (!on) {
       if (phase.current === 'on') phase.current = 'off';
@@ -92,13 +142,24 @@ export const useFollowing = ({ on, running, ask, timers }: UseFollowing): void =
     }
     const atOnce = phase.current === 'off';
     phase.current = 'on';
-    return startFollowing({
+    const following = startFollowing({
       ask: signal => latest.current.ask(signal),
       running: () => latest.current.running,
       atOnce,
       ...(timers === undefined ? {} : { timers }),
     });
+    loop.current = following;
+    return () => {
+      following();
+      loop.current = undefined;
+    };
   }, [on, timers]);
+  // A ferret that has just started working must not wait out a ten-second pace planned while it was quiet.
+  const was = useRef(running);
+  useEffect(() => {
+    if (running && !was.current) loop.current?.replan();
+    was.current = running;
+  }, [running]);
 };
 
 /**

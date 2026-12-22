@@ -9,6 +9,7 @@ import {
   type AnalyticsMetric,
   type AnalyticsRawSession,
   type AnalyticsResponse,
+  type AnalyticsRunning,
   analyticsRawMetricValue,
 } from './analytics.ts';
 import { normalizeAnalyticsResponse } from './analytics-token-schema.ts';
@@ -211,6 +212,25 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
   };
 }
 
+/**
+ * What the running ferrets added, across machines: every count adds. A machine that did not say (older than the field, or not
+ * asked) adds nothing, and the sum is then of the machines that did.
+ */
+function mergeRunning(
+  left: AnalyticsRunning | undefined,
+  right: AnalyticsRunning | undefined,
+): AnalyticsRunning | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  return {
+    running: left.running + right.running,
+    counted: left.counted + right.counted,
+    partlyRead: left.partlyRead + right.partlyRead,
+    notCounted: left.notCounted + right.notCounted,
+    ending: left.ending + right.ending,
+  };
+}
+
 function assertSameQuestion(left: AnalyticsResponse, right: AnalyticsResponse): void {
   if (left.kind !== right.kind)
     throw new AnalyticsMergeError(`cannot merge a ${left.kind} answer with a ${right.kind} one`);
@@ -226,6 +246,7 @@ function assertSameQuestion(left: AnalyticsResponse, right: AnalyticsResponse): 
 
 function mergePair(left: AnalyticsResponse, right: AnalyticsResponse): AnalyticsResponse {
   assertSameQuestion(left, right);
+  const running = mergeRunning(left.running, right.running);
   const base = {
     ...(left.tokenSchemaVersion === undefined && right.tokenSchemaVersion === undefined
       ? {}
@@ -234,6 +255,7 @@ function mergePair(left: AnalyticsResponse, right: AnalyticsResponse): Analytics
     parsed: left.parsed,
     scope: mergeScope(left.scope, right.scope),
     index: mergeIndex(left.index, right.index),
+    ...(running === undefined ? {} : { running }),
   };
   if (left.kind === 'raw' && right.kind === 'raw') {
     const limit = Math.max(left.limit, right.limit);

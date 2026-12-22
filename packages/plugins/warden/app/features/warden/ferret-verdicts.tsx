@@ -49,7 +49,7 @@ export function FerretVerdicts({
     <section className="flex min-w-0 flex-col gap-sm" data-ferret-warden="">
       <h3 className="m-0 text-cell font-semibold text-fg">Warden</h3>
       {verdicts.kind === 'loading' ? (
-        <Loading kind="bar" label="Reading the Warden’s verdicts…" />
+        <Loading kind="panel" label="Reading the Warden’s verdicts…" />
       ) : verdicts.kind === 'failed' ? (
         <p className="m-0 text-cell text-muted" data-ferret-warden-failed="" role="alert">
           Couldn’t read the Warden’s verdicts: {verdicts.reason}

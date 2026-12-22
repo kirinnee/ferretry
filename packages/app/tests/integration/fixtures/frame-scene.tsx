@@ -43,6 +43,7 @@ import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { Loading } from '../../../src/ui/loading.tsx';
 import { CORE, FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -799,6 +800,7 @@ const runtime = new ShellRuntime({
   },
 });
 const storage = memoryStore();
+startOnStudio(storage);
 // `?nav=<form>` and `?phonenav=<side>` lay this DEVICE's choice over the default layout, the way Settings › Layout's device scope does:
 // icons | words (the sidebar foot), list, rail, bottom; `?phonenav=bottom` is the phone-only bottom bar switch.
 const deviceLayouts = new DeviceLayoutStore(storage);
