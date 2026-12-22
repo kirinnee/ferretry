@@ -97,6 +97,21 @@ describe('the tails wiring', () => {
     expect(tails.port.tailView?.('live' as never)).toBeUndefined();
   });
 
+  test('says the host is down from its park until it is up again, once, whatever the slow retries pass through', () => {
+    const { tails, state } = world();
+    const heard: boolean[] = [];
+    const cancel = tails.port.tailHost.onDown(() => heard.push(tails.port.tailHost.down()));
+    const seen = (['starting', 'restarting', 'parked', 'starting', 'restarting', 'parked', 'up'] as const).map(next => {
+      state.listener?.(next);
+      return tails.port.tailHost.down();
+    });
+    expect(seen).toEqual([false, false, true, true, true, true, false]);
+    expect(heard).toEqual([true]);
+    cancel();
+    state.listener?.('parked');
+    expect(heard).toEqual([true]);
+  });
+
   test('asks the harness of every ferret that is not stopped, on a refresh and when the host comes up', async () => {
     // Arrange
     const { tails, state, asked } = world();
