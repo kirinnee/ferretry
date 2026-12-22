@@ -209,7 +209,8 @@ describe('usage#0 System page', () => {
       systemView({ ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', fleetSlowed: false, rows: list } });
     expect(ferretsLine(known(rows(4, null))).says).toBe('2, most memory ferret0 4.0 GB, 1 not known');
     expect(ferretsLine(known(rows(null, null))).says).toBe('2, memory not known');
-    const at = (iso: string) => iso;
+    // The words take the time from the caller: a plain clock here, so no time zone is involved.
+    const at = (iso: string) => iso.slice(11, 16);
     const slowOnly = systemView({ hold: { holdStarts: false, shedOptional: true, reason: 'delay' } });
     expect(waitingLine(slowOnly, at)).toEqual({ says: '', problem: 'Background work paused' });
     expect(waitingLine(strainedView(), at).problem).toBe('Starts held');
@@ -219,15 +220,15 @@ describe('usage#0 System page', () => {
           waiting: {
             restarts: [],
             stopped: [
-              { id: 'a', name: 'a', at: 'T1' },
-              { id: 'b', name: 'b', at: 'T2' },
+              { id: 'a', name: 'a', at: '2026-12-22T17:58:00.000Z' },
+              { id: 'b', name: 'b', at: '2026-12-22T17:40:00.000Z' },
             ],
           },
         }),
         at,
       ),
     ).toEqual({
-      says: '2 ferrets had a process stopped, newest T1',
+      says: '2 ferrets had a process stopped, newest 17:58',
     });
   });
 
