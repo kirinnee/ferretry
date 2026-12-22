@@ -6,7 +6,7 @@ import { TimePackSchema } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
-import { chooseLanes, TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
+import { chooseLanes, LaneCache, TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { foldSpans, type Span } from '../../../daemon/lib/time/spans.ts';
 import { timePackHandler } from '../../../daemon/routes/time.ts';
@@ -269,6 +269,35 @@ describe('the pack timeline', () => {
     expect(lane?.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
     // folding the drawn spans never touches the exact sum
     expect(lane?.breakdown?.reduce((sum, row) => sum + row.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
+  });
+
+  test('a live lane carries the running call in its exact sum, up to now', async () => {
+    const script = new Scenario().person(0).reply(2).call(3, 'a', 'Read', { target: 'a.ts' }).events;
+    const answer = await rig([{ id: 'lead', born: 0, length: 3, state: 'working', script }], T0 + 503_000).pack.analyze(
+      'lead' as FerretId,
+      all,
+      { breakdown: true },
+    );
+    const lane = answer.lanes[0];
+    expect(lane?.live).toBe(true);
+    const cells = lane?.breakdown ?? [];
+    expect(cells.find(cell => cell.target === 'a.ts')).toMatchObject({ ms: 500_000, count: 1 });
+    expect(cells.reduce((sum, cell) => sum + cell.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
+  });
+
+  test('the lane cache counts the cells of a lane: one with very many cells pushes an older lane out', () => {
+    const cache = new LaneCache();
+    const lane = (cells: number) =>
+      ({
+        spans: [],
+        breakdown: Array.from({ length: cells }, () => ({})),
+      }) as never;
+    cache.set('old', 'k', lane(0));
+    expect(cache.get('old', 'k')).toBeDefined();
+    // 15,000 cells are over the 8 MB the cache holds when a cell is counted at its real size (not at half of it)
+    cache.set('big', 'k', lane(15_000));
+    expect(cache.get('old', 'k')).toBeUndefined();
+    expect(cache.get('big', 'k')).toBeDefined();
   });
 
   test('a lane keeps at most 32 named cells in the pack, the rest in one "other" per kind, and still adds up', async () => {

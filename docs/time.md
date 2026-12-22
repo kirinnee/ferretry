@@ -55,13 +55,17 @@ A folded span lost its tool and command, so the spans on the wire cannot be adde
 
 - **It adds up.** Its cells add up to the whole timeline (`wallMs`; a lane's length in Pack), exactly, and to `totals` whenever the window
   is the whole timeline. It always covers the whole timeline, whatever the window: a narrower window cannot be summed from folded spans.
-- **Bounded.** At most 200 cells name a tool or a target (a path a ferret touched); the rest are poured into ONE `other` cell per
+- **Bounded.** At most 200 cells over all kinds name a tool or a target (a file NAME a ferret touched, never a path); the rest are poured into ONE `other` cell per
   (kind, waiting), exact in time and count and marked `other`. A request or a gap has no name and is never poured (at most one cell per
-  kind and waiting). The fold holds up to 400 named cells between prunes, so a name that is only starting to grow is not lost the moment it appears.
+  kind and waiting). The fold holds up to 400 named cells between prunes, so a name that is only starting to grow is not lost the moment it appears
+  (the cell just written is never poured). **A named cell is "at least this much"** once an `other` cell of its kind exists: what was poured never
+  comes back, so a name poured early and used again shows only its time since. The SUM stays exact; only the split between a name and `other` is
+  approximate. A name can also go into `other` between two reads (another name overtook the 200th place, the 32nd in a pack), and come back: a page
+  keeps a name it has open on screen when that happens.
 - **Count** is the number of stretches written: a call that went on across a seam counts once.
 - **In a pack** each lane carries at most 32 named cells (the rest in the same one `other` cell per kind and waiting, still adding up), so a
   lane is about 6 KB (50 cells, long names, measured) and a pack of 40 about 240 KB at the very most (285 KB by construction).
-- **Size.** A fold's cells measured at about 400 bytes each on the heap (168 KB at 407 cells), counted in the fold cache's own estimate; on
+- **Size.** A fold's cells measured at about 583 bytes each on the heap with the longest names, counted at 600 in the fold cache's own estimate (245 KB at 407 cells), counted in the fold cache's own estimate; on
   the wire one ferret's own Time answer is about 31 KB at the very most (long names, 218 cells; typical rows are 100 to 150 bytes).
 - Only fixed words, numbers and the masked names Time already sends. No command line, no path.
 
