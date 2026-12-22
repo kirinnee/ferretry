@@ -40,6 +40,10 @@ export interface TimelineLane {
   /** The name where the lane's name sits above its bars on a narrow chart, when the full one is too long for the width. */
   readonly short?: string;
   readonly bars: readonly TimelineBar[];
+  /** How many steps the name is set in, for a lane that sits under another (a helper under its lead). */
+  readonly indent?: number;
+  /** Makes the name a button that does this (open the thing the lane is of). */
+  readonly onOpen?: () => void;
 }
 
 const inside = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));

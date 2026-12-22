@@ -99,6 +99,7 @@ export function assembleTime(input: {
   readonly ferret: FerretId;
   readonly fold: TimeFold;
   readonly live: boolean;
+  readonly helpers: number;
   readonly now: number;
   readonly window: TimeWindow;
   readonly status: TimeAnalysis['status'];
@@ -169,6 +170,7 @@ export function assembleTime(input: {
     startedAt: startedAt === undefined ? null : (new Date(startedAt).toISOString() as TimeAnalysis['startedAt']),
     wallMs: wall,
     live: input.live,
+    helpers: input.helpers,
     window: { from, to },
     totals,
     main,

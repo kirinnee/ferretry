@@ -1,7 +1,7 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { AnalyticsPricingRate, TimeAnalysis } from '../../../contract/index.ts';
-import { CONTEXT_LIMITS } from '../context/analyzer.ts';
+import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
 import type { Budget, FoldReads, FoldReadsDeps } from '../context/fold-reads.ts';
 import { assembleTime, type CostRead, type TimeWindow } from './assemble.ts';
 import type { TimeFoldCache } from './cache.ts';
@@ -13,6 +13,8 @@ export interface TimeAnalyzerDeps {
   readonly costs: Pick<FoldReads, 'read'>;
   readonly cache: TimeFoldCache;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
+  /** Every ferret, to count the helpers of the one asked for; without it the answer says none. */
+  readonly list?: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
   readonly nowMs: () => number;
   readonly yieldToLoop: () => Promise<void>;
@@ -78,6 +80,7 @@ export class TimeAnalyzer {
     const cost = await this.cost(root, { bytes: CONTEXT_LIMITS.readBytes, deadline });
     // A read the limit stopped has seen the transcript only to where it stopped: it ends at the last event it read, and
     // time it did not read is never counted as any kind.
+    const helpers = this.deps.list === undefined ? 0 : packOf(summary, await this.deps.list()).length - 1;
     const live = summary.state !== 'stopped' && advanced.status === 'read';
     const now = this.deps.nowMs();
     return assembleTime({
@@ -88,6 +91,7 @@ export class TimeAnalyzer {
         summary.state === 'working' || summary.state === 'starting',
       ),
       live,
+      helpers,
       now,
       window,
       status: advanced.status,

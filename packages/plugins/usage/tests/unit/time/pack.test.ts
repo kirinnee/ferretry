@@ -74,6 +74,7 @@ function rig(members: Member[], now = T0 + 10_000_000) {
     get: async id => listed.find(each => each.id === id),
     rates: async () => CATALOG,
     ...clock,
+    list: async () => listed,
   });
   const pack = new TimePackAnalyzer({
     analyzer,
@@ -90,7 +91,7 @@ const lead: Member = { id: 'lead', born: 0, length: 1_000 };
 
 describe('the pack timeline', () => {
   test('puts each lane on the pack’s clock by its own first event, and its totals add up to its length', async () => {
-    const { pack } = rig([
+    const { pack, analyzer } = rig([
       lead,
       { id: 'a', parent: 'lead', born: 60, length: 300, done: 360 },
       { id: 'b', parent: 'a', born: 120 },
@@ -105,6 +106,7 @@ describe('the pack timeline', () => {
     for (const lane of answer.lanes)
       expect(lane.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane.to ?? 0) - (lane.from ?? 0));
     expect(answer.wallMs).toBe(1_000_000);
+    expect((await analyzer.analyze('lead' as FerretId, {})).helpers).toBe(2);
     expect(answer.handoffs).toEqual([
       { kind: 'started', from: 'lead', to: 'a', at: 60_000 },
       { kind: 'started', from: 'a', to: 'b', at: 120_000 },

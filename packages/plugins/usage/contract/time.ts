@@ -129,6 +129,8 @@ export const TimeAnalysisSchema = z.strictObject({
   wallMs: Ms,
   /** The last span is still running: its end is `computedAt`. */
   live: z.boolean(),
+  /** How many ferrets run under this one (any depth). Only a number: the page offers the Pack view when it is above 0. */
+  helpers: Count,
   /**
    * The part of the timeline to look at, as offsets from `startedAt`. `main`, `beside` and `turns` carry every item that TOUCHES it,
    * UNCUT (its true from, to and length; the chart clips); only `totals` are cut to it, and add up to `to - from`.

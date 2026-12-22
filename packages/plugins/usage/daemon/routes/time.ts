@@ -94,6 +94,7 @@ export function buildTime(deps: {
     costs: deps.costs,
     cache: new TimeFoldCache(),
     get: async ferret => await ferrets.get(ferret),
+    list: async () => await ferrets.list(),
     rates: deps.rates,
     nowMs: () => kernel.clock.nowMs(),
     yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),

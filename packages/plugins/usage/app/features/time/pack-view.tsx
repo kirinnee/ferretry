@@ -1,0 +1,237 @@
+/**
+ * THE PACK VIEW of Time: a lead and everything under it. Duration is one lane per ferret on one clock (a helper under the ferret
+ * that started it); Token cost is the same pack on its side, a bar as wide as the ferret and everything under it. Under both, a
+ * table that becomes rows on a phone; Cool adds who handed what to whom, from what Ferrets knows and nothing else.
+ */
+import { clampWindow, isWhole, TimelineChart, type TimelineWindow, useDataView } from '@ferretry/app/ui';
+import { useCallback, useMemo, useState } from 'react';
+import type { TimePack } from '../../../contract/index.ts';
+import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
+import { usdText } from '../context/format.ts';
+import type { UsageClient } from '../../shell.ts';
+import { clockStyle, clockText, formatDuration } from './format.ts';
+import {
+  costHeadline,
+  costLanes,
+  durationHeadline,
+  durationLanes,
+  handoffDiagram,
+  type PackCost,
+  packRows,
+} from './pack-model.ts';
+import type { TimeUnit } from './time-model.ts';
+import { usePackAnalysis } from './use-time.ts';
+
+const MIN_SPAN_MS = 1_000;
+
+function Section({ title, children }: { readonly title: string; readonly children: React.ReactNode }) {
+  return (
+    <section className="tm-sec">
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+const costText = (cost: PackCost, own: boolean): string => {
+  if (own) return cost.own === null ? 'not known' : usdText(cost.own);
+  return `${cost.atLeast ? 'at least ' : ''}${usdText(cost.withHelpers)}`;
+};
+
+function PackTable({ pack, open }: { readonly pack: TimePack; readonly open: (ferret: string, name: string) => void }) {
+  return (
+    <table className="tm-pt" data-pack-table="">
+      <thead>
+        <tr>
+          <th scope="col">Ferret</th>
+          <th scope="col">Alive</th>
+          <th scope="col">Working</th>
+          <th scope="col">Waiting</th>
+          <th scope="col">Own cost</th>
+          <th scope="col">With helpers</th>
+        </tr>
+      </thead>
+      <tbody>
+        {packRows(pack).map(({ lane, alive, working, waiting, cost }) => (
+          <tr key={lane.ferret}>
+            <td style={{ ['--indent' as string]: lane.depth }}>
+              <button className="tm-link" onClick={() => open(lane.ferret, lane.name)} type="button">
+                {lane.name}
+              </button>
+              {lane.title === undefined ? null : <small>{lane.title}</small>}
+              {lane.status === 'read' ? null : <small>{lane.status === 'partial' ? 'read in part' : 'not read'}</small>}
+            </td>
+            <td data-label="Alive">{lane.from === null ? '–' : formatDuration(alive)}</td>
+            <td data-label="Working">{lane.from === null ? '–' : formatDuration(working)}</td>
+            <td data-label="Waiting">{lane.from === null ? '–' : formatDuration(waiting)}</td>
+            <td data-label="Own cost" title={lane.costWhy}>
+              {costText(cost, true)}
+            </td>
+            <td data-label="With helpers">{costText(cost, false)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** The sequence picture: ferrets across the top, one arrow per handoff, blue down (started), green back (finished). */
+function Handoffs({ pack, clock }: { readonly pack: TimePack; readonly clock: (offset: number) => string }) {
+  const diagram = handoffDiagram(pack, clock);
+  const left = [
+    diagram.hiddenFerrets > 0 ? `${String(diagram.hiddenFerrets)} more ferrets` : undefined,
+    diagram.hiddenArrows > 0 ? `${String(diagram.hiddenArrows)} arrows` : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return (
+    <div className="tm-hand" data-pack-handoffs="" style={{ ['--n' as string]: diagram.ferrets.length }}>
+      <div className="tm-hand-head" aria-hidden="true">
+        {diagram.ferrets.map(name => (
+          <b key={name}>{name}</b>
+        ))}
+      </div>
+      <ol>
+        {diagram.arrows.map((arrow, index) => (
+          <li
+            aria-label={arrow.said}
+            className="tm-hand-row"
+            data-kind={arrow.kind}
+            key={`${String(index)}:${arrow.said}`}
+            style={{
+              ['--l' as string]: Math.min(arrow.from, arrow.to),
+              ['--w' as string]: Math.abs(arrow.to - arrow.from),
+            }}
+          >
+            <span className="tm-hand-arrow" data-back={arrow.to < arrow.from ? '' : undefined}>
+              <span className="tm-hand-label">
+                {arrow.word}
+                <small>{arrow.time}</small>
+              </span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="tm-cap">
+        Blue: work handed down. Green: a result handed back.
+        {left.length === 0 ? '' : ` Not drawn: ${left.join(' and ')}.`}
+      </p>
+    </div>
+  );
+}
+
+export function PackView({
+  client,
+  subject,
+  shown,
+  unit,
+  pollMs,
+  open,
+}: {
+  readonly client: UsageClient;
+  readonly subject: string;
+  readonly shown: boolean;
+  readonly unit: TimeUnit;
+  readonly pollMs?: number;
+  readonly open: (ferret: string, name: string) => void;
+}) {
+  const { read, reload } = usePackAnalysis(client, subject, shown, pollMs);
+  const pack = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
+  const cool = useDataView() === 'cool';
+  const { zone } = useInsightsTimeZone();
+  const [windows, setWindows] = useState<Readonly<Record<TimeUnit, TimelineWindow | null>>>({ time: null, cost: null });
+  const startMs = pack?.startedAt == null ? 0 : Date.parse(pack.startedAt);
+  const wall = pack?.wallMs ?? 0;
+  const clock = useCallback(
+    (offset: number, seconds = false): string =>
+      clockText(startMs + offset, zone, {
+        seconds,
+        day: clockStyle(startMs, startMs + wall, wall, zone).day,
+      }),
+    [startMs, wall, zone],
+  );
+  const time = useMemo(() => (pack === undefined ? [] : durationLanes(pack, clock, open)), [pack, clock, open]);
+  const cost = useMemo(() => (pack === undefined ? undefined : costLanes(pack)), [pack]);
+  const length = unit === 'time' ? wall : (cost?.length ?? 1);
+  const set = windows[unit];
+  const window: TimelineWindow = set ?? { from: 0, to: length };
+  const onWindow = useCallback(
+    (next: TimelineWindow): void => {
+      const clamped = clampWindow(next, length, unit === 'time' ? MIN_SPAN_MS : 1);
+      setWindows(previous => ({ ...previous, [unit]: isWhole(clamped, length) ? null : clamped }));
+    },
+    [unit, length],
+  );
+
+  if (read.kind === 'refused')
+    return (
+      <div className="tm-refused" role="alert">
+        <p>{read.why}</p>
+        <button className="tm-btn" onClick={reload} type="button">
+          Try again
+        </button>
+      </div>
+    );
+  if (pack === undefined)
+    return (
+      <p className="tm-cap" role="status">
+        Reading the transcripts of the pack…
+      </p>
+    );
+  if (pack.lanes.length < 2)
+    return (
+      <p className="tm-cap" data-time-state="">
+        This ferret has no helpers, so there is no pack to draw.
+      </p>
+    );
+  const headline = unit === 'time' ? durationHeadline(pack) : costHeadline(pack);
+  const unreadable = pack.lanes.filter(lane => lane.status === 'unreadable');
+  return (
+    <div data-time-pack="">
+      {read.kind === 'ready' && read.since !== undefined ? (
+        <p className="tm-mut" data-time-stale="">
+          Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+        </p>
+      ) : null}
+      {pack.note === undefined ? null : (
+        <p className="tm-warn" data-time-state="">
+          {pack.note}
+        </p>
+      )}
+      {unreadable.map(lane => (
+        <p className="tm-cap" key={lane.ferret}>
+          {lane.name} could not be read, so it has no bars and no cost.
+        </p>
+      ))}
+      <p className="tm-say" data-time-say="">
+        {headline.say}
+      </p>
+      <p className="tm-sub">{headline.sub}</p>
+      <Section title="Lead and sub-ferrets">
+        <TimelineChart
+          formatAxis={offset =>
+            unit === 'cost'
+              ? usdText(offset)
+              : clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, window.to - window.from, zone))
+          }
+          formatSpan={unit === 'cost' ? usdText : formatDuration}
+          idle="Point at a bar or tap it."
+          lanes={unit === 'time' ? time : (cost?.lanes ?? [])}
+          legend={unit === 'time'}
+          length={length}
+          {...(unit === 'time' ? { minSpan: MIN_SPAN_MS } : {})}
+          onWindow={onWindow}
+          title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
+          window={window}
+          {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
+        />
+      </Section>
+      {cool && unit === 'time' ? (
+        <Section title="Who handed what to whom">
+          <Handoffs clock={offset => clock(offset)} pack={pack} />
+        </Section>
+      ) : null}
+      <Section title="As a table">
+        <PackTable open={open} pack={pack} />
+      </Section>
+    </div>
+  );
+}

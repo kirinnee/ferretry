@@ -46,6 +46,13 @@ const barAt = (event: { readonly target: EventTarget }, byKey: ReadonlyMap<strin
   return key === null || key === undefined ? undefined : byKey.get(key);
 };
 
+const LaneName = ({ lane }: { readonly lane: TimelineLane }) => (
+  <>
+    <span className="fy-tl-name-long">{lane.label}</span>
+    <span className="fy-tl-name-short">{lane.short ?? lane.label}</span>
+  </>
+);
+
 function LaneView(props: TimelineLaneViewProps) {
   const { lane, window, lanePx, chartId, formatSpan, activeKey, shownKey, dimGroup, byKey } = props;
   const bars = useMemo(() => orderedBars(lane.bars), [lane.bars]);
@@ -128,9 +135,18 @@ function LaneView(props: TimelineLaneViewProps) {
 
   return (
     <div className="fy-tl-lane" data-tl-lane={lane.key}>
-      <b className="fy-tl-lane-name" title={lane.label}>
-        <span className="fy-tl-name-long">{lane.label}</span>
-        <span className="fy-tl-name-short">{lane.short ?? lane.label}</span>
+      <b
+        className="fy-tl-lane-name"
+        style={lane.indent === undefined ? undefined : { ['--indent' as string]: lane.indent }}
+        title={lane.label}
+      >
+        {lane.onOpen === undefined ? (
+          <LaneName lane={lane} />
+        ) : (
+          <button className="fy-tl-name-open" onClick={lane.onOpen} type="button">
+            <LaneName lane={lane} />
+          </button>
+        )}
       </b>
       <div
         aria-activedescendant={cursor === undefined ? undefined : idOf(chartId, cursor.key)}
