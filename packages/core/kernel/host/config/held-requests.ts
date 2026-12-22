@@ -141,7 +141,7 @@ export function heldRequestOf(edit: HeldConfigEdit, author: HeldAuthor = {}): He
       '',
       heldAuthorLine(author),
       '',
-      'Allow and Refuse act only from the Requests screen and from Settings › Files. Answering this item anywhere else changes nothing.',
+      'Allow and Refuse act only from the Requests screen and from Settings › Files, which show the change as it is now. Answering this item anywhere else changes nothing.',
     ].join('\n'),
     urgency: 2,
     round: {
@@ -208,12 +208,10 @@ export interface HeldRequestsOptions {
 interface Tracked {
   readonly id: string;
   readonly path: string;
-  /** The daemon's sentences the Request was raised for, one string: a new etag with the SAME ones is the same change. */
-  readonly sentences: string;
+  /** The daemon's sentences the Request was raised for: a new etag that adds none of its own is the same change. */
+  readonly sentences: readonly string[];
   readonly author: HeldAuthor;
 }
-
-const sentencesOf = (edit: Pick<HeldConfigEdit, 'sentences'>): string => edit.sentences.join('\n');
 
 /** Builds the raiser. Nothing runs until {@link HeldRequests.start}. */
 export function heldRequests(options: HeldRequestsOptions): HeldRequests {
@@ -231,7 +229,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   const entryOf = (id: string, edit: Pick<HeldConfigEdit, 'path' | 'sentences'>, author: HeldAuthor): Tracked => ({
     id,
     path: edit.path,
-    sentences: sentencesOf(edit),
+    sentences: edit.sentences,
     author,
   });
   /** The ferret the agent door recorded for this very edit. */
@@ -355,8 +353,9 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       if (next === undefined) {
         // Confirmed, discarded, or saved so it no longer loosens: its cause ended. Settled, never refused.
         await end(asks, key, entry, 'resolved');
-      } else if (next[1].sentences.join('\n') === entry.sentences) {
-        // The same change at a new etag (a patch beside it): ONE Request, now naming the current edit. Nothing is raised.
+      } else if (next[1].sentences.every(sentence => entry.sentences.includes(sentence))) {
+        // The same change, or part of it (a save beside it, or over part of it), at a new etag: ONE Request, now naming the
+        // current edit. Nothing is raised or pushed again.
         tracked.delete(key);
         tracked.set(next[0], entryOf(entry.id, next[1], carried(next[1], entry.author)));
       } else {

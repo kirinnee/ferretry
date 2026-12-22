@@ -919,16 +919,20 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
 - **Where it lands.** The Requests (`place: request`), kind `loosened-limit`. It never expires and its only default is
   `wait-for-reset`: it stays until the edit is gone. A Request never defaults to a yes. The choice is **Allow** or
   **Refuse**, and Refuse is the recommended one.
-- **One per edit.** The Request's key is a digest of the file and the edit's full etag, so the same edit is one Request
-  however often it is raised, and a restart finds it again. A changed edit is another edit and gets its own Request.
-- **It ends by itself.** When the edit is confirmed, discarded or changed, the daemon ends the Request. A restart ends the
+- **One per file.** The Request's key is a digest of the file and the edit's full etag, so the same edit is one Request
+  however often it is raised, and a restart finds it again. When the file is saved over (a new etag) and the waiting edit
+  gains nothing new (the same sentences, or fewer), the SAME Request now names the current edit: nothing is raised or pushed
+  again, the ferret stays named, and a save by the owner over a ferret's edit adds "and your own save". Only an edit that
+  gains a sentence the Request did not have ends it as changed and raises a new one.
+- **It ends by itself.** When the edit is confirmed, discarded, or saved so that it no longer loosens, the daemon ends the
+  Request as settled. A restart ends the
   ones whose edit is gone. A Request the owner closed is not raised again for the same edit.
 - **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
   the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
   exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
-Declared gaps: several held edits by one ferret in a minute are several Requests (one line each is not built); a Request
+Declared gaps: the Request's own text keeps the sentences it was raised with (the Requests screen shows the change as it is now); several held edits by one ferret in a minute are several Requests (one line each is not built); a Request
 the owner dismissed is not raised again for that edit; after a restart, a Request raised for an edit that a later save kept
 with the same sentences (so the Request kept its old key) is ended and raised again once.
 

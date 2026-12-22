@@ -603,11 +603,16 @@ describe('a waiting edit that is saved over (the same file, another etag)', () =
         withOwnSave: true,
       },
     );
-    // A third save by the person keeps saying so.
+    // A third save by the person that only narrows it keeps that Request and keeps saying so.
     h.held.splice(0, 1, edit('voice.yaml', 'e3', ['turns voice on']));
     h.move('voice.yaml', 'held');
     await settle();
-    expect(h.asks.raised[2]?.context).toContain('Made by the ferret :wren, and your own save');
+    expect(h.asks.raised).toHaveLength(2);
+    expect(h.raiser.about(edit('voice.yaml', 'e3', ['turns voice on']))).toMatchObject({
+      ask: 'A2',
+      madeBy: 'wren',
+      withOwnSave: true,
+    });
   });
 
   test('where the first edit’s author was not known, the new one does not guess', async () => {
@@ -654,5 +659,66 @@ describe('a waiting edit that is saved over (the same file, another etag)', () =
     again.start();
     await settle();
     expect(h.asks.asks.map(ask => ask.ended)).toEqual(['cleared', undefined]);
+  });
+});
+
+describe('one Request per file: a save over part of a waiting edit', () => {
+  const two = ['raises the limit from 5 to 50', 'turns voice on'];
+
+  test('fewer sentences at a new etag update the SAME Request in place: ferret kept, your own save said, no second push', async () => {
+    const h = harness();
+    h.raiser.start();
+    await settle();
+    h.raiser.writing('wren', 'voice.yaml')('e1');
+    h.held.push(edit('voice.yaml', 'e1', two));
+    h.move('voice.yaml', 'held');
+    await settle();
+    // The person's field save replaced the second sentence: one sentence of the ferret's remains.
+    h.held.splice(0, 1, edit('voice.yaml', 'e2', ['raises the limit from 5 to 50']));
+    h.move('voice.yaml', 'held');
+    await settle();
+    expect(h.asks.raised).toHaveLength(1);
+    expect(h.asks.asks[0]?.ended).toBeUndefined();
+    expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({ ask: 'A1', madeBy: 'wren', withOwnSave: true });
+    // And once more, down to nothing waiting: settled, once.
+    h.held.length = 0;
+    h.move('voice.yaml', 'valid');
+    await settle();
+    expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved']);
+  });
+
+  test('a sentence that gains something new is a new Request, with the old one ended as changed', async () => {
+    const h = harness();
+    h.raiser.start();
+    await settle();
+    h.held.push(edit('voice.yaml', 'e1', two));
+    h.move('voice.yaml', 'held');
+    await settle();
+    h.held.splice(0, 1, edit('voice.yaml', 'e2', ['raises the limit from 5 to 80']));
+    h.move('voice.yaml', 'held');
+    await settle();
+    expect(h.asks.asks.map(ask => ask.ended)).toEqual(['cleared', undefined]);
+    expect(h.asks.raised).toHaveLength(2);
+  });
+
+  test('re-keyed more than once, the Request stays one and keeps its first ferret', async () => {
+    const h = harness();
+    h.raiser.start();
+    await settle();
+    h.raiser.writing('wren', 'voice.yaml')('e1');
+    h.held.push(edit('voice.yaml', 'e1', two));
+    h.move('voice.yaml', 'held');
+    await settle();
+    for (const [etag, sentences] of [
+      ['e2', two],
+      ['e3', [two[0] as string]],
+      ['e4', [two[0] as string]],
+    ] as const) {
+      h.held.splice(0, 1, edit('voice.yaml', etag, sentences));
+      h.move('voice.yaml', 'held');
+      await settle();
+    }
+    expect(h.asks.raised).toHaveLength(1);
+    expect(h.raiser.about(edit('voice.yaml', 'e4'))).toEqual({ ask: 'A1', madeBy: 'wren', withOwnSave: true });
   });
 });
