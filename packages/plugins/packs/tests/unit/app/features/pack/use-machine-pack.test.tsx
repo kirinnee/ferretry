@@ -153,7 +153,7 @@ describe('useMachinePack', () => {
     expect(result).toEqual({
       kind: 'pending',
       message:
-        'A change is waiting: Jev now decides. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
+        'A change is waiting: Jev now decides. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
     });
   });
 

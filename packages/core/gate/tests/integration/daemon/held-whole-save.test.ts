@@ -21,7 +21,8 @@ import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway
 import { savePermissionMode } from '../../../../../plugins/runtimes/app/lib/harness-permission-files.ts';
 import { CLAUDE_CODE_CONFIG } from '../../../../../plugins/claude-code/contract/index.ts';
 import { CODEX_CONFIG } from '../../../../../plugins/codex/contract/index.ts';
-import { LimitsConfigFile } from '../../../../ferrets/contract/state/limits.state.ts';
+import { effectiveAgentControl, LimitsConfigFile } from '../../../../ferrets/contract/state/limits.state.ts';
+import { setAgentControl } from '../../../../../cli/src/lib/commands/machine.ts';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
 import { stepUpProvider } from '../../../../../plugins/access/daemon/step-up-provider.ts';
 import { fixture, phone } from '../../../../../plugins/access/tests/support/daemon/step-up-fixture.ts';
@@ -247,8 +248,6 @@ describe('a whole-text save over a waiting edit never puts that edit into effect
     const answer = await m.save('fresh-phone', withNeutral(disk.text));
     expect(answer.status).toBe(200);
     expect(answer.json.outcome).toBe('pending');
-    // The answer names WHERE the waiting text differs from what is in effect (the ferret's key and the person's own), never a value.
-    expect(answer.json.pending.keys).toEqual(['agentControl.ferretrySettings', 'ionice']);
     expect(m.files.writer().held()).toHaveLength(1);
   });
 
@@ -509,8 +508,9 @@ describe('a waiting edit whose ONLY loosening is a new ${secret:NAME} reference 
       confirm: (async () => true) as never,
     });
     const code = await verbs.edit({ args: ['srv'], options: { file: 'x', yes: true } } as never);
-    expect(code).toBe(0);
-    expect(out.join('')).toContain('waits for your confirmation');
+    // Held is not in effect: the exit code says so.
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('not in effect yet');
     expect(m.files.writer().held()).toHaveLength(1);
   });
 
@@ -566,5 +566,86 @@ describe('the lock covers every way a change can wait: an invalid edit with a nu
     const m = await machine({ defs: LIMITS.defs, seed: { [FILE]: CAPPED }, ferret: {}, removed: [FILE] });
     expect((await m.save('host-admin', CAPPED.replace('1000', '900'), 'absent')).json.outcome).toBe('applied');
     expect(m.files.writer().held()).toEqual([]);
+  });
+});
+
+describe('what `fy machine set agent-control` says about a held switch is TRUE: read from the version in effect', () => {
+  // The built-in defaults, written here on purpose: the test does not repeat the product's own table.
+  const DEFAULTS = {
+    terminals: true,
+    browsers: true,
+    files: true,
+    ferretrySettings: false,
+    pageScripts: false,
+  } as const;
+  const WORDS = {
+    terminals: 'terminals',
+    browsers: 'browsers',
+    files: 'files',
+    ferretrySettings: 'settings',
+    pageScripts: 'scripts',
+  } as const;
+  type Field = keyof typeof DEFAULTS;
+  const FIELDS = Object.keys(DEFAULTS) as Field[];
+  const STATES = ['unstated', 'true', 'false'] as const;
+
+  // A text on disk that turns a default-OFF switch ON is itself a loosening: it is held, never in effect, so "stated true"
+  // is an in-effect state only for the switches that are on by default.
+  const cases = FIELDS.flatMap(field =>
+    STATES.filter(stated => !(stated === 'true' && !DEFAULTS[field])).flatMap(stated =>
+      ([true, false] as const).map(asked => ({ field, stated, asked })),
+    ),
+  );
+
+  test('the table: every switch x every in-effect state it can be in (unstated, true, false) x both directions', async () => {
+    expect(cases).toHaveLength(26);
+    for (const { field, stated, asked } of cases) {
+      // A ferret raises ANOTHER switch that is off in effect: that edit loosens, so it waits.
+      const raised: Field = field === 'ferretrySettings' ? 'pageScripts' : 'ferretrySettings';
+      const inEffect =
+        stated === 'unstated' ? 'enabled: true\n' : `enabled: true\nagentControl:\n  ${field}: ${stated}\n`;
+      const waiting =
+        stated === 'unstated'
+          ? `enabled: true\nagentControl:\n  ${raised}: true\n`
+          : `enabled: true\nagentControl:\n  ${field}: ${stated}\n  ${raised}: true\n`;
+      const m = await machine({ ...LIMITS, seed: { [FILE]: inEffect }, ferret: { [FILE]: waiting } });
+      const gateway = new ClientMachineGateway({ call: async () => ({}) } as never, m.client('host-admin') as never);
+      // The daemon's own answer: what Runtimes publishes is the version IN EFFECT with every default filled in.
+      const view = { agentControl: effectiveAgentControl(m.files.port('ferrets').file(LimitsConfigFile)) };
+      (gateway as unknown as { machine: () => Promise<unknown> }).machine = async () => view;
+      const lines: string[] = [];
+      let exit = 0;
+      await setAgentControl(
+        {
+          gateway,
+          out: {
+            success: text => lines.push(text),
+            report: text => lines.push(text),
+            warn: text => lines.push(text),
+            error: text => lines.push(text),
+            setExitCode: code => {
+              exit = code;
+            },
+          },
+          prompt: { ask: async () => 'y' },
+          interactive: false,
+          readText: async () => '',
+          binaryName: 'fy',
+        } as never,
+        [WORDS[field], asked ? 'on' : 'off'],
+        false,
+      );
+      const said = lines.join('\n');
+      // What is TRULY in effect: the file's own statement, else the built-in default.
+      const effective = stated === 'unstated' ? DEFAULTS[field] : stated === 'true';
+      const label = `${field} stated ${stated}, asked ${asked ? 'on' : 'off'}`;
+      expect({ label, exit }).toEqual({ label, exit: 1 });
+      if (effective === asked)
+        expect(said).toContain(`${WORDS[field]} was already ${asked ? 'on' : 'off'} for agents; something else`);
+      else expect(said).toContain(`${WORDS[field]} is STILL ${effective ? 'ON' : 'OFF'} for agents.`);
+      // The waiting edit is still waiting, whatever was said: nothing went into effect.
+      expect(m.files.writer().held()).toHaveLength(1);
+      expect(effectiveAgentControl(m.files.port('ferrets').file(LimitsConfigFile))[raised]).toBe(DEFAULTS[raised]);
+    }
   });
 });

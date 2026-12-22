@@ -36,7 +36,7 @@ import { DefaultsSection } from './sections/defaults-section.tsx';
 import { HomeProfileSection } from './sections/home-profile-section.tsx';
 import { homeProfileSummary, profileProblem } from './home-profile-model.ts';
 import { MergingSection } from './sections/merging-section.tsx';
-import { HELD_WORDS, mergeSummary } from './merging-model.ts';
+import { heldWords, mergeSummary } from './merging-model.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
 import { ArchiveSection } from '../archive/archive-section.tsx';
@@ -189,6 +189,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       setMergeHeld(written === 'held');
       setMergeTick(known => known + 1);
       saved.reload();
+      return written;
     });
 
   // ARCHIVE. Cleaning merged worktrees first is Tidy's act on the rows it listed; a failed cleanup stops before anything is archived.
@@ -364,14 +365,10 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 savedTick={mergeTick}
                 disabled={mergeSave.state.phase === 'saving'}
               />
-              {mergeHeld ? (
-                <p className="m-0 text-meta text-warn" role="status" data-merging-held="">
-                  {HELD_WORDS}
-                </p>
-              ) : null}
               <SaveBar
                 section="merging"
                 state={mergeSave.state}
+                heldNote={heldWords(merge)}
                 changed={fileMerge !== undefined && merge !== fileMerge && !mergeHeld}
                 onSave={saveMerge}
               />

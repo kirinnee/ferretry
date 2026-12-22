@@ -1359,7 +1359,6 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       if (!was.ok && was.reason === 'raw_secret')
         return { verdict: refusedDocument('raw_secret', ref, writeIssues(was.issues)) };
     }
-
     const stored = await readStored(slot.path);
     const before = entry?.evaluated.value;
     const { edit } = document;

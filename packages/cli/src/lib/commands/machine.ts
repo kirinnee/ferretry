@@ -310,22 +310,27 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
   }
   const result = await deps.gateway.setAgentControl(field, on);
   if (result === 'held') {
-    // Whether the switch is still where it was is not in the file (its text is the waiting one, never what is in effect):
-    // the daemon says which key paths wait (`pending.keys`). The switch's own key among them means what is in effect
-    // is NOT what was asked, so it STILL stands as it was; without the list (an older daemon, a file that does not check)
-    // nobody knows, and nothing is guessed.
-    const waiting = await deps.gateway.waitingKeys(LIMITS_FILE).catch(() => undefined);
+    // Where the switch stands is read from what is IN EFFECT (the daemon's machine view, defaults of every switch
+    // included), never from the file's text, which is the waiting one. When it cannot be read, nothing is guessed.
+    const effective = await deps.gateway
+      .machine()
+      .then(view => view.agentControl[field])
+      .catch(() => undefined);
     const stands =
-      waiting === undefined
+      effective === undefined
         ? 'Nothing has changed yet.'
-        : waiting.keys.includes(`agentControl.${field}`)
-          ? `${kind} is STILL ${on ? 'OFF' : 'ON'} for agents.`
-          : `${kind} was already ${state} for agents; something else in ${LIMITS_FILE} waits.`;
+        : effective === on
+          ? `${kind} was already ${state} for agents; something else in ${LIMITS_FILE} waits.`
+          : `${kind} is STILL ${effective ? 'ON' : 'OFF'} for agents.`;
+    // WHAT waits is shown before any confirm command is named: confirming puts all of it into effect. A switch turned
+    // OFF never waits alone (it is only held because somebody else's change waits), so it is always "joined".
+    const waiting = await deps.gateway.waiting(LIMITS_FILE).catch(() => undefined);
     deps.out.warn(
       `${stands} ${heldSaveInTerminal({
         file: LIMITS_FILE,
         binary: deps.binaryName,
-        ...(waiting === undefined ? {} : { keys: waiting.keys, keysMore: waiting.more }),
+        joined: !on,
+        ...(waiting === undefined ? {} : { sentences: waiting.changes }),
       })}`,
     );
     // A save that is not in effect is not a success: a script that turned a switch off must not think it did.

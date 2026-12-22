@@ -257,8 +257,6 @@ test('R-0419 PUT /v1/config/file through the host: a RELAYED owner is remote —
     expect(held.pending).toMatchObject({
       path: 'voice.yaml',
       changes: ['raises the limit from 5 to 50'],
-      // Where it differs, never what it is set to.
-      keys: ['limit'],
     });
     expect(JSON.stringify(held.pending)).not.toContain('50\n');
     // The text is on disk for the owner to review; the tighter version stays in effect.

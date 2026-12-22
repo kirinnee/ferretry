@@ -21,7 +21,6 @@ import { currentActor, currentStanding } from '../call-scope.ts';
 import { countProblems } from './check.ts';
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
-import { waitingKeys } from './waiting-keys.ts';
 import { hiddenValueIssues, shownConfigText, withheldComment, withheldIssue } from './shown-text.ts';
 
 /** The largest configuration file read or written over the wire (today's `CONFIG_FILE_MAX_BYTES`). */
@@ -191,20 +190,13 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       switch (outcome.kind) {
         case 'written':
           return jsonResponse({ path: request.path, etag: outcome.etag, outcome: 'applied' });
-        case 'held': {
-          // WHERE the waiting text differs from what is in effect: key paths only, never a value (`waitingKeys`).
+        case 'held':
           return jsonResponse({
             path: request.path,
             etag: outcome.etag,
             outcome: 'pending',
-            pending: {
-              path: request.path,
-              etag: outcome.etag,
-              changes: [...outcome.sentences],
-              ...(await waitingKeys(writerOrFail(), target)),
-            },
+            pending: { path: request.path, etag: outcome.etag, changes: [...outcome.sentences] },
           });
-        }
         case 'conflict':
           throw new ApiError(
             409,

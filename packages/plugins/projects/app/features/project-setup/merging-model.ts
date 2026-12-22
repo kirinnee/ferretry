@@ -41,8 +41,16 @@ export const mergeSummary = (setting: MergeConsentSetting | undefined): string =
     ? 'Who may merge'
     : (MERGE_CHOICES.find(choice => choice.value === setting)?.label ?? 'Who may merge');
 
-/** Said when the owner saved `always` and the daemon holds it for the owner's own confirm: the shared words, never its own. */
-export const HELD_WORDS = HELD_SAVE_WORDS;
+/** What `always` is NOT, kept from the words this screen had before it took the shared ones (a consent sentence never goes away). */
+const ALWAYS_CONSENT_WORDS =
+  'It lets no ferret merge by itself: a lead still needs your yes, or a topic that runs on its own.';
+
+/**
+ * Said when the daemon holds the owner's merging choice for the owner's own confirm: the shared held words, and for
+ * `always` (standing consent) what it still does not allow. `never` and `ask` take only the shared words.
+ */
+export const heldWords = (setting: MergeConsentSetting): string =>
+  setting === 'always' ? `${HELD_SAVE_WORDS} ${ALWAYS_CONSENT_WORDS}` : HELD_SAVE_WORDS;
 
 const SourceSchema = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('settings'), value: z.enum(['always', 'never']) }),

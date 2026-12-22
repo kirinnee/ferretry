@@ -36,8 +36,6 @@ const PendingSchema = z.looseObject({
   path: NonEmpty,
   etag: NonEmpty,
   changes: z.array(NonEmpty).min(1),
-  keys: z.array(z.string()).optional(),
-  keysMore: z.number().int().positive().optional(),
 });
 type Pending = z.infer<typeof PendingSchema>;
 
@@ -79,8 +77,6 @@ export const writtenSentence = (
         file,
         binary: bin,
         sentences: written.pending?.changes ?? [],
-        keys: written.pending?.keys ?? [],
-        keysMore: written.pending?.keysMore ?? 0,
         joined,
       });
 
@@ -131,6 +127,10 @@ export const KERNEL = 'kernel' as const;
 
 const readStatus = async (ctx: ShellContext): Promise<Status> =>
   StatusSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/status'));
+
+/** What waits in one file (the sentences of `GET /v1/config/status`); empty when the daemon cannot say. */
+export const waitingSentences = async (ctx: ShellContext, path: string): Promise<readonly string[]> =>
+  (await readStatus(ctx).catch(() => undefined))?.pending.find(item => item.path === path)?.changes ?? [];
 
 export const readFile = async (ctx: ShellContext, path: string): Promise<z.infer<typeof FileSchema>> =>
   FileSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/file', { query: { path } }));

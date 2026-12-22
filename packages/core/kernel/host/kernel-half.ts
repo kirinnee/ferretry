@@ -28,8 +28,6 @@ import { type ConfigRouteSources, configRoutes } from './config/routes.ts';
 import { pluginSwitchRoute, type SwitchableManifest } from './config/plugin-switch-route.ts';
 import { type RetentionRouteSources, retentionRoutes } from './retention/routes.ts';
 import { type AgentConfigSources, agentConfig, agentDoorRefusal, configStatusView } from './config/agent.ts';
-import { type ConfigDeclaration, targetOfPath } from './config/claims.ts';
-import { waitingKeys } from './config/waiting-keys.ts';
 import {
   AGENT_CONFIG_TOOL_OF,
   AgentConfigCallSchema,
@@ -172,21 +170,7 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
     ...configRoutes(sources.config),
     ...pluginSwitchRoute({ ...sources.config, ...sources.switching }),
     ...retentionRoutes(sources.retention),
-    'GET /v1/config/status': async () => {
-      const view = configStatusView(sources.agentConfig);
-      const writer = sources.agentConfig.writer();
-      const declarations = writer?.declarations() as readonly ConfigDeclaration[] | undefined;
-      // Each waiting change also says WHICH keys it would change (`waitingKeys`: paths only, never a value).
-      const pending = await Promise.all(
-        view.pending.map(async item => {
-          const target = declarations === undefined ? undefined : targetOfPath(declarations, item.path);
-          return writer === undefined || target === undefined
-            ? item
-            : { ...item, ...(await waitingKeys(writer, target)) };
-        }),
-      );
-      return jsonResponse({ ...view, pending });
-    },
+    'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {
       // The route is served without a credential, so the CALLER is admitted before the body is read, whatever the body: no
       // credential, and an unknown or revoked one, are both 401 here (Gate refuses them before this handler; today

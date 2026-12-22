@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
+import { heldWords } from '../../../app/features/project-setup/merging-model.ts';
 import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import { ProjectSettings } from '../../../app/features/project-setup/settings-screen.tsx';
@@ -909,6 +910,33 @@ describe('ProjectSettings: the home profile', () => {
     await press(byLabel(c, 'Save defaults'));
     await settleUntil(() => c.querySelector('[data-save-held="defaults"]') !== null, 'the held words', interact);
     expect(c.querySelector('[data-saved="defaults"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a held merging choice says it waits: standing consent keeps its "lets no ferret merge by itself" sentence, never gets a tick', async () => {
+    const held = (call: Call) => ({ path: (call.body as { path: string }).path, etag: 'e2', outcome: 'pending' });
+    const { client } = daemon({ [PUT]: held });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    const radio = (index: number) =>
+      c.querySelectorAll<HTMLInputElement>('[data-merging] input[type="radio"]')[index] ?? null;
+    await settleUntil(() => radio(2) !== null, 'the choices', interact);
+    // Always (standing consent) keeps its "lets no ferret merge by itself" sentence; Never has only the shared words.
+    for (const [index, choice] of [
+      [1, 'always'],
+      [2, 'never'],
+    ] as const) {
+      await press(must(radio(index), `the ${choice} choice`));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(
+        () => c.querySelector('[data-save-held="merging"]')?.textContent === heldWords(choice),
+        `the held words for ${choice}`,
+        interact,
+      );
+      expect(c.querySelector('[data-saved="merging"]')).toBeNull();
+    }
+    expect(heldWords('always')).toContain('lets no ferret merge by itself');
+    expect(heldWords('never')).toBe(HELD_SAVE_WORDS);
     await mounted.unmount();
   });
 

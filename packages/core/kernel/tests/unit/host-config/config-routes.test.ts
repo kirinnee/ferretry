@@ -220,7 +220,6 @@ describe('PUT /v1/config/file', () => {
       path: 'updates.yaml',
       etag: body.etag,
       changes: ['raises the limit from 5 to 50'],
-      keys: ['limit'],
     });
     expect(w.files.port('updates').file(updatesDef)).toMatchObject({ limit: 5 });
     expect(String(w.fs.snapshot().get(UPDATES))).toBe('limit: 50\n');

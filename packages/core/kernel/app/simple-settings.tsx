@@ -17,6 +17,7 @@ import {
   simpleModeOf,
   switchedSimpleText,
 } from '../contract/plugin-switch.ts';
+import { terminalLine } from '../contract/terminal-line.ts';
 import { confirmHeld, readConfigFile, readConfigStatus, reasonOf, writeConfigFile } from './config-files/api.ts';
 import type { KernelClient } from './lib/client.ts';
 
@@ -95,8 +96,8 @@ export function SimpleSettingsView({
           data-simple-mode-held=""
         >
           <p className="m-0 min-w-0 flex-1 text-cell leading-base text-muted">
-            Waiting for you: {held.join('; ')}. Your change waits with it. It starts applying at the next daemon restart
-            once you confirm.
+            Waiting for you: {held.map(terminalLine).join('; ')}. It starts applying at the next daemon restart once you
+            confirm.
           </p>
           <Button type="button" className="min-h-[44px]" disabled={busy} onClick={onConfirm}>
             Confirm

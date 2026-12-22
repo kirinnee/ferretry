@@ -133,38 +133,60 @@ that is not there). Three rules, in order:
    between them keeps the held edit held and never puts it into effect.
    Every PATCH of a file with an edit held for the owner — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
-   effect alone, and the held edit, changed, stays held. **A WHOLE text saved over a file with a change WAITING in it — an edit held for the owner, a held removal, or an edit
-   on disk that does not check yet (its loosening waits behind a bad key, so a repair of that key is no different) — is
-   judged against the version in effect, and if it still loosens anything (a new `${secret:NAME}`reference included)
-it is HELD WHOLE, whoever saves it:** a passkey proof, the unlock or the host admin included, with Gate's yes or
-without it. The text on disk is the waiting edit with the saver's own line in it, and a "yes" to that text would be
-a "yes" to a sentence nobody read. Nothing is compared with the waiting sentences (a waiting 5000 does not make a
-saved 4999 safe: the saved text is judged against what is in effect). The judge is not even asked, so a passkey
-proof is not spent on a save that is held anyway. A person who repairs their own broken file and loosens in it
-confirms once more. A whole text that no longer loosens takes effect as before: that is how a person drops a
-waiting change. Only`POST /v1/config/confirm`, by the exact etag that was reviewed (a save gives the waiting text
-a new etag, so an older confirm releases nothing and says the change moved on), puts the waiting text into effect.
-A removal never puts a waiting edit into effect (the file goes back to its defaults). This holds for the raw
-editor and `fy config write`too: saving the held text again no longer confirms it. A save that is held exits
-non-zero in every`fy`verb that writes a setting, and every sentence about a waiting save comes from one file,`contract/config-waiting.ts`. **Declared gaps of this rule** (fixed in the next change, not claimed here): a
-PATCH over a file that does not check yet, and a set (`writeAll`) over one, can still put a waiting line into
-effect; and Packs, Proxies, browser identities, the raw editor, `fy login budget` and the item verbs say "saved,
-but not in effect" without yet saying that the person's own change waits too. The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`(with only
-the changed keys, or lines, beside a held edit). In every case the caller's change is judged against the version
-in effect alone. The held edit, changed too, is then judged afresh against the new version in effect and stays held
-while it still loosens it, so a person changing one field puts another caller's held edit into effect only by making
-it harmless — never by confirming it. Beside a held REMOVAL that happens when the change leaves removing the file no
-longer a loosening (a confirmed raise of a limit, after which removing the file would lower it): the caller's change
-is answered written, naming what it loosened, but it does not stay in effect — the other caller's held removal goes
-into effect instead, the file stays gone and the defaults apply, never anything looser than the caller's change. A
-patch made beside a held NEW file (no version in effect yet) is judged against no version, as the new file was. When
-it is not held, it creates the version in effect from the defaults plus that patch, and the held new file, patched
-too, stays held while it still loosens that version; when it is held, it waits with the held new file and nothing is
-in effect. What is asked of that change differs by call.`writeAsCaller`: a loosening of its own asks Gate's judge, a secret reference it
-adds asks the owner question, and one that only the held version names is never the caller's to confirm. `write`and`writeAsOwner`: a loosening of their own asks Gate's judge, and a secret reference they add is always held
-(they ask no owner question). Gate's own `gate.yaml` saves: Gate's routes have already decided the caller may
-make the change and pass it as confirmed (`confirmedLoosening`), so the kernel asks no judge. When the caller
+   effect alone, and the held edit, changed, stays held.
+
+   **A WHOLE text saved over a file with a change waiting in it is held whole, whoever saves.**
+   Waiting means one of three things: an edit held for the owner, a held removal,
+   or an edit on disk that does not check yet (its loosening waits behind a bad key, so repairing that key is no different).
+   The text is judged against the version in effect.
+   If it still loosens anything, a new `${secret:NAME}` reference included, it is held.
+   A passkey proof, the unlock and the host admin do not change that, with Gate's yes or without it.
+
+   Why: the text on disk is the waiting edit with the saver's own line in it.
+   A "yes" to that text would be a "yes" to a sentence nobody read.
+   - Nothing is compared with the waiting sentences. A waiting 5000 does not make a saved 4999 safe.
+   - The judge is not asked, so a passkey proof is not spent on a save that is held anyway.
+   - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
+   - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
+   - A removal never puts a waiting edit into effect (the file goes back to its defaults).
+   - The raw editor and `fy config write` follow the same rule: saving the held text again no longer confirms it.
+   - A person who repairs their own broken file and loosens in it confirms once more.
+
+   What a person is told. Every sentence about a waiting save comes from `contract/config-waiting.ts`.
+   It shows WHAT waits before it names any way to confirm, because confirming puts ALL of it into effect.
+   In a terminal it names only `fy config confirm` without a file, which lists what waits.
+   A ferret's words are made safe for one line first (`contract/terminal-line.ts`).
+   These `fy` verbs exit non-zero when the save they made is held:
+   `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`,
+   and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
+
+   **Declared gaps of this rule** (named, not fixed here; the next change):
+   - A PATCH over a file that does not check yet, and a set (`writeAll`) over one, can still put a waiting line into effect.
+   - The held answer does not yet name the key paths that differ (`pending.keys`), and `fy config confirm <file>` still confirms before it shows what it confirms.
+   - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
+   - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
+   - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
+
+   The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only
+   the changed keys, or lines, beside a held edit.
+
+   In every case the caller's change is judged against the version
+   in effect alone. The held edit, changed too, is then judged afresh against the new version in effect and stays held
+   while it still loosens it, so a person changing one field puts another caller's held edit into effect only by making
+   it harmless — never by confirming it. Beside a held REMOVAL that happens when the change leaves removing the file no
+   longer a loosening (a confirmed raise of a limit, after which removing the file would lower it): the caller's change
+   is answered written, naming what it loosened, but it does not stay in effect — the other caller's held removal goes
+   into effect instead, the file stays gone and the defaults apply, never anything looser than the caller's change. A
+   patch made beside a held NEW file (no version in effect yet) is judged against no version, as the new file was. When
+   it is not held, it creates the version in effect from the defaults plus that patch, and the held new file, patched
+   too, stays held while it still loosens that version; when it is held, it waits with the held new file and nothing is
+   in effect. What is asked of that change differs by call. `writeAsCaller`: a loosening of its own asks Gate's judge, a secret reference it
+   adds asks the owner question, and one that only the held version names is never the caller's to confirm. `write`
+   and `writeAsOwner`: a loosening of their own asks Gate's judge, and a secret reference they add is always held
+   (they ask no owner question). Gate's own `gate.yaml` saves: Gate's routes have already decided the caller may
+   make the change and pass it as confirmed (`confirmedLoosening`), so the kernel asks no judge. When the caller
    changes the very field the held edit staged, the caller's value is the value in both versions.
+
 4. **A change of several files lands whole or not at all.** A change that spans files — a runtime, its profile
    and its model set — is ONE act in the kernel, `ConfigPort.writeAll`, never several writes a reader could see
    half of. Every document of the set is checked as a single write checks one (its own file, its name, YAML, a

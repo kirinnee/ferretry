@@ -68,6 +68,8 @@ export interface SaveBarProps {
   readonly section: string;
   /** Some other act in the same section is running: Save waits for it. */
   readonly blocked?: boolean;
+  /** What a HELD save says in place of the shared words (a section with something more to say keeps them first). */
+  readonly heldNote?: string;
 }
 
 export function SaveBar({
@@ -78,6 +80,7 @@ export function SaveBar({
   busyLabel = 'Saving…',
   section,
   blocked = false,
+  heldNote,
 }: SaveBarProps) {
   const saving = state.phase === 'saving';
   // The label says "Saving…" only once the wait is long enough to show (the same hold as every other wait).
@@ -107,7 +110,7 @@ export function SaveBar({
       </div>
       {state.phase === 'held' ? (
         <p className="m-0 text-meta text-warn" role="status" data-save-held={section}>
-          {HELD_SAVE_WORDS}
+          {heldNote ?? HELD_SAVE_WORDS}
         </p>
       ) : null}
       {state.phase === 'failed' ? (

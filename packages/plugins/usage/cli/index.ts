@@ -1,4 +1,5 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { terminalLine } from '@ferretry/kernel/contract';
 import {
   type AnalyticsResponse,
   type BudgetsView,
@@ -75,11 +76,23 @@ export default implementCli(manifest, {
       return USAGE;
     };
 
+    /** What waits in the file, then the commands: look first (`fy config confirm`), confirming puts ALL of it into effect. */
+    const waitingInUsage = (sentences: readonly string[]): string =>
+      `Written, but not in effect yet${sentences.length === 0 ? ': something in it waits for the owner' : `: ${sentences.map(terminalLine).join('; ')}`}. See what waits: \`fy config confirm\`.`;
+
+    /** What waits in `usage.yaml`, from the daemon's status; empty when it cannot say. */
+    const waitingSentences = async (): Promise<readonly string[]> =>
+      await client
+        .call<{ readonly pending: readonly { readonly path: string; readonly changes: readonly string[] }[] }>(
+          'GET /v1/config/status',
+          {},
+        )
+        .then(status => status.pending.find(item => item.path === USAGE_FILE)?.changes ?? [])
+        .catch(() => []);
+
     /** What one write did, in words, and whether it waits for the owner. */
     const writeWords = (result: ConfigPutResult, applied: string): string =>
-      result.outcome === 'applied'
-        ? applied
-        : `Written, but held for the owner (${result.pending?.changes.join('; ') ?? 'it loosens spending'}); the tighter version stays in effect until they confirm it with \`fy config confirm ${USAGE_FILE}\`.`;
+      result.outcome === 'applied' ? applied : waitingInUsage(result.pending?.changes ?? []);
 
     return {
       verbs: {
@@ -194,7 +207,7 @@ export default implementCli(manifest, {
             } else if (file.state === 'pending') {
               waits = true;
               lines.push(
-                `${id}'s budget is written as ${budgetWords(next)}, but a change in ${USAGE_FILE} waits for the owner: it is not in effect yet. Confirm it with \`fy config confirm ${USAGE_FILE}\`.`,
+                `${id}'s budget is written as ${budgetWords(next)}. ${waitingInUsage(await waitingSentences())}`,
               );
             } else lines.push(`${id}'s budget is already ${budgetWords(next)}.`);
 

@@ -150,7 +150,7 @@ describe('Settings › General › Simple mode', () => {
     await settle();
     await press(the(view.container, '[role="switch"]'));
     await press(dialogButton('Turn on simple mode'));
-    expect(the(view.container, '[data-simple-mode-held]').textContent).toContain('Your change waits with it');
+    expect(the(view.container, '[data-simple-mode-held]').textContent).toContain('Waiting for you');
     expect(view.container.querySelector('[data-simple-mode-restart]')).toBeNull();
     expect(the(view.container, '[role="switch"]').getAttribute('aria-checked')).toBe('false');
     await view.unmount();

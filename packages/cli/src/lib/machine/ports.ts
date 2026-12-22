@@ -45,10 +45,10 @@ export interface IMachineGateway {
    */
   setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
   /**
-   * The key paths a file's waiting change would change (`pending.keys` of `GET /v1/config/status`): paths only, never a
-   * value. `undefined` when the daemon does not say (an older one), the file does not check, or nothing waits.
+   * What waits in a file, from `GET /v1/config/status`: the sentences (`changes`: WHAT would loosen). `undefined` when
+   * nothing waits or the daemon could not be asked.
    */
-  waitingKeys(path: string): Promise<{ readonly keys: readonly string[]; readonly more: number } | undefined>;
+  waiting(path: string): Promise<WaitingChange | undefined>;
   /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
   agendaMode(): Promise<boolean | null>;
   /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
@@ -94,6 +94,11 @@ export interface MachineWriteOptions {
 }
 
 /** A refusal these verbs report in plain words, with a non-zero exit. */
+/** What waits in one file: what would loosen. */
+export interface WaitingChange {
+  readonly changes: readonly string[];
+}
+
 export class MachineCommandError extends Error {
   override readonly name = 'MachineCommandError';
 }

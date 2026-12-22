@@ -5,85 +5,64 @@
  *
  * The person's own change is in the file but waits WITH the waiting one: a whole text saved over a waiting change that
  * still loosens is held whole, whoever saves. A ferret is never named here, because the record does not always know
- * which one it was; a value is never named, because the sentences say what loosens and the key paths say where, never
- * what it is set to. There are two real ways out and no more: confirm the waiting text (`fy config confirm <file>`, or
- * Settings › Files in the app), or take the waiting lines out of the file and save again.
+ * which one it was; a value is never named, because the sentences say what loosens, never what it is set to.
+ *
+ * RULE: nobody is sent to a confirm command for something they were not shown. Confirming a file puts ALL of it into
+ * effect, the waiting lines of somebody else included, so every sentence here either names WHAT waits before it names a
+ * way to confirm, or sends the reader to LOOK first (Settings › Files in the app; `config confirm` with no file in a
+ * terminal, which lists it). No sentence here names the command WITH a file.
  */
 
+import { terminalLine } from './terminal-line.ts';
+
+const plainList = (sentences: readonly string[]): string => sentences.map(terminalLine).join('; ');
+
 /**
- * What a form says when it was only told that the save is held (no sentences or key paths to show, and not whether a
- * change was already waiting): it never says that the person's own change waits with another one, because it cannot know.
+ * What a form says when it was only told that the save is held, with no sentence of what waits to show: it never says
+ * "this change waits" (it may be somebody else's), and it sends the reader to look before anything is confirmed.
  */
 export const HELD_SAVE_WORDS =
-  'Not in effect yet: this change waits for your confirmation. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.';
-
-/** At most this many key paths are named; the rest are counted. */
-const MAX_KEY_PATHS = 6;
-
-const joinKeys = (keys: readonly string[], more = 0): string =>
-  keys.length + more <= MAX_KEY_PATHS
-    ? keys.join(', ')
-    : `${keys.slice(0, MAX_KEY_PATHS).join(', ')} and ${String(keys.length + more - MAX_KEY_PATHS)} more`;
+  'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.';
 
 /**
- * The waiting sentences the daemon gave (`pending.changes`), then the two ways out, naming the key paths to take out
- * when they are known. `joined` is true ONLY when the file was already waiting when the person's save came (so their
- * change waits with it); otherwise the person's own loosening is what waits, and nothing is said about another. Never a value.
+ * The waiting sentences the daemon gave (`pending.changes`), THEN the ways out: look at it in Settings › Files (confirming
+ * puts all of it into effect), or take it out of the file. `joined` is true when the person's own change waits with a
+ * change that was already waiting (a tightening is always joined: it never waits alone). Never a value.
  */
-export const waitingChangeWords = (
-  sentences: readonly string[],
-  keys: readonly string[] = [],
-  joined = false,
-): string =>
+export const waitingChangeWords = (sentences: readonly string[], joined = false): string =>
   sentences.length === 0
     ? HELD_SAVE_WORDS
-    : `A change is waiting: ${sentences.join('; ')}.${joined ? ' Your change waits with it.' : ''} Confirm it in Settings › Files (or with \`config confirm\`), or take it out of the file${keys.length === 0 ? '' : ` (${joinKeys(keys)})`} and save again.`;
+    : `A change is waiting: ${plainList(sentences)}.${joined ? ' Your change waits with it.' : ''} Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.`;
 
 /**
- * A terminal's version: what did not happen, and the two ways out by name. `binary` is the program's own name (`fy`),
- * `file` the file under `config/`, `keys` the key paths that differ. `joined`: see {@link waitingChangeWords}.
+ * A terminal's version: what did not happen, WHAT waits (when known) and only then the commands. The first command is
+ * `config confirm` with no file, which lists what waits; the command with a file is never named here.
+ * `binary` is the program's own name (`fy`), `file` the file under `config/`. `joined`: see {@link waitingChangeWords}.
  */
 export const heldSaveInTerminal = (input: {
   readonly file: string;
   readonly binary: string;
   readonly sentences?: readonly string[];
-  readonly keys?: readonly string[];
-  readonly keysMore?: number;
   readonly joined?: boolean;
-}): string =>
-  `Wrote ${input.file}, but it is not in effect yet: ${
-    input.joined === true
-      ? 'a change in it was already waiting for your confirmation'
-      : 'this change needs your confirmation'
-  }${input.sentences === undefined || input.sentences.length === 0 ? '' : `: ${input.sentences.join('; ')}`}.${
+}): string => {
+  const known = input.sentences !== undefined && input.sentences.length > 0;
+  const what = known
+    ? `${input.joined === true ? 'a change in it was already waiting for you' : 'this change needs your confirmation'}: ${plainList(input.sentences ?? [])}.`
+    : 'something in it waits for you.';
+  return `Wrote ${input.file}, but it is not in effect yet: ${what}${
     input.joined === true ? ' What you saved waits with it.' : ''
-  }\n  confirm it: ${input.binary} config confirm ${input.file}\n  or take it out of ${input.file}${
-    input.keys === undefined || input.keys.length === 0 ? '' : ` (${joinKeys(input.keys, input.keysMore)})`
-  } and save again`;
-
-const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+  }\n  See what waits: ${input.binary} config confirm\n  or take it out of ${input.file} and save again`;
+};
 
 /**
- * WHICH keys differ between what is in effect and the waiting text, as dotted key paths in the order a file spells
- * them, never a value (j's longer confirm view builds on this). A mapping is compared key by key; a list or a scalar as
- * a whole, so a list that changed is named by its own key. A key only one side has is named too. Pure and total: any
- * two values compare, the same value gives none, and a side that is not a mapping is one whole value at the root
- * (named `(the whole file)`).
+ * A terminal's version when NOTHING was written (a repeat command, a status): the file holds a change that is not in effect,
+ * WHAT it is when known, and only then the commands. Nothing is said about the person's own change.
  */
-export function changedKeyPaths(inEffect: unknown, waiting: unknown): readonly string[] {
-  const found: string[] = [];
-  const walk = (was: unknown, now: unknown, path: string): void => {
-    // A mapping against nothing is a mapping against an empty one, so the key that is new is named, not its parent.
-    const before = was === undefined && isMapping(now) ? {} : was;
-    const after = now === undefined && isMapping(was) ? {} : now;
-    if (isMapping(before) && isMapping(after)) {
-      for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
-        walk(before[key], after[key], path === '' ? key : `${path}.${key}`);
-      return;
-    }
-    if (JSON.stringify(before) !== JSON.stringify(after)) found.push(path === '' ? '(the whole file)' : path);
-  };
-  walk(inEffect, waiting, '');
-  return found;
-}
+export const waitingInTerminal = (input: {
+  readonly file: string;
+  readonly binary: string;
+  readonly sentences?: readonly string[];
+}): string =>
+  `config/${input.file} holds a change that is not in effect yet${
+    input.sentences === undefined || input.sentences.length === 0 ? '' : `: ${plainList(input.sentences)}`
+  }.\n  See what waits: ${input.binary} config confirm`;

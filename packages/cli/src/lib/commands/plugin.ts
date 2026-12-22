@@ -8,9 +8,10 @@ import {
   simpleModeOf,
   skeletonSentence,
   switchedPluginsText,
+  waitingInTerminal,
   WORK_PLUGINS,
 } from '@ferretry/kernel/contract';
-import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
+import { KERNEL, PutSchema, readFile, waitingSentences, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
 import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
@@ -260,7 +261,7 @@ async function alreadyWritten(
   const { io, identity } = ctx.world;
   if (file.state === 'pending') {
     io.out(
-      `config/${PLUGINS_FILE} already has this change, and it waits for your confirmation.\n  confirm: ${identity.binary} config confirm ${PLUGINS_FILE}\n  ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\`\n`,
+      `${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart only once it is confirmed. ${waitingInTerminal({ file: PLUGINS_FILE, binary: identity.binary, sentences: await waitingSentences(ctx, PLUGINS_FILE) })}\n  After you confirm it: \`${identity.binary} daemon restart\`\n`,
     );
     // Not in effect: a script that turned a plugin on or off must not think it did.
     return EXIT.failure;
