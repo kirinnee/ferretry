@@ -17,9 +17,17 @@ beforeAll(() => driveNetworkByImmediates(true));
 afterAll(() => driveNetworkByImmediates(false));
 
 const request = { method: 'GET', path: '/v1/carriers' } as const;
-/** Lets every promise chain in flight run on (60 turns of the event loop: the scripted network ticks on turns here, never on a timer). */
-const pause = async (): Promise<void> => {
-  for (let turn = 0; turn < 60; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+/** Turns of the event loop (no clock) until `state()` has stayed the same for a while: whatever was in flight has landed. */
+const QUIET_TURNS = 3_000;
+const pause = async (state: () => string): Promise<void> => {
+  let last = state();
+  let still = 0;
+  for (let turn = 0; turn < 200_000 && still < QUIET_TURNS; turn += 1) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const now = state();
+    still = now === last ? still + 1 : 0;
+    last = now;
+  }
 };
 /** A machine with no history, and a jitter of 0 so no busy wait is ever as long as a leg's own deadline. */
 const noHistory = () => ({ machineRtt: new MachineRttLog(null), random: () => 0 });
@@ -33,8 +41,13 @@ async function dialsUnder(script: ScriptedHost, deadlines: readonly number[] = [
     () => 'answered' as const,
     () => 'failed' as const,
   );
-  for (let step = 0; step < 40; step += 1) {
-    await pause();
+  const where = (): string => `${String(r.network.dialled.length)} ${r.timers.pending.map(timer => timer.ms).join()}`;
+  let finished = false;
+  void outcome.then(() => {
+    finished = true;
+  });
+  for (let step = 0; step < 40 && !finished; step += 1) {
+    await pause(where);
     // A refusal's wait is a short timer; a leg's own deadline is fired only when the test says it passes.
     for (const wait of r.timers.pending.filter(timer => timer.ms < 4_000)) wait.run();
     r.timers.pending.splice(0, r.timers.pending.length, ...r.timers.pending.filter(timer => timer.ms >= 4_000));
