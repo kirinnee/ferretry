@@ -8,7 +8,6 @@
 54	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts
 62	packages/core/kernel/tests/integration/host/secure-copy-pipeline.test.ts
 54	packages/core/kernel/tests/unit/host/private-files-pinned.test.ts
-33	packages/plugins/accounts/tests/integration/daemon/identity-recovery-chrome.test.ts
 93	packages/plugins/board/tests/integration/board/clash-invariant.property.test.ts
 76	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
 338	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
