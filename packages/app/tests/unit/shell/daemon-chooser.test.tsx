@@ -175,7 +175,7 @@ const browser: ShellWindow = {
   document: { documentElement: document.documentElement },
 };
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 /** d1 runs Asker; d2 (the locked one) runs it too; d3 has Asker turned off. */

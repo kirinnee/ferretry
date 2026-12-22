@@ -88,7 +88,7 @@ interface Prompt {
 }
 
 export const settle = async (): Promise<void> => {
-  for (let i = 0; i < 12; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let i = 0; i < 12; i += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 const wide: ShellWindow = {
