@@ -15,6 +15,7 @@ import {
   type ProfileComponentSource,
   type RuntimesHarnessKit,
 } from '../../../contract/index.ts';
+import { parseRuntimeIds } from '../../../daemon/lib/account/ids.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { FleetApplyPlan } from '../../../daemon/lib/provisioning.ts';
 import { harnessKits } from '../../../daemon/adapters/profile-components.ts';
@@ -45,6 +46,23 @@ const source = (kit: RuntimesHarnessKit): ProfileComponentSource => ({
   read: async () => undefined,
   kit,
 });
+
+/** The ids an earlier apply gave the two runtimes, so each has a home this file can name without asking the plan. */
+const HOMES = {
+  claude: '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a',
+  codex: '/fy/fleet/homes/00000000-0000-4000-8000-00000000000b',
+} as const;
+const publishedBefore = async () =>
+  parseRuntimeIds({
+    version: 1,
+    runtimes: {
+      'claude-default': { id: HOMES.claude.slice(-36) },
+      'codex-default': { id: HOMES.codex.slice(-36) },
+    },
+  });
+/** The operations handed to the provisioner that name `home` anywhere: a write, a link, a prune or a sweep. */
+const touching = (plan: FleetApplyPlan | undefined, home: string) =>
+  (plan?.operations ?? []).filter(operation => JSON.stringify(operation).includes(home));
 
 const kitsOf = (group: (typeof GROUPS)[number], harness: string): (RuntimesHarnessKit | undefined)[] =>
   spies.calls.filter(call => call.group === group && call.harness === harness).map(call => call.kit);
@@ -95,6 +113,20 @@ describe('the kit threaded to the groups of a materialisation', () => {
     expect(wrapperText(plans[0] as FleetApplyPlan, 'codex-default')).toContain('is not supported here');
     expect(wrapperText(plans[0] as FleetApplyPlan, 'claude-default')).not.toContain('is not supported here');
   });
+
+  it.each([
+    ['claude', 'codex', CODEX_KIT],
+    ['codex', 'claude', CLAUDE_KIT],
+  ] as const)(
+    'should leave the home a %s runtime already has untouched when its plugin gives no kit',
+    async (harness, other, kit) => {
+      const { service, plans } = twoHarnessWorld({ kits: () => new Map([[other, kit]]), ids: publishedBefore });
+      await expect(service.publishFromFiles()).resolves.toBe('applied');
+      expect(accountOf(plans[0]?.manifest.accounts ?? [], `${harness}-default`).home).toBe(HOMES[harness]);
+      expect(touching(plans[0], HOMES[harness])).toEqual([]);
+      expect(touching(plans[0], HOMES[other]).length).toBeGreaterThan(0);
+    },
+  );
 
   it.each([
     ['codex', 'codex-env', 'codex-key', 'OPENAI_API_KEY', 'claude', 'codex is not supported here'],

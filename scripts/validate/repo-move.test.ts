@@ -343,28 +343,11 @@ describe('scripts/local/move-repo.sh', () => {
 });
 
 describe('the move and the rename, then the repository’s own gates', () => {
-  // ONE copy of every tracked file serves both: it is the slowest thing in this file, and the rename is run on the moved
-  // checkout, so its promise (the product's new name reaches no repository address) is checked against an owner and a
-  // repository name that are not the ones the files were written with. The checkout's own state before the move is not
-  // swept here: pre-commit already runs every gate on the real tree, and a gate that failed before would fail after.
-  test('a move to another owner AND repository name, then every contract and the Nix digest gate, all pass; and a product-only rename after it leaves those addresses alone', async () => {
+  // ONE copy of every tracked file serves both: it is the slowest thing in this file. The rename runs FIRST, while the product and
+  // the repository still share a word: only then does a rename that also rewrites the repository show. The checkout's own state
+  // before either is not swept here: pre-commit already runs every gate on the real tree.
+  test('a product-only rename leaves the repository addresses alone; then a move to another owner AND repository name; and every contract and the Nix digest gate pass', async () => {
     const directory = wholeCheckout();
-
-    const moved = run(directory, '--owner', DEST_OWNER, '--repo', DEST_REPO, '--apply');
-    expect(moved.out + moved.err).toContain('move complete');
-    expect(moved.status).toBe(0);
-    expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${DEST}`);
-    // The release repository is the new NAME while the product is unchanged: the cask keeps its name, the tap follows the repository.
-    expect(read(directory, 'packages/plugins/updates/contract/release.ts')).toContain(`RELEASE_REPO = '${DEST_REPO}'`);
-    expect(JSON.parse(read(directory, 'package.json')).name).toBe(PRODUCT);
-
-    expect(await failing(directory)).toEqual([]);
-    const pin = digest(directory);
-    expect(pin.err).toBe('');
-    expect(pin.status).toBe(0);
-    // A second run changes nothing: the move is repeatable.
-    const again = run(directory, '--owner', DEST_OWNER, '--repo', DEST_REPO, '--apply');
-    expect(again.out).toContain('nothing to move');
 
     const renamed = Bun.spawnSync(['bash', join(directory, 'scripts/local/rename.sh'), '--product', 'newproduct'], {
       cwd: directory,
@@ -373,9 +356,26 @@ describe('the move and the rename, then the repository’s own gates', () => {
     expect(renamed.stderr.toString()).not.toContain('❌');
     expect(JSON.parse(read(directory, 'package.json')).name).toBe('newproduct');
     // The repository is a separate fact: nothing about the product's new name reaches an address.
-    expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${DEST}`);
-    expect(read(directory, 'Casks/newproduct.rb')).toContain(`https://github.com/${DEST}/releases/download/`);
-    expect(read(directory, 'scripts/release/install.sh')).toContain(`REPO="${DEST}"`);
+    expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${SOURCE}`);
+    expect(read(directory, 'Casks/newproduct.rb')).toContain(`https://github.com/${SOURCE}/releases/download/`);
+    expect(read(directory, 'scripts/release/install.sh')).toContain(`REPO="${SOURCE}"`);
     expect(await failing(directory)).toEqual([]);
+
+    const moved = run(directory, '--owner', DEST_OWNER, '--repo', DEST_REPO, '--apply');
+    expect(moved.out + moved.err).toContain('move complete');
+    expect(moved.status).toBe(0);
+    expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${DEST}`);
+    // The release repository is the new NAME while the product is unchanged: the cask keeps its name, the tap follows the repository.
+    expect(read(directory, 'packages/plugins/updates/contract/release.ts')).toContain(`RELEASE_REPO = '${DEST_REPO}'`);
+    expect(read(directory, 'Casks/newproduct.rb')).toContain(`https://github.com/${DEST}/releases/download/`);
+    expect(JSON.parse(read(directory, 'package.json')).name).toBe('newproduct');
+
+    expect(await failing(directory)).toEqual([]);
+    const pin = digest(directory);
+    expect(pin.err).toBe('');
+    expect(pin.status).toBe(0);
+    // A second run changes nothing: the move is repeatable.
+    const again = run(directory, '--owner', DEST_OWNER, '--repo', DEST_REPO, '--apply');
+    expect(again.out).toContain('nothing to move');
   }, 300_000);
 });
