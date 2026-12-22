@@ -109,7 +109,7 @@ export interface MetricSplitProps {
 
 const SPLIT_ROW_CLASS = 'grid grid-cols-[minmax(0,10rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell';
 
-const foldRows = (rows: readonly MetricSplitRow[], limit: number | undefined): readonly MetricSplitRow[] => {
+export const foldRows = (rows: readonly MetricSplitRow[], limit: number | undefined): readonly MetricSplitRow[] => {
   if (limit === undefined || rows.length <= limit) return rows;
   const shown = rows.slice(0, limit - 1);
   const folded = rows.slice(limit - 1);
@@ -122,6 +122,23 @@ const foldRows = (rows: readonly MetricSplitRow[], limit: number | undefined): r
       sessions: folded.reduce((sum, row) => sum + row.sessions, 0),
     },
   ];
+};
+
+/** What one row of a split says in words — shared by the bar rows and the donut, so the two never differ. */
+export const splitReading = (
+  row: MetricSplitRow,
+  format: (value: number) => string,
+  unknownWord: string,
+): { readonly none: boolean; readonly amount: string; readonly note: string | undefined } => {
+  const none = row.unknown === row.sessions;
+  return {
+    none,
+    amount: none ? unknownWord : `${row.unknown > 0 ? '≥ ' : ''}${format(row.value)}`,
+    note:
+      row.unknown === 0
+        ? undefined
+        : `${row.unknown} of ${row.sessions} session${row.sessions === 1 ? '' : 's'} ${unknownWord}${none ? '' : ', so this is a lower bound'}`,
+  };
 };
 
 /**
@@ -139,11 +156,7 @@ export function MetricSplit({ label, rows, format, unknownWord, limit }: MetricS
   return (
     <ul aria-label={label} className="m-0 grid list-none gap-sm p-0">
       {shown.map(row => {
-        const none = row.unknown === row.sessions;
-        const note =
-          row.unknown === 0
-            ? undefined
-            : `${row.unknown} of ${row.sessions} session${row.sessions === 1 ? '' : 's'} ${unknownWord}${none ? '' : ', so this is a lower bound'}`;
+        const { none, amount, note } = splitReading(row, format, unknownWord);
         return (
           <li key={row.key} className={SPLIT_ROW_CLASS} data-split-row={row.key} title={note}>
             <span className="mono truncate text-fg-soft" title={row.key}>
@@ -163,7 +176,7 @@ export function MetricSplit({ label, rows, format, unknownWord, limit }: MetricS
               className={`mono whitespace-nowrap text-right tabular-nums ${none ? 'text-warn' : 'text-fg'}`}
               data-split-amount=""
             >
-              {none ? unknownWord : `${row.unknown > 0 ? '≥ ' : ''}${format(row.value)}`}
+              {amount}
             </span>
           </li>
         );

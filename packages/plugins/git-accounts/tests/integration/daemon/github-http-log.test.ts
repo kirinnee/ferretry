@@ -58,16 +58,20 @@ const loopback: FetchPort = {
   },
 };
 const http = new FetchGithubHttp(loopback);
+/** What `api.github.com` itself answered, as the reader reported it (emptied by `world`). */
+const reported: number[] = [];
 const world = (next: Record<string, () => Response | Promise<Response>>) => {
   seen = [];
   answers = next;
   unreachable = [];
   replaced = {};
+  reported.length = 0;
 };
 const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
 const blob = (body: BodyInit | null, status = 200) =>
   world({ [API]: () => redirect(BLOB), [BLOB_HOST]: () => new Response(body, { status }) });
-const ask = (maxBytes = 1024 * 1024) => http.logText({ url: LOGS, bearer: TOKEN, maxBytes });
+const ask = (maxBytes = 1024 * 1024) =>
+  http.logText({ url: LOGS, bearer: TOKEN, maxBytes, onApiStatus: status => reported.push(status) });
 const refusal = async (pending: Promise<unknown>): Promise<ApiError> => {
   try {
     await pending;
@@ -153,8 +157,10 @@ describe('a job log', () => {
   test('answers GitHub’s own status when there is no redirect or the blob says no, and refuses a log sent in the open', async () => {
     world({ [API]: () => new Response('{}', { status: 404 }) });
     expect(await ask()).toEqual({ status: 404 });
+    expect(reported.splice(0)).toEqual([404]);
     world({ [API]: () => redirect(BLOB), [BLOB_HOST]: () => new Response('expired', { status: 403 }) });
     expect(await ask()).toEqual({ status: 403 });
+    expect(reported.splice(0)).toEqual([302]);
     world({ [API]: () => new Response('text', { status: 200 }) });
     expect((await refusal(ask())).status).toBe(502);
   });
@@ -205,7 +211,9 @@ describe('a job log', () => {
       `http://${API}/repos/o/r/actions/jobs/1/logs`,
       'https://evil.example/repos/o/r/actions/jobs/1/logs',
     ])
-      await expect(http.logText({ url, bearer: TOKEN, maxBytes: 1024 })).rejects.toBeInstanceOf(TypeError);
+      await expect(
+        http.logText({ url, bearer: TOKEN, maxBytes: 1024, onApiStatus: () => undefined }),
+      ).rejects.toBeInstanceOf(TypeError);
     expect(seen).toEqual([]);
   });
 });
@@ -380,6 +388,8 @@ describe('a log with the token in it', () => {
   test('a bearer too long for the overlap to cover blanks the whole log', async () => {
     const long = `ghu_${'t'.repeat(1100)}`;
     blob('one\ntwo\n\nthree');
-    expect((await http.logText({ url: LOGS, bearer: long, maxBytes: BIG })).log?.text).toBe(`${R}\n${R}\n\n${R}`);
+    expect(
+      (await http.logText({ url: LOGS, bearer: long, maxBytes: BIG, onApiStatus: () => undefined })).log?.text,
+    ).toBe(`${R}\n${R}\n\n${R}`);
   });
 });

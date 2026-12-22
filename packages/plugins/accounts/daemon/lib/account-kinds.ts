@@ -13,7 +13,7 @@ import {
 } from '../../contract/routes/index.ts';
 
 /** The sealed fields an account can hold, as the directory names a seal. */
-export type SealRole = 'password' | 'totp' | 'extra' | 'code' | 'note';
+export type SealRole = 'password' | 'totp' | 'extra' | 'code' | 'note' | 'ssh';
 
 /** Seals `value` for `role` under a fresh name (and answers it). `previous` is the seal it replaces, if any. */
 export type KindSealer = (role: SealRole, value: string, previous?: string) => Promise<string>;
@@ -134,6 +134,9 @@ export async function appliedKindParts(
   };
 }
 
-/** Whether an account holds a sealed part a merge would have to move: extra fields, recovery codes or a note. */
-export const holdsKindParts = (account: Partial<KindParts>): boolean =>
-  (account.extras?.length ?? 0) > 0 || (account.recoveryCodes?.length ?? 0) > 0 || account.note !== undefined;
+/** Whether an account holds a sealed part a merge would have to move: extra fields, recovery codes, a note or an SSH key. */
+export const holdsKindParts = (account: Partial<KindParts> & Pick<Partial<AccountRecord>, 'ssh'>): boolean =>
+  (account.extras?.length ?? 0) > 0 ||
+  (account.recoveryCodes?.length ?? 0) > 0 ||
+  account.note !== undefined ||
+  account.ssh !== undefined;

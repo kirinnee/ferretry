@@ -60,6 +60,8 @@ export interface LimitsViewInput {
   /** The daemon's and the voice worker's CPU weights as the kernel holds them (Linux). */
   readonly services: ServiceWeights;
   readonly live: MemoryWatchState;
+  /** The reader is a ferret and `live` was already cut to its own lineage: sentences about "no ferret" then mean its own. */
+  readonly ownOnly?: boolean;
   readonly file: string;
   /** This user's id, for the one-time owner step. */
   readonly uid: number;
@@ -226,7 +228,10 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
           slowed.length <= 3 ? `: ${slowed.map(entry => entry.callsign ?? entry.sessionId).join(', ')}` : ''
         }`,
       );
-    else if (!input.live.fleetSlowed) lines.push('no ferret is slowed for memory now');
+    else if (!input.live.fleetSlowed)
+      lines.push(
+        input.ownOnly === true ? 'none of your ferrets is slowed for memory now' : 'no ferret is slowed for memory now',
+      );
   }
   for (const entry of input.live.killed.slice(-3).reverse())
     lines.push(

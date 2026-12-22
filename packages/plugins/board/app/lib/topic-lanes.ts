@@ -5,7 +5,7 @@
  *
  * HEALTH is a plain reading of the tree, never a score:
  *   Off track   a task failed (its deadline passed while it waited or ran)
- *   At risk     an open task is stalled, waits on something, or waits on the owner
+ *   At risk     an open task is stalled or waits on something other than an ordinary approval
  *   On track    none of those
  * A topic with no task has no health: there is nothing to read.
  */
@@ -103,8 +103,8 @@ const LABEL: Readonly<Record<TopicHealthId, string>> = {
   'off-track': 'Off track',
 };
 
-/** The waits that are the owner's to clear: a decision, an owner action, an approval. */
-const OWNER_WAITS: ReadonlySet<string> = new Set(['decision', 'owner-action', 'approval']);
+/** Owner waits that signal risk. An ordinary approval is expected progress. */
+const OWNER_WAITS: ReadonlySet<string> = new Set(['decision', 'owner-action']);
 
 const needsOwner = (task: TopicTask): boolean => task.waits.some(wait => OWNER_WAITS.has(wait.kind));
 
@@ -115,7 +115,7 @@ export const topicHealth = (tasks: readonly TopicTask[]): TopicHealth | null => 
   const failed = tasks.filter(task => task.stage === 'failed').length;
   const stalled = open.filter(task => task.stage === 'stalled').length;
   const owner = open.filter(needsOwner).length;
-  const blocked = open.filter(task => task.waits.length > 0 && !needsOwner(task)).length;
+  const blocked = open.filter(task => task.waits.some(wait => wait.kind !== 'approval') && !needsOwner(task)).length;
   const parts = [
     { n: failed, words: 'failed' },
     { n: blocked, words: 'blocked' },

@@ -208,9 +208,9 @@ describe('the icon reader in a real Chrome', () => {
     expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
   });
 
-  it('says "none" for a page that names no icon link: Chrome fetches /favicon.ico in the browser process, where no page event can see it', async () => {
-    // Measured limitation, not a choice: the response of an implicit /favicon.ico is never reported to the page's session.
-    expect(await readIn(context, `${origin}/implicit`, 2_500)).toEqual({ faviconWhy: 'none' });
+  it('shows the implicit /favicon.ico Chrome fetched for a page that names no icon link, and says "none" when there is none', async () => {
+    // Measured: Chrome reports its implicit /favicon.ico fetch to the page's session as type Other, like a linked icon.
+    expect((await readIn(context, `${origin}/implicit`, 2_500)).favicon).toStartWith('data:image/png;base64,');
     expect(await readIn(context, `http://127.0.0.1:${bare.port}/`, 1_500)).toEqual({ faviconWhy: 'none' });
   });
 
@@ -229,11 +229,11 @@ describe('the icon reader in a real Chrome', () => {
     expect(await reading('/lying')).toEqual({ faviconWhy: 'unsupported' });
   });
 
-  it('resolves an explicit link on the page’s <base>, and a page that names none stays "none" whatever <base> says', async () => {
+  it('resolves an explicit link on the page’s <base>, and a page that names none reads the document’s own /favicon.ico whatever <base> says', async () => {
     expect((await reading('/based-link')).favicon).toBe(
       `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
     );
-    expect(await readIn(context, `${origin}/based`, 1_500)).toEqual({ faviconWhy: 'none' });
+    expect((await readIn(context, `${origin}/based`, 2_500)).favicon).toStartWith('data:image/png;base64,');
   });
 
   it('takes the page’s own explicit link through a redirect elsewhere, and drops a fragment from the address', async () => {

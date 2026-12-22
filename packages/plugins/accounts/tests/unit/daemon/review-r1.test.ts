@@ -105,7 +105,9 @@ it('S10 supplies saved passwords and staged seeds to Vault through the declared 
   try {
     await signIn(h);
     expect(
-      accounts.manifest.hooks.takes.some(take => take.hook.name === 'redaction.sources' && take.key === 'source'),
+      accounts.manifest.hooks.takes.some(
+        take => take.hook.name === 'redaction.sources' && 'key' in take && take.key === 'source',
+      ),
     ).toBe(true);
     expect((await source!.values()).get('login:REVIEW:password')).toBe(PASSWORD);
     expect(await new FakeRedaction(await source!.values()).read(scope => scope.text(PASSWORD))).toBe(

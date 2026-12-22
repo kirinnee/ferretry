@@ -26,6 +26,7 @@ import { realClock } from './ports.ts';
 import { ensureInternalRootBases, rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { selectEverything, selectSettings } from './selected.ts';
+import { settingsOmittedNames } from '../../daemon/lib/settings.ts';
 
 /** ONE body, registered by two tiers: `lib/settings.ts` (unit ledger) and the harness adapter (integration ledger). */
 export function harnessHomeCases(): void {
@@ -369,6 +370,58 @@ export function harnessHomeCases(): void {
       expect(config).not.toContain('evil');
       expect(config).toContain('[mcp_servers.docs]\ncommand = "docs-mcp"');
       expect(config).toContain('[mcp_servers.kept]\ncommand = "k"');
+    });
+
+    test('a colliding wrapper is omitted once, and home, argv and settings recording share one launch snapshot', async () => {
+      const items = new Map<string, unknown>([
+        [
+          'work',
+          {
+            settings: { mcp_servers: { 'grafana-wrapped': { command: '/usr/bin/true' } } },
+            flags: ['-c', 'model="snapshot-model"'],
+          },
+        ],
+      ]);
+      const warned: string[] = [];
+      const { harness } = build(items, {
+        warned,
+      });
+      const home = await harness.homeFor('f2' as FerretId);
+      const launch: LaunchSpec = {
+        ...spec('f2', home),
+        parts: [
+          {
+            kind: 'mcp',
+            name: 'grafana-wrapped',
+            config: { url: 'http://localhost/w/fake' },
+            pin: true,
+            yieldsTo: 'settings',
+          },
+          { kind: 'mcp', name: 'grafana', config: { url: 'http://localhost.invalid/', enabled: false }, pin: true },
+        ],
+      };
+      await harness.prepareHome(launch);
+      items.set('work', { settings: {}, flags: ['-c', 'model="next-launch-model"'] });
+      const run = recording();
+      expect((await harness.start(launch, run.runner, ENV)).ok).toBe(true);
+      expect(
+        (Bun.TOML.parse(await readFile(join(home, 'config.toml'), 'utf8')) as Record<string, unknown>).mcp_servers,
+      ).toEqual({
+        'grafana-wrapped': { command: '/usr/bin/true' },
+        grafana: { url: 'http://localhost.invalid/', enabled: false },
+      });
+      const argv = run.commands[0]?.command ?? [];
+      expect(argv).toContain('-cmodel="snapshot-model"');
+      expect(argv).not.toContain('-cmodel="next-launch-model"');
+      expect(JSON.stringify(argv)).not.toContain('/w/fake');
+      expect(warned.filter(message => message.includes('settings own their names'))).toHaveLength(1);
+      expect([...((await settingsOmittedNames(harness, 'f2')) ?? [])]).toEqual(['grafana-wrapped']);
+      const next = { ...launch, parts: [...launch.parts] };
+      await harness.prepareHome(next);
+      const resumed = recording();
+      expect((await harness.resume(next, resumed.runner, ENV, 'thread')).ok).toBe(true);
+      expect(JSON.stringify(resumed.commands[0]?.command)).toContain('/w/fake');
+      expect([...((await settingsOmittedNames(harness, 'f2')) ?? [])]).toEqual([]);
     });
 
     test('m7 a composition without a configuration port says once that no settings item reaches a home', async () => {

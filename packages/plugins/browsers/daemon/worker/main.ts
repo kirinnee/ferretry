@@ -937,7 +937,7 @@ async function lifecycle(params: Readonly<Record<string, unknown>>): Promise<Rec
 }
 
 async function resizeTo(page: Page, viewport: Viewport): Promise<void> {
-  if (casts.has(pageId(page))) await casts.start(page, viewport);
+  if (casts.watched(pageId(page))) await casts.start(page, viewport);
   else await capture.write(page, async () => await applyViewport(page, viewport));
 }
 

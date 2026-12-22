@@ -30,8 +30,17 @@
       ]
     },
     {
-      "name": "kernel",
+      "name": "kernel-host-private",
       "job": "b",
+      "prefixes": [
+        "packages/core/kernel/tests/unit/host/p",
+        "packages/core/kernel/tests/unit/host/r",
+        "packages/core/kernel/tests/unit/testing/"
+      ]
+    },
+    {
+      "name": "kernel",
+      "job": "a",
       "prefixes": ["packages/core/kernel/"]
     },
     {
@@ -46,7 +55,7 @@
     },
     {
       "name": "ferrets-daemon",
-      "job": "b",
+      "job": "a",
       "prefixes": [
         "packages/core/ferrets/tests/unit/daemon/",
         "packages/core/ferrets/tests/unit/tail/data-unreadable-gap.test.ts"
@@ -63,8 +72,13 @@
       "prefixes": ["packages/app/"]
     },
     {
-      "name": "everything-else-core-a-l",
+      "name": "core-and-board",
       "job": "a",
+      "prefixes": ["packages/core/", "packages/cli/", "packages/plugins/board/", "packages/plugins/connections/"]
+    },
+    {
+      "name": "everything-else-core-a-l",
+      "job": "b",
       "prefixes": [
         "packages/core/",
         "packages/cli/",
@@ -80,7 +94,7 @@
     },
     {
       "name": "everything-else",
-      "job": "a",
+      "job": "b",
       "prefixes": ["packages/"]
     }
   ],

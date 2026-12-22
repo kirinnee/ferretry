@@ -297,6 +297,7 @@ const WardenActionKindSchema = z.enum([
   'approve_command',
   'refuse_command',
   'interrupt',
+  'dismiss_dialog',
 ]);
 export type WardenActionKind = z.infer<typeof WardenActionKindSchema>;
 const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
@@ -347,6 +348,7 @@ export function wardenActionOutcome(action: Pick<WardenAction, 'action' | 'outco
       return undefined;
     case 'approve_command':
     case 'refuse_command':
+    case 'dismiss_dialog':
       return 'cleared';
   }
 }
@@ -408,6 +410,7 @@ export const WardenJevCheckSchema = z.object({
     'approve_command',
     'refuse_command',
     'interrupt',
+    'dismiss_dialog',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
@@ -477,6 +480,7 @@ const WardenBlessingViewSchema = z.object({
 });
 export type WardenBlessingView = z.infer<typeof WardenBlessingViewSchema>;
 export const WardenStatusViewSchema = z.object({
+  mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
