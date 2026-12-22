@@ -566,6 +566,35 @@ describe('what the review found', () => {
       }
     });
 
+    it('puts the cursor back where it was when the view is rebuilt, so what is typed next lands in the same place', async () => {
+      const pane = panePx(380);
+      const view = scope();
+      const mounted = await toConflict(view);
+      try {
+        await press(mounted.container, '[data-conflict-merge]');
+        await interact(() => {
+          const own = viewOf(mounted.container);
+          own.dispatch({ selection: { anchor: 4 } });
+          own.focus();
+        });
+        await pane.resize(1_000);
+        await interact(() => {
+          const own = viewOf(mounted.container);
+          own.dispatch(own.state.replaceSelection('Z'));
+        });
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mineZ\n');
+        await pane.resize(380);
+        await interact(() => {
+          const own = viewOf(mounted.container);
+          own.dispatch(own.state.replaceSelection('Y'));
+        });
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mineZY\n');
+      } finally {
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+
     it('does not flip back and forth around the line (a scrollbar appearing is a few pixels)', async () => {
       const pane = panePx(700);
       const mounted = await toConflict(scope());

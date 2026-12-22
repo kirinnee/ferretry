@@ -43,8 +43,12 @@ export class PageChangeAnnouncer {
     private readonly clock: PageChangeClock,
   ) {}
 
-  /** Something about this page may have changed: tell the daemon now, or at the end of the gap since the last record. */
-  note(pageId: string): void {
+  /**
+   * Something about this page may have changed: tell the daemon now, or at the end of the gap since the last record.
+   * `watched` is true only for a change the title watch found: only that can make a page "busy". Any other change (a load, a
+   * navigation, an icon) is ordinary browsing, so it clears the busy count and works the wait out again from the short gap.
+   */
+  note(pageId: string, watched = false): void {
     const now = this.clock.now();
     let page = this.#pages.get(pageId);
     if (page === undefined) {
@@ -53,7 +57,11 @@ export class PageChangeAnnouncer {
     }
     const quiet = now - page.lastNote >= PAGE_QUIET_MS;
     page.lastNote = now;
-    if (quiet) page.records = 0;
+    if (quiet || !watched) page.records = 0;
+    if (!watched && page.waiting !== undefined) {
+      page.waiting();
+      delete page.waiting;
+    }
     if (page.waiting !== undefined) return;
     const gap = page.records >= BUSY_AFTER_RECORDS ? PAGE_BUSY_GAP_MS : PAGE_CHANGE_MIN_GAP_MS;
     const wait = page.lastRecord === undefined ? 0 : page.lastRecord + gap - now;

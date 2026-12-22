@@ -11,7 +11,7 @@
  */
 import { MergeView, unifiedMergeView } from '@codemirror/merge';
 import { historyField } from '@codemirror/commands';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, type EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { separatorOf } from './file-edit-model.ts';
@@ -64,6 +64,7 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
   // Undo outlives the layout too: the person's undo history, and whether the editor had the keyboard, are carried to the view that replaces it.
   const history = useRef<unknown>(undefined);
   const focused = useRef(false);
+  const cursor = useRef<EditorSelection | undefined>(undefined);
   // Undefined until the pane has been measured: nothing is built twice. `phone` below is the one-column layout, whatever the screen.
   const narrow = useNarrowPane(host);
   const phone = narrow === true;
@@ -77,6 +78,11 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
     const edit = merging;
     const language = new Compartment();
     const kept = history.current;
+    // Where the cursor was: a view that gets the keyboard without it would write what is typed at the top of the text.
+    const selection =
+      cursor.current !== undefined && cursor.current.ranges.every(range => range.to <= left.length)
+        ? cursor.current
+        : undefined;
     const mineKit = (label: string): Extension => [
       kept === undefined ? [] : historyField.init(() => kept as never),
       editorKit({
@@ -97,6 +103,7 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
     const leave = (own: EditorView): void => {
       history.current = own.state.field(historyField, false);
       focused.current = own.hasFocus;
+      cursor.current = own.state.selection;
     };
     const arrive = (own: EditorView): void => {
       if (!focused.current) return;
@@ -113,6 +120,7 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
       const view = new EditorView({
         parent: element,
         doc: left,
+        ...(selection === undefined ? {} : { selection }),
         extensions: [
           mineKit(`Your text of ${file}, with the file as it is now drawn in`),
           language.of([]),
@@ -137,6 +145,7 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
       parent: element,
       a: {
         doc: left,
+        ...(selection === undefined ? {} : { selection }),
         extensions: [
           mineKit(`Your text of ${file}`),
           language.of([]),

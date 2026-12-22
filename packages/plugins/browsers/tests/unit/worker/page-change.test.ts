@@ -68,7 +68,7 @@ describe('telling the daemon a page changed', () => {
     const { announcer, told, advance } = world();
     // A title that flashes every second for a minute.
     for (let second = 0; second < 60; second += 1) {
-      announcer.note('p1');
+      announcer.note('p1', true);
       advance(1_000);
     }
     // Three records at the short gap, then one per five seconds: about 14, never 60.
@@ -85,6 +85,43 @@ describe('telling the daemon a page changed', () => {
     announcer.note('p1');
     advance(PAGE_CHANGE_MIN_GAP_MS);
     should(told.length).equal(settled + 2);
+  });
+
+  it('does not hold back a second navigation 3 s after a normal load: only the title watch makes a page busy', () => {
+    const { announcer, told, advance } = world();
+    // A normal load: the navigation, DOM ready, load, and the icon arriving (none of them found by the title watch).
+    announcer.note('p1');
+    advance(100);
+    announcer.note('p1');
+    advance(300);
+    announcer.note('p1');
+    advance(500);
+    announcer.note('p1');
+    advance(PAGE_CHANGE_MIN_GAP_MS);
+    const loaded = told.length;
+    // The next navigation, 3 s on, is told within the short gap, not after five seconds.
+    advance(2_000);
+    announcer.note('p1');
+    advance(PAGE_CHANGE_MIN_GAP_MS);
+    should(told.length).equal(loaded + 1);
+  });
+
+  it('lets an ordinary change cancel the five-second wait the title watch made, and plans it again from the short gap', () => {
+    const { announcer, told, advance } = world();
+    for (let record = 0; record < BUSY_AFTER_RECORDS; record += 1) {
+      announcer.note('p1', true);
+      advance(PAGE_CHANGE_MIN_GAP_MS);
+    }
+    const before = told.length;
+    // Busy: the next watched change waits five seconds from the last record; a navigation does not.
+    announcer.note('p1', true);
+    advance(PAGE_CHANGE_MIN_GAP_MS);
+    should(told.length).equal(before);
+    announcer.note('p1');
+    advance(PAGE_CHANGE_MIN_GAP_MS);
+    should(told.length).equal(before + 1);
+    advance(PAGE_BUSY_GAP_MS);
+    should(told.length).equal(before + 1);
   });
 
   it('keeps each page apart and sends nothing for a page that is gone', () => {

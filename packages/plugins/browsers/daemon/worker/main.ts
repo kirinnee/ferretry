@@ -1495,7 +1495,7 @@ export async function startBrowserWorker(): Promise<void> {
       async () => (await session.send('Target.getTargets')).targetInfos,
       targetId => {
         const page = pagesByTarget.get(targetId);
-        if (page !== undefined) pageChanges.note(pageId(page));
+        if (page !== undefined) pageChanges.note(pageId(page), true);
       },
       () => pagesByTarget.size > 0,
     );
