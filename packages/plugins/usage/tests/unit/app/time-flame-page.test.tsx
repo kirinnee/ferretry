@@ -106,19 +106,19 @@ describe('the flame chart on its page: its box', () => {
   });
 });
 
-describe('the flame chart on its page: what is a floor and what is exact', () => {
-  const withOther = () => {
-    const base = timeAnalysis();
-    // the daemon poured a lot of short build commands into "other" (the kind has an other cell), nothing of CI
-    return {
-      ...base,
-      breakdown: [
-        ...(base.breakdown ?? []),
-        { kind: 'build' as const, waiting: false, other: true as const, ms: 20 * 60_000, count: 90 },
-      ],
-    };
+const withOther = () => {
+  const base = timeAnalysis();
+  // the daemon poured a lot of short build commands into "other" (the kind has an other cell), nothing of CI
+  return {
+    ...base,
+    breakdown: [
+      ...(base.breakdown ?? []),
+      { kind: 'build' as const, waiting: false, other: true as const, ms: 20 * 60_000, count: 90 },
+    ],
   };
+};
 
+describe('the flame chart on its page: what is a floor and what is exact', () => {
   it('says "at least" on a name whose kind has an "other" cell, and only on that', async () => {
     const { view, container } = await open(withOther);
     const tests = frames(container, /^Tests/);
