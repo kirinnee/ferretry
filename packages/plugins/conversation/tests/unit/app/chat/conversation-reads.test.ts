@@ -39,8 +39,23 @@ test('AROUND sends exact identity and line start, and reads its bounded piece', 
       head,
     }),
   });
-  expect((await readConversationAround(client, 'f', identity, 40)).hit).toBe(row.id);
+  expect((await readConversationAround(client, 'f', { identity, offset: 40 })).hit).toBe(row.id);
   expect(client.calls[0]?.query).toEqual({ identity, offset: '40', before: '10', after: '10' });
+});
+test('AROUND by record id sends the id and no file place', async () => {
+  const client = fakeClient({
+    'GET /v1/ferrets/:ferretId/conversation-around': () => ({
+      rows: [row],
+      hit: row.id,
+      first: '1.1',
+      last: '1.1',
+      below: 'more',
+      above: 'more',
+      head,
+    }),
+  });
+  expect((await readConversationAround(client, 'f', { recordId: row.id })).hit).toBe(row.id);
+  expect(client.calls[0]?.query).toEqual({ recordId: row.id, before: '10', after: '10' });
 });
 test('WHOLE retains the row version and shortened-text mark, and refuses a different record', async () => {
   let wrong = false;

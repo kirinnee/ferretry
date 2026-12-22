@@ -182,7 +182,6 @@ const refusal = async (promise: Promise<unknown>) =>
   );
 
 const LOGS = 'GET /v1/ferrets/:ferretId/logs';
-const SEARCH = 'GET /v1/ferrets/:ferretId/log-search';
 const MESSAGES = 'GET /v1/ferrets/:ferretId/messages';
 const IMAGE = 'GET /v1/ferrets/:ferretId/transcript-images/:handle';
 
@@ -228,17 +227,6 @@ describe('a ferret’s transcript read from the harness bytes', () => {
 
     expect(served.status).toBe(200);
     expect(JSON.parse(served.body)).toMatchObject({ image: { mediaType: 'image/png' } });
-  });
-
-  test('log-search finds a word and masks the secret in the snippet', async () => {
-    const disk = new Disk();
-    disk.put(conversation());
-    const { routes } = reader(disk);
-
-    const raw = (await routes[SEARCH](call({ q: 'deploy' }))).body;
-
-    expect(raw).toContain('deploy');
-    expect(raw).not.toContain(SECRET);
   });
 
   test('messages are bounded rows and mask the secret', async () => {
@@ -303,7 +291,6 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     const reading = reader(disk);
 
     for (let index = 0; index < 5; index += 1) await reading.routes[LOGS](call());
-    await reading.routes[SEARCH](call({ q: 'deploy' }));
     await reading.routes[MESSAGES](call({ limit: '10' }));
     // Let the closes of the duplicates (fire and forget) settle.
     await Promise.resolve();

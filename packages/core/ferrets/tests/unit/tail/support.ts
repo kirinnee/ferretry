@@ -234,6 +234,7 @@ export function tailRig(
     };
     const hostWriter = createTailLogWriter({
       db: {
+        read: db.read,
         mutate: mutation =>
           mine.on
             ? db.mutate(mutation)

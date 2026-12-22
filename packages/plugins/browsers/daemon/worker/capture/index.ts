@@ -51,6 +51,25 @@ export class BrowserCapture {
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
   private readonly sensitiveContexts = new WeakSet<BrowserContext>();
   private readonly frameWindows = new WeakMap<BrowserContext, CaptureFrameWindow>();
+  /** The pages of a context whose native pictures somebody watches. */
+  private readonly watchedPages = new WeakMap<BrowserContext, Set<Page>>();
+  private readonly guardSessions = new WeakMap<Page, Promise<CDPSession>>();
+
+  /**
+   * The guard listens, looks and scans over a session of its OWN. Chrome's DOM.getDocument makes the session it is sent on forget every
+   * element that session was told of, and says nothing: one such read by anyone else on the page's shared session, and the guard would hear
+   * of no change until the next document (measured on Chrome 154 and 156).
+   */
+  private guardSession(page: Page): Promise<CDPSession> {
+    let session = this.guardSessions.get(page);
+    if (session === undefined) {
+      session = page.context().newCDPSession(page);
+      this.guardSessions.set(page, session);
+      // A page that could not be attached to is asked again by the next capture; this one is refused.
+      session.catch(() => this.guardSessions.delete(page));
+    }
+    return session;
+  }
 
   private frameWindow(context: BrowserContext): CaptureFrameWindow {
     let window = this.frameWindows.get(context);
@@ -99,7 +118,7 @@ export class BrowserCapture {
     let fields = this.fields.get(page);
     if (fields === undefined) {
       const context = page.context();
-      fields = new CaptureFields(page, () => this.session(page), this.masks(page), {
+      fields = new CaptureFields(page, () => this.guardSession(page), this.masks(page), {
         mark: () => this.protectedContexts.add(context),
         held: () => this.protectedContexts.has(context),
       });
@@ -379,10 +398,26 @@ export class BrowserCapture {
 
   /** Prime before Chrome renders its first frame, including on an otherwise static page. */
   async prepareFrames(page: Page): Promise<void> {
-    if (this.sensitiveContexts.has(page.context()) || this.protectedContexts.has(page.context())) return;
+    const context = page.context();
+    if (this.sensitiveContexts.has(context) || this.protectedContexts.has(context)) return;
+    // Here and nowhere later: a frame that was still being checked when the last viewer left must not wake the guard again.
+    this.watchedPages.set(context, (this.watchedPages.get(context) ?? new Set()).add(page));
+    this.frameWindow(context).wake();
     await this.cleanFrame(page);
     // The first frame must be stamped a full lead after this scan, or the guard cannot tell that it was drawn after it.
     await this.wait(STAMP_LEAD_MS);
+  }
+
+  /** The last viewer of this page left. Its context's inserted blocks are not read until a page of it is watched again. */
+  framesEnded(page: Page): void {
+    const context = page.context();
+    const watched = this.watchedPages.get(context);
+    if (watched === undefined) return;
+    watched.delete(page);
+    if ([...watched].every(each => each.isClosed())) {
+      watched.clear();
+      this.frameWindow(context).sleep();
+    }
   }
 
   /** `shoot`, when given, runs INSIDE the turn after the epoch is read and before the scan: the picture and its guard share one turn, so no input write interleaves. */
@@ -402,7 +437,11 @@ export class BrowserCapture {
           for (const related of context.pages()) {
             const fields = this.of(related);
             for (const session of await fields.captureSessions())
-              await window.watch(session, () => this.sensitiveContexts.add(context));
+              await window.watch(
+                session,
+                () => this.sensitiveContexts.add(context),
+                () => this.paintsOwnPixels(page),
+              );
             if (await fields.sensitiveNode()) {
               this.sensitiveContexts.add(context);
               // Drop this trigger; the next frame takes one frozen context scan.
@@ -416,6 +455,9 @@ export class BrowserCapture {
       const taken = await shoot?.();
       if (event === undefined) await window.prime(scan);
       else await window.check(event.renderedAt, scan, event.lead);
+      // The scan's answers came after every insertion this picture can show. A block among them may have held a field that is gone again.
+      await this.bounded(async () => await window.settled());
+      if (this.sensitiveContexts.has(context)) throw new Error('sensitive node discovered; native pixels withheld');
       return taken;
     });
   }
