@@ -29,6 +29,7 @@ import {
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
 import { useInstallPoll } from './use-install-poll.ts';
+import { useEngineFileWatch } from './use-engine-file-watch.ts';
 import './voice-settings.css';
 
 /** Megabytes as people count them (1,000,000 bytes), the way the download size is quoted. */
@@ -320,25 +321,7 @@ export function VoiceModeSettings({
     document.getElementById(wanted)?.focus();
   }, [drawn]);
 
-  // voice.yaml moved (a confirm or a discard made elsewhere): the engine is read again, so the pick shown is what runs, and a held line goes.
-  useEffect(() => {
-    if (client === null) return undefined;
-    let current = true;
-    const stop = client.onFileChanged?.('voice.yaml', () => {
-      void readVoiceEngine(client).then(
-        read => {
-          if (!current) return;
-          setView(read);
-          setError(null);
-        },
-        () => undefined,
-      );
-    });
-    return () => {
-      current = false;
-      stop?.();
-    };
-  }, [client]);
+  useEngineFileWatch(client, setView, () => setError(null));
 
   const { lost, recheck } = useInstallPoll({
     client,
