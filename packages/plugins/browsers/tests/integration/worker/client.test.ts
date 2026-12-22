@@ -561,6 +561,25 @@ describe('browser worker client — screencast', () => {
     should(told).be.empty();
   });
 
+  it('should fail a newcomer whose restart the worker never answers, and leave the viewer before it streaming', async () => {
+    // Arrange: A watches; the worker says nothing more about a start.
+    const client = await connect({ endpoint: 'one-screencast', requestTimeoutMs: 150 });
+    const first: BrowserScreencastFrame[] = [];
+    const newcomer: BrowserScreencastFrame[] = [];
+    const viewer = (frame: BrowserScreencastFrame): void => void first.push(frame);
+    await client.startScreencast('p1', VIEWPORT, viewer);
+
+    // Act
+    const failure = await rejection(client.startScreencast('p1', VIEWPORT, frame => void newcomer.push(frame)));
+
+    // Assert: nobody knows whether a picture is being asked for, so B is told and can come back; A was never stopped.
+    should([failure.code, failure.status]).deepEqual(['upstream_failed', 504]);
+    await client.navigate('p1', 'emit-frames');
+    should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    should(newcomer).be.empty();
+    should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast']);
+  });
+
   it('should keep the existing viewer receiving frames when a newcomer restart fails', async () => {
     const client = await connect();
     const first: BrowserScreencastFrame[] = [];

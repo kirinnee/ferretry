@@ -322,6 +322,8 @@ function handle({ id, method, params }) {
     return;
   }
   if (endpoint === 'no-screencast' && method === 'startScreencast') return;
+  // The first start works, and no later one is ever answered.
+  if (endpoint === 'one-screencast' && method === 'startScreencast' && castLog.length > 1) return;
   if (method.startsWith('input')) {
     inputReply(id, method, params);
     return;

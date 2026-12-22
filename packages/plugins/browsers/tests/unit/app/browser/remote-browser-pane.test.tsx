@@ -624,13 +624,14 @@ describe('RemoteBrowserPane viewport', () => {
 
     // The browser refused at the first try: it goes on asking, so nothing is said until it gives up
     stops();
-    transport.failure = Object.assign(new Error('the page cannot be resized'), {
+    // (what the daemon really answers then: tests/unit/pages/worker-failure-routes.test.ts)
+    transport.failure = Object.assign(new Error('The browser could not do that.'), {
       status: 502,
       code: 'upstream_failed',
     });
     await runAsync(async () => control(renderer, 'Reload it').props.onClick());
     expect(control(renderer, 'Reload it').props.disabled).toBe(true);
-    expect(json(renderer)).not.toContain('the page cannot be resized');
+    expect(json(renderer)).not.toContain('The browser could not do that.');
 
     // The ask never got there: the reason is said, and the button is back
     stops();

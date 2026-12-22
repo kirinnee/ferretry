@@ -644,11 +644,13 @@ export class BrowserWorkerClient implements BrowserAutomation {
       if (cast.listeners.get(listener) !== join) throw error;
       // A picture this page already had is asked for again by the worker for everybody who watches, this viewer included. Failing it here
       // instead would have its screen reconnect over and over, and every try would begin the worker's asks afresh.
-      if (cast.landed && !this.closed) {
+      // Only for a refusal: a worker that does not ANSWER may be asking for nothing, and waiting on it would be silent for ever.
+      const refused = error instanceof BrowserTransportError && error.status === 502;
+      if (refused && cast.landed && !this.closed) {
         if (cast.stopped) this.tellStopped(join);
         return;
       }
-      // The page never had one: this viewer's failure alone, and a queued viewer tries its own start.
+      // This viewer's failure alone: a queued viewer tries its own start.
       cast.listeners.delete(listener);
       void this.leave(pageId, cast).catch(() => undefined);
       throw error;

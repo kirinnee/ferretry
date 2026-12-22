@@ -222,6 +222,22 @@ describe('browser viewer stream — downstream frames', () => {
     should(clock.armed).be.false();
   });
 
+  it('should never send the word that the picture stopped once a newer picture came before the transport took it', async () => {
+    const { host, downstream, clock } = await connect();
+    downstream.result = 0;
+    host.onPictureStopped?.('page-1');
+    downstream.result = undefined;
+
+    // Act: the picture is back before the retry.
+    host.onFrame?.(frame());
+    clock.advance(16);
+
+    // Assert: the one dropped try and no other, or the message would cover a live picture.
+    should(downstream.texts).have.length(1);
+    should(downstream.sent).have.length(1);
+    should(clock.armed).be.false();
+  });
+
   it('should say it to a viewer who joins while the picture is stopped, over an older frame but not over a newer one', async () => {
     const host = new FakeHost();
     host.early = { frame: frame(), stopped: 'page-1' };
