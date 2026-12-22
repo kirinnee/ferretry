@@ -12,6 +12,9 @@
  * and cleared is no wait, neither is one an earlier test left running, and neither is one a fake clock ran: `jest.useFakeTimers`, `installManualClock` and the test host's
  * `fixedClock` all pass.
  *
+ * A fake clock is put back by the file that installed it. Every unit file shares one process, so a clock left installed freezes
+ * the timers of every later file: the next file's first test puts the real ones back and fails, naming the file that left it.
+ *
  * WHAT TO DO INSTEAD: hand the code its port's fake (`@ferretry/kernel/testing`), advance a fake clock, or, when the real
  * process or socket IS what the test proves, put that one case in the package's integration tier.
  *
@@ -20,7 +23,7 @@
  * and appends `<kind><TAB><test file><TAB><what><TAB><ms>` to that file instead, which is how the list was made
  * (no `FY_` in the name: `scripts/test/swept.sh` seals those out of a test run).
  */
-import { afterEach } from 'bun:test';
+import { afterEach, beforeEach } from 'bun:test';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { relative, resolve } from 'node:path';
@@ -167,7 +170,28 @@ slept(Bun, 'sleep', 'Bun.sleep');
 slept(Bun, 'sleepSync', 'Bun.sleepSync');
 slept(require('node:timers/promises') as object, 'setTimeout', 'timers/promises setTimeout');
 
+const TIMERS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const;
+const realNow = Date.now;
+const realPerformanceNow = Object.getOwnPropertyDescriptor(performance, 'now');
+const clock = (): readonly unknown[] => TIMERS.map(name => globalThis[name]);
+let realTimers = clock();
+/** What the last finished test left behind, and in which file. */
+let left = { file: '', now: realNow };
+
+beforeEach(() => {
+  const { file, now } = left;
+  // A clock this file installed itself while it loaded is another function than the one the last file ended with.
+  if (now === realNow || file === running() || Date.now !== now) return;
+  TIMERS.forEach((name, at) => Reflect.set(globalThis, name, realTimers[at]));
+  Date.now = realNow;
+  if (realPerformanceNow === undefined) Reflect.deleteProperty(performance, 'now');
+  else Object.defineProperty(performance, 'now', realPerformanceNow);
+  throw new Error(`unit-real-guard: ${file} left its fake clock installed; restore it in its afterEach or afterAll`);
+});
+
 afterEach(() => {
+  left = { file: running(), now: Date.now };
+  if (Date.now === realNow) realTimers = clock();
   const said = refused;
   refused = [];
   waitedMs = 0;

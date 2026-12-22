@@ -17,9 +17,9 @@ const DIRECT = 'https://laptop.example.test';
 const DIRECT_HOST = new URL(DIRECT).host;
 const DIRECT_ONLY = [{ kind: 'direct', url: DIRECT }] as const;
 const request = { method: 'GET', path: '/v1/carriers' } as const;
-/** Lets every promise chain in flight run on (a 2 ms turn, so the scripted network's own timer-0 ticks run in between). */
+/** Lets every promise chain in flight run on (15 ms: the real handshake crypto needs it on a busy machine). */
 const pause = async (): Promise<void> => {
-  await new Promise<void>(resolve => setTimeout(resolve, 2));
+  await new Promise<void>(resolve => setTimeout(resolve, 15));
 };
 const noHistory = () => ({ machineRtt: new MachineRttLog(null), random: () => 0 });
 

@@ -3,7 +3,7 @@
  * `:8388–8413`, `:13514–13522`, `:13727`). RULING #27 Q5: it fails closed — no answer of Runtimes' own is no resume
  * and nothing spent. "Spent" is a launch: `FakeRunner.starts`.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { milliseconds } from '@ferretry/std';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -30,7 +30,12 @@ import { FakeHarness, FakeRunner } from '../../../../../contract/testing/index.t
 import { AUTO_RESUME_JOB } from '../../../../../daemon/modules/auto-resume.ts';
 import { TURN_WATCH_JOB } from '../../../../../daemon/features/turn-watch.feature.ts';
 import { NO_AUTO_RESUME_ANSWER } from '../../../../../daemon/lib/ferrets/auto-resume.ts';
-import { fakeLogins, fakeRuntimeStartAnswer, host, portConsumer } from '../../ferrets/route-fixture.ts';
+import {
+  fakeLogins,
+  fakeRuntimeStartAnswer,
+  host,
+  portConsumer,
+} from '../../../../unit/daemon/ferrets/route-fixture.ts';
 
 type Plugins = NonNullable<NonNullable<Parameters<typeof host>[1]>['plugins']>;
 type Answer = (input: AutoResumeDecideInput) => unknown;
@@ -69,19 +74,6 @@ const fakeRuntimes = (answer: Answer, id = 'runtimes') => {
   return { asked, plugin };
 };
 const yes: Answer = () => ({ allow: true });
-
-/**
- * An answer that never comes: the host bounds it on a real timer AND the driven clock, and a real timer is only cleared
- * when the answer settles. Each hung answer is let go when its test ends, so none outlives the test as a live timer.
- */
-const hung: (() => void)[] = [];
-const hang = (): Promise<never> =>
-  new Promise<never>(resolve => {
-    hung.push(() => resolve(undefined as never));
-  });
-afterEach(() => {
-  for (const release of hung.splice(0)) release();
-});
 
 /** Runtimes that answers a START (the runtime's login) and nothing about auto-resume: no answer of its own to that. */
 const startOnlyRuntimes = () =>
@@ -125,25 +117,18 @@ const events = (h: TestHost, id: FerretId): readonly { type: string; data: Recor
     .map(line => JSON.parse(line) as { type: string; data: Record<string, unknown> });
 const types = (h: TestHost, id: FerretId) => events(h, id).map(event => event.type);
 
-const turnOfTheLoop = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
-
 /**
- * Moves the driven clock and lets what it woke run to its end. A launch takes its conversation's lease on the real disk
- * and asks a real worker thread (the lineage database), which no microtask settles: the loop turns with `setImmediate`
- * (never a sleep) and, when the caller names what it waits for, stops the turn that thing is there.
+ * Moves the driven clock and lets what it woke run to its end. A launch now takes its conversation's lease on the real disk
+ * (the lock file), which is not a microtask, so each turn waits a real millisecond.
  */
-const QUIET_TURNS = 600;
-const MOST_TURNS = 200_000;
-const SWEEP_TURNS = 4_000;
-async function advance(h: TestHost, by: number, until?: () => boolean, quiet = QUIET_TURNS): Promise<void> {
-  // The worker may be answering: let it finish before the fake clock jumps past its deadline.
-  for (let turn = 0; turn < quiet; turn += 1) await turnOfTheLoop();
+async function advance(h: TestHost, by: number): Promise<void> {
+  // A real worker thread (the lineage database) may be answering: let it finish before the fake clock jumps past its deadline.
+  for (let turn = 0; turn < 10; turn += 1) await Bun.sleep(1);
   await h.settle();
   await h.clock.advance(by);
-  for (let turn = 0; turn < (until === undefined ? quiet : MOST_TURNS); turn += 1) {
-    if (until?.() === true) break;
+  for (let turn = 0; turn < 40; turn += 1) {
     await h.clock.advance(0);
-    await turnOfTheLoop();
+    await Bun.sleep(1);
   }
   await h.settle();
 }
@@ -171,8 +156,7 @@ async function settledAfterBootPass(h: TestHost, runner: FakeRunner): Promise<Te
   await runPass(restarted);
   runner.reboot();
   await restarted.runJob(TURN_WATCH_JOB);
-  // The sweep reads and settles every ferret through the worker: give it the long drain.
-  await advance(restarted, 30_000, undefined, SWEEP_TURNS);
+  await advance(restarted, 30_000);
   return restarted;
 }
 
@@ -257,7 +241,7 @@ describe('W2-a auto-resume, mounted', () => {
     const cases: readonly [string, Plugins][] = [
       ['no auto-resume answer from Runtimes', [startOnlyRuntimes()]],
       ['Runtimes throws', [fakeRuntimes(() => Promise.reject(new Error('sk-live-nope'))).plugin]],
-      ['Runtimes hangs past the kernel bound', [fakeRuntimes(() => hang()).plugin]],
+      ['Runtimes hangs past the kernel bound', [fakeRuntimes(() => new Promise(() => undefined)).plugin]],
       ['Runtimes answers garbage (a string)', [fakeRuntimes(() => 'yes').plugin]],
       ['Runtimes answers garbage (allow: "true")', [fakeRuntimes(() => ({ allow: 'true' })).plugin]],
       ['Runtimes answers garbage (null)', [fakeRuntimes(() => null).plugin]],
@@ -283,7 +267,7 @@ describe('W2-a auto-resume, mounted', () => {
 
     const perFerret: readonly [string, Answer][] = [
       ['throws', () => Promise.reject(new Error('sk-live-nope'))],
-      ['hangs past the kernel bound', () => hang()],
+      ['hangs past the kernel bound', () => new Promise(() => undefined)],
       ['answers garbage', () => ({ allow: 1 })],
       ['answers allow: false', () => ({ allow: false, reason: 'Login claude-work needs sign-in' })],
     ];
@@ -434,7 +418,7 @@ describe('W2-a auto-resume, mounted', () => {
     h = await hostRestart(h, runner);
     const launches = runner.starts;
     const pass = h.runJob(AUTO_RESUME_JOB);
-    await advance(h, 0, () => runner.starts > launches);
+    await advance(h, 0);
     expect(runner.starts).toBe(launches + 1);
     await advance(h, 3_999);
     expect(runner.starts).toBe(launches + 1);
@@ -469,7 +453,7 @@ describe('W2-a auto-resume, mounted', () => {
         h = await hostRestart(h, runner);
         const launches = runner.starts;
         const pass = h.runJob(AUTO_RESUME_JOB);
-        await advance(h, 0, () => runner.starts > launches);
+        await advance(h, 0);
         expect(runner.starts).toBe(launches + 1);
         // The two the cap holds back are settled and owed; the owner stops them before the 4 s stagger runs out.
         const waiting: FerretId[] = [];
@@ -641,7 +625,7 @@ describe('W2-a auto-resume, mounted', () => {
         const runtimes = fakeRuntimes(input => {
           if (input.ask === ask && lost) {
             lost = false;
-            return hang();
+            return new Promise(() => undefined);
           }
           return { allow: true };
         });
@@ -659,7 +643,7 @@ describe('W2-a auto-resume, mounted', () => {
       });
 
     test('W2-a D-89 an answer that never comes is asked a bounded number of times, then skipped as before', async () => {
-      const runtimes = fakeRuntimes(input => (input.ask === 'switch' ? { allow: true } : hang()));
+      const runtimes = fakeRuntimes(input => (input.ask === 'switch' ? { allow: true } : new Promise(() => undefined)));
       let { h, runner } = await boot([runtimes.plugin]);
       const id = await start(h, 'sorrel');
       const launches = runner.starts;
@@ -674,7 +658,7 @@ describe('W2-a auto-resume, mounted', () => {
 
     // D-89 review r1 MUST 1: the wait before asking again is the pass's own, so the daemon stopping ends it.
     test('W2-a D-89 a host stop after the first timeout asks nothing more and launches nothing, and the pass ends at once', async () => {
-      const runtimes = fakeRuntimes(input => (input.ask === 'switch' ? { allow: true } : hang()));
+      const runtimes = fakeRuntimes(input => (input.ask === 'switch' ? { allow: true } : new Promise(() => undefined)));
       let { h, runner } = await boot([runtimes.plugin]);
       const id = await start(h, 'tamarind');
       const launches = runner.starts;
@@ -684,7 +668,7 @@ describe('W2-a auto-resume, mounted', () => {
         done = true;
       });
       // The first ask hangs past its bound; the pass is now waiting before it asks again.
-      await advance(h, DECIDE_ASK_TIMEOUT_MS + 1_000, () => runtimes.asked.some(input => input.ask === 'runtime'));
+      await advance(h, DECIDE_ASK_TIMEOUT_MS + 1_000);
       expect(runtimes.asked.filter(input => input.ask === 'runtime')).toHaveLength(1);
       expect(done).toBe(false);
       await h.stop();
@@ -699,7 +683,7 @@ describe('W2-a auto-resume, mounted', () => {
 
     // A stop that cuts the machine's switch question short is not Runtimes saying off: the ledger is kept for the next boot.
     test('W2-a D-89 a host stop while the switch is being asked ends the pass and keeps the ledger', async () => {
-      const runtimes = fakeRuntimes(() => hang());
+      const runtimes = fakeRuntimes(() => new Promise(() => undefined));
       let { h, runner } = await boot([runtimes.plugin]);
       const id = await start(h, 'yew');
       const launches = runner.starts;
@@ -708,7 +692,7 @@ describe('W2-a auto-resume, mounted', () => {
       const pass = h.runJob(AUTO_RESUME_JOB).finally(() => {
         done = true;
       });
-      await advance(h, 1_000, () => runtimes.asked.length > 0);
+      await advance(h, 1_000);
       expect(runtimes.asked).toEqual([{ ask: 'switch' }]);
       expect(done).toBe(false);
       await h.stop();
@@ -725,7 +709,7 @@ describe('W2-a auto-resume, mounted', () => {
       const runtimes = fakeRuntimes(input => {
         if (input.ask === 'runtime' && lost) {
           lost = false;
-          return hang();
+          return new Promise(() => undefined);
         }
         return { allow: true };
       });
@@ -734,7 +718,7 @@ describe('W2-a auto-resume, mounted', () => {
       const launches = runner.starts;
       h = await hostRestart(h, runner);
       const pass = h.runJob(AUTO_RESUME_JOB);
-      await advance(h, DECIDE_ASK_TIMEOUT_MS + 1_000, () => runtimes.asked.some(input => input.ask === 'runtime'));
+      await advance(h, DECIDE_ASK_TIMEOUT_MS + 1_000);
       expect(runtimes.asked.filter(input => input.ask === 'runtime')).toHaveLength(1);
       expect((await h.request('POST', `/v1/ferrets/${id}/stop`)).status).toBe(200);
       for (let step = 0; step < 30; step += 1) await advance(h, 1_000);
@@ -753,7 +737,7 @@ describe('W2-a auto-resume, mounted', () => {
       const runtimes = fakeRuntimes(input => {
         if (input.ask !== 'runtime') return { allow: true };
         if (!askedFirst.includes(input.ferret)) askedFirst.push(input.ferret);
-        return askedFirst.indexOf(input.ferret) < 2 ? hang() : { allow: true };
+        return askedFirst.indexOf(input.ferret) < 2 ? new Promise(() => undefined) : { allow: true };
       });
       let { h, runner } = await boot([runtimes.plugin]);
       const ids = [await start(h, 'sumac'), await start(h, 'tupelo'), await start(h, 'ulmus')];
@@ -764,7 +748,7 @@ describe('W2-a auto-resume, mounted', () => {
         done = true;
       });
       // One worker is held 10 s by the first ferret's ask and the stagger is 4 s: with no retry the third launches at 14 s.
-      for (let step = 0; step < 30 && askedFirst.length < 3; step += 1) await advance(h, 1_000);
+      for (let step = 0; step < 16; step += 1) await advance(h, 1_000);
       expect(askedFirst).toHaveLength(3);
       expect(runner.starts).toBe(launches + 1);
       const [first, second, third] = askedFirst as [FerretId, FerretId, FerretId];

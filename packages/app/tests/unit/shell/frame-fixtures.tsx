@@ -228,6 +228,7 @@ export async function bootApp(options: BootOptions) {
   registerDom(); // registering the DOM swaps the page's timers: it comes first, then the clock
   pageClock ??= installManualClock();
   bootedApps += 1;
+  let shown = true;
   const mounted: Mounted = await mount(
     <App
       runtime={runtime}
@@ -242,6 +243,8 @@ export async function bootApp(options: BootOptions) {
     ...mounted,
     unmount: async () => {
       await mounted.unmount();
+      if (!shown) return; // a second unmount of one app counts once, or the clock is never put back
+      shown = false;
       bootedApps -= 1;
       if (bootedApps === 0) {
         pageClock?.restore();

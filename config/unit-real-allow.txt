@@ -28,10 +28,10 @@ wait	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
 process	packages/plugins/claude-code/tests/unit/harness/api-key-seed.test.ts
 process	packages/plugins/claude-code/tests/unit/harness/compaction.test.ts
 process	packages/plugins/claude-code/tests/unit/harness/parts.test.ts
+process,server	packages/plugins/claude-code/tests/unit/harness/project-pin-real.test.ts
 process	packages/plugins/claude-code/tests/unit/harness/prompt-keys.test.ts
-process,server	packages/plugins/claude-code/tests/unit/harness/signal-hook.test.ts
-process	packages/plugins/claude-code/tests/unit/harness/token-fd-tmux.test.ts
 process	packages/plugins/claude-code/tests/unit/harness/token-fd.test.ts
+process,server	packages/plugins/claude-code/tests/unit/harness/token-settings-probe.test.ts
 process	packages/plugins/codex/tests/unit/harness-parts.test.ts
 wait	packages/plugins/connections/tests/unit/app/carrier-drops-card.test.ts
 wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts

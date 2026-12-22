@@ -71,7 +71,7 @@ const press = async (selector: string): Promise<void> => {
 };
 
 const open = async (pageState: 'ready' | 'error' = 'ready') => {
-  clock = installManualClock();
+  clock ??= installManualClock(); // a test that opens two panels keeps one clock, so the real one comes back
   let pages: readonly BrowserPageSummary[] = [KIT, MINE];
   const closed: string[] = [];
   const { client, heard } = recordingClient((route, init) => {

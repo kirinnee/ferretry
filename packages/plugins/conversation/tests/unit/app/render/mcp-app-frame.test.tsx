@@ -4,7 +4,7 @@
  * proves is what the parent DOES: the attributes it renders, the order it works in, whose messages it believes, and
  * that the wall-clock watchdog fires and tells the app first.
  */
-import { pageClock } from '../../../support/app/page-clock.ts';
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, test } from 'bun:test';
 import type { ReactElement } from 'react';
 import type { ReactTestRenderer } from 'react-test-renderer';
@@ -195,6 +195,9 @@ describe('McpAppFrame watchdog', () => {
     // Make the bridge ready, as an app that has started would.
     port.postMessage({ kind: 'rpc', message: { id: 1, jsonrpc: '2.0', method: 'ui/initialize', params: {} } });
     port.postMessage({ kind: 'rpc', message: { jsonrpc: '2.0', method: 'ui/notifications/initialized' } });
+    // The app's messages cross a real port: they are heard BEFORE the deadline, or the app was never fine.
+    for (let turn = 0; turn < 20; turn += 1) await nextTurn();
+    should(failures).eql([]);
     await settle(150);
     should(failures.map(failure => failure.kind)).eql(['lifetime']);
   });
