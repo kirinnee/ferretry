@@ -22,14 +22,13 @@
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { cpus, loadavg } from 'node:os';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
-import { fullGrid, settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
+import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
+import { IDLE_FRAME_MS, keyOf, loadAware, reach, VARIANTS, type Variant } from './fixtures/onboarding-e2e-support.ts';
 
 setDefaultTimeout(280_000);
 
@@ -38,19 +37,6 @@ const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pa
 const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
-const VARIANTS = (
-  process.env.FY_ONBOARDING_E2E_VARIANTS ?? (fullGrid() ? '390-dark,390-light,1280-light,1280-dark' : '390-dark')
-)
-  .split(',')
-  .map(name => {
-    const [width = '1280', scheme = 'light'] = name.trim().split('-');
-    return {
-      name: name.trim(),
-      width: Number(width),
-      height: Number(width) < 600 ? 844 : 800,
-      dark: scheme === 'dark',
-    };
-  });
 
 let origin = '';
 
@@ -93,12 +79,6 @@ const seen: Observed = {
 };
 
 // ─── small helpers ───────────────────────────────────────────────────────────────────────────────────────────────
-interface Variant {
-  readonly name: string;
-  readonly width: number;
-  readonly height: number;
-  readonly dark: boolean;
-}
 
 const CHROME = '[data-slot="nav"], [data-slot="bottom"], [data-slot="phone-title"], [data-drawer-find], .fy-drawer';
 
@@ -122,66 +102,6 @@ const ledgerOf = async (tab: Page): Promise<Record<string, { daemons: string[] }
     return raw === null ? {} : (JSON.parse(raw) as { steps: Record<string, { daemons: string[] }> }).steps;
   });
 
-const keyOf = async (tab: Page): Promise<string> =>
-  await tab.evaluate(() => {
-    if (document.querySelector('[data-flow-end]') !== null) return 'end';
-    return document.querySelector('[data-flow-page]')?.getAttribute('data-flow-page') ?? '';
-  });
-
-/** Waits until the flow shows `key` (or the end) READY: the cover is down and the page has said so. */
-const reach = async (tab: Page, key: string): Promise<void> => {
-  try {
-    await tab.waitForFunction(
-      wanted => {
-        if (wanted === 'end') return document.querySelector('[data-flow-end]') !== null;
-        const page = document.querySelector('[data-flow-page]');
-        return page?.getAttribute('data-flow-page') === wanted && page.hasAttribute('data-ready');
-      },
-      key,
-      { timeout: loadAware(15_000, IDLE_FRAME_MS) },
-    );
-  } catch {
-    throw new Error(`expected the flow on ${key} but it is on ${await keyOf(tab)}`);
-  }
-  // The slide-in finishes before anything is measured or shot.
-  await settled(tab);
-};
-
-/**
- * LOAD-AWARE TIME BOUNDS (end B5). A fixed bound of N ms is a bound of N ms on an idle machine only: under load 50-70 the same
- * work takes several times as long and the test flaked red with nothing wrong in the product (a Next press measured 152 ms against
- * 150 at load 44, while the page's frames still read an idle 16.7 ms). So each bound is stated at idle and scales with the larger of
- * two measured slow-downs: the page's own median animation-frame interval (measured just before the act) over an idle frame, and the
- * host's load (the larger of the one-minute average and the runnable count of the last ten seconds) over its core count (twice, see `LOAD_MARGIN`). It is never tighter than the idle bound.
- */
-const IDLE_FRAME_MS = 1_000 / 60;
-/** The one-minute load average lags and time-slicing costs more than the ratio (a press took 2.6x its idle time at a load ratio of 2.1). */
-const LOAD_MARGIN = 2;
-/**
- * The host's runnable-task count NOW (Linux: the fourth field of /proc/loadavg), because the one-minute average lags a burst by
- * minutes: a run that started at load 13 saw a Next press take 260 ms once other work arrived. Elsewhere the one-minute load stands in.
- */
-const runnableNow = (): number => {
-  try {
-    return Number(readFileSync('/proc/loadavg', 'utf8').split(' ')[3]?.split('/')[0]);
-  } catch {
-    return loadavg()[0] ?? 0;
-  }
-};
-const recentRunnable: number[] = [];
-const sampler = setInterval(() => {
-  recentRunnable.push(runnableNow());
-  if (recentRunnable.length > 20) recentRunnable.shift();
-}, 500);
-sampler.unref();
-/** The host's slow-down: the larger of its one-minute load and the mean runnable count of the last ten seconds, over its core count. */
-const hostSlowdown = (): number => {
-  const recent =
-    recentRunnable.length === 0 ? 0 : recentRunnable.reduce((sum, count) => sum + count, 0) / recentRunnable.length;
-  return Math.max(loadavg()[0] ?? 0, recent) / cpus().length;
-};
-const loadAware = (idleMs: number, frameMs: number): number =>
-  Math.round(idleMs * Math.max(1, frameMs / IDLE_FRAME_MS, LOAD_MARGIN * hostSlowdown()));
 /** The flow's pages in the order they were reached (a page the flow dropped is never in it). */
 const walked: string[] = [];
 
@@ -776,73 +696,3 @@ describe('the first run, end to end', () => {
 });
 
 // ─── the End page of a short Pair journey, with Access on and with Access switched off on the machine ───────────────────
-describe('the End page of a Pair journey', () => {
-  for (const variant of VARIANTS.filter(candidate => candidate.width < 600))
-    it(`${variant.name}: Access paused: the one primary still opens the machine`, async () => {
-      const browser = await sharedChromium();
-      const phone = variant.width < 600;
-      const context = await browser.newContext({
-        viewport: { width: variant.width, height: variant.height },
-        colorScheme: variant.dark ? 'dark' : 'light',
-        deviceScaleFactor: phone ? 2 : 1,
-        hasTouch: phone,
-        isMobile: phone,
-      });
-      await context.route('**/*', async route =>
-        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-      );
-      // This device already set Appearance, Layout and Voice, so the Pair journey has nothing else to ask once Access is off.
-      await context.addInitScript(
-        ({ key, daemon }) =>
-          window.localStorage.setItem(
-            key,
-            JSON.stringify({
-              format: 1,
-              steps: Object.fromEntries(
-                ['onboarding.appearance', 'layouts.layout', 'voice.voice'].map(step => [
-                  step,
-                  { at: '2026-11-20T10:00:00.000Z', daemons: [daemon] },
-                ]),
-              ),
-            }),
-          ),
-        { key: 'fy:onboarding:client', daemon: MACHINE_B.id },
-      );
-      const tab = await context.newPage();
-      tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-      const problems = watchPageProblems(tab);
-      try {
-        await tab.goto(`${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&paused=access`);
-        await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-        await pageSettled(tab);
-        await tab.locator('[data-step-next]').click();
-        await tab.locator('[data-pairing-stage="confirm"]').waitFor();
-        await pageSettled(tab);
-        await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
-        const offer = tab.locator('[data-first-passkey-offer]');
-        if (
-          await offer.waitFor({ timeout: 4_000 }).then(
-            () => true,
-            () => false,
-          )
-        )
-          await tab.getByRole('button', { name: 'Not now' }).click();
-        // The paired machine (already set up) opens on its home; the Pair journey is opened for what only it carries.
-        await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
-        await tab.evaluate(path => {
-          history.pushState(null, '', path);
-          dispatchEvent(new PopStateEvent('popstate'));
-        }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
-        await reach(tab, 'end');
-        expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
-        expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
-        expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe('Open this machine');
-        await pageSettled(tab);
-        await tab.locator('[data-step-next]').click();
-        await tab.waitForURL(url => url.pathname === `/d/${MACHINE_B.id}`);
-        expect(problems).toEqual([]);
-      } finally {
-        await context.close();
-      }
-    });
-});
