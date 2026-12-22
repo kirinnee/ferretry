@@ -1,22 +1,19 @@
 import { afterAll, beforeAll } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BrowserScreencastFrame } from '../../contract/wire/browser.ts';
-import should from 'should';
 import { BrowserProfileStore } from '../../daemon/worker/control/adapters/profile-store.ts';
 import { NodeSessionBrowserLauncher } from '../../daemon/worker/launcher.ts';
 import { BrowserSessionService } from '../../daemon/pages/service.ts';
 import { nodeStagedFiles } from '../../daemon/tools/adapters/staged-files.ts';
 import { forgetsClosedPages, SurfaceControl } from '../../daemon/tools/control.ts';
 import { rootFiles } from '../../daemon/tools/files.ts';
-import { BrowserToolError as AgentToolError, BrowserTools as AgentToolService } from '../../daemon/tools/service.ts';
+import { BrowserTools as AgentToolService } from '../../daemon/tools/service.ts';
 import type { ToolCaller as AgentToolCaller } from '../../daemon/tools/types.ts';
 import { browserKernel } from './kernel.ts';
 import { launcherPorts, REAL_WORKER } from './process-workers.ts';
 import { wallClock } from './wall-clock.ts';
 import { workRoots } from './work-root.ts';
-import { waitFor } from './wait-for.ts';
 import { unprovenListenerProver } from './listener-prover.ts';
 
 /**
@@ -67,6 +64,8 @@ export interface World {
   control: SurfaceControl;
   /** How many times the slow page was asked for: the act that asks is in Chrome, mid-flight. */
   slowRequests: number;
+  /** The slow page answers only once this opens: a test holds a navigation in flight for exactly as long as it needs. */
+  slowGate: PromiseWithResolvers<void>;
 }
 
 const newWorld = (): World => ({
@@ -78,6 +77,7 @@ const newWorld = (): World => ({
   journaled: [],
   control: undefined as unknown as SurfaceControl,
   slowRequests: 0,
+  slowGate: Promise.withResolvers<void>(),
 });
 
 export const agent = (sessionId: string): AgentToolCaller => ({ kind: 'agent', sessionId });
@@ -164,7 +164,7 @@ async function start(w: World, sessions: ReadonlySet<string>): Promise<void> {
         );
       if (url.pathname === '/slow') {
         w.slowRequests += 1;
-        return Bun.sleep(500).then(
+        return w.slowGate.promise.then(
           () =>
             new Response('<html><body><p id="c">slow page</p></body></html>', {
               headers: { 'content-type': 'text/html' },

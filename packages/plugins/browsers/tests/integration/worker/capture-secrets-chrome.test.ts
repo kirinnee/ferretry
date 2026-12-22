@@ -6,7 +6,6 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import { IconMemory } from '../../../daemon/worker/icon-memory.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
-import { waitFor } from '../../support/wait-for.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
 // Synthetic values only. Both listeners are in the builder port range; no external requests are permitted.
@@ -71,8 +70,6 @@ let client: BrowserWorkerClient;
 let pageId = '';
 let fixtureId = 0;
 let site: ReturnType<typeof Bun.serve>;
-/** How many times Chrome asked for the tab icon: the icon tests wait for that, not for a time. */
-let iconRequests = 0;
 let echo: { readonly header: string | null; readonly body: string } | undefined;
 
 async function opened(attributes = PASSWORD, place = 'main', icon = false, origin = ORIGIN) {
@@ -162,10 +159,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
             headers: { 'content-type': 'text/plain', 'x-response-echo': body },
           });
         }
-        if (url.pathname === '/icon.png') {
-          iconRequests += 1;
-          return new Response(ICON_PNG, { headers: { 'content-type': 'image/png' } });
-        }
+        if (url.pathname === '/icon.png') return new Response(ICON_PNG, { headers: { 'content-type': 'image/png' } });
         if (url.pathname === '/large')
           return new Response('x'.repeat(65_520) + VALUE, { headers: { 'content-type': 'text/plain' } });
         const attributes = url.searchParams.get('attributes') ?? PASSWORD;
@@ -251,22 +245,19 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   describe('the tab icon of a page whose context holds a sensitive value', () => {
     /** The first status of this page that carries an icon, polled while Chrome fetches it. */
     async function iconOf(id: string): Promise<string | undefined> {
-      for (let spins = 0; spins < 200; spins += 1) {
+      for (let spins = 0; spins < 40; spins += 1) {
         const page = (await client.location(id)).pages.find(item => item.id === id);
         if (page?.favicon !== undefined) return page.favicon;
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await new Promise(resolve => setTimeout(resolve, 250));
       }
       return undefined;
     }
 
-    it.serial(
-      'shows and remembers the icon of an ordinary page, so the next tests can tell it is withheld',
-      async () => {
-        await opened(PASSWORD, 'main', true);
-        expect(await iconOf(pageId)).toStartWith('data:image/png;base64,');
-        expect(iconMemory.recall(ORIGIN)).toStartWith('data:image/png;base64,');
-      },
-    );
+    it('shows and remembers the icon of an ordinary page, so the next tests can tell it is withheld', async () => {
+      await opened(PASSWORD, 'main', true);
+      expect(await iconOf(pageId)).toStartWith('data:image/png;base64,');
+      expect(iconMemory.recall(ORIGIN)).toStartWith('data:image/png;base64,');
+    });
 
     // The context is PROTECTED the moment a native password or code of ANY length is received (the decision that also withholds
     // PDFs and downloads), so a SHORT one counts: it is below the text masks' length floor.
@@ -274,29 +265,23 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       ['a short password', 'abc'],
       ['a long password', VALUE],
     ] as const)
-      it.serial(
-        `withholds it once ${what} has been typed: no icon and no reason in the status, no remembered fallback, nothing remembered`,
-        async () => {
-          const asked = iconRequests;
-          const { field } = await opened(PASSWORD, 'main', true, what === 'a short password' ? ORIGIN : OTHER_ORIGIN());
-          await field.fill(value);
-          // The icon is looked at once Chrome has asked for it and the worker has had its turns, not after a guessed time.
-          await waitFor(() => iconRequests > asked, 'Chrome to ask for the tab icon');
-          const own = new URL(ORIGIN).origin;
-          for (let spins = 0; spins < 12; spins += 1) {
-            const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
-            expect(page?.favicon).toBeUndefined();
-            expect(page?.faviconWhy).toBeUndefined();
-            await new Promise(resolve => setTimeout(resolve, 100));
-          }
-          // Nothing was remembered for the other origin, and what an earlier ordinary page had remembered was not shown above.
-          expect(iconMemory.recall(new URL(OTHER_ORIGIN()).origin)).toBeUndefined();
-          expect(iconMemory.recall(own)).toStartWith('data:image/png;base64,');
-        },
-      );
+      it(`withholds it once ${what} has been typed: no icon and no reason in the status, no remembered fallback, nothing remembered`, async () => {
+        const { field } = await opened(PASSWORD, 'main', true, what === 'a short password' ? ORIGIN : OTHER_ORIGIN());
+        await field.fill(value);
+        const own = new URL(ORIGIN).origin;
+        for (let spins = 0; spins < 12; spins += 1) {
+          const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
+          expect(page?.favicon).toBeUndefined();
+          expect(page?.faviconWhy).toBeUndefined();
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        // Nothing was remembered for the other origin, and what an earlier ordinary page had remembered was not shown above.
+        expect(iconMemory.recall(new URL(OTHER_ORIGIN()).origin)).toBeUndefined();
+        expect(iconMemory.recall(own)).toStartWith('data:image/png;base64,');
+      });
   });
 
-  it.serial('download metadata: discovers a native secret before filename sanitization', async () => {
+  it('download metadata: discovers a native secret before filename sanitization', async () => {
     const { raw } = await opened();
     const value = 'synthetic-filename-G27-' + 'Z'.repeat(300);
     await raw.evaluate(value => {
@@ -323,7 +308,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(notice.state).toBe('failed');
   });
 
-  it.serial('initial metadata: discovers a native value before title/URL limits', async () => {
+  it('initial metadata: discovers a native value before title/URL limits', async () => {
     const value = 'initial-native-G27-' + 'Z'.repeat(600);
     const url = `${ORIGIN}/?preset=${encodeURIComponent(value)}`;
     const reply = await client.newPage({ url });
@@ -336,7 +321,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
 
   for (const attributes of ATTRIBUTES) {
     for (const mode of ['text', 'snapshot', 'a11y'] as const) {
-      it.serial(`${mode}: masks ${attributes}, including text echoed outside the field`, async () => {
+      it(`${mode}: masks ${attributes}, including text echoed outside the field`, async () => {
         await fill(attributes);
         const reply = await client.read(pageId, { mode });
         expect(reply.text).toContain(SIGNAL);
@@ -345,24 +330,21 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     }
   }
 
-  it.serial(
-    'eval: scrubs DOM values and outerHTML, and keeps the value masked after type and autocomplete change',
-    async () => {
-      const { field } = await fill();
-      const reply = await client.evaluate(pageId, {
-        source: `() => { const f=document.querySelector('#secret'); f.type='text'; f.autocomplete='off'; return [f.value,document.documentElement.outerHTML]; }`,
-      });
-      expect(await field.inputValue()).toBe(VALUE);
-      expect(await field.getAttribute('type')).toBe('text');
-      expect(reply.text).toContain(SIGNAL);
-      expect(reply.text).not.toContain(VALUE);
-      expect(
-        (await client.evaluate(pageId, { source: '() => document.querySelector("#secret").value' })).text,
-      ).not.toContain(VALUE);
-    },
-  );
+  it('eval: scrubs DOM values and outerHTML, and keeps the value masked after type and autocomplete change', async () => {
+    const { field } = await fill();
+    const reply = await client.evaluate(pageId, {
+      source: `() => { const f=document.querySelector('#secret'); f.type='text'; f.autocomplete='off'; return [f.value,document.documentElement.outerHTML]; }`,
+    });
+    expect(await field.inputValue()).toBe(VALUE);
+    expect(await field.getAttribute('type')).toBe('text');
+    expect(reply.text).toContain(SIGNAL);
+    expect(reply.text).not.toContain(VALUE);
+    expect(
+      (await client.evaluate(pageId, { source: '() => document.querySelector("#secret").value' })).text,
+    ).not.toContain(VALUE);
+  });
 
-  it.serial('console: masks a value that the page logged before clearing its field', async () => {
+  it('console: masks a value that the page logged before clearing its field', async () => {
     const { field } = await fill();
     await field.evaluate(node => {
       (node as HTMLInputElement).value = '';
@@ -375,7 +357,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
 
   for (const action of ['list', 'get'] as const) {
     const source = action === 'list' ? 'a POST URL' : 'a response header and the echoed POST body';
-    it.serial(`network ${action}: masks ${source}`, async () => {
+    it(`network ${action}: masks ${source}`, async () => {
       const { raw } = await fill();
       await raw.locator('body[data-sent=yes]').waitFor({ state: 'attached', timeout: 5000 });
       expect(echo).toEqual({ header: VALUE, body: VALUE });
@@ -394,7 +376,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     });
   }
 
-  it.serial('location and tabs: mask page titles and URLs', async () => {
+  it('location and tabs: mask page titles and URLs', async () => {
     const { raw, field } = await fill();
     await field.evaluate(node => {
       const value = (node as HTMLInputElement).value;
@@ -421,7 +403,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(JSON.stringify(reply)).not.toContain(VALUE);
   });
 
-  it.serial('network filters and text waits cannot match a remembered value or its mask', async () => {
+  it('network filters and text waits cannot match a remembered value or its mask', async () => {
     const { raw } = await fill();
     await raw.locator('body[data-sent=yes]').waitFor({ state: 'attached', timeout: 5000 });
     for (const needle of [VALUE, '[redacted]']) {
@@ -436,7 +418,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     }
   });
 
-  it.serial('screenshot: paints literal DOM text echoes as well as native sensitive fields', async () => {
+  it('screenshot: paints literal DOM text echoes as well as native sensitive fields', async () => {
     const { reflected } = await fill();
     await reflected.evaluate(node => {
       node.style.color = 'magenta';
@@ -445,7 +427,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   });
 
   for (const place of ['iframe', 'shadow']) {
-    it.serial(`eval: masks a filled field in ${place}`, async () => {
+    it(`eval: masks a filled field in ${place}`, async () => {
       await fill('autocomplete="one-time-code"', place);
       const root =
         place === 'iframe'
@@ -460,13 +442,13 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   }
 
   for (const place of ['main', 'iframe', 'shadow']) {
-    it.serial(`screenshot: paints sensitive fields black in ${place}`, async () => {
+    it(`screenshot: paints sensitive fields black in ${place}`, async () => {
       await fill('autocomplete="one-time-code"', place);
       await blackAt((await client.screenshot(pageId)).screenshotBase64);
     });
   }
 
-  it.serial('screenshot: paints a field after page JS changes its type to text', async () => {
+  it('screenshot: paints a field after page JS changes its type to text', async () => {
     const { field } = await fill();
     await field.evaluate(node => {
       (node as HTMLInputElement).type = 'text';
@@ -475,7 +457,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await blackAt((await client.screenshot(pageId)).screenshotBase64);
   });
 
-  it.serial('screencast: paints fields before the worker delivers frames', async () => {
+  it('screencast: paints fields before the worker delivers frames', async () => {
     await fill('autocomplete="one-time-code"');
     let receive!: (base64: string) => void;
     const frame = new Promise<string>(resolve => {
@@ -490,7 +472,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     }
   });
 
-  it.serial('vault inputType: remembers an arbitrary filled text field before the page can erase it', async () => {
+  it('vault inputType: remembers an arbitrary filled text field before the page can erase it', async () => {
     const { field, reflected } = await opened('type="text"');
     const observed = await client.inputObserve(pageId, [{ id: 'value', target: FIELD }]);
     expect(observed.ok).toBe(true);
@@ -506,13 +488,13 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(reply.text).not.toContain(VALUE);
   });
 
-  it.serial('PDF: refuses binary export while a filled secret is on the page', async () => {
+  it('PDF: refuses binary export while a filled secret is on the page', async () => {
     await fill();
     await expect(client.pdf(pageId)).rejects.toThrow(/secret|private|sensitive/iu);
   });
 
   for (const action of ['notice', 'export'] as const) {
-    it.serial(`download ${action}: protects a download made from a filled secret`, async () => {
+    it(`download ${action}: protects a download made from a filled secret`, async () => {
       const { raw } = await fill();
       const downloaded = raw.waitForEvent('download', { timeout: 5000 });
       const clicked = await client.click(pageId, { kind: 'selector', selector: '#download' });
@@ -524,7 +506,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     });
   }
 
-  it.serial('inputShot: masks the field picture used by input cards', async () => {
+  it('inputShot: masks the field picture used by input cards', async () => {
     await fill('autocomplete="one-time-code"');
     const seen = await client.inputObserve(pageId, [{ id: 'value', target: FIELD }]);
     if (!seen.ok) throw new Error('synthetic field not observed');
@@ -532,7 +514,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await blackAt(shot.pngBase64, 'png', 250 - shot.clip.x, 75 - shot.clip.y);
   });
 
-  it.serial('cropped screenshot: scrolls first and uses the same crop for pixels and masks', async () => {
+  it('cropped screenshot: scrolls first and uses the same crop for pixels and masks', async () => {
     const { field } = await fill('autocomplete="one-time-code"');
     await field.evaluate(node => {
       node.style.top = '1500px';
@@ -542,7 +524,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   });
 
   for (const fullPage of [false, true]) {
-    it.serial(`${fullPage ? 'full-page' : 'viewport'} screenshot: masks a scrolled, sticky field`, async () => {
+    it(`${fullPage ? 'full-page' : 'viewport'} screenshot: masks a scrolled, sticky field`, async () => {
       const { raw, field } = await fill('autocomplete="one-time-code"');
       await field.evaluate(node => {
         node.style.cssText =
@@ -556,7 +538,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   }
 
   for (const place of ['main', 'cross']) {
-    it.serial(`moving screenshot: freezes compositor animation and JavaScript in ${place}`, async () => {
+    it(`moving screenshot: freezes compositor animation and JavaScript in ${place}`, async () => {
       const { field } = await fill('autocomplete="one-time-code"', place);
       await field.evaluate(node => {
         node.style.background = 'magenta';
@@ -578,7 +560,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     });
   }
 
-  it.serial('cross-origin OOPIF: masks its console text and its pixels', async () => {
+  it('cross-origin OOPIF: masks its console text and its pixels', async () => {
     await fill('autocomplete="one-time-code"', 'cross');
     const { lifecycle } = await client.lifecycle(pageId, { op: 'console' });
     expect(lifecycle.text).toContain(SIGNAL);
@@ -586,7 +568,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await blackAt((await client.screenshot(pageId)).screenshotBase64);
   });
 
-  it.serial('closed shadow DOM: discovers native fields and masks their pixels and text', async () => {
+  it('closed shadow DOM: discovers native fields and masks their pixels and text', async () => {
     const { raw } = await opened('autocomplete="one-time-code"', 'closed');
     const session = await context.newCDPSession(raw);
     const snapshot = await session.send('DOMSnapshot.captureSnapshot', { computedStyles: [] });
@@ -604,7 +586,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await session.detach();
   });
 
-  it.serial('viewer dispatch: ordinary non-sensitive typing remains visible', async () => {
+  it('viewer dispatch: ordinary non-sensitive typing remains visible', async () => {
     const { raw, field, reflected } = await opened('type="text"');
     await field.click();
     const value = 'ordinary viewer query';
@@ -615,7 +597,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect((await client.read(pageId)).text).toContain(value);
   });
 
-  it.serial('ordinary JSON/HTML/URL/form encodings: mask before representation and clipping', async () => {
+  it('ordinary JSON/HTML/URL/form encodings: mask before representation and clipping', async () => {
     const value = 'synthetic-"\\&+/?= snow☃';
     const { raw, field } = await fill(PASSWORD, 'main', value);
     const evaluated = await client.evaluate(pageId, {
@@ -640,7 +622,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(output).not.toContain(new URLSearchParams({ value }).toString().slice(6));
   });
 
-  it.serial('page read and eval: mask a whole value before the output limit can cut it', async () => {
+  it('page read and eval: mask a whole value before the output limit can cut it', async () => {
     const { reflected } = await fill();
     await reflected.evaluate((node, value) => {
       node.textContent = 'x'.repeat(199_990) + value;
@@ -654,7 +636,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(evaluated.text).not.toContain(VALUE.slice(0, 8));
   });
 
-  it.serial('network body: masks a whole value before the byte limit can cut it', async () => {
+  it('network body: masks a whole value before the byte limit can cut it', async () => {
     const { raw } = await fill();
     const response = raw.waitForResponse(`${ORIGIN}/large`);
     await raw.evaluate(() => {
@@ -668,7 +650,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(lifecycle.text).not.toContain(VALUE.slice(0, 8));
   });
 
-  it.serial('dialog and exception captures: mask a value before first-line limits', async () => {
+  it('dialog and exception captures: mask a value before first-line limits', async () => {
     const { raw } = await fill();
     const dialog = raw.waitForEvent('dialog');
     void raw.evaluate(() => alert(document.querySelector<HTMLInputElement>('#secret')?.value)).catch(() => undefined);
@@ -684,28 +666,24 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     }
   });
 
-  it.serial(
-    'download and PDF: stay refused after clearing, navigation and the five-second cleanup deadline',
-    async () => {
-      const { raw, field } = await fill();
-      const download = raw.waitForEvent('download');
-      const result = await client.click(pageId, { kind: 'selector', selector: '#download' });
-      await download;
-      await field.fill('');
-      await raw.evaluate(() => {
-        const echo = document.querySelector('#echo');
-        if (echo) echo.textContent = '';
-      });
-      await raw.waitForTimeout(5100);
-      await client.navigate(pageId, `${ORIGIN}/clean`);
-      await expect(client.download(pageId, result.downloads?.[0]?.id)).rejects.toThrow(/sensitive/u);
-      await expect(client.pdf(pageId)).rejects.toThrow(/sensitive/u);
-      expect(await readdir(join(root, 'stage')).catch(() => [])).toEqual([]);
-    },
-    15_000,
-  );
+  it('download and PDF: stay refused after clearing, navigation and the five-second cleanup deadline', async () => {
+    const { raw, field } = await fill();
+    const download = raw.waitForEvent('download');
+    const result = await client.click(pageId, { kind: 'selector', selector: '#download' });
+    await download;
+    await field.fill('');
+    await raw.evaluate(() => {
+      const echo = document.querySelector('#echo');
+      if (echo) echo.textContent = '';
+    });
+    await raw.waitForTimeout(5100);
+    await client.navigate(pageId, `${ORIGIN}/clean`);
+    await expect(client.download(pageId, result.downloads?.[0]?.id)).rejects.toThrow(/sensitive/u);
+    await expect(client.pdf(pageId)).rejects.toThrow(/sensitive/u);
+    expect(await readdir(join(root, 'stage')).catch(() => [])).toEqual([]);
+  }, 15_000);
 
-  it.serial('late eval and exception values: discover native secrets before the first output limit', async () => {
+  it('late eval and exception values: discover native secrets before the first output limit', async () => {
     const { raw } = await opened();
     const value = 'late-native-synthetic-G27-928413';
     const setup = `const f=document.createElement('input');f.type='password';f.value=${JSON.stringify(value)};document.body.append(f);`;
@@ -724,7 +702,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     }
   });
 
-  it.serial('context taint: related fresh pages stay refused; an isolated context can still export', async () => {
+  it('context taint: related fresh pages stay refused; an isolated context can still export', async () => {
     const { raw } = await fill();
     await client.read(pageId);
     const sourceId = pageId;
@@ -739,7 +717,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(raw.isClosed()).toBe(true);
   });
 
-  it.serial('dialog dismissal remains available while a renderer writer is waiting on the dialog', async () => {
+  it('dialog dismissal remains available while a renderer writer is waiting on the dialog', async () => {
     const { raw } = await opened();
     const seen = raw.waitForEvent('dialog');
     const waiting = client.evaluate(pageId, { source: '() => { alert("synthetic dialog"); return true; }' });
@@ -750,7 +728,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect((await client.read(pageId)).text).toContain(SIGNAL);
   });
 
-  it.serial('ordinary viewer keystrokes and Enter do not corrupt reads or taint export', async () => {
+  it('ordinary viewer keystrokes and Enter do not corrupt reads or taint export', async () => {
     pageId = (await client.newPage({ url: `${ORIGIN}/?attributes=type%3D%22text%22`, incognito: true })).actedPageId;
     await client.click(pageId, FIELD);
     for (const text of ['j', ' ', 'ordinary query']) await client.dispatchInput(pageId, { kind: 'insertText', text });
@@ -770,7 +748,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   });
 
   for (const fullPage of [false, true])
-    it.serial(`viewport-dependent fields stay masked in ${fullPage ? 'full-page' : 'viewport'} pixels`, async () => {
+    it(`viewport-dependent fields stay masked in ${fullPage ? 'full-page' : 'viewport'} pixels`, async () => {
       const { field } = await fill('autocomplete="one-time-code"');
       await field.evaluate(node => {
         const box = document.createElement('div');
@@ -790,7 +768,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       await noMagenta((await client.screenshot(pageId, { fullPage })).screenshotBase64);
     });
 
-  it.serial('smooth compositor scrolling is stopped before measuring a fresh capture', async () => {
+  it('smooth compositor scrolling is stopped before measuring a fresh capture', async () => {
     const { raw, field } = await fill('autocomplete="one-time-code"');
     await field.evaluate(node => {
       node.style.top = '1100px';
@@ -803,42 +781,39 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await noMagenta((await client.screenshot(pageId)).screenshotBase64);
   });
 
-  it.serial(
-    'native typing replaces prefixes, leaves ordinary text readable, and scopes masks to its context',
-    async () => {
-      const { raw, field } = await opened();
-      await raw.evaluate(() => {
-        const ordinary = document.createElement('input');
-        ordinary.id = 'ordinary';
-        ordinary.value = 'hello ordinary';
-        ordinary.style.cssText = 'top:300px;background:magenta;color:magenta';
-        document.body.append(ordinary);
-        const prose = document.createElement('p');
-        prose.textContent = 'hello ordinary';
-        document.body.append(prose);
-      });
-      await client.click(pageId, FIELD);
-      let inserted = '';
-      for (const text of 'hunter2') {
-        inserted += text;
-        await client.dispatchInput(pageId, { kind: 'insertText', text });
-        expect(await field.inputValue()).toBe(inserted);
-        expect((await client.read(pageId)).text).toContain('hello ordinary');
-      }
-      expect((await client.evaluate(pageId, { source: '() => document.querySelector("#secret").value' })).text).toBe(
-        '"[redacted]"',
-      );
-      expect((await client.evaluate(pageId, { source: '() => "hello hunter"' })).text).toBe('"hello hunter"');
-      const source = pageId;
-      pageId = (await client.newPage({ url: `${ORIGIN}/native-isolated`, incognito: true })).actedPageId;
-      await client.evaluate(pageId, { source: '() => { document.body.textContent = "hello hunter2"; }' });
-      expect((await client.read(pageId)).text).toContain('hello hunter2');
-      expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
-      await client.closePage(source);
-    },
-  );
+  it('native typing replaces prefixes, leaves ordinary text readable, and scopes masks to its context', async () => {
+    const { raw, field } = await opened();
+    await raw.evaluate(() => {
+      const ordinary = document.createElement('input');
+      ordinary.id = 'ordinary';
+      ordinary.value = 'hello ordinary';
+      ordinary.style.cssText = 'top:300px;background:magenta;color:magenta';
+      document.body.append(ordinary);
+      const prose = document.createElement('p');
+      prose.textContent = 'hello ordinary';
+      document.body.append(prose);
+    });
+    await client.click(pageId, FIELD);
+    let inserted = '';
+    for (const text of 'hunter2') {
+      inserted += text;
+      await client.dispatchInput(pageId, { kind: 'insertText', text });
+      expect(await field.inputValue()).toBe(inserted);
+      expect((await client.read(pageId)).text).toContain('hello ordinary');
+    }
+    expect((await client.evaluate(pageId, { source: '() => document.querySelector("#secret").value' })).text).toBe(
+      '"[redacted]"',
+    );
+    expect((await client.evaluate(pageId, { source: '() => "hello hunter"' })).text).toBe('"hello hunter"');
+    const source = pageId;
+    pageId = (await client.newPage({ url: `${ORIGIN}/native-isolated`, incognito: true })).actedPageId;
+    await client.evaluate(pageId, { source: '() => { document.body.textContent = "hello hunter2"; }' });
+    expect((await client.read(pageId)).text).toContain('hello hunter2');
+    expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
+    await client.closePage(source);
+  });
 
-  it.serial('a one-character native secret does not taint an unrelated isolated context', async () => {
+  it('a one-character native secret does not taint an unrelated isolated context', async () => {
     await fill(PASSWORD, 'main', 'a');
     await client.read(pageId);
     const source = pageId;

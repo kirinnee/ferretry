@@ -221,10 +221,15 @@ describe('the machine agent browser, in a real Chrome', () => {
           name: 'inflight',
           url: `${w.base}/slow`,
         });
-        await waitFor(() => w.slowRequests > 0, 'the slow page to be asked for', { within: 10_000, every: 20 });
+        running.catch(() => undefined);
+        try {
+          await waitFor(() => w.slowRequests > 0, 'the slow page to be asked for', { within: 10_000, every: 20 });
 
-        // Act
-        await w.tools.control('c2', { action: 'takeover', key: 'inflight' }, { by: 'local' });
+          // Act — the page holds its answer until the takeover has returned, however busy the machine is.
+          await w.tools.control('c2', { action: 'takeover', key: 'inflight' }, { by: 'local' });
+        } finally {
+          w.slowGate.resolve();
+        }
         const finished = await running;
         const next = await w.tools
           .call(agent('c2'), { tool: 'browser.click', name: 'inflight', selector: '#q' })

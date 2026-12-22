@@ -220,7 +220,7 @@ describe('the pointer and keys tools, in a real Chrome', () => {
     () =>
       c.run(async () => {
         const w = c.world;
-        const { onPointerPage, call } = pointer(w);
+        const { call } = pointer(w);
         await w.tools.call(agent('s1'), { tool: 'browser.open', name: 'typed', url: `${w.base}/pointer` });
         const secret = await call({ tool: 'browser.type', name: 'typed', selector: '#pw', text: 'not-a-real-secret' });
         const plain = await call({ tool: 'browser.type', name: 'typed', selector: '#fn', text: 'hadi' });
@@ -238,7 +238,7 @@ describe('the pointer and keys tools, in a real Chrome', () => {
     () =>
       b.run(async () => {
         const w = b.world;
-        const { onPointerPage, call } = pointer(w);
+        const { call } = pointer(w);
         await w.tools.call(agent('s1'), { tool: 'browser.open', name: 'light', url: `${w.base}/pointer` });
         const lit = await call({ tool: 'browser.highlight', name: 'light', selector: '#hov' });
         const cleared = await call({ tool: 'browser.highlight', name: 'light', clear: true });
