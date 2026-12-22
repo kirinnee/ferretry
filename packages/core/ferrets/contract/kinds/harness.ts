@@ -655,6 +655,12 @@ export interface Harness {
    */
   transcriptStamp?(ferret: FerretId): Promise<HarnessTranscriptStamp | undefined>;
   /**
+   * Additive (scratch cleanup): the scratch folder this harness's own transcript names for the ferret's CURRENT conversation,
+   * with that conversation's id, or `undefined` when none is proved. Read-only and bounded; a line copied from a parent
+   * conversation (a fork) is never taken. The caller validates the path's shape and what is at it; this only reports the text.
+   */
+  scratchFolder?(ferret: FerretId): Promise<{ readonly conversation: string; readonly path: string } | undefined>;
+  /**
    * Additive (U5): the newest `limit` records of that transcript as {@link HarnessTailRecord}s: kinds, roles and
    * instants, never message text. Ferrets asks only when the stamp moved. Absent: see {@link transcriptStamp}.
    */

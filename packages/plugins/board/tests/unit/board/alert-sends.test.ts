@@ -30,6 +30,7 @@ const alertWorld = (
   const sent: string[] = [];
   const withheld: string[] = [];
   const notes: string[] = [];
+  const taken: string[] = [];
   const surface = new AlertSurface({
     around: async () => ({
       cards: options.cards ?? [],
@@ -48,11 +49,17 @@ const alertWorld = (
     send: async (ferret, message) => {
       sent.push(`${ferret}: ${message}`);
     },
+    remind: async (ferret, message, task) => {
+      sent.push(`${ferret}: [${task}] ${message}`);
+    },
+    withdraw: async (ferret, task) => {
+      taken.push(`${ferret}: ${task}`);
+    },
     withheld: async (ferret, message) => {
       withheld.push(`${ferret}: ${message}`);
     },
   });
-  return { alerts, sent, withheld, notes };
+  return { alerts, sent, withheld, notes, taken };
 };
 
 /** The lead the owner chats with, and the helper it started for the task, which has ended. */
@@ -317,5 +324,24 @@ describe('a withheld alert about a private card', () => {
     should(outcome).equal('sent');
     should(world.sent).eql([`lizzette: ${redCi}`]);
     should(world.notes).be.empty();
+  });
+});
+
+describe('board reminders', () => {
+  it('should send a reminder to an automatic session, hold it back from an interactive one, and pass a withdraw on', async () => {
+    // Arrange
+    const world = alertWorld({ lizzette: 'interactive', child: 'auto' });
+
+    // Act
+    const held = await world.alerts.remind('lizzette', 'idle 3h', 'F12' as TaskId);
+    const sent = await world.alerts.remind('child', 'idle 3h', 'F12' as TaskId);
+    await world.alerts.withdraw('child', 'F12' as TaskId);
+
+    // Assert
+    should(held).equal('withheld');
+    should(sent).equal('sent');
+    should(world.withheld).eql(['lizzette: idle 3h']);
+    should(world.sent).eql(['child: [F12] idle 3h']);
+    should(world.taken).eql(['child: F12']);
   });
 });

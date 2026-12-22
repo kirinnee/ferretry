@@ -155,6 +155,34 @@ describe('Claude Code fork', () => {
     expect((await lstat(sourceFile())).isSymbolicLink()).toBe(false);
   });
 
+  test('a fork never takes the scratch folder from a line it only copied from its parent', async () => {
+    const env = (n: number, extra: Record<string, unknown> = {}) => ({
+      type: 'attachment',
+      uuid: `e${n}`,
+      sessionId: SOURCE,
+      timestamp: at(n * 2),
+      attachment: {
+        type: 'environment',
+        snapshot: { scratchpadDirectory: '/tmp/claude-1000/s/111111111111/scratchpad' },
+      },
+      ...extra,
+    });
+    await seed([env(1), ...five()]);
+    const harness = build();
+    expect(await harness.scratchFolder!('src' as FerretId)).toEqual({
+      conversation: SOURCE,
+      path: '/tmp/claude-1000/s/111111111111/scratchpad',
+    });
+    const plan = await harness.fork!('src' as FerretId, undefined, { folder: FOLDER });
+    await harness.prepareHome(spec('fork', FOLDER));
+    await writeFile(
+      join(homeOf('fork'), 'conversation.json'),
+      JSON.stringify({ format: 1, id: plan.harnessConversation, cwd: FOLDER }),
+    );
+    // The fork has not said anything of its own yet: it names no scratch folder (the parent's is not its own).
+    expect(await harness.scratchFolder!('fork' as FerretId)).toBeUndefined();
+  });
+
   test('a fork into another folder is written under THAT folder’s spelling, so a new worktree resumes it', async () => {
     await seed(five());
     const harness = build();

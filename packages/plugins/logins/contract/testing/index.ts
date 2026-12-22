@@ -27,6 +27,8 @@ import {
   ModelCatalogsViewSchema,
   type ModelPriceCatalog,
   ProviderPresetCatalogSchema,
+  type RenewNowAnswer,
+  RenewNowAnswerSchema,
 } from '../index.ts';
 import type { ProviderPlan } from '../provider-plan.ts';
 import realProviderPresets from './provider-presets.json';
@@ -77,6 +79,10 @@ export interface FakeLogins extends LoginsApi {
   setModelPrices(catalogs: readonly ModelPriceCatalog[]): void;
   /** What `modelSources` answers (default none): the catalogs and preset slice Runtimes derives models from. */
   setModelSources(sources: ModelCatalogSourcesView): void;
+  /** What `renewNow` answers for a login that exists (default `no_change`); an unknown login is always `refused` / `unknown_login`. */
+  answerRenewNow(answer: RenewNowAnswer): void;
+  /** Every `renewNow` asked, as asked (a login id and the reporting ferret; never a token). */
+  readonly renewals: { readonly loginId: string; readonly reporter: string }[];
   /** Every `authorizeFetch` asked, as asked (a login, a variable, hosts; never a secret). */
   readonly spends: { readonly loginId: string; readonly variable: string; readonly hosts: readonly string[] }[];
   /** What `authorizeFetch` answers next (default `refused`). */
@@ -155,6 +161,8 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
   let prices: readonly ModelPriceCatalog[] = [];
   let sources: ModelCatalogSourcesView = ModelCatalogSourcesSchema.parse({ catalogs: {}, presets: [] });
   let spendAnswer: AuthorizedOutcome = { kind: 'refused' };
+  let renewAnswer: RenewNowAnswer = { outcome: 'no_change' };
+  const renewals: FakeLogins['renewals'] = [];
   const plans = new Map<string, Result<ProviderPlan, string>>();
   const spends: FakeLogins['spends'] = [];
   const list = (): LoginList => LoginListSchema.parse({ format: 1, machine: 'fake', logins });
@@ -170,6 +178,14 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     providerPlan: async id => plans.get(id) ?? err(`there is no login named ${id} the built-in agent can spend`),
     get: async id => logins.find(login => login.id === id),
     quota: async id => logins.find(login => login.id === id)?.usage,
+    renewNow: async (id, options) => {
+      renewals.push({ loginId: id, reporter: options.reporter });
+      return logins.some(login => login.id === id) ? renewAnswer : { outcome: 'refused', why: 'unknown_login' };
+    },
+    renewals,
+    answerRenewNow: answer => {
+      renewAnswer = answer;
+    },
     environmentTemplates: async () => templates,
     launchStores: async () => launchStores,
     presets: async () => ProviderPresetCatalogSchema.parse({ presets: [] }),
@@ -224,6 +240,9 @@ export async function loginsConformance(make: () => LoginsApi): Promise<Result<t
   }
   if ((await api.get('no-such-login' as LoginId)) !== undefined)
     failures.push('get() of an unknown login is undefined');
+  const unknown = RenewNowAnswerSchema.safeParse(await api.renewNow('no-such-login', { reporter: 'no-such-ferret' }));
+  if (!unknown.success || unknown.data.outcome !== 'refused' || unknown.data.why !== 'unknown_login')
+    failures.push('renewNow() of an unknown login is refused as unknown_login');
   if (!ProviderPresetCatalogSchema.safeParse(await api.presets()).success) failures.push('presets() returns a catalog');
   if (!ModelCatalogsViewSchema.safeParse(await api.models()).success)
     failures.push('models() returns the catalogs view');

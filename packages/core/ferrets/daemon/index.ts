@@ -19,6 +19,7 @@ import { archivedSummaryReader, ferretReviver, readFerretDocuments } from './lib
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
+import { scratchPortFor } from './features/scratch.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { harnessVersionReader } from './lib/ferrets/harness-version.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
@@ -1272,7 +1273,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...ferretsPort(service, needer.id, startGate),
         ...tails.port,
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
-        ...forkPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
+        ...forkPortFor(
+          needer.id,
+          scratchPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
+        ),
         displayModel: displayModelOf,
         launchRecord: async ferret => {
           const read = await kernel.state.read(FerretLaunchRecordFiles, ferret);

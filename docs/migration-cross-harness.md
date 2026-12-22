@@ -68,7 +68,7 @@ never followed and never reports (`CLAUDE_JOB_DIR`).
   from (`config.conversion`: harness, conversation id, file, converter version, turns kept and left out),
   and the journal's `session.migrating` says `conversation: "converted"` with `convertedFrom`.
 - **Restart afterwards resumes the converted conversation** (Codex `resume <thread>`, Claude `--resume <id>`).
-  The lineage is kept across Restarts and dropped by _Start fresh_ or _Go back to the earlier conversation_.
+  The lineage is kept across Restarts and dropped by _Start fresh_.
 
 ## What crosses, and how
 

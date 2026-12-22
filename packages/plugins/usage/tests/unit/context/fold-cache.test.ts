@@ -26,10 +26,10 @@ test('the byte cap evicts before admission and refuses an oversized fold', async
   const fold = { ...emptyFold(), lastSettings: 'x'.repeat(200_000) };
   expect(estimatedFoldBytes(fold)).toBeGreaterThan(800_000);
   // Act
-  for (let i = 0; i < 100; i++) await subject.write(String(i), { ...fold });
+  for (let i = 0; i < 200; i++) await subject.write(String(i), { ...fold });
   // Assert
   expect(await subject.read('0')).toBeUndefined();
-  expect(await subject.read('99')).toBeDefined();
+  expect(await subject.read('199')).toBeDefined();
   expect(await subject.write('large', { ...fold, lastSettings: 'x'.repeat(FOLD_CACHE_LIMITS.perFold) })).toBe(false);
   expect(await subject.read('large')).toBeUndefined();
 });
