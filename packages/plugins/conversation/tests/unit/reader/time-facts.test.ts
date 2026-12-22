@@ -128,8 +128,11 @@ describe('the command of a Codex script that is no plain JSON string', () => {
     expect(commandKindOf(run('cmd: `${tool} test`') as string)).toBeUndefined();
     expect(commandKindOf(run('cmd: `${tool}`') as string)).toBeUndefined();
     expect(commandKindOf(run('cmd: `git ${args}`') as string)).toBe('git');
-    // not matched: stop where it opened, as before
-    expect(run('cmd: `bun test ${file`')).toBe('bun test ');
+    // not matched: no kind at all, never a guess from half of it
+    expect(run('cmd: `bun test ${file`')).toBeUndefined();
+    // the rest of the text matters: a command after the expression, and a quote around it, are read to the end
+    expect(commandKindOf(run('cmd: `git -C ${d} diff && bun test`') as string)).toBe('test');
+    expect(commandKindOf(run('cmd: `sleep ${n}; gh pr checks 1`') as string)).toBe('ci');
   });
 
   test('a name is read only when it is a const with a literal in the same script', () => {
@@ -140,6 +143,53 @@ describe('the command of a Codex script that is no plain JSON string', () => {
     expect(run('cmd', 'const cmd = pick();\n')).toBeUndefined();
     expect(run('cmd')).toBeUndefined();
     expect(run('cmd: other', 'for (const other of list) {}\n')).toBeUndefined();
+  });
+
+  test('a quote inside a template does not swallow the next command', () => {
+    const script =
+      'await tools.exec_command({ cmd: `git commit -m "${m}"` }); await tools.exec_command({ cmd: "bun test" });';
+    expect(
+      shellCommandOf('exec', script)
+        ?.split('\n')
+        .map(line => commandKindOf(line)),
+    ).toEqual(['git', 'test']);
+  });
+
+  test('escapes: \\n \\t \\r and a line continuation have their real value; String.raw keeps the backslash', () => {
+    expect(run('cmd: `git status\\nbun test`')).toBe('git status\nbun test');
+    expect(commandKindOf(run('cmd: `git status\\nbun test`') as string)).toBe('test');
+    expect(run("cmd: 'a\\tb'")).toBe('a\tb');
+    expect(run('cmd: `a\\\nb`')).toBe('ab');
+    expect(commandKindOf(run('cmd: String.raw`rg a\\;make x`') as string)).toBe('search');
+  });
+
+  test('a name: only a const, declared once, never a parameter or a loop name', () => {
+    const block = (name: string, text: string): string =>
+      `const ${name} = ${text}; await tools.exec_command({ cmd: ${name} });\n`;
+    // two blocks with their own const: neither is read as the first
+    expect(shellCommandOf('exec', block('cmd', "'git status'") + block('cmd', "'bun test'"))).toBeUndefined();
+    expect(
+      shellCommandOf('exec', 'let cmd = "ls"; cmd = "bun test"; await tools.exec_command({ cmd });'),
+    ).toBeUndefined();
+    expect(
+      shellCommandOf('exec', 'const run = (cmd) => tools.exec_command({ cmd }); const cmd = "ls"; await run(cmd);'),
+    ).toBeUndefined();
+    expect(shellCommandOf('exec', 'for (const cmd of list) await tools.exec_command({ cmd });')).toBeUndefined();
+    expect(shellCommandOf('exec', block('cmd', "'bun test'"))).toBe('bun test');
+  });
+
+  test('a literal that goes on is not read: only , } ; ) or the end of the line may follow', () => {
+    expect(run('cmd: "git add . && " + rest')).toBeUndefined();
+    expect(run('cmd: "git add . && " + "bun test"')).toBeUndefined();
+    expect(
+      shellCommandOf('exec', 'const cmd = "git status && " + rest; await tools.exec_command({ cmd });'),
+    ).toBeUndefined();
+    expect(run('cmd: "bun test"')).toBe('bun test');
+  });
+
+  test('the arguments of a call end at its closing bracket, not at the next call', () => {
+    expect(shellCommandOf('exec', "tools.exec_command(opts); const o = { cmd: 'bun test' };")).toBeUndefined();
+    expect(shellCommandOf('exec', 'tools.exec_command({ workdir: "/w", cmd: "bun test" });')).toBe('bun test');
   });
 
   test('the arguments of one call are never read from another call', () => {

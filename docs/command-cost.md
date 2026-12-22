@@ -42,7 +42,9 @@ table, at most 64 runs left running, 16 handles each and 16 remembered requests)
 - A Codex script that writes its command as a template, a single-quoted string, `String.raw` or a name (a `const` with such a
   literal in the same script) is read by its literal text only: in a template with `${}` one plain word stands where each `${...}` stood (`cd ${dir} && bun test`
   is a test; a program that IS the placeholder has no kind); nothing is ever evaluated, and a command that is computed or a
-  parameter has no kind.
+  parameter has no kind. A name counts only when it is one `const` declared once in the script and never a parameter or a
+  loop name; a literal that goes on (`"a" + b`) is not read; `\n` `\t` `\r` and a line continuation have their real value in a
+  template or single quote, and `String.raw` keeps the backslash.
 - A call that only asks a person (a question, a plan to approve) is **not a command**: no run, no time, no row; the answer's
   tokens stay in `other`.
 - A script that starts several commands is **one run**: it ends with the last of them and failed if any command did. A poll

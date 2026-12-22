@@ -36,26 +36,28 @@ const SHELL_TOOLS = new Set([
 const SCRIPT_MAX = 20_000;
 
 /**
- * The LITERAL TEXT of a string, template or `String.raw` template that starts at `at`; nothing is ever evaluated. A double-quoted
- * string is JSON. A template with `${}` gives its literal beginning (`bun test ${file}` is "bun test "), which is what decides
- * a command's kind. A string that is cut off, or no string at all, gives `undefined`. One linear pass, at most `SCRIPT_MAX` characters.
+ * The text of a Codex script's command is read from its LITERAL TEXT only; nothing is ever evaluated. What it can be: a
+ * double-quoted string (JSON), a single-quoted string, a template, `String.raw`, or a `const` name holding one of those.
+ * In a template one plain word stands where each `${...}` stood, so the text around it still reads as a command. What is
+ * not read has no kind: a string that is cut off, one that goes on (`"a" + b`), an escape JSON does not know, a name that is not
+ * one plain const.
  */
-/** The word that stands in the text of a command where a template had `${...}`. It names no program and no subcommand. */
 const PLACEHOLDER = '_ph_';
 const MAX_NESTING = 16;
+const ESCAPES: Readonly<Record<string, string>> = { n: '\n', t: '\t', r: '\r', '\n': '' };
 
 /**
- * Where the `${...}` that opened just before `at` ends: the index after its closing brace, counting nested braces, strings and
- * templates (to `MAX_NESTING` deep); -1 when it is not matched. Nothing in it is evaluated.
+ * Where the bracket that opened just before `at` closes: the index AFTER its closing bracket, counting nested brackets of every
+ * kind, strings and templates (to `MAX_NESTING` deep); -1 when it is not matched within the limit.
  */
-function skipExpression(text: string, at: number, depth: number): number {
+function skipBracket(text: string, at: number, depth: number): number {
   if (depth > MAX_NESTING) return -1;
   const end = Math.min(text.length, at + SCRIPT_MAX);
   let open = 1;
   for (let i = at; i < end; i += 1) {
     const char = text[i];
-    if (char === '{') open += 1;
-    else if (char === '}') {
+    if (char === '{' || char === '(' || char === '[') open += 1;
+    else if (char === '}' || char === ')' || char === ']') {
       open -= 1;
       if (open === 0) return i + 1;
     } else if (char === '"' || char === "'") {
@@ -75,7 +77,7 @@ function skipTemplate(text: string, at: number, end: number, depth: number): num
     if (char === '\\') i += 1;
     else if (char === '`') return i;
     else if (char === '$' && text[i + 1] === '{') {
-      const after = skipExpression(text, i + 2, depth);
+      const after = skipBracket(text, i + 2, depth);
       if (after < 0) return -1;
       i = after - 1;
     }
@@ -83,18 +85,26 @@ function skipTemplate(text: string, at: number, end: number, depth: number): num
   return -1;
 }
 
+/** After a literal only a separator may follow (`,` `}` `;` `)` or the end of the line): else it goes on and is not read. */
+const endsThere = (text: string, at: number): boolean => /^[ \t]*(?:[,};)]|\r?\n|$)/u.test(text.slice(at, at + 64));
+
+/** The text of the string, template or `String.raw` template that starts at `at`, or `undefined` (see above). */
 function literalAt(text: string, at: number): string | undefined {
-  const start = text.startsWith('String.raw`', at) ? at + 'String.raw'.length : at;
+  const raw = text.startsWith('String.raw`', at);
+  const start = raw ? at + 'String.raw'.length : at;
   const quote = text[start];
   if (quote !== '"' && quote !== "'" && quote !== '`') return undefined;
   const end = Math.min(text.length, start + SCRIPT_MAX);
   let value = '';
-  for (let at2 = start + 1; at2 < end; at2 += 1) {
-    const char = text[at2] as string;
+  for (let i = start + 1; i < end; i += 1) {
+    const char = text[i] as string;
     if (char === '\\') {
-      value += quote === '"' ? text.slice(at2, at2 + 2) : (text[at2 + 1] ?? '');
-      at2 += 1;
+      const next = text[i + 1] ?? '';
+      // JSON reads its own escapes; a template or single quote reads \n \t \r and a line continuation; raw keeps the backslash.
+      value += quote === '"' || raw ? char + next : (ESCAPES[next] ?? next);
+      i += 1;
     } else if (char === quote) {
+      if (!endsThere(text, i + 1)) return undefined;
       if (quote !== '"') return value;
       try {
         const parsed: unknown = JSON.parse(`"${value}"`);
@@ -102,42 +112,54 @@ function literalAt(text: string, at: number): string | undefined {
       } catch {
         return undefined;
       }
-    } else if (quote === '`' && char === '$' && text[at2 + 1] === '{') {
-      // One plain word stands where `${...}` stood, so the text around it still reads as a command. Not matched: stop here.
-      const after = skipExpression(text, at2 + 2, 0);
-      if (after < 0) return value;
+    } else if (quote === '`' && !raw && char === '$' && text[i + 1] === '{') {
+      const after = skipBracket(text, i + 2, 0);
+      if (after < 0) return undefined;
       value += PLACEHOLDER;
-      at2 = after - 1;
+      i = after - 1;
     } else value += char;
   }
   return undefined;
 }
 
-/** The value of `const name = <literal>` in the same script: the first such declaration, never a computed one. */
+/**
+ * The value of a name used as a command: the `const` literal of this script, only when the name is declared exactly once and is
+ * nowhere a parameter or a loop name (a `let`, a second block with its own const, an arrow parameter all leave it without a kind).
+ */
 function constLiteral(text: string, name: string): string | undefined {
-  const declared = new RegExp(`(?:const|let|var)\\s+${name}\\s*=\\s*`, 'u').exec(text);
-  return declared === null ? undefined : literalAt(text, declared.index + declared[0].length);
+  const declared = [...text.matchAll(new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`, 'gu'))];
+  const parameter = new RegExp(
+    `\\b${name}\\s*=>|\\([^()]*\\b${name}\\b[^()]*\\)\\s*=>|function\\b[^(]*\\([^)]*\\b${name}\\b`,
+    'u',
+  );
+  const found = declared[0];
+  if (declared.length !== 1 || found === undefined || !found[0].startsWith('const') || parameter.test(text))
+    return undefined;
+  const from = (found.index ?? 0) + found[0].length;
+  const equals = /^\s*=\s*/u.exec(text.slice(from, from + 64));
+  return equals === null ? undefined : literalAt(text, from + equals[0].length);
 }
 
 /** The command lines a Codex code-mode script runs through `tools.exec_command({...cmd...})`. */
 function scriptCommands(script: string): string[] {
   const commands: string[] = [];
   const text = script.length > SCRIPT_MAX ? script.slice(0, SCRIPT_MAX) : script;
-  const calls = [...text.matchAll(/tools\.exec_command\s*\(/gu)];
-  calls.forEach((found, at) => {
+  for (const found of text.matchAll(/tools\.exec_command\s*\(/gu)) {
     const from = (found.index ?? 0) + found[0].length;
-    // The arguments of THIS call: up to the next call, so a later call's `cmd` is never read for this one.
-    const window = text.slice(from, Math.min(from + SCRIPT_MAX, calls[at + 1]?.index ?? text.length));
+    // The arguments of THIS call only: to its closing bracket, so another call's `cmd` is never read for it.
+    const close = skipBracket(text, from, 0);
+    if (close < 0) continue;
+    const window = text.slice(from, close - 1);
     const key = /(?:^|[{,\s])["']?cmd["']?\s*:\s*/u.exec(window);
     let value: string | undefined;
     if (key !== null) {
-      const at2 = key.index + key[0].length;
-      const name = /^[A-Za-z_$][\w$]*(?=\s*[,}])/u.exec(window.slice(at2, at2 + 64))?.[0];
+      const at = key.index + key[0].length;
+      const name = /^[A-Za-z_$][\w$]*(?=\s*[,}])/u.exec(window.slice(at, at + 64))?.[0];
       // A literal, or a name that is a `const` literal of this very script; nothing else has a kind.
-      value = name === undefined ? literalAt(window, at2) : constLiteral(text, name);
+      value = name === undefined ? literalAt(window, at) : constLiteral(text, name);
     } else if (/[{,]\s*cmd\s*[,}]/u.test(window)) value = constLiteral(text, 'cmd');
     if (value !== undefined && value.trim() !== '') commands.push(value);
-  });
+  }
   return commands;
 }
 
