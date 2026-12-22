@@ -24,11 +24,24 @@
  * hooks (each has its own moment; the list with the reasons is LEFT_OUT in `gate-hooks.ts`), the Folder Checks (one-folder, composition
  * guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
  *
+ * FY_PREFLIGHT_KEEP=<folder> (read once at the start, then removed from the environment): the WHOLE log of every red group, hook and part is copied
+ * there the moment it is red (int-<group>.log, gate-<hook>.log, ..., and its junit.xml), the gap names that file, and the last line says how many were kept.
+ *
  * Which groups: a file reaches 100% in ONE group, so the groups run are the owners (config/test-groups.json, the CI owner rule) of every
  * test of that tier that lives in the file's package or imports it by name. A file only a test in another package reaches is the one gap
  * this heuristic can miss, and the report names the groups it ran so the author can add the group.
  */
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
 import { readHooks, scriptOf } from './gate-hooks.ts';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
@@ -285,6 +298,48 @@ export const readDiff = (base: string, run: (args: readonly string[]) => Ran = a
   return { ok: true, mergeBase: point, changed: changed.files, deleted: deleted.files };
 };
 
+/**
+ * Copies one red log whole into the keep folder under its own name and returns where it went. The folder is made here; when it cannot be
+ * made or the copy fails, ONE line says so and nothing else changes (the verdict and the exit code are never touched by keeping).
+ */
+export const keepRed = (
+  dir: string,
+  log: string,
+  as: string,
+  say: (line: string) => void = line => console.error(line),
+): string | undefined => {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const to = join(dir, as);
+    copyFileSync(log, to);
+    return to;
+  } catch (cause) {
+    say(`⚠️  could not keep ${log} in ${dir}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    return undefined;
+  }
+};
+
+/** The keeper of one run: with no folder it keeps nothing and writes nothing; with one, each red log is copied whole and counted. */
+export const makeKeeper = (
+  dir: string | undefined,
+  say: (line: string) => void = line => console.error(line),
+): { readonly keep: (log: string, as: string) => string | undefined; readonly count: () => number } => {
+  let kept = 0;
+  return {
+    keep: (log, as) => {
+      if (dir === undefined) return undefined;
+      const to = keepRed(dir, log, as, say);
+      if (to !== undefined) kept += 1;
+      return to;
+    },
+    count: () => kept,
+  };
+};
+
+/** What a gap says about where the log is: the kept copy when there is one, else the local file. */
+export const logWords = (local: string, kept: string | undefined): string =>
+  kept === undefined ? `see ${local}` : `full log: ${kept}`;
+
 const tail = (text: string, n = 12): string => text.trim().split('\n').slice(-n).join('\n');
 
 /** What a failed group's log says went wrong: the failing tests and errors first (the end of a log is a coverage table), then its last lines. */
@@ -312,6 +367,7 @@ export const gateGaps = (
   result: (hook: string) => HookResult | undefined,
   script: (hook: string) => string,
   logEnd: (hook: string) => string,
+  keptAt: (hook: string) => string | undefined = () => undefined,
 ): string[] => {
   if (hooks.length === 0)
     return ['static gates: the hook list is empty, so no gate was judged (scripts/ci/gate-hooks.ts quick)'];
@@ -322,7 +378,7 @@ export const gateGaps = (
       gaps.push(`static gate ${hook}: left no result (it never finished); its script: ${script(hook)}`);
     else if (got.exit !== '0')
       gaps.push(
-        `static gate ${hook} FAILED (exit ${got.exit}, ${got.seconds} s); script: ${script(hook)}; log coverage/preflight/gates/${hook}.log:\n${logEnd(hook)}`,
+        `static gate ${hook} FAILED (exit ${got.exit}, ${got.seconds} s); script: ${script(hook)}; ${logWords(`log coverage/preflight/gates/${hook}.log`, keptAt(hook)).replace(/^see /u, 'log ')}:\n${logEnd(hook)}`,
       );
   }
   return gaps;
@@ -332,7 +388,9 @@ export const gateGaps = (
  * EVERY GATE CI's Static job runs, the same way: `gate-hooks.ts quick` names the hooks, `parallel.sh` runs `gate-hook.sh` over them (at most
  * FY_CI_GATE_PARALLEL at once, 4 by default), each with the validator PATH its hook config gives it. Then CI's Counter Gates job.
  */
-const runGates = (): { gaps: string[]; hooks: number; seconds: number } => {
+type Keep = (log: string, as: string) => string | undefined;
+
+const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number } => {
   const started = Date.now();
   const listed = sh(['bun', 'scripts/ci/gate-hooks.ts', 'quick']);
   const hooks = listed.out.split('\n').filter(Boolean);
@@ -355,6 +413,15 @@ const runGates = (): { gaps: string[]; hooks: number; seconds: number } => {
     'coverage/preflight/gates.log',
   );
   const scripts = new Map(readHooks().map(hook => [hook.id, scriptOf(hook.entry)] as const));
+  // Every red hook is kept the moment the pool is over (before anything else runs), whole.
+  const keptHooks = new Map<string, string>();
+  for (const hook of hooks) {
+    const file = `${dir}/${hook}.tsv`;
+    const exit = existsSync(file) ? (readFileSync(file, 'utf8').trim().split('\t')[1] ?? '') : '';
+    if (exit === '0' || !existsSync(`${dir}/${hook}.log`)) continue;
+    const to = keep(`${dir}/${hook}.log`, `gate-${hook}.log`);
+    if (to !== undefined) keptHooks.set(hook, to);
+  }
   const gaps = gateGaps(
     hooks,
     hook => {
@@ -371,14 +438,19 @@ const runGates = (): { gaps: string[]; hooks: number; seconds: number } => {
         return '(no log)';
       }
     },
+    hook => keptHooks.get(hook),
   );
   // Static's own parts beside the pool, as CI runs them: treefmt on a copy of the tree (about 12 s) and the whole-tree checkers of
   // config/static-tests.txt (about 25 s). SKIP is cleared here too: `SKIP=treefmt` would be a green format part that looked at nothing.
   for (const part of ['format', 'guards']) {
     const log = `${dir}/part-${part}.log`;
     const r = sh(['./scripts/ci/quick-part.sh', part], { SKIP: '' }, log);
-    if (!r.ok)
-      gaps.push(`static part ${part} FAILED (scripts/ci/quick-part.sh ${part}); log ${log}:\n${trouble(r.text)}`);
+    if (!r.ok) {
+      const to = keep(log, `gate-part-${part}.log`);
+      gaps.push(
+        `static part ${part} FAILED (scripts/ci/quick-part.sh ${part}); ${logWords(`log ${log}`, to).replace(/^see /u, '')}:\n${trouble(r.text)}`,
+      );
+    }
   }
   // A run that failed with every hook green is still a failure: parallel.sh itself broke (no limit, no command): say so.
   if (!ran.ok && gaps.length === 0)
@@ -415,6 +487,18 @@ const NOT_JUDGED =
   "Not judged here: tsc and both knip runs (the READY job runs them beside this), Static's build part (scripts/ci/build-checks.sh), the commit-message and push hooks (the list, with a reason each: LEFT_OUT in scripts/ci/gate-hooks.ts), the Folder Checks (one-folder, composition guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
 
 const main = async (): Promise<number> => {
+  // Read ONCE and removed, so no test or child process ever sees it.
+  const keepDir = process.env.FY_PREFLIGHT_KEEP?.trim() === '' ? undefined : process.env.FY_PREFLIGHT_KEEP;
+  delete process.env.FY_PREFLIGHT_KEEP;
+  const keeper = makeKeeper(keepDir);
+  const keep: Keep = keeper.keep;
+  const keepJunit = (tier: Tier, group: string): void => {
+    const junit = `coverage/${tier}/groups/${group}/junit.xml`;
+    if (keepDir !== undefined && existsSync(junit)) keep(junit, `${tier}-${group}.junit.xml`);
+  };
+  const keptLine = (): void => {
+    if (keeper.count() > 0) console.log(`KEPT ${String(keeper.count())} full log(s) of red groups in ${keepDir ?? ''}`);
+  };
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
   // The base is read fresh every time: a test server's shared clone keeps an OLD origin/rebuild/5.0-after, and a diff from it is the whole train
   // (hundreds of files, every group). A named FY_PREFLIGHT_BASE is the caller's own and is used as given.
@@ -448,7 +532,7 @@ const main = async (): Promise<number> => {
   const gaps = [...p.gaps];
   // Always, whatever the diff: the gates read the whole tree (docs included), and a hook that needs no change to judge is a second or two.
   console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
-  const gates = runGates();
+  const gates = runGates(keep);
   gaps.push(...gates.gaps);
   console.log(
     `${gates.gaps.length === 0 ? '✅' : '❌'} static gates: ${String(gates.hooks)} hook(s) in ${String(gates.seconds)} s`,
@@ -456,10 +540,12 @@ const main = async (): Promise<number> => {
   console.log('▶️  counter gates (scripts/ci/counter-gates.sh)');
   const counterStarted = Date.now();
   const counters = sh(['./scripts/ci/counter-gates.sh'], {}, 'coverage/preflight/counter-gates.log');
-  if (!counters.ok)
+  if (!counters.ok) {
+    const to = keep('coverage/preflight/counter-gates.log', 'counter-gates.log');
     gaps.push(
-      `counter gates failed (scripts/ci/counter-gates.sh: the blocking-call ledger and the counter tests):\n${trouble(counters.text)}`,
+      `counter gates failed (scripts/ci/counter-gates.sh: the blocking-call ledger and the counter tests)${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(counters.text)}`,
     );
+  }
   console.log(
     `${counters.ok ? '✅' : '❌'} counter gates in ${String(Math.round((Date.now() - counterStarted) / 1000))} s`,
   );
@@ -470,7 +556,12 @@ const main = async (): Promise<number> => {
       {},
       'coverage/preflight/gen-tests.log',
     );
-    if (!r.ok) gaps.push(`scripts/gen tests failed (a manifest changed):\n${tail(r.text)}`);
+    if (!r.ok) {
+      const to = keep('coverage/preflight/gen-tests.log', 'gen-tests.log');
+      gaps.push(
+        `scripts/gen tests failed (a manifest changed)${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text)}`,
+      );
+    }
   }
   if (p.scriptTests.length > 0) {
     console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
@@ -479,7 +570,11 @@ const main = async (): Promise<number> => {
       {},
       'coverage/preflight/scripts-tests.log',
     );
-    if (!r.ok) gaps.push(`repository tooling tests failed:\n${trouble(r.text)}`);
+    if (!r.ok) {
+      const to = keep('coverage/preflight/scripts-tests.log', 'scripts-tests.log');
+      keep('coverage/scripts/preflight/junit.xml', 'scripts-tests.junit.xml');
+      gaps.push(`repository tooling tests failed${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`);
+    }
   }
   const raw = process.env.FY_PREFLIGHT_PARALLEL ?? '3';
   const asked = /^\d+$/u.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
@@ -492,6 +587,7 @@ const main = async (): Promise<number> => {
   for (const tier of ['int', 'unit'] as const) {
     const names = groupsOf(p, tier);
     const failed: string[] = [];
+    const keptGroups = new Map<string, string>();
     const finished = new Set<string>();
     const queue = [...names];
     console.log(`▶️  ${tier} groups: ${names.join(', ') || '(none)'}`);
@@ -508,7 +604,13 @@ const main = async (): Promise<number> => {
             closeSync(fd);
           }
           finished.add(g);
-          if (code !== 0) failed.push(g);
+          if (code !== 0) {
+            failed.push(g);
+            // At once: a run that is killed later still keeps what it had.
+            const to = keep(log, `${tier}-${g}.log`);
+            if (to !== undefined) keptGroups.set(`${tier}:${g}`, to);
+            keepJunit(tier, g);
+          }
           console.log(`${code === 0 ? '✅' : '❌'} ${tier} group ${g} (${log})`);
         }
       }),
@@ -517,7 +619,7 @@ const main = async (): Promise<number> => {
     for (const g of names.filter(name => !finished.has(name))) gaps.push(`${tier} group ${g} never ran`);
     for (const g of failed)
       gaps.push(
-        `${tier} group ${g} FAILED (see coverage/preflight/${tier}-${g}.log):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
+        `${tier} group ${g} FAILED (${logWords(`coverage/preflight/${tier}-${g}.log`, keptGroups.get(`${tier}:${g}`))}):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
       );
     ran.set(
       tier,
@@ -554,7 +656,12 @@ const main = async (): Promise<number> => {
   if (reports.length > 0) {
     console.log(`▶️  slow files (30 s gate) over ${String(reports.length)} report(s) of this run`);
     const r = sh(['bun', 'scripts/ci/slow-files.ts', 'junit', ...reports], {}, 'coverage/preflight/slow-files.log');
-    if (!r.ok) gaps.push(`slow-files gate (scripts/ci/slow-files.ts junit) failed:\n${tail(r.text, 20)}`);
+    if (!r.ok) {
+      const to = keep('coverage/preflight/slow-files.log', 'slow-files.log');
+      gaps.push(
+        `slow-files gate (scripts/ci/slow-files.ts junit) failed${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text, 20)}`,
+      );
+    }
   }
 
   if (gaps.length === 0) {
@@ -570,6 +677,7 @@ const main = async (): Promise<number> => {
   }
   console.log(`\n❌ NOT READY: ${String(gaps.length)} gap(s)`);
   gaps.forEach((gap, i) => console.log(`\n${String(i + 1)}. ${gap}`));
+  keptLine();
   return 1;
 };
 
