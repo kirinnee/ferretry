@@ -151,7 +151,10 @@ function stillHidden(shown: string, key: string | undefined): string {
     out += shown.slice(at, start) + HIDDEN_VALUE_TEXT;
     at = end;
   }
-  return out + shown.slice(at);
+  out += shown.slice(at);
+  // The rule may hide the text for a reason other than the run (a private key block, a sealed field with a blank): what the
+  // cut leaves is asked once more, and a text the rule still hides is hidden whole.
+  return hiddenValue(key ?? '', out, 'config') ? HIDDEN_VALUE_TEXT : out;
 }
 
 /** A scalar as the words a mask judges: a string, or a number as it is written (`DB_PASSWORD: 93817263540`). */

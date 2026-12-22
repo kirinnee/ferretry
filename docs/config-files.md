@@ -364,7 +364,7 @@ grant's answer; what a read shows has no "raw" class. The owner at the machine r
   holds more than 100 hidden parts, is withheld whole (`unmaskable`; it was shown before: the safe side). **Open gaps,
   the same on every earlier version:** a key-like run in a comment, in a mapping
   KEY, anywhere in a file that does not parse (the unparsed check does not ask the rule), and a sealed field's value
-  written as a block scalar (`iv: |`) or as `iv: {value: …}` are still shown. After 5.0.
+  written as a block scalar (`iv: |`), as `iv: {value: …}` or with a blank in it are still shown. After 5.0.
 - **Comments, key order and layout stay.** Only the changed scalars are rewritten. The YAML library's round trip
   normalises the spacing of a flow list and the spacing before a trailing comment. A text with nothing to hide is
   returned byte for byte.
