@@ -9,10 +9,10 @@ beforeAll(async () => {
 afterAll(async () => {
   await daemon?.dispose();
 });
-test('Docker refuses through the real entry point, and no credential-retrieval verb is installed', async () => {
+test('Docker is held to push and pull of an image on its registry through the real entry point, and no credential-retrieval verb is installed', async () => {
   const docker = await daemon.fy('registry-cli', ['account', 'run', 'docker', '--', 'push', 'ghcr.io/example/image']);
   expect(docker.code).toBe(1);
-  expect(docker.err).toContain('no authenticated credential-helper channel');
+  expect(docker.err).toContain('push <image> or pull <image>');
   const helper = await daemon.fy('registry-cli', ['account', 'registry-secret']);
   expect(helper.code).not.toBe(0);
   expect(helper.out).not.toContain('Secret');
