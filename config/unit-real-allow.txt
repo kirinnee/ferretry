@@ -29,14 +29,7 @@ wait	packages/core/asks/tests/unit/app/dialog-ask-card.test.tsx
 wait	packages/core/asks/tests/unit/app/requests-host.test.tsx
 wait	packages/core/asks/tests/unit/daemon/requests/requests.test.ts
 wait	packages/core/asks/tests/unit/daemon/requests/round1.test.ts
-wait	packages/core/asks/tests/unit/daemon/requests/round2.test.ts
-wait	packages/core/asks/tests/unit/daemon/requests/round3.test.ts
-wait	packages/core/asks/tests/unit/daemon/store/a1b-service.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/closed-at.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round2.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round3.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round4.test.ts
-wait	packages/core/asks/tests/unit/daemon/topics/round5.test.ts
 wait	packages/core/ferrets/tests/unit/app/files/address-file.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/context-actions-menu.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/ferret-list-sync.test.tsx
