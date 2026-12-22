@@ -1,0 +1,231 @@
+import { afterAll, beforeAll } from 'bun:test';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LiveWindowLedger } from '@ferretry/std/live-window';
+import { BrowserSessionService } from '../../../daemon/pages/service.ts';
+import { protectionWindows } from '../../../daemon/protection/windows.ts';
+import { nodeStagedFiles } from '../../../daemon/tools/adapters/staged-files.ts';
+import { SurfaceControl } from '../../../daemon/tools/control.ts';
+import { rootFiles } from '../../../daemon/tools/files.ts';
+import { BrowserTools } from '../../../daemon/tools/service.ts';
+import type { ToolCaller } from '../../../daemon/tools/types.ts';
+import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
+import { BrowserProfileStore } from '../../../daemon/worker/control/adapters/profile-store.ts';
+import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
+import { browserKernel } from '../../support/kernel.ts';
+import { unprovenListenerProver } from '../../support/listener-prover.ts';
+import { launcherPorts, REAL_WORKER } from '../../support/process-workers.ts';
+import { wallClock } from '../../support/wall-clock.ts';
+import { workRoots } from '../../support/work-root.ts';
+
+/**
+ * A PAGE SHOWING A LIVE PAIRING CODE, IN A REAL HEADLESS CHROME (docs/pairing.md, "Never show it to an agent").
+ *
+ * Production end to end — the launcher, the browser worker over DevTools, the per-session browser service and the agent
+ * tools — against fake pages that carry the app's marker and the repo's FAKE code. No real code is ever minted or
+ * shown. Every string an agent was handed (each answer, each refusal) is collected, and none holds the code.
+ */
+const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
+const WORKERS = REAL_WORKER();
+export const FAKE_CODE = 'FAKE-PAIR-0000';
+export const agent: ToolCaller = { kind: 'agent', sessionId: 's1' };
+const sessions = new Set(['s1']);
+
+/** The app's own head markup while it shows a code, and the scripts that show and hide one like the app does. */
+const MARKED_HEAD = `<meta name="ferretry-pairing-screen-seen" content="1"><meta name="ferretry-pairing-screen" content="shown">`;
+const CODE_BODY = `<h1>Add a device</h1><p id="code">${FAKE_CODE}</p><svg width="40" height="40"><text y="20">${FAKE_CODE}</text></svg>`;
+const SHOW_HIDE = `<script>
+const SEEN = 'ferretry-pairing-screen-seen', MARK = 'ferretry-pairing-screen';
+const q = new URLSearchParams(location.search);
+function bump() {
+  let seen = document.head.querySelector('meta[name=' + SEEN + ']');
+  if (!seen) { seen = document.createElement('meta'); seen.name = SEEN; seen.content = '0'; document.head.append(seen); }
+  seen.content = String(Number(seen.content) + 1);
+}
+function show() {
+  bump();
+  const marker = document.createElement('meta'); marker.name = MARK; marker.content = 'shown'; document.head.append(marker);
+  document.getElementById('o').textContent = '${FAKE_CODE}';
+}
+function hide() {
+  document.head.querySelector('meta[name=' + MARK + ']')?.remove();
+  document.getElementById('o').textContent = 'idle';
+}
+if (q.get('showAt')) setTimeout(show, Number(q.get('showAt')));
+if (q.get('hideAt')) setTimeout(hide, Number(q.get('hideAt')));
+</script>`;
+
+export let root = '';
+let site: ReturnType<typeof Bun.serve>;
+export let browser: BrowserSessionService;
+let tools: BrowserTools;
+export let base = '';
+export let chromeEndpoint = '';
+export const MINUTE = 60_000;
+
+/** What one file stands on: the ledger and the list of answers are ITS OWN, so a second file in the same process never adds to them. */
+export interface PairingScreenWorld {
+  /** The daemon's own record of when a pairing code was live: what a page script cannot write. */
+  readonly pairing: LiveWindowLedger;
+  /** Everything an agent was handed in this file, answer or refusal. */
+  readonly handedOver: string[];
+  /** One tool call as an agent makes it: what it was handed (or refused with) is kept for the final look. */
+  call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }>;
+}
+
+/** Registers the world's start and stop for the file that calls it: one Chrome, worker and fake site, up before its first case and down after its last. */
+export function pairingScreenWorld(): PairingScreenWorld {
+  const pairing = new LiveWindowLedger(() => Date.now());
+  const handedOver: string[] = [];
+  async function _call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }> {
+    try {
+      const answer = await tools.call(agent, request);
+      handedOver.push(JSON.stringify({ ...answer, picture: answer.picture === undefined ? undefined : 'picture' }));
+      return { text: `${answer.summary}\n${answer.output ?? ''}`, picture: answer.picture };
+    } catch (error) {
+      const message = (error as Error).message;
+      handedOver.push(message);
+      return { error: message };
+    }
+  }
+  beforeAll(async () => {
+    if (chrome === null) throw new Error('this test needs a real Chrome on PATH');
+    root = await mkdtemp(join(tmpdir(), 'ferretry-pairing-screen-'));
+    await mkdir(join(root, 'work', '.fy'), { recursive: true });
+    site = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: request => {
+        const url = new URL(request.url);
+        const html = (head: string, body: string) =>
+          new Response(`<html><head>${head}</head><body>${body}</body></html>`, {
+            headers: { 'content-type': 'text/html' },
+          });
+        if (url.pathname === '/pair') return html(MARKED_HEAD, CODE_BODY);
+        if (url.pathname === '/history-pair')
+          return html('', `<p>pairing</p><script>console.log('${FAKE_CODE}'); fetch('/history-record')</script>`);
+        if (url.pathname === '/history-record') return new Response(FAKE_CODE, { headers: { 'x-fixture': FAKE_CODE } });
+        if (url.pathname === '/plain' || url.pathname === '/d/m1') return html('', '<p id="o">hello</p>');
+        if (url.pathname === '/cross-linked')
+          return html(
+            '',
+            `<p>outer</p><iframe id="linked" src="http://localhost:${String(site.port)}/linked#v1;code=${FAKE_CODE}"></iframe>
+          <button id="replace" onclick="document.getElementById('linked').src='http://localhost:${String(site.port)}/plain'">Replace frame</button>`,
+          );
+        if (url.pathname === '/linked')
+          return html(
+            '',
+            `${CODE_BODY}<script>
+          history.replaceState(null, '', '/linked');
+          setTimeout(() => {
+            history.pushState(null, '', '/linked');
+          }, 200);
+        </script>`,
+          );
+        if (url.pathname === '/dyn') return html('', `<p id="o">idle</p>${SHOW_HIDE}`);
+        if (url.pathname === '/framed') return html('', '<p id="o">outer</p><iframe id="f" src="/pair"></iframe>');
+        // A page with a button that opens the pair screen as a popup, keeping its handle: a click is the user gesture.
+        if (url.pathname === '/opener')
+          return html(
+            '',
+            '<p id="o">opener</p><button id="open" onclick="window.open(\'/pair\', \'pairwin\')">open</button>',
+          );
+        // A page whose own script DELETES the marker and the sighting count: all it can write.
+        if (url.pathname === '/forged')
+          return html(
+            MARKED_HEAD,
+            `<h1>Add a device</h1><p id="code">${FAKE_CODE}</p><script>document.head.querySelectorAll('meta').forEach(meta => meta.remove())</script>`,
+          );
+        // A page that navigates itself away after a moment: the document that held the code is then gone.
+        if (url.pathname === '/leaves')
+          return html(
+            '',
+            `<p id="o">${FAKE_CODE}</p><script>setTimeout(() => location.assign('/plain'), 600)</script>`,
+          );
+        if (url.pathname === '/minted')
+          return html(
+            '',
+            `<p id="o">closed</p><script>fetch('/v1/pair/code', { method: 'POST' }).then(r => r.text())</script>`,
+          );
+        if (url.pathname === '/v1/pair/code')
+          return new Response(
+            JSON.stringify({ code: FAKE_CODE, pairUrl: `https://x.example.test/pair#v1;code=${FAKE_CODE}` }),
+            {
+              headers: { 'content-type': 'application/json' },
+            },
+          );
+        return html('', '<p id="o">not found</p>');
+      },
+    });
+    base = `http://127.0.0.1:${String(site.port)}`;
+    const ports = launcherPorts();
+    const spawn = ports.spawn;
+    browser = new BrowserSessionService(
+      { get: async id => (sessions.has(id) ? {} : undefined) },
+      new NodeSessionBrowserLauncher(
+        new BrowserProfileStore(root),
+        WORKERS.start,
+        {
+          ...ports,
+          spawn: {
+            ...spawn,
+            start: (program, args, options) => {
+              const port = args.find(arg => arg.startsWith('--remote-debugging-port='))?.split('=')[1];
+              if (port !== undefined) chromeEndpoint = `http://127.0.0.1:${port}`;
+              return spawn.start(program, args, options);
+            },
+          },
+        },
+        { FY_CHROME_BIN: chrome, PATH: process.env.PATH, HOME: process.env.HOME },
+        undefined,
+        { stageDirectory: join(root, 'stage'), listenerProver: unprovenListenerProver() },
+      ),
+      () => Date.now(),
+    );
+    tools = new BrowserTools({
+      browser,
+      control: new SurfaceControl(
+        { publish: async () => undefined, history: async () => [] },
+        { now: () => Date.now() },
+      ),
+      kernel: browserKernel().kernel,
+      policy: { allows: async () => true },
+      files: rootFiles(
+        workRoots(join(root, 'work'), join(root, 'work', '.fy')),
+        nodeStagedFiles(join(root, 'upload'), wallClock()),
+      ),
+      binaryName: 'fy',
+      protection: protectionWindows({
+        now: () => Date.now(),
+        connections: () => ({
+          advertisement: () =>
+            ({
+              advertisement: { kind: 'none', refusal: { reason: 'none' } },
+              // The app is wherever THIS fake site is: never a hard-coded address.
+              appOrigin: base,
+              allowedOrigins: [base],
+            }) as never,
+        }),
+        windows: [() => pairing],
+      }),
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.closeAll();
+    site?.stop(true);
+    if (root !== '') await rm(root, { recursive: true, force: true });
+  });
+  return { pairing, handedOver, call };
+}
+
+/**
+ * Closes every page of the session that is on the pair screen but was never named by the agent (a popup a script opened):
+ * every window of the app's origin can reach every other, so a stray one that still shows the marker refuses its siblings.
+ */
+export async function closeStrays(): Promise<void> {
+  const status = await browser.status('s1');
+  for (const page of status.pages.filter(candidate => candidate.url.endsWith('/pair')))
+    await browser.act('s1', { action: 'close-page', pageId: page.id }).catch(() => undefined);
+}
