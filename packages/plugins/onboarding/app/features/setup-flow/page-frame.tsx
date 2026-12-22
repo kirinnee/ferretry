@@ -26,7 +26,9 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
 import type { FlowStep } from '../../lib/index.ts';
-import type { ProgressRead } from './flow-model.ts';
+import { canSkip, type ProgressRead } from './flow-model.ts';
+import { DecideLaterContext, HoldClock } from './decide-later.tsx';
+import { GoOnLater, HeldSave, RetryOrLater } from './held-save.ts';
 import './flow.css';
 
 export interface FlowPageProps {
@@ -121,6 +123,10 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   const loaderHeld = useHeldLoading(loaderDue && !ready, { delay: 0 });
   const covered = !ready || loaderHeld;
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** A save the machine took but held for the owner: said quietly (a note, not an error); the next Next goes on. */
+  const [heldNote, setHeldNote] = useState<string | null>(null);
+  /** The failure above has happened twice the same way: "Decide later" is offered beside it. */
+  const [offerLater, setOfferLater] = useState(false);
   // What Next must save (contract rule 8), the act in flight, and whether the page is still on screen.
   const commit = useRef<(() => Promise<void>) | null>(null);
   const saving = useRef(false);
@@ -188,6 +194,8 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         commit.current = save;
         // A page registers its save again when its pick changes: a refusal of the old pick must not linger over the new one.
         setSaveError(null);
+        setHeldNote(null);
+        setOfferLater(false);
       },
       holdNext: on => {
         flagless('holdNext');
@@ -237,6 +245,8 @@ export function FlowPage(props: FlowPageProps): ReactNode {
     saving.current = true;
     shown.current = true;
     setSaveError(null);
+    setHeldNote(null);
+    setOfferLater(false);
     setBusy('Saving…');
     // A save may throw while it is being prepared, before it hands back its promise: that is a failed save too.
     new Promise<void>(resolve => resolve(save()))
@@ -247,7 +257,17 @@ export function FlowPage(props: FlowPageProps): ReactNode {
           latest.current.onNext();
         },
         (error: unknown) => {
-          if (alive.current) setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
+          if (!alive.current) return;
+          // The page said what happened and the person may go on: left for later, never done (nothing in effect answers the question).
+          if (error instanceof GoOnLater) {
+            latest.current.onLater();
+            return;
+          }
+          if (error instanceof HeldSave) setHeldNote(error.message);
+          else if (error instanceof RetryOrLater) {
+            setSaveError(error.message);
+            setOfferLater(true);
+          } else setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
         },
       )
       .finally(() => {
@@ -255,6 +275,15 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         if (alive.current) setBusy(now => (now === 'Saving…' ? null : now));
       });
   }, []);
+  const hold = useRef(new HoldClock());
+  const ways = useMemo(
+    () => ({
+      later: (): void => latest.current.onLater(),
+      passOver: (): void => latest.current.onNotNeeded(),
+      hold: hold.current,
+    }),
+    [],
+  );
   const pressBack = useCallback((): void => {
     commit.current = null;
     latest.current.onBack();
@@ -299,15 +328,36 @@ export function FlowPage(props: FlowPageProps): ReactNode {
             },
           })}
       {...(saveError === null
-        ? {}
+        ? heldNote === null
+          ? {}
+          : {
+              note: (
+                <p role="status" className="fy-sf-note" data-flow-held="">
+                  {heldNote}
+                </p>
+              ),
+            }
         : {
             note: (
               <p role="alert" className="fy-sf-note" data-flow-commit-error="">
                 {saveError}
+                {offerLater ? (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      className="fy-inline-action"
+                      data-flow-decide-later=""
+                      onClick={() => latest.current.onLater()}
+                    >
+                      Decide later
+                    </button>
+                  </>
+                ) : null}
               </p>
             ),
           })}
-      {...(!covered
+      {...(!covered && canSkip(step.key)
         ? {
             later: {
               ...(props.laterLabel === undefined ? {} : { label: props.laterLabel }),
@@ -337,21 +387,25 @@ export function FlowPage(props: FlowPageProps): ReactNode {
                 <button
                   type="button"
                   className="fy-inline-action"
-                  onClick={() => props.onSkip('not-needed')}
+                  // A page a person must answer is never passed over in silence: its way out records LATER (the closing page says what is in effect).
+                  onClick={() => (canSkip(step.key) ? props.onSkip('not-needed') : props.onLater())}
                   data-flow-skip=""
                 >
-                  Skip this step
+                  {canSkip(step.key) ? 'Skip this step' : 'Decide later'}
                 </button>
               </p>
             ) : null}
           </div>
         ) : null}
         <div className="fy-sf-slot" hidden={covered} data-flow-slot="">
-          {props.render === undefined ? (
-            <PluginPage step={step} daemon={daemon} host={host} onMissing={missing} />
-          ) : (
-            props.render(host)
-          )}
+          {/* The one way to leave a page that is stuck: recorded LATER (a page that needs it draws the button). */}
+          <DecideLaterContext.Provider value={ways}>
+            {props.render === undefined ? (
+              <PluginPage step={step} daemon={daemon} host={host} onMissing={missing} />
+            ) : (
+              props.render(host)
+            )}
+          </DecideLaterContext.Provider>
         </div>
         {busy === null ? null : (
           <p role="status" className="fy-sf-note" data-flow-busy="">

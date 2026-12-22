@@ -154,3 +154,7 @@
 .fy-sf-note[data-flow-commit-error] {
   color: var(--err);
 }
+/* A save held for the owner is no failed save: the warning ink, not the error colour. */
+.fy-sf-note[data-flow-held] {
+  color: var(--warn);
+}

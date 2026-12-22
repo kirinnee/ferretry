@@ -5,8 +5,8 @@
  *
  * - `useScan(client, { run })`: the shared scan of the machine, read once per run; `readSetupScanAhead` starts it when the flow
  *   opens, `forgetSetupScanAhead` drops it when the flow closes, `useScanAhead` looks at it without asking again.
- * - `StepBody`, `StepActions`, `StepCommand`, `StepLine`, `InstalledDemo`, `PermissionDemo`: the frame around a first-run page's words.
+ * - `StepBody`, `StepActions`, `StepCommand`, `StepLine`, `InstalledDemo`: the frame around a first-run page's words.
  */
 export type { ToolModel } from './model.ts';
 export { forgetSetupScanAhead, readSetupScanAhead, useScan, useScanAhead } from './use-harness-scan.ts';
-export { InstalledDemo, PermissionDemo, StepActions, StepBody, StepCommand, StepLine } from './step-parts.tsx';
+export { InstalledDemo, StepActions, StepBody, StepCommand, StepLine } from './step-parts.tsx';

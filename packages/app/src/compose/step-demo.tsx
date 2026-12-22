@@ -3,7 +3,7 @@
  *
  *   <StepPageFrame …>
  *     <ChoiceList mode="one" … />
- *     <StepDemo><PermissionDemo /></StepDemo>
+ *     <StepDemo><InstalledDemo /></StepDemo>
  *   </StepPageFrame>
  *
  * A page renders `<StepDemo>` anywhere in its body; inside a `StepPageFrame` it is drawn in the frame's demo column
