@@ -78,7 +78,7 @@ import {
   summaryOf,
 } from './flow-model.ts';
 import { defaultPick, segmentsOf } from '../agents/agents-model.ts';
-import { undecidedPages } from './foresight.ts';
+import { locatedPages, undecidedPages } from './foresight.ts';
 import { readFlowAddress } from './flow-href.ts';
 
 /** What the flow needs from its surroundings; the defaults are the browser's. Tests hand in fakes. */
@@ -530,9 +530,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
           ready.flow,
           pages,
           answered,
-          // The pages the answers leave out of the count: the ones of a harness the default
-          // pick (before "Which AI" is answered) or the person's pick leaves out. A page that passes itself over while the run goes
-          // on is NOT here: it stays counted, so the total moves only when an answer changes.
+          // The pages the answers leave out of the count: a harness the default pick (before "Which AI") or the person's pick leaves
+          // out, and the install page of a tool already here. A page that passes itself over mid-run stays counted.
           new Set([
             ...undecidedPages(
               pages,
@@ -541,6 +540,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
               picked === undefined &&
                 pages.some(candidate => candidate.key === AGENTS_KEY && !answered.has(candidate.key)),
             ),
+            ...locatedPages(pages, ready.flow.harnesses),
             ...pages
               .filter(candidate => picked?.off.includes(candidate.plugin) === true)
               .map(candidate => candidate.key),

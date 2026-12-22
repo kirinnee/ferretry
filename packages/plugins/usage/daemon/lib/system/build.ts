@@ -17,7 +17,7 @@ export interface SystemSources {
   readonly restarts: readonly RestartQueueEntry[] | undefined;
   /** Every ferret Ferrets holds in memory, with whether it is running; `undefined` when Ferrets could not say. */
   readonly ferrets: readonly { readonly id: string; readonly name: string; readonly running: boolean }[] | undefined;
-  /** The list is `undefined` because Ferrets is still loading its records (not because a read failed). */
+  /** The list is `undefined` because Ferrets does not have the whole roster (a record still loading, or one that cannot be read). */
   readonly rosterLoading?: boolean;
   readonly history: readonly SystemView['history'][number][];
 }

@@ -28,7 +28,7 @@ import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
 import type { FlowStep } from '../../lib/index.ts';
 import { canSkip, type ProgressRead } from './flow-model.ts';
 import { DecideLaterContext, HoldClock } from './decide-later.tsx';
-import { GoOnLater, HeldSave, RetryOrLater } from './held-save.ts';
+import { GoOnLater, HeldSave, RetryOrLater, SaidOnPage } from './held-save.ts';
 import './flow.css';
 
 export interface FlowPageProps {
@@ -263,6 +263,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
             latest.current.onLater();
             return;
           }
+          if (error instanceof SaidOnPage) return;
           if (error instanceof HeldSave) setHeldNote(error.message);
           else if (error instanceof RetryOrLater) {
             setSaveError(error.message);
