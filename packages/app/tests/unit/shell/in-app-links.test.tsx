@@ -12,6 +12,7 @@ import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { arriveAtList } from '../../support/arrive-at-list.ts';
+import { RouteLink } from '../../../src/ui/route-link.tsx';
 import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
 import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
@@ -117,6 +118,9 @@ const boardApp = implementApp(boardManifest, {
           <a data-testid="new-tab" href="/d/d1/board" target="_blank" rel="noreferrer">
             new tab
           </a>
+          <RouteLink data-testid="route-no-effect" to="/d/d1/board">
+            route link without an effect
+          </RouteLink>
           <a data-testid="own" href="/d/d1/board" onClick={event => event.preventDefault()}>
             own
           </a>
@@ -202,6 +206,17 @@ describe('the shell takes a plain link click in its router', () => {
     const own = window.history.length;
     await interact(async () => void click('own'));
     expect(window.history.length).toBe(own);
+    await view.unmount();
+  });
+
+  test('a RouteLink with no navigation effect is stepped by the shell, not swallowed', async () => {
+    const { view, click } = await boot();
+    const before = window.history.length;
+    await interact(async () => {
+      expect(click('route-no-effect').defaultPrevented).toBe(true);
+    });
+    await settle();
+    expect(window.history.length).toBe(before + 1);
     await view.unmount();
   });
 
