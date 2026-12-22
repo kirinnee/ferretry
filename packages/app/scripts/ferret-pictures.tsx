@@ -7,19 +7,8 @@
  * The page uses {@link LANDING_FERRETS} only; a new picture is one more row here and one more `<img>` there.
  */
 import { renderToStaticMarkup } from 'react-dom/server';
-import {
-  Arm,
-  Defs,
-  Head,
-  Joint,
-  ledgeClip,
-  Mirror,
-  type Paint,
-  Paw,
-  ThinkArm,
-  Tail,
-  Torso,
-} from '../src/ui/ferret/parts.tsx';
+import { Arm, Defs, Head, Joint, ledgeClip, type Paint, Paw, ThinkArm, Tail, Torso } from '../src/ui/ferret/parts.tsx';
+import { Mirror } from '../src/ui/ferret/mirror.tsx';
 import { type Joint as JointName, type PoseName, POSES, type PoseSpec } from '../src/ui/ferret/poses.ts';
 import { type CoatName, wearCoat } from './ferret-coats.ts';
 import { PROPS, type PropName } from './ferret-props.tsx';
