@@ -75,8 +75,14 @@ printf '%s' 'sk-scratch-not-a-real-key' | fy secret set SCRATCH_OPENAI >/dev/nul
 fy login add claude --preset anthropic-api-key --env 'ANTHROPIC_API_KEY=${secret:SCRATCH_ANTHROPIC}' --id claude-live --no-sign-in --yes >/dev/null
 # shellcheck disable=SC2016
 fy login add codex --preset openai-api-key --env 'OPENAI_API_KEY=${secret:SCRATCH_OPENAI}' --id codex-live --no-sign-in --yes >/dev/null
-fy config confirm logins/claude-live.yaml >/dev/null
-fy config confirm logins/codex-live.yaml >/dev/null
+# `fy config confirm <file>` shows what waits and asks; with no terminal it confirms only the FULL etag it is given.
+confirm_waiting() {
+  local etag
+  etag="$(fy config confirm | awk -v f="$1" '$1 == f { seen = 1 } seen && $1 == "etag:" { print $2; exit }')"
+  fy config confirm "$1" --etag "${etag}" >/dev/null
+}
+confirm_waiting logins/claude-live.yaml
+confirm_waiting logins/codex-live.yaml
 fy model-set add claude-live --model sonnet --default sonnet --yes >/dev/null
 fy model-set add codex-live --model gpt-5.1-codex --default gpt-5.1-codex --yes >/dev/null
 fy profile build claude-live --layer modelSets/claude-live --yes >/dev/null
