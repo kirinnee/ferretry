@@ -24,6 +24,30 @@ const died = (why: LeftWhy): LeadCause => ({
 });
 
 describe('what a lead is told about a ferret that died', () => {
+  it('should say nobody asked for a death its cause record holds no stop for, and say it once, with the time', () => {
+    // Arrange
+    const cause: LeadCause = {
+      kind: 'died',
+      dying: 'died because its terminal disappeared',
+      diedAt: '2026-12-18T10:00:00.000Z',
+      unrecorded: true,
+      outcome: { status: 'revived' },
+    };
+
+    // Act
+    const message = leadMessage(buildLeadReport(WREN, cause));
+
+    // Assert
+    should(message).containEql(
+      'died because its terminal disappeared at Dec 18, 2:00 AM PST. No stop was recorded for it, so nobody asked for this and the Warden treats it as a crash.',
+    );
+    should(message.split('No stop was recorded')).have.length(2);
+  });
+
+  it('should not say it of an ordinary death', () => {
+    should(leadMessage(buildLeadReport(WREN, died({ code: 'stopped' })))).not.containEql('No stop was recorded');
+  });
+
   it('should say it was revived, and why, with options that all have a command', () => {
     // Arrange
     const cause: LeadCause = {

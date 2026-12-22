@@ -17,6 +17,7 @@ import type {
   RegisterSnapshot,
   SendPort,
   SendProof,
+  TailVersion,
   Translator,
   TranslatorCursor,
   TranslatorInput,
@@ -28,20 +29,23 @@ import {
   type RecordApp,
   RecordSentSchema,
   RecordSourceSchema,
+  TRANSLATOR_CURSOR_MAX,
   recordFieldsOf,
 } from '../../../contract/index.ts';
-import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
+import type { TailAppendResult, TailAppended, TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
+import { SAVED_STATE_MAX } from '../tail-rows/read.ts';
 import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-proof.ts';
+import { wellFormedId, wellFormedOutput } from './record-id.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
 const KEEP_EDGE = 4 * 1024;
 const SOURCE_UNREADABLE_TEXT = 'the end of the earlier transcript could not be read';
 const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const cursorSchema = z.string().max(16 * 1024);
+const cursorSchema = z.string().max(TRANSLATOR_CURSOR_MAX);
 const checkpointSchema = z.object({
   version: z.literal(1),
   /** This ferret's own random salt for its tool call ids ({@link correlationOf}): no secret, and never a raw id. */
@@ -57,7 +61,7 @@ const checkpointSchema = z.object({
       offset: offsetSchema,
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
-      reader: z.string().max(4096).optional(),
+      reader: z.string().max(SAVED_STATE_MAX).optional(),
       file: z.string().max(4096).optional(),
       /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
       reads: z.string().max(160).optional(),
@@ -143,11 +147,16 @@ export interface TailRuntimeDeps<E> {
   /** Names the translator (`harness:x` or `format:y`): saved with every file read with it. */
   readonly reads?: string;
   readonly masker: Masker;
-  readonly log: Pick<TailLogWriter, 'append' | 'checkpoint'>;
+  readonly log: Pick<TailLogWriter, 'append' | 'checkpoint' | 'head'>;
   readonly channel: Pick<HarnessChannel, 'deliver'>;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   /** Transcript-byte resume point from the newest row; the checkpoint envelope includes every source's position. */
   readonly resumeAt?: number;
+  /**
+   * The newest version of this ferret's log when the runtime starts (the log's head, which only goes up): the anchor of an incident's gap
+   * row. Absent for a ferret with no row yet.
+   */
+  readonly head?: TailVersion;
   /** Saved versioned source checkpoint envelope. Translator cursors belong to their individual source entries. */
   readonly cursor?: TranslatorCursor;
   readonly restored?: RegisterSnapshot;
@@ -212,7 +221,7 @@ export interface TailRuntime<E> extends SendPort {
  * Every string a cursor check masks: the cursor, each quoted token in it and, in turn, each of those decoded (escaping a
  * secret in a cursor is not redaction). `undefined`: too long, too many, or not decodable, so it is unsafe whatever the masks say.
  */
-export function cursorStrings(cursor: string, maxLength = 16 * 1024): string[] | undefined {
+export function cursorStrings(cursor: string, maxLength = TRANSLATOR_CURSOR_MAX): string[] | undefined {
   if (!z.string().max(maxLength).safeParse(cursor).success) return undefined;
   const found: string[] = [];
   const pending = [cursor];
@@ -234,7 +243,7 @@ export function cursorStrings(cursor: string, maxLength = 16 * 1024): string[] |
 }
 
 /** Check decoded JSON strings too: escaping a secret in a cursor is not redaction. Never save a lossy masked cursor. */
-function safeCursor(masker: Masker, cursor: string, maxLength = 16 * 1024): boolean {
+function safeCursor(masker: Masker, cursor: string, maxLength = TRANSLATOR_CURSOR_MAX): boolean {
   return cursorStrings(cursor, maxLength)?.every(text => masker.mask(text) === text) ?? false;
 }
 
@@ -337,6 +346,15 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   let table = createRegisterTable(deps.boot, deps.restored);
   const settledListeners = new Set<(settled: AttemptSettled) => void>();
   const proofListeners = new Set<(proof: SendProof) => void>();
+  /**
+   * The log's head as this runtime last knew it: the start head, then the newest every append answered. An incident's gap row is
+   * anchored on it, and storing that row moves the head up, so the next incident can never take the same id, whether the checkpoint
+   * entry, the reader string or the clock was lost.
+   */
+  let head: TailVersion = deps.head ?? { epoch: 0, seq: 0 };
+  let headUnknown = false;
+  const newer = (a: TailVersion, b: TailVersion): boolean =>
+    a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq);
   let checkpoint: Checkpoint = { version: 1, sources: {}, transcriptOffset: deps.resumeAt ?? 0 };
   if (deps.cursor !== undefined && safeCursor(deps.masker, deps.cursor, 64 * 1024)) {
     try {
@@ -350,7 +368,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   // Every tool id of this ferret is keyed by ONE salt that its checkpoint keeps; a checkpoint without one gets one now.
   const salt = checkpoint.salt ?? (deps.mintSalt ?? ((): string => randomBytes(16).toString('hex')))();
   checkpoint = { ...checkpoint, salt };
-  const correlate = deps.translator.toolIds === 'opaque' ? (id: string): string => id : correlationOf(salt);
+  const correlation = correlationOf(salt);
+  const correlate =
+    deps.translator.toolIds === 'opaque'
+      ? (id: string): string => id
+      : (id: string): string => correlation(wellFormedId(id));
 
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
@@ -510,6 +532,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     signal: AbortSignal,
   ): Promise<Result<Ingested, IngestFailure>> => {
     if (signal.aborted) return timedOut();
+    // A write may have committed even though its reply/head read failed. Recover BEFORE choosing another gap anchor,
+    // including when this retry's translator returns no rows at all.
+    if (headUnknown) {
+      const current = await deps.log.head(deps.ferret);
+      if (!current.ok) return logFailure();
+      if (current.value !== undefined && newer(current.value, head)) head = current.value;
+      headUnknown = false;
+    }
     const source = input.input;
     const via = source.source;
     const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
@@ -556,6 +586,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     } catch {
       return err({ kind: 'translator', message: 'the translator could not read this input' });
     }
+    // The one boundary for harness-chosen ids: from here on every id is well formed (see record-id.ts).
+    out = wellFormedOutput(out);
     const start = source.source === 'transcript' ? source.from : (held?.offset ?? 0);
     const end = start + out.consumed;
     if (!offsetSchema.safeParse(end).success || !offsetSchema.safeParse(out.consumed).success)
@@ -612,13 +644,16 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     )
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
-      for (const proof of out.proofs) notify(proofListeners, proof);
+      // New insertions and unfinished records recovered by any batch can tell their original durable proof.
+      // The checkpoint consumes their durable pending marks; no bounded recent-proof cache decides this.
+      const proven = [...durableProofs.values()];
+      for (const proof of proven) notify(proofListeners, proof);
       return ok({
         stored,
         duplicates,
         merged: merged.length,
-        gaps: out.gaps.length,
-        proofs: out.proofs.length,
+        gaps: out.gaps.length + rewritten + dropped,
+        proofs: proven.length,
         changed,
         cursor: out.cursor,
         offset: end,
@@ -631,8 +666,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const anchor = JSON.stringify(
       source.source === 'transcript'
         ? [key, identity ?? null, start]
-        : source.source === 'protocol' && source.incident !== undefined
-          ? [key, input.cursor ?? start, source.incident]
+        : // An incident, and a FRESH read (the cursor `''`: a clean start on another session, which names nothing of its own), are told apart
+          // by the log's head. A read that carries its own cursor keeps it: the same read again is the same gap, once.
+          source.source === 'protocol' && (source.incident !== undefined || input.cursor === '')
+          ? [key, 'incident', head.epoch, head.seq]
           : [key, input.cursor ?? start],
     );
     // The send proof of this batch, by the record it shows: one record has at most one proof.
@@ -666,14 +703,89 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     // later batches too. What is committed is always a prefix, and a replay fills its suffix in file order.
     const group = {};
     const written = await Promise.allSettled(entries.map(async entry => deps.log.append(entry, group)));
+    // The head the log answered is taken before anything else, even when this ingest is over: a row that was stored moved it.
+    // A replayed batch answers the head too (READ, never older than its rows), so an incident can never anchor on a stale one.
+    const durableProofs = new Map<string, SendProof>();
+    const changedRows: TailEntry[] = [];
+    const accept = (answer: TailAppended, entry: TailEntry): void => {
+      if (newer(answer.head, head)) head = answer.head;
+      const sent =
+        answer.outcome === 'replayed'
+          ? answer.sent
+          : answer.outcome === 'appended' && proofOf.has(entry.recordId)
+            ? (JSON.parse(entry.body) as UnifiedRecord).sent
+            : undefined;
+      if (sent !== undefined) durableProofs.set(entry.recordId, { ...sent, recordId: entry.recordId });
+      if ('changed' in answer && answer.changed === true) changedRows.push(entry);
+    };
+    // A line the log cannot store at all (it throws even written alone) is not the store failing: the head is known and the line
+    // is answered below by ONE gap in its place, so it is neither retried for ever nor allowed to fail its neighbours.
+    const unstorable = (write: PromiseSettledResult<TailAppendResult>): boolean =>
+      write.status === 'fulfilled' && !write.value.ok && write.value.error.kind === 'unstorable';
+    headUnknown = written.some(write => !unstorable(write) && (write.status !== 'fulfilled' || !write.value.ok));
+    written.forEach((write, index) => {
+      if (write.status === 'fulfilled' && write.value.ok) accept(write.value.value, entries[index] as TailEntry);
+    });
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
-    for (const write of written) {
-      if (write.status === 'rejected') return logFailure();
-      const result = write.value;
-      if (!result.ok && result.error.kind !== 'conflict') return logFailure();
-      if (result.ok && result.value.outcome === 'appended') stored += 1;
+    const lines: TailEntry[] = [];
+    for (const [index, write] of written.entries()) {
+      if (unstorable(write)) {
+        lines.push(entries[index] as TailEntry);
+        continue;
+      }
+      if (write.status === 'rejected' || !write.value.ok) return logFailure();
+      if (write.value.value.outcome === 'appended') stored += 1;
       else duplicates += 1;
+    }
+    let dropped = 0;
+    for (const line of lines) {
+      // One stable gap in the line's place: the same line seen again (a lost checkpoint, a restart) is the same gap, once.
+      const record = gapRecord({ reason: 'too-large' }, JSON.stringify([key, 'unstorable', line.recordId]));
+      const entry = entryOf(record);
+      headUnknown = true;
+      let answer: TailAppendResult;
+      try {
+        answer = await deps.log.append(entry, group);
+      } catch {
+        return logFailure();
+      }
+      if (!answer.ok) return logFailure();
+      headUnknown = false;
+      accept(answer.value, entry);
+      if (signal.aborted) return timedOut();
+      if (answer.value.outcome === 'appended') stored += 1;
+      else duplicates += 1;
+      // The line has no row: it is not remembered as seen and the checkpoint names the gap instead.
+      const at = masked.findIndex(held => held.recordId === line.recordId);
+      if (at >= 0) masked.splice(at, 1);
+      masked.push(record);
+      dropped += 1;
+    }
+    let rewritten = 0;
+    if (changedRows.length > 0) {
+      // Stable record ids keep their first immutable body. Announce discarded changed content with ONE stable gap,
+      // even if saving this checkpoint fails and the changed batch is offered again.
+      const record = gapRecord(
+        { reason: 'source-rotated' },
+        JSON.stringify([key, 'rewritten', changedRows.map(entry => [entry.recordId, entry.body])]),
+      );
+      const entry = entryOf(record);
+      headUnknown = true;
+      let answer: TailAppendResult;
+      try {
+        answer = await deps.log.append(entry, group);
+      } catch {
+        return logFailure();
+      }
+      if (!answer.ok) return logFailure();
+      headUnknown = false;
+      accept(answer.value, entry);
+      if (signal.aborted) return timedOut();
+      if (answer.value.outcome === 'appended') stored += 1;
+      else duplicates += 1;
+      masked.push(record);
+      rewritten = 1;
     }
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
     // An input that asks to be durable is the exception: it is saved before it is answered.
@@ -700,6 +812,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       records: masked.map(record => ({
         recordId: record.recordId,
         seenVia: [...new Set([...(record.seenVia ?? []), via])],
+        ...(durableProofs.has(record.recordId) ? { sent: durableProofs.get(record.recordId) } : {}),
       })),
     });
     if (!saved.ok) return logFailure();
