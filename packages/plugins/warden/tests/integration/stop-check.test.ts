@@ -34,10 +34,8 @@ function world(
     readonly failures?: number;
   } = {},
 ) {
-  const fake = fakeKernel({
-    config: wardenConfig(options.config ?? { enabled: true }),
-    start: '2026-12-19T18:00:00.000Z',
-  });
+  const config = wardenConfig(options.config ?? { enabled: true });
+  const fake = fakeKernel({ config, start: '2026-12-19T18:00:00.000Z' });
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
   for (const id of ['good', 'stubborn'])
@@ -103,6 +101,8 @@ function world(
   return {
     ferrets,
     disarm,
+    /** The owner edits warden.yaml while the daemon runs. */
+    setConfig: (value: unknown): void => config.set(value),
     /** A lead's stop: `ferret.stop_intent` for each, then the stop of each (the Warden hears the hook). A rejected one is the caller's to see. */
     stopAll: async (...ids: readonly string[]): Promise<void> => {
       for (const id of ids) await stopOne(id);
@@ -290,7 +290,7 @@ describe('a ferret that was relaunched', () => {
 
 describe('a stop that finished while its pane lives on', () => {
   const stillRunning = async (w: ReturnType<typeof world>) =>
-    (await w.typedTo('boss')).filter(text => text.includes('pane is still running'));
+    (await w.typedTo('boss')).filter(text => text.includes('was still running when the Warden looked'));
 
   it('should tell its lead once, and end nothing: the Warden only looks', async () => {
     // Arrange — `good`'s stop reported success, but its pane is still there.
@@ -364,6 +364,34 @@ describe('a stop that finished while its pane lives on', () => {
     // Assert
     should(await stillRunning(w)).have.length(0);
     should(w.ferrets.paneLooks.filter(look => look.ferret === ferretId('good'))).have.length(0);
+    w.disarm();
+  });
+});
+
+describe('a report queued for the lead while the Warden was on', () => {
+  const told = async (w: ReturnType<typeof world>) =>
+    (await w.typedTo('boss')).filter(text => text.includes('was still running when the Warden looked'));
+
+  it('should not be delivered while the Warden is off, and is delivered once when it is on again', async () => {
+    // Arrange — the look and the tell happened with the Warden on; the report waits in the durable outbox.
+    const w = world();
+    await w.stopAll('good');
+    w.ferrets.leavePane(ferretId('good'));
+    await w.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+    should(await told(w)).have.length(0);
+
+    // Act — the owner switches the Warden off, and a sweep drains the outbox.
+    w.setConfig({ enabled: false });
+    await w.sweep();
+
+    // Assert — nothing reached the lead while it is off.
+    should(await told(w)).have.length(0);
+
+    // Act — back on: the same report goes, once.
+    w.setConfig({ enabled: true });
+    await w.sweep();
+    await w.sweep();
+    should(await told(w)).have.length(1);
     w.disarm();
   });
 });

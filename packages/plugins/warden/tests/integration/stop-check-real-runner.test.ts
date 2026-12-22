@@ -122,12 +122,12 @@ test('a pane a finished stop left alive is told to the lead once, and no command
   expect(result.commands.every(command => command === 'display-message' || command === 'has-session')).toBe(true);
   expect(result.logged.filter(line => line === 'fleet.warden_stop_check_unfinished')).toHaveLength(1);
   expect(result.logged).not.toContain('fleet.warden_stop_checked');
-  expect(result.notices.filter(line => line.includes('pane is still running'))).toHaveLength(1);
+  expect(result.notices.filter(line => line.includes('was still running when the Warden looked'))).toHaveLength(1);
 });
 
 test('the lead is told even when the owner does not let the Warden stop alone: a look needs no kill permission', async () => {
   const result = await run('alive', { enabled: true, mayActAlone: { kill: false } });
-  expect(result.notices.filter(line => line.includes('pane is still running'))).toHaveLength(1);
+  expect(result.notices.filter(line => line.includes('was still running when the Warden looked'))).toHaveLength(1);
   expect(result.commands.every(command => command === 'display-message' || command === 'has-session')).toBe(true);
 });
 
@@ -135,7 +135,7 @@ test('a pane the runner PROVES gone is journalled as checked and nobody is told'
   const result = await run('gone');
   expect(result.logged).toContain('fleet.warden_stop_checked');
   expect(result.logged).not.toContain('fleet.warden_stop_check_failed');
-  expect(result.notices.filter(line => line.includes('pane is still running'))).toEqual([]);
+  expect(result.notices.filter(line => line.includes('was still running when the Warden looked'))).toEqual([]);
 });
 
 test.each(['read-refused', 'read-rejected', 'no-runner', 'cannot-prove-gone'] as const)(
@@ -144,7 +144,7 @@ test.each(['read-refused', 'read-rejected', 'no-runner', 'cannot-prove-gone'] as
     const result = await run(mode);
     expect(result.logged).not.toContain('fleet.warden_stop_checked');
     expect(result.logged).toContain('fleet.warden_stop_check_failed');
-    expect(result.notices.filter(line => line.includes('pane is still running'))).toEqual([]);
+    expect(result.notices.filter(line => line.includes('was still running when the Warden looked'))).toEqual([]);
     expect(result.commands.every(command => command === 'display-message' || command === 'has-session')).toBe(true);
   },
 );

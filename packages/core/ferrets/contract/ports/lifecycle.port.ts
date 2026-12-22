@@ -315,7 +315,8 @@ export interface StopOnly {
  *
  * - `alive`: the runner says that pane is alive FOR THIS FERRET;
  * - `gone`: ONLY on positive proof: not alive for this ferret AND the runner proves the ferret's session absent;
- * - `unknown`: everything else (no runner, a runner that cannot prove absence, an unreadable read, a throw, a late answer, a
+ * - `unknown`: everything else (a runner that is not tmux: only its read-only `alive` and `gone` are ever asked, and ACP's `gone`
+ *   would run its first reap, so a read never calls it; no runner, a runner that cannot prove absence, an unreadable read, a throw, a late answer, a
  *   ferret that is live again or unknown): NOT an answer that the pane ended.
  */
 export type PaneLookOutcome = 'alive' | 'gone' | 'unknown';

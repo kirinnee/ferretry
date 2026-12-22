@@ -589,8 +589,8 @@ function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { ki
     return {
       kind: 'stop_unfinished',
       ferret,
-      happened: `${ferret.name} was stopped, but its pane is still running.`,
-      why: 'The Warden looked at its pane after the stop finished and found it alive. The Warden does not end the pane of a finished stop by itself (a person may be looking at it), so it did nothing.',
+      happened: `${ferret.name} was stopped, and its pane was still running when the Warden looked.`,
+      why: 'The Warden looked at its pane after the stop finished and found it alive then. This notice may reach you after the pane has changed, so look at it before acting. The Warden does not end the pane of a finished stop by itself (a person may be looking at it), so it did nothing.',
       options: [
         { label: 'Look at its pane, and end it yourself if it is not wanted', commands: [] },
         { label: 'Leave it running if it is still wanted', commands: [] },

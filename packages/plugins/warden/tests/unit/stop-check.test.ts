@@ -54,6 +54,9 @@ interface World {
   looks: { ferret: string; launch: string }[];
   /** Called while a pane look is read: the world moves on during the check's awaits. */
   onPaneLook?: (ferret: string) => void;
+  /** Called while the Warden-on flag, or a ferret's registry state, is read: the world moves on during the check's awaits. */
+  onEnabled?: () => void;
+  onLook?: (ferret: string) => void;
 }
 
 /** One stop check over a fake machine: a clock the test moves and ferrets that obey, ignore or refuse a stop. */
@@ -88,7 +91,10 @@ function subject(ferrets: readonly string[] = ['a']) {
     },
     enabled: async () => {
       if (world.allowedFails) throw new Error('config unreadable');
-      return world.enabled;
+      const read = world.enabled;
+      // The read answers what was true when it began; the world moves on while it is in flight.
+      world.onEnabled?.();
+      return read;
     },
     paneLook: async (ferret, wanted) => {
       world.looks.push({ ferret, launch: wanted });
@@ -98,7 +104,9 @@ function subject(ferrets: readonly string[] = ['a']) {
     },
     look: async ferret => {
       if (world.lookFailsAfterStop && stopped > 0) throw new Error('the registry is unreadable');
-      return world.states.get(ferret) ?? 'unknown';
+      const read = world.states.get(ferret) ?? 'unknown';
+      world.onLook?.(ferret);
+      return read;
     },
     launchedSince: (ferret, ms) => (world.launches.get(ferret) ?? Number.NEGATIVE_INFINITY) > ms,
     held: async ferret => {
@@ -929,6 +937,139 @@ describe('the stop check and a stop that finished: it detects and tells, and nev
     made.pass(afterGrace);
     await made.check.check();
     should(made.world.stops).deepEqual([]);
+    should(made.world.told).have.length(1);
+  });
+});
+
+describe('the stop check: ONE final gate after the last await, for the finished-stop probe and the probe after a retry', () => {
+  type Made = ReturnType<typeof subject>;
+  const ended = (setup: (made: Made) => void) => {
+    const made = subject();
+    made.world.states.set('a', 'ended');
+    made.world.panes.set('a', 'alive');
+    setup(made);
+    return made;
+  };
+  const run = async (made: Made) => {
+    made.stop('a');
+    made.pass(afterGrace);
+    await made.check.check();
+    return made;
+  };
+  /** Runs `act` once, on the nth read of the Warden-on flag (the first is the check's own opening read). */
+  const onNthEnabled = (made: Made, nth: number, act: () => void) => {
+    let reads = 0;
+    made.world.onEnabled = () => {
+      reads += 1;
+      if (reads === nth) act();
+    };
+  };
+  const onNthLook = (made: Made, nth: number, act: () => void) => {
+    let reads = 0;
+    made.world.onLook = () => {
+      reads += 1;
+      if (reads === nth) act();
+    };
+  };
+
+  it('should say nothing when a newer stop arrives during the config read that follows the probe', async () => {
+    const made = ended(m => onNthEnabled(m, 2, () => m.check.stopping('a', 'stop', 'pane-1')));
+    await run(made);
+    should(made.world.told).deepEqual([]);
+    should(made.world.journal).deepEqual([]);
+    should(made.check.watching).equal(1);
+  });
+
+  it('should say nothing when a launch is heard during the registry read that follows the probe', async () => {
+    const made = ended(m => onNthLook(m, 2, () => m.world.launches.set('a', m.world.now + 1)));
+    await run(made);
+    should(made.world.told).deepEqual([]);
+    should(made.world.journal).deepEqual([]);
+  });
+
+  it('should say nothing when the Warden is switched off during the registry read that follows the probe', async () => {
+    const made = ended(m => onNthLook(m, 2, () => (m.world.enabled = false)));
+    await run(made);
+    should(made.world.told).deepEqual([]);
+    should(made.world.journal).deepEqual([]);
+  });
+
+  it('should say nothing after a retry when the Warden is switched off while its pane is read', async () => {
+    const made = subject();
+    made.world.panes.set('a', 'alive');
+    made.world.onPaneLook = () => {
+      made.world.enabled = false;
+    };
+    await run(made);
+    should(made.world.stops).have.length(1);
+    should(made.world.told).deepEqual([]);
+    should(made.world.journal).deepEqual([]);
+  });
+
+  it('should say nothing after a retry when a newer stop or a launch arrives while its pane is read', async () => {
+    const newer = subject();
+    newer.world.panes.set('a', 'alive');
+    newer.world.onPaneLook = () => newer.check.stopping('a', 'stop', 'pane-1');
+    await run(newer);
+    should(newer.world.told).deepEqual([]);
+    should(newer.world.journal).deepEqual([]);
+    should(newer.check.watching).equal(1);
+    const launched = subject();
+    launched.world.panes.set('a', 'alive');
+    launched.world.onPaneLook = () => launched.world.launches.set('a', launched.world.now + 1);
+    await run(launched);
+    should(launched.world.told).deepEqual([]);
+    should(launched.world.journal).deepEqual([]);
+  });
+
+  it('should say nothing after a retry when a newer stop arrives during the config read that follows its probe', async () => {
+    const made = subject();
+    made.world.panes.set('a', 'alive');
+    // The reads of the flag: 1 the opening one, 2 the gate's.
+    onNthEnabled(made, 2, () => made.check.stopping('a', 'stop', 'pane-1'));
+    await run(made);
+    should(made.world.stops).have.length(1);
+    should(made.world.told).deepEqual([]);
+    should(made.world.journal).deepEqual([]);
+  });
+
+  it('should spend the launch on unknown too: a second stop notice for it is ignored, nothing is re-read or re-journalled', async () => {
+    const made = ended(m => m.world.panes.set('a', 'unknown'));
+    await run(made);
+    should(made.world.journal).deepEqual(['fleet.warden_stop_check_failed']);
+    made.stop('a');
+    made.pass(afterGrace);
+    await made.check.check();
+    should(made.world.looks).have.length(1);
+    should(made.world.journal).deepEqual(['fleet.warden_stop_check_failed']);
+    should(made.check.watching).equal(0);
+    // A new launch is a new life: it is looked at once more.
+    made.check.launched('a');
+    made.world.launchOf.set('a', 'pane-2');
+    made.stop('a');
+    made.pass(afterGrace);
+    await made.check.check();
+    should(made.world.looks).have.length(2);
+  });
+
+  it('should spend the launch only at the gate: a probe a newer stop cancelled leaves the launch to be looked at', async () => {
+    const made = ended(m => onNthEnabled(m, 2, () => m.check.stopping('a', 'stop', 'pane-0')));
+    await run(made);
+    should(made.world.told).deepEqual([]);
+    made.world.onEnabled = undefined;
+    made.pass(afterGrace);
+    await made.check.check();
+    should(made.world.told).have.length(1);
+  });
+
+  it('should not spend the launch when the Warden was off at the gate: back on, a later stop of it is looked at', async () => {
+    const made = ended(m => onNthLook(m, 2, () => (m.world.enabled = false)));
+    await run(made);
+    made.world.enabled = true;
+    made.world.onEnabled = undefined;
+    made.stop('a');
+    made.pass(afterGrace);
+    await made.check.check();
     should(made.world.told).have.length(1);
   });
 });

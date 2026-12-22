@@ -404,7 +404,9 @@ describe('what a lead is told when the stop check could not end a survivor', () 
 describe('what a lead is told when a finished stop left its pane running', () => {
   it('should name the ferret, say the Warden does not end the pane by itself, and offer no stop command', () => {
     const report = buildLeadReport(WREN, { kind: 'stop_unfinished', why: { code: 'running' } });
-    should(report.happened).equal('wren was stopped, but its pane is still running.');
+    should(report.happened).equal('wren was stopped, and its pane was still running when the Warden looked.');
+    // A report is delivered later: it never claims what the pane is now, and says to look again.
+    should(report.why).containEql('may reach you after the pane has changed');
     should(report.why).containEql('does not end the pane of a finished stop by itself');
     should(report.options.map(option => option.label)).eql([
       'Look at its pane, and end it yourself if it is not wanted',

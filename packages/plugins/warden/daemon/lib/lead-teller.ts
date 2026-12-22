@@ -51,6 +51,13 @@ const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
 const leadOnly = (payload: { readonly anomalyKind: string }): boolean => LEAD_ONLY_KINDS.has(payload.anomalyKind);
 
+/**
+ * A report that only the Warden being ON justifies: it comes from a look the Warden made (the stop check), so while it is off nothing
+ * of it is delivered, to the lead or as the owner's fallback. The row stays in the outbox and goes when the Warden is on again.
+ */
+const WARDEN_ON_KINDS: ReadonlySet<string> = new Set(['lead_stop_unfinished']);
+const needsWardenOn = (payload: { readonly anomalyKind: string }): boolean => WARDEN_ON_KINDS.has(payload.anomalyKind);
+
 /** Masked report retained for delivery recovery and handoff when its recipient finishes. */
 interface LeadPayload {
   readonly sessionId: string;
@@ -187,6 +194,8 @@ export interface WardenLeadTellerPorts {
   fleet(): Promise<readonly WardenSessionView[]>;
   /** Store through Mailbox’s passive live-lead route using the incident’s id. Only a confirmed inbox receipt succeeds. */
   nudge(lead: string, message: string, sendId?: string): Promise<void>;
+  /** Whether the Warden is on, read fresh at delivery. Absent: on. Failing counts as off, for a report that needs it. */
+  wardenOn?(): Promise<boolean>;
   /** Whether `still` holds right now. Absent, failing or false: a report that carries one is dropped. */
   stillTrue?(still: LeadStill): Promise<boolean>;
   /** Whether the lead has read a notice stored under `sendId`. Absent or failing counts as unknown: nothing falls back. */
@@ -408,6 +417,13 @@ export class WardenLeadTeller {
           const record = memory[key];
           const payload = record?.payload;
           if (record === undefined || payload === undefined) return;
+          // A report of a Warden look is delivered only while the Warden is on (read now, at delivery); it keeps its place until then.
+          if (
+            needsWardenOn(payload) &&
+            this.ports.wardenOn !== undefined &&
+            !(await this.ports.wardenOn().catch(() => false))
+          )
+            return;
           const child = fleet.find(session => session.config.id === payload.sessionId);
           const resolved =
             child === undefined

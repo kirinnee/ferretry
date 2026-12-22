@@ -31,6 +31,7 @@ function lookFixture() {
 function spyRunner(answers: { alive: boolean | 'throw'; gone?: boolean | 'throw' | 'absent' }) {
   const calls: string[] = [];
   const runner = {
+    key: 'tmux',
     alive: async () => {
       calls.push('alive');
       if (answers.alive === 'throw') throw new Error('tmux unreadable');
@@ -113,7 +114,7 @@ test('an unreadable tmux, a nonzero result, a throw or a late answer is unknown'
   expect(await paneLook(host({ runner: () => refusing.runner }), f.id, handle)).toBe('unknown');
   const unprovedGone = spyRunner({ alive: false, gone: false });
   expect(await paneLook(host({ runner: () => unprovedGone.runner }), f.id, handle)).toBe('unknown');
-  const slow = { alive: async () => await new Promise<boolean>(() => undefined) } as unknown as Runner;
+  const slow = { key: 'tmux', alive: async () => await new Promise<boolean>(() => undefined) } as unknown as Runner;
   expect(await paneLook(host({ runner: () => slow }), f.id, handle)).toBe('unknown');
   expect(
     await paneLook(host({ get: async () => Promise.reject(new Error('registry unreadable')) }), f.id, handle),
@@ -131,4 +132,18 @@ test('through the port, only the Warden may look, and a bad launch is refused', 
     ).rejects.toBeInstanceOf(ApiError);
   expect(await port.paneLook(f.id, handle)).toBe('alive');
   expect(await f.runner.alive(handle)).toBe(true);
+});
+
+test('a read NEVER reaps: a runner that is not tmux answers unknown and none of its members is called', async () => {
+  const { f, handle, host } = lookFixture();
+  for (const key of ['acp', 'docker']) {
+    const calls: string[] = [];
+    const member = (name: string) => async () => {
+      calls.push(name);
+      return true;
+    };
+    const runner = { key, alive: member('alive'), gone: member('gone'), stop: member('stop') } as unknown as Runner;
+    expect(await paneLook(host({ runner: () => runner }), f.id, handle)).toBe('unknown');
+    expect(calls).toEqual([]);
+  }
 });

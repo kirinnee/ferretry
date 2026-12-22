@@ -10,12 +10,22 @@
  *   holds reads as not alive);
  * - `gone`: ONLY on positive proof: the pane is not alive for this ferret AND the runner PROVES the ferret's session absent
  *   (`Runner.gone`);
- * - `unknown`: everything else: no such ferret, a ferret that is live again (a new life), no runner on, a runner that cannot
+ * - `unknown`: everything else: a runner that is not tmux (its `gone` can reap, a read must never), no such ferret, a ferret that is live again (a new life), no runner on, a runner that cannot
  *   prove absence, an unreadable or refused read, a throw, a read that does not answer before Ferrets' deadline. It is NOT an
  *   answer that the pane ended.
  */
 
-import type { FerretId, FerretSummary, PaneLookOutcome, Runner, RunnerHandle } from '../../../contract/index.ts';
+import type {
+  FerretId,
+  FerretSummary,
+  PaneLookOutcome,
+  Runner,
+  RunnerHandle,
+  RunnerKey,
+} from '../../../contract/index.ts';
+
+/** The one runner kind whose `alive` and `gone` are read-only (tmux `has-session` / `display-message`). */
+const TMUX_RUNNER: RunnerKey = 'tmux';
 
 /** What the pane look needs of the Ferrets service. */
 export interface PaneLookHost {
@@ -42,6 +52,9 @@ async function look(host: PaneLookHost, ferret: FerretId, launch: string): Promi
     if (found === undefined || found.state !== 'stopped') return 'unknown';
     const runner = host.runner(ferret);
     if (runner === undefined) return 'unknown';
+    // A READ NEVER REAPS. ACP's `gone()` runs its first reap (it can SIGKILL a recorded process group and drop its ledger row), so
+    // only the tmux runner, whose `alive` and `gone` are `has-session` / `display-message`, is ever asked. Any other kind is not provable here.
+    if (runner.key !== TMUX_RUNNER) return 'unknown';
     if (await runner.alive(launch as RunnerHandle, ferret)) return 'alive';
     return (await provenGone(runner, ferret)) ? 'gone' : 'unknown';
   } catch {

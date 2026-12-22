@@ -1345,3 +1345,48 @@ describe('N: transcript-loop words through the durable outbox', () => {
     },
   );
 });
+
+describe('a report of a Warden look is delivered only while the Warden is on', () => {
+  const stopUnfinished = () =>
+    request({
+      cause: { kind: 'stop_unfinished', why: { code: 'running' } },
+      causeKey: 'stop_unfinished:1:running',
+    });
+  const queued = async (on: (() => Promise<boolean>) | undefined) => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'completed' }), view({ id: 'boss' })]);
+    if (on !== undefined) h.ports.wardenOn = on;
+    should(await h.teller.tell(stopUnfinished())).equal('pending');
+    return h;
+  };
+
+  it('should keep the report queued while the Warden is off, or when that cannot be read, and deliver it once it is on', async () => {
+    let on = false;
+    const h = await queued(async () => on);
+    await h.teller.reconcile();
+    should(h.nudges).have.length(0);
+    should(h.notes).have.length(0);
+    on = true;
+    await h.teller.reconcile();
+    should(h.nudges).have.length(1);
+    should(h.nudges[0]?.message).containEql('was still running when the Warden looked');
+    await h.teller.reconcile();
+    should(h.nudges).have.length(1);
+    const unreadable = await queued(async () => {
+      throw new Error('config unreadable');
+    });
+    await unreadable.teller.reconcile();
+    should(unreadable.nudges).have.length(0);
+    should(unreadable.notes).have.length(0);
+  });
+
+  it('should not ask the Warden-on question for any other report, and deliver a stop report when it asks nothing', async () => {
+    const h = await queued(undefined);
+    await h.teller.reconcile();
+    should(h.nudges).have.length(1);
+    const other = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+    other.ports.wardenOn = async () => {
+      throw new Error('a death report must not ask');
+    };
+    should(await other.tell(request())).equal('lead');
+  });
+});

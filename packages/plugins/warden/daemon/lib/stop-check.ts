@@ -25,6 +25,12 @@
  * "the Warden is on" is asked for a look and a tell (no kill permission is spent), and the refusals below that are not about
  * stopping still hold: a relaunched or live-again ferret and a newer stop are left alone, and a launch is looked at once.
  *
+ * ONE FINAL GATE closes every look, the finished stop's and the one after a retry: after its LAST await it reads the registry
+ * and then the Warden-on flag fresh, and only if the watch is still current (no newer stop, no launch), the ferret still ended
+ * and the launch not looked at already does it SPEND the launch (whatever the look found, unknown too, so a repeat stop notice
+ * of it is ignored) and let the journal line and the tell happen. Closing the retry callback is a different thing: it only
+ * stops a late `confirm` from acting.
+ *
  * WHAT IT NEVER DOES, each a refusal with its own test:
  *
  * - touch a ferret that ended (nothing to do) or whose state could not be read (nothing is proved);
@@ -104,9 +110,14 @@ interface Watch {
   readonly launch: string;
 }
 
-/** The check of one watch while it runs: a newer stop, a launch of the ferret, or Ferrets' own answer flips `superseded`. */
+/**
+ * The check of one watch while it runs. `superseded`: a newer stop or a launch of the ferret replaced this watch (every answer of
+ * this check is moot). `closed`: Ferrets answered the retry, so the `confirm` callback can no longer spend the launch (a
+ * `confirm` still reading answers no). They are separate: a closed callback says nothing of whether the world moved on.
+ */
 interface Flight {
   superseded: boolean;
+  closed: boolean;
 }
 
 /** Why the check, asked again inside Ferrets' queue, did not go ahead; `held` is the only one the lead is told. */
@@ -117,6 +128,8 @@ export class WardenStopCheck {
   private readonly watches = new Map<string, Watch>();
   /** Ferret → the launch the check itself has stopped: no later stop of that launch is watched. */
   private readonly spent = new Map<string, string>();
+  /** Ferret → the launch whose pane the check has LOOKED at (or tried to): one look per launch, whatever it found. */
+  private readonly looked = new Map<string, string>();
   /** Ferret → the check that is running for it right now. */
   private readonly flights = new Map<string, Flight>();
 
@@ -144,6 +157,7 @@ export class WardenStopCheck {
   launched(ferret: string): void {
     this.watches.delete(ferret);
     this.spent.delete(ferret);
+    this.looked.delete(ferret);
     const flight = this.flights.get(ferret);
     if (flight !== undefined) flight.superseded = true;
   }
@@ -161,7 +175,7 @@ export class WardenStopCheck {
       // A stop attempted again meanwhile is a later watch with its own grace; this one is spent either way.
       if (this.watches.get(ferret) !== watch) continue;
       this.watches.delete(ferret);
-      const flight: Flight = { superseded: false };
+      const flight: Flight = { superseded: false, closed: false };
       this.flights.set(ferret, flight);
       try {
         await this.one(ferret, watch, flight);
@@ -205,8 +219,9 @@ export class WardenStopCheck {
       return await this.lookAndTell(ferret, watch, flight);
     }
     // Ferrets has answered: a `confirm` still reading (it ran past Ferrets' deadline) can no longer spend this launch, and one whose yes
-    // was dropped did not stop it, so a later stop of the same launch is watched again.
-    flight.superseded = true;
+    // was dropped did not stop it, so a later stop of the same launch is watched again. This closes the callback ONLY: whether a
+    // newer stop or a launch replaced the watch stays `superseded`'s to say, for the look that follows.
+    flight.closed = true;
     if (outcome === 'declined' && said.verdict === undefined) this.spent.delete(ferret);
     if (failure === undefined && outcome === 'moved') {
       this.ports.journal.record('fleet.warden_stop_check_moved', { sessionId: ferret });
@@ -223,7 +238,7 @@ export class WardenStopCheck {
     }
     if (failure === undefined && (await this.ports.look(ferret).catch(() => 'unknown')) === 'ended') {
       // The registry settled, but a settled record says nothing of the pane: look ONCE, read-only. Never a third stop.
-      return await this.lookAndTell(ferret, watch);
+      return await this.lookAndTell(ferret, watch, flight);
     }
     // The second stop did not take: said once, never a third try.
     const reason = failure ?? 'it still shows as running after the second stop';
@@ -233,11 +248,11 @@ export class WardenStopCheck {
 
   /**
    * A stop that finished: ONE read-only look at its pane, and what it says: `gone` (checked), `alive` (journal, tell the lead
-   * once), `unknown` (journal a failure only). Nothing is stopped. Refused: a newer stop or a launch replaced this watch, the
-   * Warden went off, the ferret is live again (`flight`: the check still in flight; none after a retry that has answered).
+   * once), `unknown` (journal a failure only). Nothing is stopped. Both ways here (a finished stop, and the look after a retry)
+   * end in the SAME {@link gate}: nothing is journalled or told until it lets the answer through.
    */
-  private async lookAndTell(ferret: string, watch: Watch, flight?: Flight): Promise<void> {
-    if (flight?.superseded === true) return;
+  private async lookAndTell(ferret: string, watch: Watch, flight: Flight): Promise<void> {
+    if (flight.superseded || this.looked.get(ferret) === watch.launch) return;
     let found: 'alive' | 'gone' | 'unknown' = 'unknown';
     let failure: string | undefined;
     try {
@@ -245,20 +260,12 @@ export class WardenStopCheck {
     } catch (error) {
       failure = reasonOf(error);
     }
-    // The look awaited: a newer stop, a launch, the Warden switched off or the ferret live again make its answer moot.
-    if (flight !== undefined) {
-      if (flight.superseded || this.ports.launchedSince(ferret, watch.at)) return;
-      if (!(await this.ports.enabled().catch(() => false))) return;
-      if ((await this.ports.look(ferret).catch(() => 'unknown')) !== 'ended') return;
-    }
+    if (!(await this.gate(ferret, watch, flight))) return;
     if (found === 'gone') {
-      this.rememberSpent(ferret, watch.launch);
       this.ports.journal.record('fleet.warden_stop_checked', { sessionId: ferret });
       return;
     }
     if (found === 'alive') {
-      // Once per launch: its own later stop is not watched again, and the lead's notice is keyed by the watch.
-      this.rememberSpent(ferret, watch.launch);
       this.ports.journal.record('fleet.warden_stop_check_unfinished', {
         sessionId: ferret,
         why: 'its pane is still running after its stop finished',
@@ -271,6 +278,24 @@ export class WardenStopCheck {
       sessionId: ferret,
       why: failure ?? 'whether its pane is alive could not be proved',
     });
+  }
+
+  /**
+   * THE ONE FINAL GATE: every answer of a pane look (a finished stop's, and the one after a retry) passes here before anything
+   * is journalled or told. It reads fresh, and judges and SPENDS in the same turn: the registry first, the Warden-on flag LAST,
+   * and then (no await below) the watch must still be current (no newer stop, no launch), the ferret must still be ended and
+   * the launch not looked at already. Only then is the launch spent (whatever the look found: alive, gone or unknown, so a later
+   * stop notice of the same launch is ignored) and the caller may journal and tell.
+   */
+  private async gate(ferret: string, watch: Watch, flight: Flight): Promise<boolean> {
+    const seen = await this.ports.look(ferret).catch((): StopCheckLook => 'unknown');
+    const on = await this.ports.enabled().catch(() => false);
+    if (!on || seen !== 'ended') return false;
+    if (flight.superseded || this.ports.launchedSince(ferret, watch.at)) return false;
+    if (this.looked.get(ferret) === watch.launch) return false;
+    this.looked.set(ferret, watch.launch);
+    this.rememberSpent(ferret, watch.launch);
+    return true;
   }
 
   private rememberSpent(ferret: string, launch: string): void {
@@ -286,14 +311,14 @@ export class WardenStopCheck {
    * is never watched). Anything unproved is a no.
    */
   private async again(ferret: string, watch: Watch, flight: Flight): Promise<Verdict | undefined> {
-    if (flight.superseded) return { kind: 'quiet' };
+    if (flight.superseded || flight.closed) return { kind: 'quiet' };
     if (!(await this.ports.allowed().catch(() => false))) return { kind: 'quiet' };
     if ((await this.ports.look(ferret)) !== 'live' || this.ports.launchedSince(ferret, watch.at))
       return { kind: 'quiet' };
     const held = await this.ports.held(ferret).catch(() => 'whether a person holds it could not be checked');
     if (held !== undefined) return { kind: 'held', why: held };
     // A newer stop or a launch may have been heard while the reads above awaited.
-    if (flight.superseded) return { kind: 'quiet' };
+    if (flight.superseded || flight.closed) return { kind: 'quiet' };
     this.rememberSpent(ferret, watch.launch);
     return undefined;
   }

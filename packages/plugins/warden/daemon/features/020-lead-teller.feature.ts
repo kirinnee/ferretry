@@ -15,7 +15,11 @@ function register({
   nowMs,
   agenda,
   fleetNow,
-}: Pick<WardenContext, 'host' | 'kernel' | 'conversation' | 'asks' | 'nowMs' | 'agenda' | 'fleetNow'>) {
+  currentConfig,
+}: Pick<
+  WardenContext,
+  'host' | 'kernel' | 'conversation' | 'asks' | 'nowMs' | 'agenda' | 'fleetNow' | 'currentConfig'
+>) {
   // ── telling the lead: a ferret that died, a move that was refused, a ferret that cannot move (`lead-teller.ts`) ─────────
   // One passive inbox receipt per ferret and cause, drained independently of remedies to the live autonomous lead; where nobody leads the
   // ferret (top-level, an interactive lead, a lead gone) the owner gets a QUIET notice on their agenda, never a phone buzz.
@@ -35,6 +39,8 @@ function register({
         throw new Error('lead notice has no confirmed passive inbox receipt');
     },
     // A CI report about a base is read again here and dropped unless the base still fails (`ci-waits-service.ts`).
+    // A report of a Warden look (the stop check) goes only while the Warden is on, read now: a queued one waits while it is off.
+    wardenOn: async () => (await currentConfig()).enabled,
     stillTrue: stillFailingOnBase(() => host.pulls?.()),
     passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
