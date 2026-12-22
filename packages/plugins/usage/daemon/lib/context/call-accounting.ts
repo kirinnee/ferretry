@@ -21,7 +21,7 @@ const EMPTY_BYTES = 2;
  * A pass that has to forget goes down to this share of the cap, not just under it: one batch frees about a quarter of the cap
  * (some 29 requests), so forgetting is a batch every few dozen requests and each record is looked at once.
  */
-export const FORGET_DOWN_TO_BYTES = Math.floor((CANONICAL_BYTES * 3) / 4);
+const FORGET_DOWN_TO_BYTES = Math.floor((CANONICAL_BYTES * 3) / 4);
 
 const encodedSize = (id: string, call: CallContribution): number =>
   new TextEncoder().encode(JSON.stringify([id, call])).byteLength + 1;
