@@ -1,4 +1,4 @@
-import { type FaviconReading, type SeenIcon, iconLinksOf, pickIcon } from '../favicon.ts';
+import { type FaviconReading, type SeenIcon, iconLinksOf, implicitIconOf, pickIcon } from '../favicon.ts';
 import { FAVICON_LOCATE } from './favicon-locate.ts';
 
 /** The DevTools side of the icon reader: worker-only, since the daemon loads nothing from this folder (the checks it shares are in `../favicon.ts`). */
@@ -49,7 +49,11 @@ export async function readFaviconVia(
   if (located.exceptionDetails !== undefined) return { faviconWhy: 'unavailable' };
   const links = iconLinksOf(located.result?.value);
   if (links === undefined) return { faviconWhy: 'unavailable' };
-  const reading = await pickIcon(links, async href => await wait(BODY_WAIT_MS, seen.read(href, loaderId)));
+  const reading = await pickIcon(
+    links,
+    async href => await wait(BODY_WAIT_MS, seen.read(href, loaderId)),
+    implicitIconOf(located.result?.value),
+  );
   // Still the document that was read? Else this is another page's answer.
   return (await mainFrameOf(cdp, wait, loaderId)) === frameId ? reading : { faviconWhy: 'unavailable' };
 }

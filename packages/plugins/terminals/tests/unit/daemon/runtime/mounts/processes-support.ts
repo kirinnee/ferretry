@@ -141,7 +141,8 @@ export const attachHandler = (subsystem: SessionAttachSubsystem, ferrets: Ferret
 export const consoleInputHandler = (subsystem: SessionConsoleSubsystem, ferrets: FerretDirectory) =>
   consoleInputRoutes(subsystem, ferrets)['POST /v1/ferrets/:ferretId/console/input'];
 
-export const limitsHandler = (subsystem: LimitsSubsystem) => limitsRoutes(subsystem)['GET /v1/cgroups/config'];
+export const limitsHandler = (subsystem: LimitsSubsystem) =>
+  limitsRoutes(subsystem, { mayTouch: () => true })['GET /v1/cgroups/config'];
 
 export function processHandlers(subsystem: SessionProcessSubsystem, ferrets: FerretDirectory) {
   const routes = processRoutes(subsystem, ferrets);

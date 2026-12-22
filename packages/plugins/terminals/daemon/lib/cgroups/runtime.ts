@@ -17,6 +17,7 @@ export class EnforcementRuntime {
   private probedAt = 0;
   private inFlight: Promise<EnforcementState> | undefined;
   private launchFailure: string | undefined;
+  private launchFailureOf: string | undefined;
 
   constructor(
     private readonly probe: EnforcementProbe,
@@ -38,12 +39,20 @@ export class EnforcementRuntime {
     return this.launchFailure;
   }
 
-  recordLaunchFailure(reason: string): void {
+  /** The most recent failure that is a reader's to see: one with no known ferret (or the browser's) is nobody's but a person's. */
+  lastLaunchFailureFor(mayRead: (ferret: string) => boolean): string | undefined {
+    return this.launchFailureOf !== undefined && mayRead(this.launchFailureOf) ? this.launchFailure : undefined;
+  }
+
+  /** `ferret` is whose launch it was: the manager's words name that ferret's slice, so only its lineage may read them. */
+  recordLaunchFailure(reason: string, ferret?: string): void {
     this.launchFailure = reason;
+    this.launchFailureOf = ferret;
   }
 
   recordLaunchSuccess(): void {
     this.launchFailure = undefined;
+    this.launchFailureOf = undefined;
   }
 
   /** Asks the host again. Concurrent callers share one probe. */

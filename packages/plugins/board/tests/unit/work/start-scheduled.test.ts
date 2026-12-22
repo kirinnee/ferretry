@@ -55,7 +55,7 @@ test('what a lead is told names the task and says what to do', () => {
 });
 
 test('what a task handed back says', () => {
-  expect(handBackWords('stopped', 'helper-1', 1)).toBe('helper-1 was stopped by the owner');
+  expect(handBackWords('stopped', 'helper-1', 1)).toBe('helper-1 was stopped before it finished');
   expect(handBackWords('finished', null, 1)).toContain('its helper finished its work');
   expect(handBackWords('failed', 'helper-1', 4)).toContain('failed 4 times');
 });

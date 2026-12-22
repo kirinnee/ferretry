@@ -85,6 +85,8 @@ export type LaunchPart =
        * A harness with no such layer ignores it.
        */
       readonly pin?: true;
+      /** A generated server name yields to a harness settings server of the same name, even if settings changed during launch. */
+      readonly yieldsTo?: 'settings';
     }
   | {
       readonly kind: 'skill';

@@ -54,6 +54,8 @@ export interface MechanicalPromptPorts {
   live(): Promise<readonly string[]>;
   screenState(sessionId: string): Promise<ScreenState>;
   readonly key: DialogClearPorts['key'];
+  /** Warden Activity: ONE line per trusted folder, called once after the LAST key went (never when a key was not sent). */
+  readonly acted: DialogClearPorts['acted'];
   sleep(ms: number): Promise<void>;
 }
 
@@ -125,6 +127,12 @@ export class MechanicalPrompts {
       });
       if (!sent) return 'untouched';
     }
+    this.ports.acted(
+      item.sessionId,
+      'dismiss_dialog',
+      'done',
+      `Trusted the project folder on a ${item.harness ?? 'harness'} trust screen (a folder registered as a project).`,
+    );
     return 'cleared';
   }
 

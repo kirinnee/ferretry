@@ -16,7 +16,7 @@ import golden from './fixtures/warden-status-owner-fix3.json';
  * Audit A fix 4: the owner's and an enrolled device's `GET /v1/warden/status` are BYTE FOR BYTE what they were before
  * the ferret projection existed. The golden bodies were captured from the audit-A fix 3 tip (a82d7fafe6) over this same
  * deterministic fixture: an empty Warden, then flags, actions, a blessing, a fingerprint, spawn and sweep times, a
- * target and a pack investigation, daily aggregates, a report and 55 Jev checks. The owner is the admin bearer over the
+ * target and a pack investigation, daily aggregates, a report and 55 Jev checks. `mcpOutdated` (#4123) is the one field added since. The owner is the admin bearer over the
  * stand-in admission's `ownerStanding` (the kernel cannot import Gate's daemon); the person is its `deviceStanding`. Both must also equal each other.
  */
 

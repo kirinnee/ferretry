@@ -63,31 +63,6 @@ export const crumbs = (rel: string, rootLabel = 'root'): Crumb[] => {
 export const isMarkdownPath = (rel: string): boolean =>
   ['md', 'mdx', 'markdown'].includes((baseName(rel).split('.').pop() ?? '').toLowerCase());
 
-const highlightTagOrNewline = /<span\b[^>]*>|<\/span>|\r?\n/giu;
-export const splitHighlightedLines = (html: string): string[] => {
-  const lines: string[] = [],
-    open: string[] = [];
-  let line = '',
-    cursor = 0;
-  for (const match of html.matchAll(highlightTagOrNewline)) {
-    const index = match.index;
-    if (index === undefined) continue;
-    const token = match[0];
-    line += html.slice(cursor, index);
-    cursor = index + token.length;
-    if (token === '\n' || token === '\r\n') {
-      lines.push(`${line}${'</span>'.repeat(open.length)}`);
-      line = open.join('');
-    } else {
-      line += token;
-      if (/^<span\b/iu.test(token)) open.push(token);
-      else if (open.length) open.pop();
-    }
-  }
-  lines.push(line + html.slice(cursor));
-  return lines;
-};
-
 const words: Record<string, StatusChip> = {
   modified: { code: 'M', label: 'Modified', tone: 'warn' },
   added: { code: 'A', label: 'Added', tone: 'ok' },

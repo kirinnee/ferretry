@@ -48,6 +48,12 @@ const BUILT_STAGES: readonly string[] = ['built', 'proven', 'done'];
 
 const invalid = (message: string): BoardError => new BoardError('invalid', message);
 
+/** Canonical keys are parsed at the contract boundary. Bigints preserve ordering even at the key's size limit. */
+const tripPosition = (key: string): readonly [bigint, bigint] => {
+  const parts = key.split(':');
+  return [BigInt((parts[2] as string).slice(1)), BigInt(parts[3] as string)];
+};
+
 export class RoundOutcomeService {
   constructor(
     private readonly ports: WorkPorts,
@@ -118,6 +124,7 @@ export class RoundOutcomeService {
       id,
       async current => {
         const held = this.requireTask(current, id);
+        if (!trip.ask.startsWith(`loops.trip:${id}:`)) throw invalid('the trip question names another task');
         const work = held.work;
         if (trip.stage === 'failed') {
           if (work.stage === 'failed')
@@ -126,9 +133,14 @@ export class RoundOutcomeService {
             `&${id} is at ${work.stage}: a task fails only when the Board's own deadline sweep finds its deadline passed, and it does on its next pass`,
           );
         }
-        // This trip was applied already (its key is on the task): a replay is one effect, also after the owner lifted the hold.
-        if (work.roundTrips?.includes(trip.ask) === true)
-          return { task: null, result: { answer: { outcome: 'already', stage: work.stage }, written: null } };
+        // The newest applied trip is a durable high-water mark: even an evicted older key cannot reinstate an owner hold.
+        const newest = work.roundTrips?.at(-1);
+        if (newest !== undefined) {
+          const [generation, round] = tripPosition(trip.ask);
+          const [heldGeneration, heldRound] = tripPosition(newest);
+          if (generation < heldGeneration || (generation === heldGeneration && round <= heldRound))
+            return { task: null, result: { answer: { outcome: 'already', stage: work.stage }, written: null } };
+        }
         // A task stalled for capacity (or for an older trip) is not moved: it takes the owner hold for THIS trip, and stays stalled.
         if (work.stage !== 'work' && work.stage !== 'stalled')
           throw invalid(`&${id} is at ${work.stage}: the breaker stalls only a task at work, and it stays there`);

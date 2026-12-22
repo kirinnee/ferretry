@@ -351,6 +351,7 @@ describe('S-0032 ArchiveView', () => {
       onQuery: () => undefined,
       onMore: () => undefined,
       loading: false,
+      none: false,
       env: envOf(model),
       ...extra,
     };
