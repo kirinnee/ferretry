@@ -8,10 +8,10 @@
  *    moves — a login past its trigger is published unavailable with a reason, so nothing new starts,
  *    resumes or is revived on it, and a period that reset lifts the hold at the next tick;
  * 3. STOPS every live session on a login past its hard limit — interrupted first, then stopped with its
- *    turn saved, so it can be resumed after the reset or moved with `fy migrate` — and tells the owner ONCE
+ *    turn saved, so it can be resumed after the reset or moved with `fy ferret move` — and tells the owner ONCE
  *    per login per period, with a ping, which ferrets it stopped and where they could go. It never moves a
- *    ferret itself — but before stopping one it offers it to the Warden (`relocate`), which moves it to another
- *    login when, and only when, the owner switched `autoMigrate` on for `budget_exceeded` in warden.yaml.
+ *    ferret itself. The optional `relocate` port (offer a ferret to the Warden before stopping it) is NOT wired in
+ *    production: the Warden's `budget_exceeded` move setting is not active yet, so every ferret is stopped.
  *
  * IDEMPOTENT. A session already stopped is not stopped again; one that keeps running (a stop that failed)
  * is tried again next tick. Which (login, period) the owner was told about is kept in the state home, so a
@@ -72,7 +72,7 @@ export interface BudgetNotice {
   readonly relocated?: readonly BudgetSession[];
   /** Sessions it could not stop this tick: tried again at the next one. */
   readonly failed: readonly BudgetSession[];
-  /** A runtime of the same kind on a login within its budget, to suggest for `fy migrate`, when there is one. */
+  /** A runtime of the same kind on a login within its budget, to suggest for `fy ferret move`, when there is one. */
   readonly alternative?: string;
 }
 
@@ -124,6 +124,8 @@ export class BudgetService {
    * written must not turn one notice into one a minute.
    */
   readonly #told = new Set<string>();
+  /** The ferrets stopped for a (login, period) whose notice has not gone yet: kept for the next tick's notice. */
+  readonly #unsent = new Map<string, readonly BudgetSession[]>();
   #running: Promise<void> | undefined;
 
   constructor(private readonly ports: BudgetServicePorts) {}
@@ -220,7 +222,7 @@ export class BudgetService {
     const over = period === undefined ? undefined : state.periods[period];
     if (period === undefined || over === undefined || over.limit.hard === undefined) return;
     const live = await this.ports.liveSessions(new Set(state.agents));
-    const reason = `its login "${state.id}" spent ${usdWords(over.spentUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine, past its ${usdWords(over.limit.hard)} hard limit`;
+    const reason = `login spend limit: "${state.id}" spent ${usdWords(over.spentUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine, past its ${usdWords(over.limit.hard)} hard limit`;
     const stopped: BudgetSession[] = [];
     const failed: BudgetSession[] = [];
     const relocated: BudgetSession[] = [];
@@ -242,6 +244,10 @@ export class BudgetService {
       this.#told.add(key);
       return;
     }
+    // What an earlier tick of this period stopped, when its notice did not go: a ferret stopped then is no longer running
+    // now, and the notice (and the leads, who hear it from the event) must still name it.
+    const earlier = this.#unsent.get(key) ?? [];
+    stopped.unshift(...earlier.filter(before => !stopped.some(now => now.id === before.id)));
     const anchor =
       stopped[0] ??
       relocated[0] ??
@@ -250,19 +256,25 @@ export class BudgetService {
     // No session ever ran on it here, so nobody to tell it on yet: the next tick looks again.
     if (anchor === undefined) return;
     const alternative = await this.ports.alternative(state.id, holds).catch(() => undefined);
-    await this.ports.notify({
-      anchor,
-      login: state.id,
-      period,
-      spentUsd: over.spentUsd,
-      hardUsd: over.limit.hard,
-      resetsAtMs: over.span.endMs,
-      timeZone: state.timeZone,
-      stopped,
-      failed,
-      ...(relocated.length === 0 ? {} : { relocated }),
-      ...(alternative === undefined ? {} : { alternative }),
-    });
+    try {
+      await this.ports.notify({
+        anchor,
+        login: state.id,
+        period,
+        spentUsd: over.spentUsd,
+        hardUsd: over.limit.hard,
+        resetsAtMs: over.span.endMs,
+        timeZone: state.timeZone,
+        stopped,
+        failed,
+        ...(relocated.length === 0 ? {} : { relocated }),
+        ...(alternative === undefined ? {} : { alternative }),
+      });
+    } catch (error) {
+      this.#unsent.set(key, [...stopped]);
+      throw error;
+    }
+    this.#unsent.delete(key);
     // Keys for periods long gone are let go, so the record stays a handful of lines.
     const recent = told.filter(entry => {
       const at = Date.parse(entry.split('|')[2] ?? '');

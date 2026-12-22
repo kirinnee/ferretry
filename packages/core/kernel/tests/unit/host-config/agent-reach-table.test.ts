@@ -631,11 +631,7 @@ const TODAY_HOLDS: readonly TodayHold[] = [
     words: 'the Warden now also moves a ferret whose login hit a usage limit',
     door: [w(moves('  when: [budget_exceeded]\n'), moves('  when: [budget_exceeded, rate_limited]\n'))],
   },
-  {
-    today: 'warden',
-    words: 'the Warden now also moves a ferret whose login passed its hard spend budget',
-    door: [w(moves('  when: [rate_limited]\n'), moves('  when: [rate_limited, budget_exceeded]\n'))],
-  },
+  // The "passed its hard spend budget" hold is gone on purpose: `budget_exceeded` is not active yet, so naming it widens nothing.
   {
     today: 'warden',
     words: 'the Warden may now move a ferret that hit a limit to another login on its own',
