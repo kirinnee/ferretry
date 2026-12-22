@@ -59,7 +59,8 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         (step.state === 'later' || step.state === 'pending'),
     );
     const [standing, setStanding] = useState<StandingRow | undefined>(undefined);
-    useEffect(() => {
+    // A layout effect: the old row is cleared before the first paint of the closing page, never shown for a frame.
+    useLayoutEffect(() => {
       if (flow.at !== END || !left) return;
       let current = true;
       // An earlier reading is never left standing while a new one is taken; a daemon that does not answer is said after 10 s.

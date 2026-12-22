@@ -360,6 +360,9 @@ describe('time: the page speaks only from a read that is there', () => {
     const pending = Promise.resolve(held.save?.()).catch(() => undefined);
     await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
     expect(root().querySelector('[data-permissions-checking]')).not.toBeNull();
+    // The choice is locked while Next saves: a pick made now would be shown ticked and never written (probe R).
+    expect(radio('auto').disabled).toBe(true);
+    expect(radio('skip').disabled).toBe(true);
     expect(root().querySelector('[data-permissions-tool]')).toBeNull();
     await interact(async () => {
       release();

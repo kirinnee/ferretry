@@ -27,6 +27,7 @@ import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
 import type { FlowStep } from '../../lib/index.ts';
 import { canSkip, type ProgressRead } from './flow-model.ts';
+import { DecideLaterContext } from './decide-later.tsx';
 import { GoOnLater, HeldSave, RetryOrLater } from './held-save.ts';
 import './flow.css';
 
@@ -274,6 +275,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         if (alive.current) setBusy(now => (now === 'Saving…' ? null : now));
       });
   }, []);
+  const leaveLater = useCallback((): void => latest.current.onLater(), []);
   const pressBack = useCallback((): void => {
     commit.current = null;
     latest.current.onBack();
@@ -388,11 +390,14 @@ export function FlowPage(props: FlowPageProps): ReactNode {
           </div>
         ) : null}
         <div className="fy-sf-slot" hidden={covered} data-flow-slot="">
-          {props.render === undefined ? (
-            <PluginPage step={step} daemon={daemon} host={host} onMissing={missing} />
-          ) : (
-            props.render(host)
-          )}
+          {/* The one way to leave a page that is stuck: recorded LATER (a page that needs it draws the button). */}
+          <DecideLaterContext.Provider value={leaveLater}>
+            {props.render === undefined ? (
+              <PluginPage step={step} daemon={daemon} host={host} onMissing={missing} />
+            ) : (
+              props.render(host)
+            )}
+          </DecideLaterContext.Provider>
         </div>
         {busy === null ? null : (
           <p role="status" className="fy-sf-note" data-flow-busy="">
