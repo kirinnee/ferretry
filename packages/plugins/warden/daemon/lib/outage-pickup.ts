@@ -18,12 +18,16 @@ interface Cut {
   readonly since: number;
   readonly until: number;
 }
-/** One launch of one ferret in one cut: a pick-up is owed once to it, whatever turn it shows later. */
+/**
+ * One launch of one ferret, owed by a cut AND by the ended turn it was sent for: either one is enough to say it was
+ * picked up, because two cuts (the 60 s margin) can owe the very same ended turn.
+ */
 interface Pickup {
   readonly ferret: string;
   readonly launch: string;
   /** `since` of the cut that owes it. */
   readonly cut: number;
+  readonly endedAt: number;
   readonly sendId: string;
   readonly attemptedAt: number;
   readonly accepted: boolean;
@@ -72,7 +76,9 @@ export const cutTurn = (cut: Cut, reading: PickupReading | undefined): reading i
 
 const inWindow = (cut: Cut, now: number): boolean => now >= cut.until && now - cut.until <= PICKUP_WINDOW_MS;
 const same = (pickup: Pickup, reading: PickupReading, cut: Cut | undefined): boolean =>
-  cut !== undefined && pickup.ferret === reading.id && pickup.launch === reading.launch && pickup.cut === cut.since;
+  pickup.ferret === reading.id &&
+  pickup.launch === reading.launch &&
+  (pickup.endedAt === reading.endedAt || (cut !== undefined && pickup.cut === cut.since));
 
 export interface PickupPorts {
   /** The shared verdict's latest cut: memory only, never read back from network history. */
@@ -135,7 +141,9 @@ export class OutagePickup {
       // Forget what no cut still in its window could match. A cut is dropped only once its window is over, never
       // because the clock reads earlier than its close: a backward step sends nothing but must not forget a send.
       this.cuts = this.cuts.filter(cut => this.ports.nowMs() - cut.until <= PICKUP_WINDOW_MS);
-      this.records = this.records.filter(row => this.cuts.some(cut => cut.since === row.cut));
+      this.records = this.records.filter(row =>
+        this.cuts.some(cut => cut.since === row.cut || cutAt(cut, row.endedAt)),
+      );
       if (this.cuts.length === 0 || !live()) return 0;
       const cutOf = (reading: PickupReading | undefined): Cut | undefined =>
         this.cuts.find(cut => inWindow(cut, this.ports.nowMs()) && cutTurn(cut, reading));
@@ -186,6 +194,7 @@ export class OutagePickup {
           ferret: candidate.id,
           launch: candidate.launch!,
           cut: cut.since,
+          endedAt: candidate.endedAt!,
           sendId: old?.sendId ?? this.ports.sendId(),
           attemptedAt: this.ports.nowMs(),
           accepted: false,

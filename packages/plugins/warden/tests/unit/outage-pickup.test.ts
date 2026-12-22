@@ -382,6 +382,44 @@ describe('identities, stable ids and receipts live in memory', () => {
     should(await pickup.batch()).equal(0);
     should(w.calls).eql(['f1', 'f1']);
   });
+  it('never sends the same ended turn twice across overlapping cuts of one run', async () => {
+    const w = world();
+    const pickup = w.run();
+    should(await pickup.batch()).equal(1);
+    w.cut({ since: SINCE + 200, until: UNTIL + 1 });
+    w.time(UNTIL + 10_000);
+    should(await pickup.batch()).equal(0);
+    should(w.calls).eql(['f1']);
+  });
+  it('r4: a backward clock step keeps the cut and its records, so the same ended turn is never sent twice', async () => {
+    const w = world();
+    const pickup = w.run();
+    should(await pickup.batch()).equal(1);
+    // The wall clock steps back before the cut closed: nothing is sent, and nothing is forgotten.
+    w.time(UNTIL - 5_000);
+    should(await pickup.batch()).equal(0);
+    // It passes the close again, well past the wave gap: the same ended turn is not sent a second time.
+    w.time(UNTIL + 30_000);
+    should(await pickup.batch()).equal(0);
+    should(w.calls).eql(['f1']);
+    should(w.sendIds).eql(['send-1']);
+  });
+  it("r4b d: one ended turn owed by TWO cuts is sent once, even after the first cut's window is over", async () => {
+    const w = world();
+    // The turn ended just before cut 1 closed; the continue is queued, so the same ended turn is still shown.
+    w.reads.set('f1', { ...ready(), endedAt: UNTIL - 10_000 });
+    const pickup = w.run();
+    should(await pickup.batch()).equal(1);
+    // The link drops again within the 60 s margin: cut 2 covers the same ended turn.
+    w.cut({ since: UNTIL + 30_000, until: UNTIL + 50_000 });
+    w.time(UNTIL + 60_000);
+    should(await pickup.batch()).equal(0);
+    // Cut 1's window is over, cut 2's is still open: the same turn is still not sent a second time.
+    w.time(UNTIL + 640_000);
+    should(await pickup.batch()).equal(0);
+    should(w.calls).eql(['f1']);
+    should(w.sendIds).eql(['send-1']);
+  });
   it('r4b a: a cut dropped after its window is never taken again when the clock goes back into it', async () => {
     const w = world();
     const pickup = w.run();
