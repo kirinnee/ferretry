@@ -125,7 +125,7 @@ const runtime = new ShellRuntime({
   connect: connector({ crypto, claims: registered.claims, carriers: registered.carriers, direct }),
   passkey: () => passkey.passkey,
   daemonless: { views: daemonless.views, location: () => window.location.href },
-  ...browserDeviceStores(window, now), // sealed held reads and Device Sync's copy, one store per daemon (none where IndexedDB is refused)
+  ...browserDeviceStores(window, now), // sealed held reads, Device Sync's copy and unsaved file drafts, one store per daemon (none where IndexedDB is refused)
   onVisible: whenBackOnScreen(document),
   address: window, // the declared fragments leave the address bar here, before the first render (S3)
   notificationOpens: browserNotificationOpens(window, navigator), // held before React mounts: a tap is never lost (S6)

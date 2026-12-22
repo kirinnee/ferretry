@@ -31,6 +31,7 @@ import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.t
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
 import { useFsResource } from './files-resource.ts';
 import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files-tab-model.ts';
+import { FileDraftOffer } from './file-draft-notice.tsx';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
 import { langFromPath } from './seams.tsx';
@@ -143,6 +144,13 @@ export const useFileInstanceSurface = ({
 
   const draft = useDraft(drafts, tab?.path ?? '');
   const [whyOpen, setWhyOpen] = useState(false);
+  // Why Edit did not begin: a draft the device kept for this file has not been checked with the machine yet.
+  // Kept with the PATH it was said about, so it never shows on another file; and the Edit press is busy while the machine is asked.
+  const [editHeld, setEditHeld] = useState<string | null>(null);
+  const [editWait, setEditWait] = useState<string | null>(null);
+  // The file on screen now: an Edit press that was waiting on the machine does nothing once the person has gone to another file.
+  const shownPath = useRef<string | undefined>(undefined);
+  shownPath.current = tab?.path;
   // A device that may read but not change files is told so BEFORE it types, not after: the grant is read the way every other change control reads it.
   const authority = useViewPlace()?.authority('filesystem', 'configure');
   const grantWhy =
@@ -161,7 +169,26 @@ export const useFileInstanceSurface = ({
 
   const startEdit = (): void => {
     if (offer.kind !== 'edit') return;
-    drafts.begin(scope, tab.path, offer.content, offer.version);
+    const { path } = tab;
+    const { content, version } = offer;
+    if (editWait === path) return;
+    setEditHeld(null);
+    setEditWait(path);
+    // A draft the device kept for this file comes first, and a kept draft the machine has not answered for is asked about again
+    // before anything begins: Edit never starts a new draft over text this device holds.
+    void drafts.prepareEdit(path).then(
+      next => {
+        setEditWait(current => (current === path ? null : current));
+        if (shownPath.current !== path) return;
+        if (next === 'offered') drafts.continueEditing(path);
+        else if (next === 'clear') drafts.begin(scope, path, content, version);
+        else setEditHeld(path);
+      },
+      () => {
+        setEditWait(current => (current === path ? null : current));
+        setEditHeld(path);
+      },
+    );
   };
 
   const bar = (
@@ -184,6 +211,7 @@ export const useFileInstanceSurface = ({
           <EditButton
             onPress={() => (offer.kind === 'edit' ? startEdit() : setWhyOpen(open => !open))}
             why={offer.kind === 'read-only' ? offer.why : undefined}
+            busy={editWait === tab.path}
           />
         )}
         {draft === undefined && tab.selection && (
@@ -235,6 +263,13 @@ export const useFileInstanceSurface = ({
   const notice =
     draft !== undefined ? null : (
       <>
+        <FileDraftOffer registry={drafts} path={tab.path} discardAsk={discardAsk} />
+        {editHeld === tab.path && (
+          <Note tone="warn" role="status">
+            A draft kept on this device for this file could not be checked with the machine just now, so Edit did not
+            start a new one over it. Try Edit again in a moment.
+          </Note>
+        )}
         {whyOpen && offer.kind === 'read-only' && <Note role="status">{offer.why}</Note>}
         <StaleNotice
           dismissible
