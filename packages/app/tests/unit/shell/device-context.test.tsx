@@ -260,12 +260,13 @@ describe('the page theme switch', () => {
     await press('End');
     expect(themes.snapshot().palette).toBe(PALETTES[PALETTES.length - 1]?.id as PaletteId);
     await press('Home');
-    expect(themes.snapshot().palette).toBe('studio');
+    // The look a device starts with stands first in the row.
+    expect(themes.snapshot().palette).toBe(PALETTES[0]?.id as PaletteId);
     await press('x');
-    expect(themes.snapshot().palette).toBe('studio');
+    expect(themes.snapshot().palette).toBe(PALETTES[0]?.id as PaletteId);
     // The frame after a family change re-reveals the focused card.
     await interact(() => new Promise(resolve => setTimeout(resolve, 30)));
-    expect((document.activeElement as HTMLInputElement).dataset.pickPalette).toBe('studio');
+    expect((document.activeElement as HTMLInputElement).dataset.pickPalette).toBe(PALETTES[0]?.id);
   });
 
   test('picks the style and the palette apart, without closing', async () => {
