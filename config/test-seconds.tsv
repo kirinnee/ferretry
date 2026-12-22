@@ -6650,7 +6650,9 @@ int	0.0	packages/plugins/accounts/tests/integration/daemon/adapters-wiring.test.
 int	0.0	packages/plugins/accounts/tests/integration/daemon/grants-composed.test.ts
 int	3.8	packages/plugins/accounts/tests/integration/daemon/identity-edges-chrome.test.ts
 int	0.1	packages/plugins/accounts/tests/integration/daemon/identity-links-graph.test.ts
-int	32.3	packages/plugins/accounts/tests/integration/daemon/identity-recovery-chrome.test.ts
+int	17.2	packages/plugins/accounts/tests/integration/daemon/identity-recovery-chrome.test.ts
+int	16.7	packages/plugins/accounts/tests/integration/daemon/identity-recovery-guards-chrome.test.ts
+int	12.5	packages/plugins/accounts/tests/integration/daemon/password-limits-chrome.test.ts
 int	0.0	packages/plugins/accounts/tests/integration/daemon/pending-reads.test.ts
 int	0.0	packages/plugins/accounts/tests/integration/daemon/phone-approval/adapters.test.ts
 int	0.0	packages/plugins/accounts/tests/integration/daemon/registry-run-adapters.test.ts
