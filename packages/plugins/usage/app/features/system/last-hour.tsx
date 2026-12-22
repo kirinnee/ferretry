@@ -11,14 +11,29 @@ type Rows = SystemView['history'];
 
 const percent = (value: number): string => `${String(Math.round(value))}%`;
 
+/** A time under the chart without AM or PM ("6:27"): three charts side by side have no room for more, and the readout says the whole time. */
+function axisTime(epochMs: number, zone: string): string {
+  const parts = new Intl.DateTimeFormat(undefined, {
+    timeZone: zone,
+    hour: 'numeric',
+    minute: '2-digit',
+  }).formatToParts(epochMs);
+  return parts
+    .filter(part => part.type !== 'dayPeriod')
+    .map(part => part.value)
+    .join('')
+    .trim();
+}
+
 /** One chart's points: `pick` takes the reading out of a row (a share, or load per core), shown as a percentage. */
 function pointsOf(rows: Rows, pick: (row: Rows[number]) => number | null, zone: string): MetricChartPoint[] {
   return rows.map(row => {
     const reading = pick(row);
-    const label = clockText(Date.parse(row.at), zone, { seconds: false, day: false });
+    const time = clockText(Date.parse(row.at), zone, { seconds: false, day: false });
+    const label = axisTime(Date.parse(row.at), zone);
     return reading === null
-      ? { key: row.at, label, values: [0], flagged: true, readout: `${label} · not read` }
-      : { key: row.at, label, values: [reading * 100] };
+      ? { key: row.at, label, values: [0], flagged: true, readout: `${time} · not read` }
+      : { key: row.at, label, values: [reading * 100], readout: `${time} · ${percent(reading * 100)}` };
   });
 }
 
