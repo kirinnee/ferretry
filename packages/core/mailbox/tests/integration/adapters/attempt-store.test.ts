@@ -4,7 +4,7 @@ import should from 'should';
 import { instantFromEpochMs } from '@ferretry/std';
 import { AttemptsFile } from '../../../contract/attempts.state.ts';
 import { AttemptStateStore } from '../../../daemon/adapters/attempt-store.ts';
-import { moveAttempt, newEntry, startAttempt, type SendEntry } from '../../../daemon/lib/attempts/index.ts';
+import { moveAttempt, newEntry, startAttempt, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 
 const subject = 'ferret-a';
 const at = instantFromEpochMs(1_000);
@@ -31,6 +31,28 @@ const world = () => {
 };
 const lineCount = (folder: MemoryStateFolder): number =>
   (folder.raw(AttemptsFile, subject) ?? '').split('\n').filter(line => line.length > 0).length;
+
+it('retains a post-hand source gap through compaction and a checked reopen', async () => {
+  const { state } = world();
+  const store = await AttemptStateStore.open(state, subject);
+  const started = startAttempt(newEntry('invented-gap', 'Invented words.', ['typed']), at);
+  if (!started.ok) throw new Error(started.error);
+  const prepared = started.value;
+  const result = moveAttempt(prepared, 1, 'handed', at);
+  if (!result.ok) throw new Error(result.error);
+  const entry = {
+    ...result.value,
+    words: 'invented-gap-claim',
+    attempts: result.value.attempts.map(attempt => ({ ...attempt, handedOrder: 1 })),
+  };
+  await store.put(entry);
+  await store.putGroup([], undefined, undefined, undefined, 2);
+  for (let index = 0; index < 202; index += 1) await store.put(entry);
+  const reopened = await AttemptStateStore.open(state, subject);
+  should((await reopened.snapshot()).sourceGapThrough).equal(2);
+  should((await reopened.get('invented-gap'))?.attempts[0]?.handedOrder).equal(1);
+  should((await reopened.get('invented-gap'))?.words).be.a.String();
+});
 
 describe('AttemptStateStore', () => {
   it('should keep what was put and read it back after a reopen', async () => {

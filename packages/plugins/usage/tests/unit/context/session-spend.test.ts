@@ -166,6 +166,18 @@ describe('session spend, answered from memory', () => {
     expect((spend as { cost: unknown }).cost).toMatchObject({ unpricedCalls: expect.any(Number) });
   });
 
+  test('keeps the cost cells of what it read, so a rolling sum is answered from memory too', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    expect(w.reader.windowsOf('a')).toBeUndefined();
+    await w.settle();
+    const cells = w.reader.windowsOf('a');
+    expect(cells?.evictedThrough).toBeUndefined();
+    expect(Object.values(cells?.windows ?? {}).reduce((calls, cell) => calls + cell.calls, 0)).toBe(1);
+    expect(w.reader.windowsOf('never-asked')).toBeUndefined();
+  });
+
   test('is the very number the Context view shows for the ferret', async () => {
     const w = new World();
     w.sizes.set('a', 12 * MiB);

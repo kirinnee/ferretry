@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { type LaunchSpec, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor, state } from '@ferretry/kernel/host';
+import { ownTranscriptRoots } from '../../../../core/kernel/host/hosted/adapters/real.ts';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import { CODEX_AGENT_HOMES, CODEX_HISTORY_ENTRIES, CODEX_HISTORY_POOL, CODEX_ROLLOUTS } from '../../contract/index.ts';
@@ -107,10 +108,35 @@ async function world(options: { historyHome?: () => Promise<string | undefined> 
     await mkdir(join(agent(ferret), relative, '..'), { recursive: true });
     await writeFile(join(agent(ferret), relative), text);
   };
-  return { rollouts, agent, pool, owner, specOf, pooled, write, time };
+  return { rollouts, kernel, home, agent, pool, owner, specOf, pooled, write, time };
 }
 
 describe('Codex rollouts through the shared pool', () => {
+  test('committedLength is the length of the one file a resume appends to, and nothing on any doubt', async () => {
+    const w = await world();
+    await w.pooled();
+    const text = `${header(A, w.agent('f1'))}${said('from f1')}`;
+    await w.write('f1', nameOf(A), text);
+
+    // Another ferret resumes it through the pool: the file's own byte length, before the resumed process writes to it.
+    expect(await w.rollouts.committedLength('f2' as FerretId, A)).toBe(Buffer.byteLength(text));
+    // None named: no position. A root that cannot be placed: no position, and nothing throws (a launch never fails over it).
+    expect(await w.rollouts.committedLength('f2' as FerretId, C)).toBeUndefined();
+    const unplaceable = {
+      ...w.kernel,
+      roots: {
+        root: () => {
+          throw new Error('no such root');
+        },
+      },
+    } as unknown as KernelPorts;
+    const broken = new CodexRollouts(unplaceable, async () => undefined);
+    expect(await broken.committedLength('f2' as FerretId, A)).toBeUndefined();
+    // Two files for one conversation have no one length to start from.
+    await w.write('f1', nameOf(A, '2026/11/15'), text);
+    expect(await w.rollouts.committedLength('f2' as FerretId, A)).toBeUndefined();
+  });
+
   test('has finds a conversation another ferret wrote, and proves an unknown one absent', async () => {
     const w = await world();
     await w.pooled();
@@ -139,6 +165,12 @@ describe('Codex rollouts through the shared pool', () => {
     expect(await w.rollouts.provedConversation('f2' as FerretId)).toMatchObject({ id: B });
     expect((await w.rollouts.transcript.read('f1' as FerretId)).map(entry => entry.text)).toEqual(['from f1']);
     expect((await w.rollouts.transcript.read('f2' as FerretId)).map(entry => entry.text)).toEqual(['from f2']);
+    // The Tail host (the chat and voice read from it) may open the very file the roster names, and nothing else of the pool.
+    const stamp = await w.rollouts.stamp('f1' as FerretId);
+    const readable = (file: string): boolean =>
+      ownTranscriptRoots(join(w.owner, '..'), w.home).some(root => file.startsWith(`${root}/`));
+    expect(readable(stamp?.file ?? '')).toBe(true);
+    expect(readable(w.pool('history.jsonl'))).toBe(false);
   });
 
   test('a rollout that existed before the launch, even one carrying the marker, is the baseline and not this launch’s', async () => {

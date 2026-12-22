@@ -5,6 +5,7 @@ import {
   type CapabilityGrants,
   decideCapability,
   type GrantEvaluation,
+  CAPABILITIES,
   STEP_UP_ACTS,
 } from '@ferretry/core-gate/contract';
 import manifest from '../../manifest.ts';
@@ -14,8 +15,20 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route and the four copy-save routes", () => {
-    expect(routes).toHaveLength(81);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the SSH key grant and plan routes, the owner reveal and export routes, the four import routes and the registry-run route", () => {
+    expect(routes).toHaveLength(88);
+  });
+  test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
+    for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {
+      const read = routes.find(entry => entry.key === key);
+      expect(read).toMatchObject({
+        minimum: 'operator',
+        caller: 'person',
+        noStore: true,
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+      });
+      expect(read?.audit).toHaveProperty('skip');
+    }
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -32,15 +45,17 @@ describe('accounts manifest', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
     expect(manifest.actions.cli.some(entry => entry.verb.startsWith('secret'))).toBe(false);
   });
-  test('only the hint and the ssh plan are ferret routes; every other account route is a person on the operator minimum', () => {
+  test('only the hint, the ssh plan and the registry-run route (W3-3a) are ferret routes; every other account route is a person on the operator minimum', () => {
     const ferretRoutes = routes.filter(entry => entry.caller === 'any').map(entry => entry.key);
-    expect(ferretRoutes).toEqual(['POST /v1/ssh-plan', 'GET /v1/accounts/hint']);
+    expect(ferretRoutes).toEqual(['POST /v1/ssh-plan', 'GET /v1/accounts/hint', 'POST /v1/account-run']);
     for (const entry of routes) expect(entry.minimum).toBe('operator');
   });
   test('I178 login routes need secrets use to list and secrets configure to change, and each change is a kept secrets.changed', () => {
     const login = routes.filter(
       entry =>
         entry.key.includes(' /v1/accounts') &&
+        entry.key !== 'POST /v1/accounts/:id/reveal' &&
+        entry.key !== 'POST /v1/accounts/export' &&
         !entry.key.includes('/sign-in-rules/') &&
         !entry.key.includes('/switch/stage') &&
         !entry.key.includes('/switch/codes'),

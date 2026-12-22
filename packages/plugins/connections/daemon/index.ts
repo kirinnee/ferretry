@@ -674,7 +674,8 @@ function relayBootTrail(
   return lines;
 }
 /** The production session opener: the Kernel calls `proved` only after it verified a device or member proof. */
-export const openKernelSession: OpenCarrierSession = (layer, key, peer, proved) => layer.open(key, { ...peer, proved });
+export const openKernelSession: OpenCarrierSession = (layer, key, peer, proved, guest) =>
+  layer.open(key, { ...peer, proved, ...(guest === undefined ? {} : { guest }) });
 export function kernelConnectionBindings(kernel: KernelPorts): ConnectionBindings {
   const config = kernel.config.file(configFile);
   return {

@@ -448,6 +448,25 @@ describe('a new ferret in an archived project', () => {
     }
   });
 
+  test('a hand-made worktree of a LIVE repository under an archived broad project is allowed; of an archived one under a live broad project is refused', async () => {
+    const wideLive = project('44444444-4444-4444-8444-444444444444', '/home/k');
+    const wideArchived = project('55555555-5555-4555-8555-555555555555', '/home/k', { archivedAt });
+    const liveRepo = project('66666666-6666-4666-8666-666666666666', '/work/repo', {
+      git: { commonDirectory: '/work/repo/.git' },
+    });
+    const oldRepo = project('77777777-7777-4777-8777-777777777777', '/work/oldrepo', {
+      archivedAt,
+      git: { commonDirectory: '/work/oldrepo/.git' },
+    });
+    const at = (list: readonly ProjectInfo[], common: string) =>
+      archivedStartDecision(list, { folder: '/home/k/scratch/wt', by: 'owner' }, async () => common);
+    expect((await at([wideArchived, liveRepo], '/work/repo/.git')).allow).toBe(true);
+    expect(await at([wideLive, oldRepo], '/work/oldrepo/.git')).toEqual({
+      allow: false,
+      reason: archivedStartMessage(oldRepo),
+    });
+  });
+
   test('is allowed in a worktree of a live repository or of none, and asks Git only when a project is archived', async () => {
     expect((await decide({ folder: '/home/owner/scratch/x', by: 'owner' }, async () => '/other/.git')).allow).toBe(
       true,

@@ -166,6 +166,28 @@ describe('McpSignInSheet — coming back by itself', () => {
     expect(opened.channels[0]?.posted).toEqual([]);
   });
 
+  it('keeps a pasted credential out of the whole sheet once the daemon refuses the address', async () => {
+    // FAKE credential: a made-up authorization code, never a real one.
+    const FAKE = 'FAKE-pasted-credential-0001';
+    const refused = `${CALLBACK}?error=unauthorized_client&error_description=${FAKE}`;
+    const opened = await open({
+      [FLOW]: new DaemonCallError(409, 'conflict', 'That address is for a different sign-in.'),
+    });
+    await click(opened.root, '[data-mcp-sign-in-paste-disclosure] summary');
+    await type(opened.root, 'textarea[name="mcp-sign-in-address"]', refused);
+    await click(opened.root, '[data-mcp-sign-in-paste] button[type="submit"]');
+
+    expect(opened.calls[0]?.body).toEqual({ callback: refused });
+    expect(text(opened.root, '[data-mcp-sign-in-refusal]')).toBe('That address is for a different sign-in.');
+    expect(pastedValue(opened.root)).toBe('');
+    // The refusal is up and the credential is nowhere in the rendered sheet: not in its text, its markup, or any field.
+    expect(opened.root.textContent).not.toContain(FAKE);
+    expect(opened.root.innerHTML).not.toContain(FAKE);
+    for (const field of opened.root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea'))
+      expect(field.value).not.toContain(FAKE);
+    expect(JSON.stringify(opened.channels[0]?.posted)).not.toContain(FAKE);
+  });
+
   it('sends nothing for an empty box', async () => {
     const opened = await open({});
     await type(opened.root, 'textarea[name="mcp-sign-in-address"]', '   ');

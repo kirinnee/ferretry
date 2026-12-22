@@ -2,12 +2,12 @@ import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gate, refusal, repository } from './release-guards-kit.ts';
 
 // The model feed's rules in scripts/validate/release-guards.sh (section 4c). Each test breaks one promise in a throwaway
 // copy of the real workflows.
 setDefaultTimeout(120_000);
 
-const repository = join(import.meta.dir, '../..');
 const workflow = '.github/workflows/model-feed.yaml';
 const keyWorkflow = '.github/workflows/model-feed-key.yaml';
 const scratch: string[] = [];
@@ -33,45 +33,38 @@ function edit(file: string, from: string, to: string): void {
   writeFileSync(file, after);
 }
 
-function gate(directory: string) {
-  const result = Bun.spawnSync(['bash', join(repository, 'scripts/validate/release-guards.sh'), '--root', directory], {
-    env: process.env,
-  });
-  return { status: result.exitCode, err: result.stderr.toString() };
-}
-
-function refused(mutate: (file: string) => void, message: string, target: string = workflow): void {
-  const result = gate(checkout(mutate, target));
+async function refused(mutate: (file: string) => void, message: string, target: string = workflow): Promise<void> {
+  const result = await refusal(checkout(mutate, target), [message]);
   expect(result.status).toBe(1);
   expect(result.err).toContain(message);
 }
 
-describe('the model feed workflow (model-feed.yaml)', () => {
-  test('this checkout passes', () => {
-    expect(gate(checkout())).toMatchObject({ status: 0 });
+describe.concurrent('the model feed workflow (model-feed.yaml)', () => {
+  test('this checkout passes', async () => {
+    expect(await gate(checkout())).toMatchObject({ status: 0 });
   });
 
-  test('a schedule is refused: it would fire only from the default branch, so it would never run', () => {
-    refused(
+  test('a schedule is refused: it would fire only from the default branch, so it would never run', async () => {
+    await refused(
       file => edit(file, 'on:\n  push:\n', "on:\n  schedule:\n    - cron: '23 * * * *'\n  push:\n"),
       'must be triggered only by workflow_dispatch and a push to rebuild/5.0-after',
     );
   });
 
-  test('a push trigger on another branch is refused', () => {
-    refused(
+  test('a push trigger on another branch is refused', async () => {
+    await refused(
       file => edit(file, 'branches: [rebuild/5.0-after]', 'branches: [rebuild/5.0-after, main]'),
       'must be triggered only by workflow_dispatch and a push to rebuild/5.0-after',
     );
   });
 
-  test('a job that does not open with the branch, or adds a top-level OR, is refused', () => {
+  test('a job that does not open with the branch, or adds a top-level OR, is refused', async () => {
     const message = "must open its if with github.ref == 'refs/heads/rebuild/5.0-after'";
-    refused(
+    await refused(
       file => edit(file, "    if: github.ref == 'refs/heads/rebuild/5.0-after'\n    outputs:", '    outputs:'),
       message,
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -82,12 +75,12 @@ describe('the model feed workflow (model-feed.yaml)', () => {
     );
   });
 
-  test('the clock must wait on its own environment and hold no secret', () => {
-    refused(
+  test('the clock must wait on its own environment and hold no secret', async () => {
+    await refused(
       file => edit(file, '      name: model-feed-clock\n', '      name: model-feed\n'),
       'only sign (model-feed), deploy (pwa-deploy-try) and clock (model-feed-clock) may use an environment',
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -98,8 +91,8 @@ describe('the model feed workflow (model-feed.yaml)', () => {
     );
   });
 
-  test('only the clock may write, and only actions', () => {
-    refused(
+  test('only the clock may write, and only actions', async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -108,7 +101,7 @@ describe('the model feed workflow (model-feed.yaml)', () => {
         ),
       'only the clock may write',
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -120,9 +113,9 @@ describe('the model feed workflow (model-feed.yaml)', () => {
   });
 });
 
-describe('the model feed deploy job reuses the try environment and nothing wider', () => {
-  test('a deploy that goes back to the old feed environment is refused', () => {
-    refused(
+describe.concurrent('the model feed deploy job reuses the try environment and nothing wider', () => {
+  test('a deploy that goes back to the old feed environment is refused', async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -133,8 +126,8 @@ describe('the model feed deploy job reuses the try environment and nothing wider
     );
   });
 
-  test('a deploy that reads the repository-level token, or has a checkout, is refused', () => {
-    refused(
+  test('a deploy that reads the repository-level token, or has a checkout, is refused', async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -143,7 +136,7 @@ describe('the model feed deploy job reuses the try environment and nothing wider
         ),
       'the deploy job may read only secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN and secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID',
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -155,13 +148,13 @@ describe('the model feed deploy job reuses the try environment and nothing wider
   });
 });
 
-describe('the one-time key workflow (model-feed-key.yaml)', () => {
-  test('this checkout passes', () => {
-    expect(gate(checkout(() => {}, keyWorkflow))).toMatchObject({ status: 0 });
+describe.concurrent('the one-time key workflow (model-feed-key.yaml)', () => {
+  test('this checkout passes', async () => {
+    expect(await gate(checkout(() => {}, keyWorkflow))).toMatchObject({ status: 0 });
   });
 
-  test('a seal with a checkout is refused', () => {
-    refused(
+  test('a seal with a checkout is refused', async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -173,8 +166,8 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
     );
   });
 
-  test('a seal that reads a secret, or uses an environment, is refused', () => {
-    refused(
+  test('a seal that reads a secret, or uses an environment, is refused', async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -184,7 +177,7 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
       'seal must have no checkout, no environment and no secret',
       keyWorkflow,
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -196,8 +189,8 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
     );
   });
 
-  test("GitHub's public key taken from an input, or overridden inside seal, is refused", () => {
-    refused(
+  test("GitHub's public key taken from an input, or overridden inside seal, is refused", async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -207,7 +200,7 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
       'GITHUB_SECRETS_KEY_ID and GITHUB_SECRETS_PUBLIC_KEY must be pinned literals at workflow level',
       keyWorkflow,
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -219,8 +212,8 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
     );
   });
 
-  test('a job that does not open with the ref and the dispatch guard, or a pull_request trigger, is refused', () => {
-    refused(
+  test('a job that does not open with the ref and the dispatch guard, or a pull_request trigger, is refused', async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -230,16 +223,16 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
       "must open its if with github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'",
       keyWorkflow,
     );
-    refused(
+    await refused(
       file => edit(file, 'on:\n  push:\n', 'on:\n  pull_request:\n  push:\n'),
       'must be triggered only by workflow_dispatch and a push to rebuild/5.0-after',
       keyWorkflow,
     );
   });
 
-  test('a verify that reads another secret, has a checkout, or hands the key step a write token is refused', () => {
+  test('a verify that reads another secret, has a checkout, or hands the key step a write token is refused', async () => {
     const message = 'verify must use the model-feed environment, read only secrets.MODEL_FEED_SIGNING_KEY';
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -249,7 +242,7 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
       message,
       keyWorkflow,
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -259,7 +252,7 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
       message,
       keyWorkflow,
     );
-    refused(
+    await refused(
       file =>
         edit(
           file,
@@ -271,8 +264,8 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
     );
   });
 
-  test('a verify that drops attestations: read (gh attestation verify needs it) is refused', () => {
-    refused(
+  test('a verify that drops attestations: read (gh attestation verify needs it) is refused', async () => {
+    await refused(
       file =>
         edit(
           file,
@@ -284,8 +277,8 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
     );
   });
 
-  test('an expression interpolated into a script is refused', () => {
-    refused(
+  test('an expression interpolated into a script is refused', async () => {
+    await refused(
       file =>
         edit(
           file,

@@ -18,6 +18,7 @@ import { builtInPresets } from '../daemon/lib/presets/catalog.ts';
 
 const BUILT_INS_FILE = resolve(import.meta.dir, '..', 'daemon', 'lib', 'built-ins.json');
 const ENV_NAMES_FILE = resolve(import.meta.dir, '..', 'contract', 'preset-env-names.json');
+const SHIPPED_VIEWS_FILE = resolve(import.meta.dir, '..', 'contract', 'testing', 'shipped-model-catalogs.json');
 
 /** What the shipped YAML parses to NOW: the value the file must hold. Parses every file. */
 export function parsedBuiltIns(): BuiltIns {
@@ -42,6 +43,27 @@ export function presetEnvNames(presets: BuiltIns['presets']): readonly string[] 
   return [...new Set([...names, ...families])].sort();
 }
 
+/**
+ * The shipped model catalogs in the shape a consumer's picker reads (id, label, each CLI's models with the value a CLI is
+ * handed, tier, efforts and window): the real lists for OTHER packages' tests, which reach Logins only through
+ * `contract/testing` (`SHIPPED_MODEL_CATALOGS`).
+ */
+function shippedCatalogViews(models: BuiltIns['models']) {
+  const entry = (model: NonNullable<BuiltIns['models'][string]['claude']>['models'][number]) => ({
+    id: `${model.id}${model.suffix ?? ''}`,
+    label: model.label,
+    tier: model.tier,
+    efforts: [...model.efforts],
+    ...(model.context === undefined ? {} : { context: model.context }),
+  });
+  return Object.entries(models).map(([id, catalog]) => ({
+    id,
+    label: catalog.label,
+    ...(catalog.claude === undefined ? {} : { claude: catalog.claude.models.map(entry) }),
+    ...(catalog.codex === undefined ? {} : { codex: catalog.codex.models.map(entry) }),
+  }));
+}
+
 /** Whether `file` holds `expected` (values, not formatting); an unreadable or unparseable file does not. */
 function holds(file: string, expected: unknown): boolean {
   try {
@@ -52,9 +74,17 @@ function holds(file: string, expected: unknown): boolean {
 }
 
 /** Whether both files on disk hold exactly what the shipped YAML parses to now (values, not formatting). */
-export function builtInsFresh(file: string = BUILT_INS_FILE, namesFile: string = ENV_NAMES_FILE): boolean {
+export function builtInsFresh(
+  file: string = BUILT_INS_FILE,
+  namesFile: string = ENV_NAMES_FILE,
+  viewsFile: string = SHIPPED_VIEWS_FILE,
+): boolean {
   const parsed = parsedBuiltIns();
-  return holds(file, parsed) && holds(namesFile, presetEnvNames(parsed.presets));
+  return (
+    holds(file, parsed) &&
+    holds(namesFile, presetEnvNames(parsed.presets)) &&
+    holds(viewsFile, shippedCatalogViews(parsed.models))
+  );
 }
 
 if (import.meta.main) {
@@ -74,7 +104,8 @@ if (import.meta.main) {
   const parsed = parsedBuiltIns();
   writeFileSync(BUILT_INS_FILE, builtInsText(parsed));
   writeFileSync(ENV_NAMES_FILE, `${JSON.stringify(presetEnvNames(parsed.presets), null, 2)}\n`);
-  const biome = spawnSync('biome', ['format', '--write', BUILT_INS_FILE, ENV_NAMES_FILE], {
+  writeFileSync(SHIPPED_VIEWS_FILE, `${JSON.stringify(shippedCatalogViews(parsed.models), null, 2)}\n`);
+  const biome = spawnSync('biome', ['format', '--write', BUILT_INS_FILE, ENV_NAMES_FILE, SHIPPED_VIEWS_FILE], {
     cwd: join(import.meta.dir, '..', '..', '..', '..'),
     stdio: 'inherit',
   });

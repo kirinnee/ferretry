@@ -23,7 +23,7 @@ const anchor = (file: ContentFile, root: string): ContentFile =>
   typeof file === 'string' ? (isAbsolute(file) ? file : resolve(root, file)) : file;
 
 /** `config` with every relative content glob resolved against `root` (the directory the config file lives in). */
-export function anchoredTailwindConfig(config: Config, root: string): Config {
+function anchoredTailwindConfig(config: Config, root: string): Config {
   const { content } = config;
   const files = Array.isArray(content) ? content : content.files;
   return { ...config, content: { files: files.map(file => anchor(file, root)) } };

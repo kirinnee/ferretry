@@ -216,7 +216,9 @@ export function planDelivery(
     .map(message => ({ message, label: effectiveLabel(message, view.target, settings) }));
   if (ferrets.some(entry => isDue(entry.message, entry.label, view.target, instant))) {
     // The kill switch is today's queue: one turn per message.
-    const members = ferrets.slice(0, settings.coalesce ? Math.max(1, settings.batchMax) : 1);
+    const retry = ferrets.findIndex(entry => entry.message.retryOf !== undefined);
+    const maximum = settings.coalesce ? Math.max(1, settings.batchMax) : 1;
+    const members = ferrets.slice(0, retry < 0 ? maximum : Math.min(maximum, Math.max(1, retry)));
     const flushed = members.map(entry => entry.message);
     const [only, ...rest] = flushed;
     return only !== undefined && rest.length === 0

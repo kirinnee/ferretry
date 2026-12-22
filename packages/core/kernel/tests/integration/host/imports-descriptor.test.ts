@@ -13,14 +13,18 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmdirSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle } from '../../../contract/ports.ts';
 import { type HostFs, type OpenedDirectory, nodeFs } from '../../../host/adapters/node-fs.ts';
@@ -30,7 +34,7 @@ import { RootError, rootsPortFor } from '../../../host/roots.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
-  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+  for (const parent of parents.splice(0)) rmSync(parent, { recursive: true, force: true });
 });
 
 const INSIDE = 'INSIDE-FIXTURE-TEXT';
@@ -97,24 +101,25 @@ const disks = {
 };
 
 /** The project `proj` with `a/b/c/f.txt` inside it, and a hostile tree of the same shape outside it for each folder. */
+// Synchronous disk calls: a sweep builds this world dozens of times, and the thread-pool hop of each async call is most of its cost.
 async function world(disk: HostFs = disks.linux()) {
-  const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-imports-descriptor-`));
+  const parent = realpathSync(mkdtempSync(`${tmpdir()}/fy-imports-descriptor-`));
   parents.push(parent);
   const home = `${parent}/home`;
   const proj = `${parent}/ws/proj`;
   const scoped = `${proj}/a/b/c`;
-  await mkdir(`${home}/state`, { recursive: true, mode: 0o700 });
-  await mkdir(scoped, { recursive: true });
-  await writeFile(`${scoped}/f.txt`, INSIDE);
+  mkdirSync(`${home}/state`, { recursive: true, mode: 0o700 });
+  mkdirSync(scoped, { recursive: true });
+  writeFileSync(`${scoped}/f.txt`, INSIDE);
   const hostile = {
     a: `${parent}/out-a`,
     b: `${parent}/out-b`,
     c: `${parent}/out-c`,
   };
   for (const folder of [`${hostile.a}/b/c`, `${hostile.b}/c`, hostile.c]) {
-    await mkdir(folder, { recursive: true });
-    await writeFile(`${folder}/f.txt`, OUTSIDE);
-    await writeFile(`${folder}/OUTSIDE.txt`, OUTSIDE);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(`${folder}/f.txt`, OUTSIDE);
+    writeFileSync(`${folder}/OUTSIDE.txt`, OUTSIDE);
   }
   const rootFor = (
     fs: HostFs = disk,

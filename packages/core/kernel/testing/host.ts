@@ -5,7 +5,7 @@ import { bunWorkers } from '../host/adapters/process.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { missingFakeSentence } from './missing-fake.ts';
-import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT } from '../contract/ports.ts';
+import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT, type PathsPort } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
 import { insideFence } from '../contract/home.ts';
@@ -2790,10 +2790,12 @@ async function start(world: World): Promise<TestHost> {
               home: () => options.ownerHome ?? '/home/owner',
               bindProgram:
                 options.bindProgram ??
-                (async (path: string) =>
+                (async (path: string, bindingOptions?: Parameters<PathsPort['bindProgram']>[1]) =>
                   await bindProgram(
                     nodeFs(() => 'x'),
                     path,
+                    undefined,
+                    bindingOptions,
                   )),
               // The real lookup (`host/which.ts`) over the test world: an executable is one the test named in
               // `options.executables`, and `PATH` is `options.searchPath`.
@@ -3181,7 +3183,8 @@ async function start(world: World): Promise<TestHost> {
     async request(method, path, init = {}) {
       const request = makeRequest(method, path, init);
       const found = routeTable.lookup(request.method, path);
-      if (found.kind === 'not-found') {
+      const memberSession = request.principal?.kind === 'member' || request.principal?.kind === 'guest';
+      if (memberSession || found.kind === 'not-found') {
         const member = memberTable.lookup(request.method, path);
         if (member.kind === 'matched') {
           const decision = admission.admitMember({
@@ -3202,7 +3205,11 @@ async function start(world: World): Promise<TestHost> {
             ),
           );
         }
-        return toTestResponse(errorResponse(404, `There is no ${request.method} ${path}.`, 'not_found'));
+        return toTestResponse(
+          memberSession
+            ? errorResponse(403, 'A member session reaches only the shared catalog routes.', 'member_only')
+            : errorResponse(404, `There is no ${request.method} ${path}.`, 'not_found'),
+        );
       }
       if (found.kind === 'method-not-allowed')
         return toTestResponse({
