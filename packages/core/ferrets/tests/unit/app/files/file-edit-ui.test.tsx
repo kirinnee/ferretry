@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
+import { WithViewPlace } from '@ferretry/app/testing';
 import { useDiscardAsk } from '../../../../app/features/files/file-edit-panel.tsx';
 import { draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
@@ -183,7 +184,15 @@ describe('a conflict', () => {
       expect(mounted.container.querySelector('.kt-fs-edit-status')?.textContent).toBe('Changed on disk');
       expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(2);
       expect(draftsFor(view).get('a.ts')?.text).toBe('mine\n');
+      // Use theirs throws the typed text away: it asks first, and Keep editing leaves everything as it was.
       await press(mounted.container, '[data-conflict-theirs]');
+      expect(document.body.querySelector('[data-discard-words]')).not.toBeNull();
+      await interact(() => must(document.body.querySelector<HTMLElement>('[data-discard-keep]'), 'keep').click());
+      await settle();
+      expect(draftsFor(view).get('a.ts')).toMatchObject({ phase: 'conflict', text: 'mine\n' });
+      await press(mounted.container, '[data-conflict-theirs]');
+      await interact(() => must(document.body.querySelector<HTMLElement>('[data-discard-confirm]'), 'discard').click());
+      await settle();
       expect(mounted.container.querySelector('[data-conflict]')).toBeNull();
       expect(draftsFor(view).get('a.ts')).toMatchObject({ text: 'ferret\n', phase: 'clean' });
     } finally {
@@ -389,6 +398,34 @@ describe('what the review found', () => {
       expect(second.container.querySelector('[data-conflict-merge]')).not.toBeNull();
     } finally {
       await second.unmount();
+    }
+  });
+
+  it("shows an inert Edit with the grant's words, before any typing, on a device that may read but not change files", async () => {
+    const view = scope();
+    const mounted = await mount(
+      <WithViewPlace
+        place={
+          {
+            daemon: 'alpha',
+            machine: 'Alpha',
+            authority: () => ({ kind: 'refused', refusal: 'device-not-granted' }),
+          } as never
+        }
+      >
+        <FilesTab scope={view} />
+      </WithViewPlace>,
+    );
+    await settle();
+    try {
+      await interact(() => byLabel(mounted.container, 'Open file a.ts, 4 B').click());
+      await settle();
+      const button = must(mounted.container.querySelector<HTMLElement>('[data-fs-edit]'), 'the Edit button');
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(button.getAttribute('title')).toContain('--configure');
+      expect(mounted.container.querySelector('.cm-content')).toBeNull();
+    } finally {
+      await mounted.unmount();
     }
   });
 

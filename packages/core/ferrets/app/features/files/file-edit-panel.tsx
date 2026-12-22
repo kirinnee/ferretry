@@ -357,6 +357,12 @@ const ConflictView = ({
     merged.current = original ?? merged.current;
   };
   const mine = registry.get(path)?.text ?? state.text;
+  // Their text replaces everything typed: asked first unless the two are the same text.
+  const keepTheirs = async (): Promise<void> => {
+    if (theirs !== null && (registry.get(path)?.text ?? '') !== theirs.content && !(await discardAsk.ask([path])))
+      return;
+    registry.keepTheirs(path);
+  };
   return (
     <div className="kt-fs-conflict" data-conflict="">
       <Note tone="warn" role="alert">
@@ -397,7 +403,7 @@ const ConflictView = ({
                   type="button"
                   className="kt-btn kt-btn--sm"
                   data-conflict-theirs=""
-                  onClick={() => registry.keepTheirs(path)}
+                  onClick={() => void keepTheirs()}
                 >
                   Use theirs
                 </button>

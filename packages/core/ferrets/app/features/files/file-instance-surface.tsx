@@ -21,10 +21,10 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { formatCodeReference } from '@ferretry/app';
+import { formatCodeReference, useViewPlace } from '@ferretry/app';
 import { useInputModality } from '@ferretry/app/ui';
 import type { DraftRegistry } from './file-drafts.ts';
-import { editOffer } from './file-edit-model.ts';
+import { editOffer, GRANT_WORDS } from './file-edit-model.ts';
 import { type DiscardAsk, EditActions, EditBody, EditButton, useDraft } from './file-edit-panel.tsx';
 import { fsApi } from './files-api.ts';
 import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
@@ -142,7 +142,13 @@ export const useFileInstanceSurface = ({
 
   const draft = useDraft(drafts, tab?.path ?? '');
   const [whyOpen, setWhyOpen] = useState(false);
-  const offer = editOffer(file.data);
+  // A device that may read but not change files is told so BEFORE it types, not after: the grant is read the way every other change control reads it.
+  const authority = useViewPlace()?.authority('filesystem', 'configure');
+  const grantWhy =
+    authority?.kind === 'refused' && authority.refusal !== 'undetermined' ? GRANT_WORDS[authority.refusal] : undefined;
+  const fileOffer = editOffer(file.data);
+  const offer =
+    fileOffer.kind === 'edit' && grantWhy !== undefined ? ({ kind: 'read-only', why: grantWhy } as const) : fileOffer;
   const resource = diffActive ? diff : file;
   const reload = () => {
     onReloadProbe();

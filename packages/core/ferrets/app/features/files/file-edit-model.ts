@@ -213,6 +213,13 @@ const READ_ONLY_WORDS: Readonly<Record<string, string>> = {
   linked: 'This file has more than one name (a hard link), so a save could change another file too.',
 };
 
+/** Why a device that may read the files but not change them sees no working Edit (the grant's own word: Gate's `filesystem` `configure`). */
+export const GRANT_WORDS: Readonly<Record<'not-granted' | 'device-not-granted', string>> = {
+  'not-granted': 'The operator of this machine has switched off changing files from paired devices.',
+  'device-not-granted':
+    "This device may read this machine's files but has not been given the right to change them. Give it that with `fy device grant <device> filesystem --configure` at the machine.",
+};
+
 /** What the file bar offers for this file: an Edit button with the version a save must send, or the reason there is none. */
 export type EditOffer =
   | { readonly kind: 'edit'; readonly version: string; readonly content: string }

@@ -1126,3 +1126,17 @@ button.kt-fs-row:active {
     display: none;
   }
 }
+
+/* The conflict view's "N unchanged lines" bar, from our own tokens: CodeMirror's default is a light grey that glares in a dark theme,
+   and its two marks draw as empty boxes in some fonts. */
+.kt-fs-merge .cm-collapsedLines {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+}
+
+.kt-fs-merge .cm-collapsedLines::before,
+.kt-fs-merge .cm-collapsedLines::after {
+  content: none;
+}

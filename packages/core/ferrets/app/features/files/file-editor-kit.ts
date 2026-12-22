@@ -70,7 +70,6 @@ const frame = EditorView.theme({
     padding: '0 var(--kt-code-num-gap) 0 var(--kt-code-pad-start)',
     textAlign: 'end',
   },
-  '.cm-gutter': { paddingBlock: 'var(--kt-code-pad-y)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'var(--code-sel-bg)',
   },

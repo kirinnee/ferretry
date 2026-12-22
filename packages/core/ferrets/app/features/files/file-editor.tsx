@@ -55,7 +55,17 @@ export default function FileEditor({ path, initial, onChange, onSave, autoFocus 
       if (live && extension !== null) view.dispatch({ effects: language.reconfigure(extension) });
     });
     if (focus) view.focus();
+    // The keyboard opening shrinks the visible page: the cursor may now be behind it, so it is scrolled into view again (the shell's own
+    // reveal leaves a document-sized editor alone, because the top of the document is not where the cursor is).
+    const keepCursorVisible = (): void => {
+      if (view.hasFocus)
+        view.dispatch({
+          effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest', yMargin: 24 }),
+        });
+    };
+    window.visualViewport?.addEventListener('resize', keepCursorVisible);
     return () => {
+      window.visualViewport?.removeEventListener('resize', keepCursorVisible);
       live = false;
       view.destroy();
     };

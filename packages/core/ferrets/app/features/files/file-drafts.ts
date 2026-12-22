@@ -13,10 +13,11 @@
  */
 import { fsApi } from './files-api.ts';
 import { type EditEvent, type EditState, hasUnsaved, lineEndings, reduceEdit, startEdit } from './file-edit-model.ts';
+import { daemonOfClient } from '@ferretry/app';
 import type { FilesScope } from './scope.ts';
 
 interface Draft {
-  readonly scope: FilesScope;
+  scope: FilesScope;
   state: EditState;
 }
 
@@ -46,6 +47,11 @@ export class DraftRegistry {
   };
 
   readonly snapshot = (): DraftSnapshot => this.#snapshot;
+
+  /** The client of this daemon changed (the device was paired again): a save goes through the CURRENT one. */
+  adopt(scope: FilesScope): void {
+    for (const draft of this.#drafts.values()) draft.scope = scope;
+  }
 
   get(path: string): EditState | undefined {
     return this.#drafts.get(path)?.state;
@@ -215,12 +221,24 @@ export class DraftRegistry {
   }
 }
 
-const registries = new WeakMap<FilesScope['client'], Map<string, DraftRegistry>>();
+const byClient = new WeakMap<FilesScope['client'], Map<string, DraftRegistry>>();
+const byDaemon = new Map<string, DraftRegistry>();
 
-/** The registry of one ferret on one daemon, in page memory beside its client (see the head of this file for why not the workspace). */
+/**
+ * The registry of one ferret on one daemon, in page memory. Keyed by the DAEMON the client talks to when the shell says which (a
+ * device paired again gets a new client for the same daemon and must find its drafts), else by the client itself (a test's).
+ */
 export const draftsFor = (scope: FilesScope): DraftRegistry => {
-  const own = registries.get(scope.client) ?? new Map<string, DraftRegistry>();
-  registries.set(scope.client, own);
+  const daemon = daemonOfClient(scope.client);
+  if (daemon !== undefined) {
+    const key = `${daemon}\n${scope.ferretId}`;
+    const held = byDaemon.get(key) ?? new DraftRegistry();
+    byDaemon.set(key, held);
+    held.adopt(scope);
+    return held;
+  }
+  const own = byClient.get(scope.client) ?? new Map<string, DraftRegistry>();
+  byClient.set(scope.client, own);
   const held = own.get(scope.ferretId);
   if (held !== undefined) return held;
   const made = new DraftRegistry();

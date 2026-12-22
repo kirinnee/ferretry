@@ -159,7 +159,9 @@ export const classifySaveFailure = (error: unknown): SaveOutcome => {
   if ((error as { carrier?: unknown }).carrier === true || error instanceof TypeError)
     return { kind: 'offline', note: 'Could not reach the daemon. Your text is kept; try Save again.' };
   const grant = grantRefusalSentence(error);
-  if (grant !== null) return { kind: 'refused', note: `${grant} Your text is kept.` };
+  // A save is a CHANGE: the grant sentence names the use axis, a save needs configure.
+  if (grant !== null)
+    return { kind: 'refused', note: `${grant.replaceAll('--use', '--configure')} Your text is kept.` };
   const words = REFUSAL_WORDS[code];
   if (words !== undefined) return { kind: 'refused', note: `${words} Your text is kept.` };
   return { kind: 'refused', note: `${describeFsError(error)}. Your text is kept; try Save again.` };

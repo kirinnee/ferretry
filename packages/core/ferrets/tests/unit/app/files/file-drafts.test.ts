@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { classifySaveFailure, resetFsProbes } from '../../../../app/features/files/files-api.ts';
 import { DraftRegistry, draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import '../support/dom.ts';
@@ -144,6 +145,31 @@ describe('saving a draft', () => {
   it('classifies an answer the page cannot read as a refusal, never as a save', () => {
     expect(classifySaveFailure(new Error('boom')).kind).toBe('refused');
     expect(classifySaveFailure(new TypeError('fetch failed')).kind).toBe('offline');
+  });
+});
+
+describe('a device paired again', () => {
+  it('finds its drafts through the new client, and saves through it', async () => {
+    const first = fsClient(() => ({}));
+    const saved: string[] = [];
+    const second = fsClient(() => ({
+      save: input => {
+        saved.push(input.content);
+        return { version: V2 };
+      },
+    }));
+    noteClientDaemon(first, 'alpha');
+    noteClientDaemon(second, 'alpha');
+    const before = draftsFor(scopeOf(first, 'pairing-ferret'));
+    made.push(before);
+    before.begin(scopeOf(first, 'pairing-ferret'), 'a.ts', 'one\n', V1);
+    before.type('a.ts', 'typed\n');
+    // The old client is gone; the new one is a different object for the same daemon.
+    const after = draftsFor(scopeOf(second, 'pairing-ferret'));
+    expect(after).toBe(before);
+    expect(after.get('a.ts')?.text).toBe('typed\n');
+    await after.save('a.ts');
+    expect(saved).toEqual(['typed\n']);
   });
 });
 

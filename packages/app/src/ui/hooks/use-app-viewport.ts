@@ -67,6 +67,10 @@ export const revealInScroller = (
   element: Element,
   overflowY: (node: Element) => string = node => getComputedStyle(node).overflowY,
 ): void => {
+  // A code or rich-text editor (a contenteditable that holds the whole document) is taller than its pane: revealing "the field" would
+  // scroll to the top of the document, away from the cursor. Such an editor scrolls its own cursor into view.
+  const editable = element.getAttribute('contenteditable');
+  if (editable === 'true' || editable === 'plaintext-only' || editable === '') return;
   for (let node = element.parentElement; node !== null; node = node.parentElement) {
     const overflow = overflowY(node);
     if (overflow !== 'auto' && overflow !== 'scroll') continue;
