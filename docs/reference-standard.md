@@ -427,7 +427,7 @@ Rules:
 
 ### Why `+` for projects
 
-A project is the one thing the others already sit in, and it needed a mark that composers never use: `+` has no meaning in a Markdown line beyond a list marker (which needs a space after it), carries no shell quoting (unlike `#`, `*`, `$`, `!`, `&`), and reads as "add" the way todo.txt writes `+project`. `#` was rejected (the old task mark and a Markdown heading), `=` and `*` (Markdown emphasis and setext, and `*` globs). The handle is owned by the daemon (Projects): the app never derives one, a rename keeps up to ten old handles as aliases that are never given to another project (a deleted project's stay taken while its record is kept), and a record written before handles existed is given one at its next read or write.
+A project is the one thing the others already sit in, and it needed a mark that composers never use: `+` has no meaning in a Markdown line beyond a list marker (which needs a space after it), carries no shell quoting (unlike `#`, `*`, `$`, `!`, `&`), and reads as "add" the way todo.txt writes `+project`. `#` was rejected (the old task mark and a Markdown heading), `=` and `*` (Markdown emphasis and setext, and `*` globs). The handle is owned by the daemon (Projects): the app never derives one, a rename keeps up to ten old handles as aliases that are never given to another project (a deleted project's stay taken while its record is kept), and a record written before handles existed is given one at its next read or write. A project keeps its last ten old handles: **after ten more renames the oldest one is free again**, so a very old message may then point at another project that took the name, or stay plain text.
 
 ### Who proves what, per machine
 
