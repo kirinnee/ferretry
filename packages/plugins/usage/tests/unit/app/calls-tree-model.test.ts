@@ -602,6 +602,69 @@ describe('the table of kinds', () => {
   });
 });
 
+describe('a filter hides rows and never changes a number', () => {
+  it('holds on random trees: for every program word, every visible row has the numbers it has without the filter, in both orders', () => {
+    let seed = 21;
+    const next = (): number => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) % 2_147_483_648;
+      return Math.abs(seed) / 2_147_483_648;
+    };
+    const words = ['direnv', 'bash', 'nix', 'bun', 'git', 'rg', 'short'] as const;
+    const numbers = (each: TreeRow): unknown[] => [
+      each.time,
+      each.own,
+      each.cpu,
+      each.memory,
+      each.runs,
+      each.ownFrac,
+      each.waitFrac,
+      each.sharePct,
+    ];
+    for (let round = 0; round < 40; round++) {
+      const groups: TreeGroup[] = (['typecheck', 'test'] as const).map(kind => {
+        const stacks = new Map<string, TreeNode>();
+        for (let i = 0; i < 1 + Math.floor(next() * 12); i++) {
+          const ws = Array.from(
+            { length: 1 + Math.floor(next() * 4) },
+            () => words[Math.floor(next() * words.length)] as (typeof words)[number],
+          );
+          stacks.set(ws.join('>'), {
+            words: ws,
+            cpuMs: Math.floor(next() * 20_000),
+            seenMs: Math.floor(next() * 1_000_000),
+            selfMs: Math.floor(next() * 100_000),
+            peakBytes: next() < 0.2 ? null : Math.floor(next() * 1e9),
+            runs: 1 + Math.floor(next() * 9),
+          });
+        }
+        const nodes = [...stacks.values()];
+        return group(nodes, {
+          group: kind,
+          wallMs: 1_000_000,
+          cpuMs: nodes.reduce((total, each) => total + each.cpuMs, 0) + 1_000,
+          runs: 9,
+        });
+      });
+      const tree = treeOf(...groups);
+      for (const order of ['time', 'cpu'] as const) {
+        const plain = new Map(treeTable(tree, order, new Set(), true).map(each => [each.id, each] as const));
+        const plainPrograms = new Map(programTable(tree, order, new Set(), true).map(each => [each.id, each] as const));
+        for (const word of words) {
+          const match = programMatch(filter({ program: word }));
+          for (const each of treeTable(tree, order, new Set(), true, match)) {
+            if (each.kind === 'more') continue; // a joined row has no numbers of its own
+            expect(plain.get(each.id) === undefined ? `no row ${each.id}` : numbers(each)).toEqual(
+              plain.get(each.id) === undefined ? `no row ${each.id}` : numbers(plain.get(each.id) as TreeRow),
+            );
+          }
+          for (const each of programTable(tree, order, new Set(), true, match))
+            expect(numbers(each)).toEqual(numbers(plainPrograms.get(each.id) as TreeRow));
+        }
+      }
+    }
+  });
+});
+
 describe('the table of programs', () => {
   it('lists one row per program over all kinds, itself: nix is 38 s and 380 MB, bun 17 runs over the kinds, and opens to the kinds', () => {
     const rows = programTable(TREE, 'time', new Set());
