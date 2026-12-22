@@ -1,6 +1,17 @@
 /**
- * THE ONE LOADING SYSTEM. Every "this is not here yet" the reader watches is one of two things, and this file owns both:
+ * THE ONE LOADING SYSTEM. Every "this is not here yet" the reader watches is one of three things, and this file owns all of them.
+ * THE RULE (owner, 2026-12-22: "center the loader so it makes sense that each component is properly loading"):
+ *  - the FIRST read of a part — a panel, section, tab or dialog with nothing to show yet — draws a loader in the MIDDLE of that part,
+ *    both ways, with its few words ({@link Loading} `kind="panel"`);
+ *  - a REFRESH behind content that stands there is the bar (`kind="bar"`): nothing jumps, nothing is drawn in place;
+ *  - ONE wait, ONE loader: the outer one wins BY STRUCTURE — a page that waits draws its page loader INSTEAD of its parts, so ten
+ *    parts are never ten loaders — and a panel that waits under its page's own page loader, in the same column, keeps only its words
+ *    for a screen reader. (Several parts of one panel waiting together are NOT yet one loader: no screen needs it today.)
+ *    Nothing here is counted for the whole app: a loader in one part never silences another part, hidden or not.
+ * A read that FAILS or answers "nothing" ends its loader: the caller draws the sentence or the empty page in its place.
  *
+ *  - PANEL — {@link Loading} `kind="panel"`: fills and centres in the box that is waiting. It needs no fixed height (it holds a
+ *    small minimum, taken away with the loader) and never makes the box scroll.
  *  - INTRUSIVE — {@link Loading} `kind="page"`: a full-area animation for a change the person is waiting on (a page, a
  *    machine switch, the first load). It REPLACES the content, so draw it once per page, never once per panel.
  *  - NON-INTRUSIVE — a thin bar across the very top of the window for work that does NOT replace anything (a refresh,
@@ -12,7 +23,7 @@
  * visible and stills the movement. A loader leaves WITH its read: nothing of it is ever left drawn over the content that
  * replaced it (a page that has drawn shows no blocking loader). The mark and the bar read colour from the theme's tokens, light and dark alike.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS, loadingGateStyle } from './loading-gate.ts';
 import { Spinner } from './spinner.tsx';
 
@@ -73,15 +84,16 @@ const delayStyle = loadingGateStyle();
 export interface LoadingProps {
   /**
    * `page`: the full-area animation, which REPLACES what is being waited for (draw it once per page).
+   * `panel`: the FIRST read of a part (a panel, section, tab, dialog): fills that part and centres in it, both ways.
    * `bar`: a non-intrusive wait — draws nothing in place and puts the shell's one top bar up while it is mounted.
    */
-  readonly kind: 'page' | 'bar';
+  readonly kind: 'page' | 'panel' | 'bar';
   /** What is being waited for, in the reader's words ("Checking what this daemon offers…"). */
   readonly label?: string;
   readonly className?: string;
   /**
-   * `page` only: a small loader with no minimum height, for a small container (a popover, a dialog, a card, a panel inside
-   * a page) that must not jump tall while it waits. A page-sized wait leaves this off.
+   * `page` and `panel`: a small loader with no minimum height, for a small container (a popover, a section, a row) that must not jump
+   * tall while it waits. A page-sized wait leaves this off.
    */
   readonly compact?: boolean;
   /** `page` only: how long the loader stays invisible before it fades in, in ms (default: the one 300 ms threshold). A wait the person is HELD on (a setup step) asks for less. */
@@ -92,7 +104,81 @@ export interface LoadingProps {
 
 export function Loading({ kind, label, className, compact = false, delayMs, marks }: LoadingProps) {
   if (kind === 'bar') return <BackgroundLoading label={label} marks={marks} />;
+  if (kind === 'panel')
+    return <PanelLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
   return <PageLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
+}
+
+/** The frame a column of loaders belongs to: a shell panel, a slot, a tab panel or the page's main area. */
+const FRAME = '.fy-panel, [data-slot], [role="tabpanel"], main';
+
+/**
+ * Whether a page loader is already drawn ABOVE this loader in its own column: some ancestor, up to and including its frame (at most
+ * eight levels), holds one. A page loader in another column (another frame) does not count, so a side panel is never silenced by a
+ * page it is not part of.
+ */
+const pageAbove = (element: HTMLElement): boolean => {
+  let node = element.parentElement;
+  for (let depth = 0; node !== null && depth < 8; depth += 1) {
+    if (node.querySelector('[data-loading="page"]') !== null) return true;
+    if (node.matches(FRAME)) return false;
+    node = node.parentElement;
+  }
+  return false;
+};
+
+/**
+ * The first read of one part: drawn where it stands. A part whose page already shows a page loader above it in the same column keeps
+ * only its words for a screen reader (one wait, one wheel). It counts for nothing outside its own column: it neither raises nor
+ * lowers the shell's bar, and a page loader elsewhere never silences it.
+ */
+function PanelLoading({
+  label,
+  className,
+  compact,
+  delayMs,
+  marks,
+}: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
+  const here = useRef<HTMLElement | null>(null);
+  const mark = useCallback((node: HTMLElement | null): void => {
+    here.current = node;
+  }, []);
+  // A page loader coming or going anywhere re-renders this loader (the count is the signal); the effect below then looks at ITS column.
+  useSyncExternalStore(
+    subscribe,
+    () => pages,
+    () => 0,
+  );
+  const [covered, setCovered] = useState(false);
+  // After every render, never a dependency list: what it reads is the document around the loader, which no prop or state names.
+  useLayoutEffect(() => {
+    setCovered(here.current === null ? false : pageAbove(here.current));
+  });
+  if (covered)
+    return (
+      <span className="sr-only" data-loading="queued" ref={mark} {...marks}>
+        {label ?? 'Loading…'}
+      </span>
+    );
+  const extra = (compact ? ' fy-loading--compact' : '') + (className === undefined ? '' : ` ${className}`);
+  return (
+    <div
+      aria-live="polite"
+      className={`fy-loading fy-loading--panel${extra}`}
+      data-loading="panel"
+      ref={mark}
+      role="status"
+      style={delayMs === undefined ? delayStyle : loadingGateStyle(delayMs)}
+      {...marks}
+    >
+      <span aria-hidden="true" className="fy-loading__orb">
+        <span className="fy-loading__ring" />
+        <span className="fy-loading__ring fy-loading__ring--late" />
+        <Spinner className="fy-loading__spin" size={compact ? 24 : 38} />
+      </span>
+      <span className="fy-loading__label">{label ?? 'Loading…'}</span>
+    </div>
+  );
 }
 
 function PageLoading({
@@ -173,7 +259,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-// One indicator at a time: while a page loader is up the page already shows the wait, so the bar is for side-only reads.
+// One indicator at a time: while a page loader is up the screen already shows the wait, so the bar is for side-only reads.
 const barWanted = (): boolean => busy > 0 && pages === 0;
 
 /**

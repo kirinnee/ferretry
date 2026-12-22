@@ -544,9 +544,9 @@ function QueueSection({
       </h2>
       <p className="fy-queue-section-hint">{hint}</p>
       {rows.length === 0 ? (
-        <p className="fy-queue-empty-line" data-queue-empty={id}>
+        <div className="fy-queue-empty-line" data-queue-empty={id}>
           {empty}
-        </p>
+        </div>
       ) : (
         <ul className="fy-queue-list">
           {rows.map(row => (
@@ -576,7 +576,15 @@ function QueueTabView({ sections, handlers, loading, inboxUnread = false, now = 
           title="Outbox"
         />
         <QueueSection
-          empty={loading ? <Loading kind="bar" label="Reading the queue…" /> : inboxUnread ? INBOX_UNREAD : INBOX_EMPTY}
+          empty={
+            loading ? (
+              <Loading compact kind="panel" label="Reading the queue…" />
+            ) : inboxUnread ? (
+              INBOX_UNREAD
+            ) : (
+              INBOX_EMPTY
+            )
+          }
           handlers={handlers}
           hint={INBOX_HINT}
           id="inbox"

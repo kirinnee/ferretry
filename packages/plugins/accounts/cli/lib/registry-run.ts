@@ -1,5 +1,11 @@
 import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
-import { RegistryRunResultSchema, RegistryToolSchema } from '../../contract/registry-run.ts';
+import {
+  DEFAULT_REGISTRY_RUN_MS,
+  REGISTRY_REQUEST_GRACE_MS,
+  RegistryRunResultSchema,
+  RegistryToolSchema,
+  registryTimeoutWords,
+} from '../../contract/registry-run.ts';
 
 /** The CLI sends a constrained execution request; no verb can retrieve a registry credential. */
 const FAILED = 1;
@@ -35,6 +41,8 @@ export function registryVerbs(
         const answer = RegistryRunResultSchema.parse(
           await client.call<unknown>('POST /v1/account-run', {
             body: { tool: tool.data, ...(registry === undefined ? {} : { registry }), args: theirs },
+            // Longer than the run it asked for, so the answer (a timeout included) arrives: the CLI's own 60 s default would give up while the tool goes on.
+            timeoutMs: DEFAULT_REGISTRY_RUN_MS[tool.data] + REGISTRY_REQUEST_GRACE_MS,
           }),
         );
         if (answer.status === 'refused') {
@@ -47,6 +55,8 @@ export function registryVerbs(
         }
         if (answer.stdout !== '') io.out(answer.stdout);
         if (answer.stderr !== '') io.err(answer.stderr);
+        if (answer.outcome === 'timeout')
+          io.err(`${registryTimeoutWords(tool.data, DEFAULT_REGISTRY_RUN_MS[tool.data])}\n`);
         return answer.outcome === 'exited' ? (answer.exitCode ?? FAILED) : FAILED;
       } catch (error) {
         io.err(`${error instanceof Error ? error.message : 'the daemon did not answer'}\n`);

@@ -8,8 +8,8 @@ import type {
   UnifiedRecord,
   UsageValue,
 } from '@ferretry/core-ferrets/contract';
-import type { Instant } from '@ferretry/std';
-import { decodeCursor, encodeCursor, fileFingerprint } from './cursor.ts';
+import { InstantSchema, type Instant } from '@ferretry/std';
+import { MAX_STARTS, decodeCursor, encodeCursor, fileFingerprint } from './cursor.ts';
 import { type TurnDecision, interpretLine } from './entry.ts';
 import { splitLines } from './lines.ts';
 import { paneAsking, paneRegisters } from './pane.ts';
@@ -61,6 +61,12 @@ function fromTranscript(
   const { lines, consumed } = splitLines(input.bytes);
   const records: UnifiedRecord[] = [];
   const proofs: SendProof[] = [];
+  // Claude's `call-started` lines (written after hooks, permission and queueing): only the id and the time are kept, until the result.
+  const started = new Map<string, Instant>();
+  for (const [id, time] of held === undefined || rotated ? [] : (held.started ?? [])) {
+    const at = InstantSchema.safeParse(time);
+    if (at.success) started.set(id, at.data);
+  }
   let turn: TurnDecision | undefined;
   let usage: UsageValue | undefined;
   let latest: Instant | undefined;
@@ -70,11 +76,27 @@ function fromTranscript(
       skipped += 1;
       continue;
     }
+    if (parsed.type === 'call-started') {
+      const at = InstantSchema.safeParse(parsed.timestamp);
+      if (typeof parsed.toolUseId === 'string' && at.success) {
+        started.delete(parsed.toolUseId);
+        started.set(parsed.toolUseId, at.data);
+        if (started.size > MAX_STARTS) started.delete(started.keys().next().value as string);
+      }
+      continue; // the whole line is dropped here: its input never leaves the translator
+    }
     const read = interpretLine(parsed, input.from + line.offset);
     if (read === undefined) continue;
     // Every record of a line says where the line is: where it starts in the file and its own bytes.
     const source = { via: 'transcript' as const, offset: input.from + line.offset, length: line.length };
-    records.push(...read.records.map(record => ({ ...record, source })));
+    records.push(
+      ...read.records.map(record => {
+        const startedAt =
+          record.kind === 'tool-result' && record.tool !== undefined ? started.get(record.tool.id) : undefined;
+        if (startedAt !== undefined && record.tool !== undefined) started.delete(record.tool.id);
+        return { ...record, source, ...(startedAt === undefined ? {} : { startedAt }) };
+      }),
+    );
     proofs.push(...read.proofs);
     if (read.at !== undefined) latest = read.at;
     if (read.turn !== undefined) turn = { state: read.turn.state, at: read.turn.at ?? latest };
@@ -89,7 +111,12 @@ function fromTranscript(
     registers,
     proofs,
     gaps,
-    cursor: encodeCursor({ file, offset: input.from + consumed, skipped }),
+    cursor: encodeCursor({
+      file,
+      offset: input.from + consumed,
+      skipped,
+      started: [...started].map(([id, time]) => [id, time as string] as const),
+    }),
     consumed,
   };
 }

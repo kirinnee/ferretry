@@ -174,14 +174,49 @@ const ROWS: readonly Row[] = [
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
   // These exact composition proofs read real Conversation records for accounting, bounded cold reads, and the Time timeline
-  // (a Claude and a Codex transcript through the real reader; a 60 MB fold).
+  // (a Claude and a Codex transcript through the real reader; a 60 MB fold; what one read of each usage page costs).
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-usage' &&
     (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/integration/time-route.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/time/fold-60mb.test.ts` ||
-      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts`) &&
+      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/pages/page-read-cost.test.ts`) &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon',
+
+  // The Calls page and the call meter are two pull requests that must fit: a transcript on a real disk goes through the real Tail host
+  // (the real Claude and Codex translators and file reader), the meter's client, loop and rows store (only /proc is made up) and
+  // out of Usage's real route as a CPU and memory figure. A fake on either side hid a key that did not fit (a 22-character file token
+  // against the meter's 16), so only this one test may reach these exact files.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    inside(edge) === 'tests/integration/call-meter-fit.test.ts' &&
+    [
+      ['@ferretry/core-ferrets', 'tail/lib/process.ts'],
+      ['@ferretry/core-ferrets', 'tail/adapters/transcript-files.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail/masking.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail-log/support.ts'],
+      ['@ferretry/plugin-claude-code', 'tail/index.ts'],
+      ['@ferretry/plugin-codex', 'tail/index.ts'],
+      ['@ferretry/plugin-terminals', 'daemon/adapters/call-meter/client.ts'],
+      ['@ferretry/plugin-terminals', 'daemon/adapters/call-meter/serve.ts'],
+      ['@ferretry/plugin-terminals', 'daemon/adapters/call-meter/wire.ts'],
+      ['@ferretry/plugin-terminals', 'daemon/lib/call-meter/rows-store.ts'],
+      ['@ferretry/plugin-terminals', 'daemon/lib/call-meter/meter.ts'],
+      ['@ferretry/plugin-terminals', 'daemon/lib/call-meter/rule.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+  // ...and that same test, like the others of this package, reads the real Conversation reader.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    inside(edge) === 'tests/integration/call-meter-fit.test.ts' &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'daemon' &&
     edge.specifier === '@ferretry/plugin-conversation/daemon',

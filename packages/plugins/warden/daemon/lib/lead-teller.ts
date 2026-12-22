@@ -50,6 +50,7 @@ export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
 const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set([
   'lead_prompt_stuck',
   'lead_ci_wait',
+  'lead_spend_cap',
   'lead_stop_unfinished',
   'lead_slow_start',
 ]);
@@ -81,6 +82,8 @@ interface LeadPayload {
   readonly unresolved: boolean;
   readonly from?: string;
   readonly status?: string;
+  /** A "login ended" report: the login (runtime) the ferret is parked on. Signing it in again, or the ferret stopping, settles the report. */
+  readonly awaitsLogin?: string;
   readonly diedAt?: string;
   readonly still?: LeadStill;
 }
@@ -122,6 +125,7 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       ) &&
       typeof p.unresolved === 'boolean' &&
       (p.from === undefined || typeof p.from === 'string') &&
+      (p.awaitsLogin === undefined || typeof p.awaitsLogin === 'string') &&
       (p.leadOnly === undefined || p.leadOnly === true) &&
       (p.still === undefined || isStill(p.still))
         ? (p as unknown as LeadPayload)
@@ -230,6 +234,8 @@ export interface WardenLeadTellerPorts {
   wardenOn?(): Promise<boolean>;
   /** Whether `still` holds right now. Absent, failing or false: a report that carries one is dropped. */
   stillTrue?(still: LeadStill): Promise<boolean>;
+  /** Whether the login `agent` is signed in right now: `true` only when it is KNOWN to be (`undefined`: unknown, so a report about it stands). */
+  loginSignedIn?(agent: string): Promise<boolean | undefined>;
   /** Whether the lead has read a notice stored under `sendId`. Absent or failing counts as unknown: nothing falls back. */
   passiveRead?(lead: string, sendId: string): Promise<'read' | 'unread' | 'absent'>;
   /** Vault masking at the notification boundary. A failure sends and stores nothing unmasked. */
@@ -295,7 +301,8 @@ const unresolvedCause = (cause: LeadCause): boolean =>
       cause.kind !== 'slow_start' &&
       cause.kind !== 'tool_loop' &&
       cause.kind !== 'prompt_stuck' &&
-      cause.kind !== 'ci_wait';
+      cause.kind !== 'ci_wait' &&
+      cause.kind !== 'spend_cap';
 
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
 const leadSendId = (key: string, lead: string): string =>
@@ -406,6 +413,9 @@ export class WardenLeadTeller {
         anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
+        ...(request.cause.kind === 'cannot_move' && request.cause.why.code === 'parked'
+          ? { awaitsLogin: await this.ports.mask(request.cause.from) }
+          : {}),
         ...(request.cause.kind === 'died'
           ? { diedAt: request.cause.diedAt }
           : request.cause.kind === 'unanswered' ||
@@ -414,7 +424,8 @@ export class WardenLeadTeller {
               request.cause.kind === 'slow_start' ||
               request.cause.kind === 'tool_loop' ||
               request.cause.kind === 'prompt_stuck' ||
-              request.cause.kind === 'ci_wait'
+              request.cause.kind === 'ci_wait' ||
+              request.cause.kind === 'spend_cap'
             ? {}
             : { from: await this.ports.mask(request.cause.from) }),
       };
@@ -439,6 +450,16 @@ export class WardenLeadTeller {
     } catch {
       return this.unsent(request, 'remember');
     }
+  }
+
+  /**
+   * A "login ended" report is settled once that login is KNOWN to be signed in again, or the ferret has stopped or ended: the ferret
+   * continued (or is gone) and the notice would be stale. A login that cannot be read, or is still ended, leaves it standing.
+   */
+  private async loginSettled(payload: LeadPayload, child: WardenSessionView | undefined): Promise<boolean> {
+    if (payload.awaitsLogin === undefined) return false;
+    if (child !== undefined && isTerminalStatus(child.state.status)) return true;
+    return (await this.ports.loginSignedIn?.(payload.awaitsLogin).catch(() => undefined)) === true;
   }
 
   /** Drain at most eight reports; a slow recipient never holds the recording lock or a remedy. */
@@ -468,7 +489,8 @@ export class WardenLeadTeller {
             return;
           const child = fleet.find(session => session.config.id === payload.sessionId);
           const resolved =
-            child === undefined
+            (await this.loginSettled(payload, child)) ||
+            (child === undefined
               ? record.pending !== true
               : payload.from === undefined
                 ? !isTerminalStatus(child.state.status) ||
@@ -477,7 +499,7 @@ export class WardenLeadTeller {
                     payload.diedAt !== child.state.finishedAt)
                 : child.config.agent !== payload.from ||
                   (['rate_limited', 'budget_exceeded', 'login_ended'].includes(payload.status ?? '') &&
-                    child.state.status !== payload.status);
+                    child.state.status !== payload.status));
           if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
           if (payload.unresolved && resolved) {
             const { pending: _pending, ...settled } = record;

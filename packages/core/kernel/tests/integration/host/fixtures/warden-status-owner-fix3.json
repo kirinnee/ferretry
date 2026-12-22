@@ -12,7 +12,7 @@
       },
       "autoMove": {
         "enabled": true,
-        "when": ["rate_limited", "budget_exceeded", "login_ended"],
+        "when": ["rate_limited", "login_ended"],
         "targets": [],
         "forceStopBackground": false,
         "waitMinutes": 10,
@@ -158,6 +158,7 @@
       }
     },
     "jevChecks": [],
+    "notices": [],
     "failover": {
       "policy": "fallback",
       "failureThreshold": 2,
@@ -183,7 +184,7 @@
       },
       "autoMove": {
         "enabled": true,
-        "when": ["rate_limited", "budget_exceeded", "login_ended"],
+        "when": ["rate_limited", "login_ended"],
         "targets": [],
         "forceStopBackground": false,
         "waitMinutes": 10,
@@ -817,6 +818,7 @@
         "costUsd": 0.0011
       }
     ],
+    "notices": [],
     "failover": {
       "policy": "fallback",
       "failureThreshold": 2,

@@ -18,6 +18,14 @@ export class GoOnLater extends Error {
 }
 
 /**
+ * `SaidOnPage`: the page already says why the save failed, in its own place (a card), so the frame adds no second line above Next; the
+ *     person stays on the page and can press Next again.
+ */
+export class SaidOnPage extends Error {
+  override readonly name = 'SaidOnPage';
+}
+
+/**
  * A save that failed the same way twice for the same pick: the frame says it as a failure (red, as ever) and offers "Decide later"
  * beside it, which leaves the page recorded LATER. Nobody is stuck behind a daemon that answers but can never write.
  */

@@ -1,7 +1,8 @@
 import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
-import type { DaemonContext } from '@ferretry/kernel/manifest';
+import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import type {
+  FerretChangedPayload,
   FerretIngestEvidence,
   FerretsApi,
   FerretSummary,
@@ -9,6 +10,7 @@ import type {
   Runner,
   RunnerLook,
 } from '../../contract/index.ts';
+import type { FerretRuntimeControl } from '../lib/session/runtime-control/index.ts';
 import type manifest from '../../manifest.ts';
 import type { RunnerSessionGit } from '../adapters/session/filesystem/index.ts';
 import type { SessionFilesystem } from '../lib/session/filesystem/index.ts';
@@ -21,6 +23,7 @@ import type { SessionFiles } from '../modules/session-files.ts';
 import type { AgentPinService } from '../lib/agent-pins/index.ts';
 import type { OutdatedMark } from '../lib/fleet-list/outdated-mark.ts';
 import type { BootPassGate } from '../lib/session/auto-resume/boot-gate.ts';
+import type { FerretLaunchLeases } from '../lib/ferrets/launch-leases.ts';
 import type { LaunchStepRegistrar } from '../lib/ferrets/launch-steps.ts';
 import type { FerretsService } from '../lib/ferrets/service.ts';
 import type { ReservationStore } from '../lib/ferrets/reservations.ts';
@@ -80,6 +83,12 @@ export interface LateBindings {
   worktrees?: BuiltWorktrees;
   /** The moves and forks (the moves feature). */
   moves?: BuiltMoves;
+  /** The runtime control of a running ferret (the runtime-control feature): the settings feature changes a ferret through it. */
+  runtimeControl?: FerretRuntimeControl;
+  /** A ferret's state changed or it stopped (the ferret-settings feature: a turn that ended applies what was queued for it). */
+  ferretChanged?: (payload: FerretChangedPayload) => void;
+  /** The `ferret_settings` tool (the ferret-settings feature). */
+  settingsTool?: ToolHandler;
 }
 
 type Daemon = DaemonContext<typeof manifest>;
@@ -107,6 +116,8 @@ export interface FerretsContext {
   readonly sessionFiles: SessionFiles;
   /** Adds to what every launch asks (a pane variable each), at registration only: sealed once the features have run. */
   readonly launch: LaunchStepRegistrar;
+  /** The conversation leases every launch claims through (absent in a unit fixture). */
+  readonly leases?: FerretLaunchLeases;
   /** Resolves once the held records and tokens are loaded. */
   readonly ready: () => Promise<void>;
   /** Settles once the session store's archive is loaded (it may reject: a load that failed). */

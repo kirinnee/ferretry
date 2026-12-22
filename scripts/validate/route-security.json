@@ -1175,6 +1175,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/accounts/docker-sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/accounts/git-accounts",
       "minimum": "operator",
       "caller": "person",
@@ -3063,6 +3079,22 @@
     {
       "table": "route",
       "key": "GET /v1/ferrets/:ferretId/time",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/time/calls",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -5524,6 +5556,22 @@
       "caller": "any",
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/usage/system",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
     },
     {
       "table": "route",
@@ -8164,6 +8212,22 @@
       "demand": {
         "capability": "fleet",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/settings",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
       }
     },
     {
@@ -11800,6 +11864,24 @@
     },
     {
       "table": "route",
+      "key": "PUT /v1/accounts/docker-sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure",
+        "narrowing": true
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure",
+        "narrowing": true
+      }
+    },
+    {
+      "table": "route",
       "key": "PUT /v1/accounts/sign-ins/:signIn",
       "minimum": "operator",
       "caller": "person",
@@ -12932,6 +13014,21 @@
       "caller": "any",
       "privilegedOnly": true,
       "guard": "none"
+    },
+    {
+      "table": "tool",
+      "key": "ferret_settings",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
     },
     {
       "table": "tool",

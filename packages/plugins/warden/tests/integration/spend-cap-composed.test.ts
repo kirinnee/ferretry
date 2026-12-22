@@ -1,0 +1,144 @@
+import { describe, expect, test } from 'bun:test';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { FakeVault } from '../../../../core/vault/contract/testing/index.ts';
+import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
+import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeLogins, sampleLogin } from '../../../logins/contract/testing/index.ts';
+import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
+import usage from '../../../usage/daemon/index.ts';
+import warden from '../../daemon/index.ts';
+import { daemonNotices, wardenAsks } from '../support/asks.ts';
+import { waitFor } from '../support/wait-for.ts';
+
+/**
+ * THE HARD SPEND CAP, END TO END, over the real Usage and the real Warden on one host (spend-cap notices):
+ * a login over its hard daily limit -> every ferret on it stopped WITH THAT REASON -> exactly ONE owner notice -> each
+ * lead told ONCE (a ferret with no live lead is skipped) — and neither another tick nor a daemon restart says any of it twice.
+ */
+
+const NOW = '2026-11-07T13:00:00.000Z';
+const CATALOGS = [
+  {
+    id: 'anthropic',
+    claude: {
+      models: [
+        {
+          id: 'sonnet-x',
+          price: {
+            provider: 'anthropic',
+            input: 3,
+            output: 15,
+            cacheRead: 0.3,
+            cacheWrite5m: 3.75,
+            cacheWrite1h: 6,
+            source: 'https://prices.example.test/catalog',
+            verified: '2026-01-01',
+          },
+        },
+      ],
+    },
+  },
+] as never;
+
+async function world() {
+  const ferrets = new FakeFerrets();
+  // `boss` leads h1 and h2 (both on `work`); `solo` is on `work` with no lead; `calm` is on another login and must run on.
+  ferrets.add({ id: ferretId('boss'), name: 'boss', mode: 'auto', state: 'working', login: 'home' });
+  for (const id of ['h1', 'h2'])
+    ferrets.add({
+      id: ferretId(id),
+      name: id,
+      mode: 'auto',
+      state: 'working',
+      login: 'work',
+      parent: ferretId('boss'),
+    });
+  ferrets.add({ id: ferretId('solo'), name: 'solo', mode: 'auto', state: 'working', login: 'work' });
+  ferrets.add({ id: ferretId('calm'), name: 'calm', mode: 'auto', state: 'working', login: 'home' });
+  // 400k output tokens at $15 per million: $6, past the $5 daily hard limit.
+  ferrets.setTurnUsage(ferretId('h1'), [
+    { turn: 1, at: '2026-11-07T10:00:00.000Z' as never, model: 'sonnet-x', inputTokens: 0, outputTokens: 400_000 },
+  ]);
+  const conversation = fakeConversation();
+  const toLeads: { readonly to: string; readonly message: string }[] = [];
+  const send = conversation.send.bind(conversation);
+  (conversation as { send: unknown }).send = (...args: Parameters<typeof send>) => {
+    toLeads.push({ to: args[0], message: args[2].message });
+    return send(...args);
+  };
+  const logins = fakeLogins([sampleLogin('work'), sampleLogin('home')]);
+  logins.setModelPrices(CATALOGS);
+  const { asks } = wardenAsks();
+  const host = await testHost({
+    plugins: [usage, warden],
+    clock: fixedClock(NOW),
+    fakes: { ferrets, conversation, logins, vault: new FakeVault(), asks },
+    uses: { runtimes: fakeRuntimes(), accounts: { ownerHold: () => false }, asks },
+    config: {
+      'usage.yaml': { timeZone: 'UTC', budgets: { work: { daily: { hard: 5 } } } },
+      'warden.yaml': { enabled: true },
+    },
+  });
+  /** One Usage tick, then one Warden pass, whose (unawaited) drain sends what was recorded for the leads. */
+  const tick = async (on = host): Promise<void> => {
+    await on.runJob('usage-budget');
+    await on.request('POST', '/v1/warden/run', {
+      body: { spawn: false },
+      as: owner(),
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
+    // The drain runs after the run answers: let it finish (a delivery is a few turns of the event loop).
+    for (let turn = 0; turn < 50; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
+  };
+  return { host, ferrets, asks, toLeads, tick };
+}
+
+const hardNotices = async (asks: Awaited<ReturnType<typeof world>>['asks']) =>
+  (await daemonNotices(asks)).filter(notice => notice.key.startsWith('budget:work:daily:'));
+
+describe('the hard spend cap, end to end', () => {
+  test('stops every ferret on the login with the cap as its reason, tells the owner once and each lead once', async () => {
+    const { host, ferrets, asks, toLeads, tick } = await world();
+
+    await tick();
+    await waitFor(() => toLeads.some(sent => sent.to === 'boss'), 'the lead was told');
+
+    // Every ferret on `work` was stopped, politely, with the cap as the reason; the ferret on another login runs on.
+    expect(ferrets.stops.map(stop => `${stop.ferret}:${stop.how}`).toSorted()).toEqual([
+      'h1:polite',
+      'h2:polite',
+      'solo:polite',
+    ]);
+    for (const stop of ferrets.stops)
+      expect(stop.reason).toBe(
+        'login spend limit: "work" spent $6.00 this day on this machine, past its $5.00 hard limit',
+      );
+    // ONE owner notice, not one per ferret, saying the login, the limit and the way on.
+    const notices = await hardNotices(asks);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.title).toBe('work hit its $5.00 daily spend limit');
+    // The lead of h1 and h2 is told ONCE, naming both; `solo` has no live lead, so nobody else is told.
+    expect(toLeads.filter(sent => sent.to === 'boss')).toHaveLength(1);
+    expect(toLeads[0]?.message).toContain('h1');
+    expect(toLeads[0]?.message).toContain('h2');
+    expect(toLeads[0]?.message).toContain('$5.00 daily spend limit');
+    expect(toLeads.filter(sent => sent.to !== 'boss')).toEqual([]);
+    await host.stop();
+  });
+
+  test('a second tick and a daemon restart say nothing twice', async () => {
+    const { host, asks, toLeads, tick } = await world();
+    await tick();
+    const leadMessages = toLeads.length;
+
+    await tick();
+    expect(await hardNotices(asks)).toHaveLength(1);
+    expect(toLeads).toHaveLength(leadMessages);
+
+    const restarted = await host.restart();
+    await tick(restarted);
+    expect(await hardNotices(asks)).toHaveLength(1);
+    expect(toLeads).toHaveLength(leadMessages);
+    await restarted.stop();
+  });
+});

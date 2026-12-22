@@ -56,11 +56,16 @@ const source = (
     filePending: false,
     fileKnown: true,
     status: null,
+    // The machine's status says which voice is in effect: by default the file's own (a page that is up to date).
+    inEffect: over.fileKnown === false ? null : provider,
+    lastInEffect: over.fileKnown === false ? null : provider,
+    reading: false,
     voices: null,
     busy: null,
     error: null,
     pending: null,
     readProblem: null,
+    statusProblem: null,
     refresh: async () => {
       reads.push(reads.length);
       return (
@@ -627,5 +632,139 @@ describe('Hear it for the phone voice', () => {
     await interact(() => (q('[data-voice-phone-hear-it]') as HTMLButtonElement).click());
     await interact(() => fake.finish({ type: 'error', reason: 'failed' }));
     expect(q('[data-voice-phone-failed]')).not.toBeNull();
+  });
+});
+
+describe('the row names the voice IN EFFECT, not the file (what the machine really uses)', () => {
+  const shown = () => q('[data-voice-reply-source]')?.getAttribute('data-voice-reply-source');
+  const idle = async () => {
+    for (let step = 0; step < 6; step += 1) await interact(() => Promise.resolve());
+  };
+
+  test('ElevenLabs waits and the free voice is in effect: "On this machine" is the one highlighted, the waiting one is named, and "Keep this machine\'s voice" takes it back with ONE write', async () => {
+    const { state, saved } = source('elevenlabs', 'applied', {
+      filePending: true,
+      pending: HELD_SAVE_WORDS,
+      inEffect: 'kokoro',
+      lastInEffect: 'kokoro',
+    });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: false });
+    await mountRow(store, state);
+    expect(shown()).toBe('kokoro');
+    expect(q('[data-setting-hint]')?.textContent).toContain('Waiting for you: ElevenLabs');
+    // Nothing of ElevenLabs is drawn as in use (no key row, no voice list, nothing to hear).
+    expect(q('[data-voice-eleven-picker]')).toBeNull();
+    const keep = q('[data-voice-reply-keep]') as HTMLButtonElement;
+    expect(keep.textContent).toBe("Keep this machine's voice");
+    await interact(() => keep.click());
+    await idle();
+    expect(saved).toEqual([{ provider: 'kokoro' }]);
+  });
+
+  test('ElevenLabs is in effect and "On this machine" waits: ElevenLabs is highlighted, there is NO Keep ElevenLabs button, and a press on ElevenLabs opens the cost question (0 writes)', async () => {
+    const { state, saved } = source('kokoro', 'applied', {
+      filePending: true,
+      pending: HELD_SAVE_WORDS,
+      inEffect: 'elevenlabs',
+      lastInEffect: 'elevenlabs',
+    });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: false });
+    await mountRow(store, state);
+    expect(shown()).toBe('elevenlabs');
+    expect(q('[data-setting-hint]')?.textContent).toContain('Waiting for you: On this machine');
+    expect(q('[data-voice-reply-keep]')).toBeNull();
+    expect(Array.from(mounted?.container.querySelectorAll('button') ?? []).map(b => b.textContent)).not.toContain(
+      'Keep ElevenLabs',
+    );
+    // ElevenLabs is the choice already selected: the press raises no change event, and still asks.
+    await interact(() => radio('ElevenLabs').click());
+    await idle();
+    expect(q('[data-voice-eleven-ask]')).not.toBeNull();
+    expect(saved).toEqual([]);
+  });
+
+  test('ElevenLabs in effect and nothing waits: a press on it changes nothing and asks nothing (as before)', async () => {
+    const { state, saved } = source('elevenlabs', 'applied', { inEffect: 'elevenlabs', lastInEffect: 'elevenlabs' });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: false });
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    await idle();
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+    expect(saved).toEqual([]);
+  });
+
+  test('no voice is highlighted while the status is read (or was not read): "Checking…" and the words of before; the ElevenLabs rows stay where they are', async () => {
+    const { state } = source('elevenlabs', 'applied', { inEffect: null, lastInEffect: 'elevenlabs', reading: true });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: false });
+    await mountRow(store, state);
+    expect(shown()).toBe('unknown');
+    expect(q('[data-voice-reply-checking]')?.textContent).toBe('Checking…');
+    expect(q('[data-voice-eleven-picker]')).not.toBeNull();
+    await mounted?.unmount();
+    const unread = source('kokoro', 'applied', { inEffect: null, lastInEffect: null, reading: false });
+    await mountRow(store, unread.state);
+    expect(shown()).toBe('unknown');
+    expect(q('[data-voice-reply-checking]')).toBeNull();
+  });
+
+  test("a broken voice.yaml: the voice in use is still named, with the file's words beside it; a press on ElevenLabs asks, and nothing is written", async () => {
+    const { state, saved } = source('kokoro', 'applied', {
+      fileKnown: false,
+      inEffect: 'kokoro',
+      lastInEffect: 'kokoro',
+      readProblem: 'voice.yaml has a problem; fix it in the Files panel first.',
+    });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: false });
+    await mountRow(store, state);
+    expect(shown()).toBe('kokoro');
+    expect(q('[data-voice-reply-read-problem]')?.textContent).toContain('voice.yaml has a problem');
+    await interact(() => radio('ElevenLabs').click());
+    await idle();
+    expect(q('[data-voice-eleven-ask]')).not.toBeNull();
+    expect(saved).toEqual([]);
+  });
+
+  test('a device on the phone voice is offered no Keep button (it would switch the phone voice off): the press on On this machine is still there', async () => {
+    const { state } = source('elevenlabs', 'applied', {
+      filePending: true,
+      pending: HELD_SAVE_WORDS,
+      inEffect: 'kokoro',
+      lastInEffect: 'kokoro',
+    });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    expect(q('[data-voice-reply-keep]')).toBeNull();
+    expect(radio('On this machine')).toBeDefined();
+  });
+
+  test('a click on ElevenLabs while a save is out (the choices are switched off) opens no cost question and writes nothing', async () => {
+    const { state, saved } = source('kokoro', 'applied', {
+      filePending: true,
+      pending: HELD_SAVE_WORDS,
+      inEffect: 'elevenlabs',
+      lastInEffect: 'elevenlabs',
+      busy: 'saving',
+    });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: false });
+    await mountRow(store, state);
+    await interact(() => (radio('ElevenLabs').closest('label') as HTMLElement).click());
+    await idle();
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+    expect(saved).toEqual([]);
+  });
+
+  test("the phone's own voice stays the one highlighted, whatever is in effect on the machine", async () => {
+    const { state } = source('elevenlabs', 'applied', { inEffect: 'kokoro', lastInEffect: 'kokoro' });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    expect(shown()).toBe('phone');
   });
 });

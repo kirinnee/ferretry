@@ -402,7 +402,7 @@ describe('fy machine set (V-0316)', () => {
     should(said).containEql('no longer use files');
     should(said).not.containEql('STILL');
     should(said).containEql(
-      'limits.yaml also holds a change that is not in effect yet: agents may now control Ferretry settings.',
+      'limits.yaml also holds a change that is not in effect yet: “agents may now control Ferretry settings”.',
     );
     should(said.indexOf('agents may now control Ferretry settings')).be.below(said.indexOf('config confirm'));
     // The person's own switch is the LAST thing said.
@@ -436,7 +436,7 @@ describe('fy machine set (V-0316)', () => {
         await setAgentControl(deps, [word, 'on'], false);
         // It is the LAST line, after the command that lists what waits.
         should(text().trimEnd().split('\n').pop()).equal(`${word} is STILL OFF for agents.`);
-        should(text()).containEql('this change needs your confirmation: something loosens.');
+        should(text()).containEql('this change needs your confirmation: “something loosens”.');
         should(out.exitCode).equal(1);
       }
     }

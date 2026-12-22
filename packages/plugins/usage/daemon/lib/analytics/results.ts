@@ -8,6 +8,7 @@ import {
   type AnalyticsMeasureKey,
   type AnalyticsRawSession,
   type AnalyticsResponse,
+  type AnalyticsRunning,
   analyticsGroupSortKey,
   compareAnalyticsRawSessions,
   type ParsedAnalyticsQuery,
@@ -31,6 +32,11 @@ export interface AnalyticsQueryRecordsOptions {
    * read in. Absent, they are UTC's — the day each row was stored with. The caller has validated it.
    */
   readonly timeZone?: string;
+  /**
+   * What the running ferrets added to `records` (the rows were joined by `joinRunning`): said back in the answer, and the
+   * rows it ran over are what `scope.indexed` counts, since the index alone no longer is them.
+   */
+  readonly running?: AnalyticsRunning;
 }
 
 const DEFAULT_RAW_LIMIT = 100;
@@ -89,6 +95,8 @@ function labelValues(record: AnalyticsRawSession, timeZone: string | undefined):
     project: record.cwd,
     session: record.id,
     machine: record.machine,
+    // Every row of the index is an ended session: only a row made for a running ferret says otherwise.
+    state: record.state ?? 'ended',
   };
 }
 
@@ -300,13 +308,14 @@ export function queryAnalyticsRecords(
     },
     scope: {
       allSessions: true as const,
-      indexed: options.index.sessions,
+      indexed: options.running === undefined ? options.index.sessions : records.length,
       matched: matched.length,
       ...(window === undefined
         ? {}
         : { window: { from: new Date(window.from).toISOString(), to: new Date(window.to).toISOString() } }),
     },
     index: options.index,
+    ...(options.running === undefined ? {} : { running: options.running }),
   };
   if (parsed.aggregation === undefined) {
     const limit = options.rawLimit ?? DEFAULT_RAW_LIMIT;

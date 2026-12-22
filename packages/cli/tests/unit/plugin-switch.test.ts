@@ -405,7 +405,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(await runFy(['plugin', 'on', 'agenda'], w)).equal(1);
     const said = io.stdout();
     should(said)
-      .containEql('not in effect yet: turns work on (Board and Agenda start)')
+      .containEql('not in effect yet: “turns work on (Board and Agenda start)”')
       .and.containEql('See what waits: fy config confirm')
       .and.containEql('After you confirm it: `fy daemon restart`')
       .and.not.containEql('already on');
@@ -438,7 +438,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     );
     should(await runFy(['plugin', 'on', 'agenda'], w)).equal(1);
     should(io.stdout()).equal(
-      'Wrote plugins.yaml, but it is not in effect yet: this change needs your confirmation: turns work on (Board and Agenda start).\n  See what waits: fy config confirm\n  or take it out of plugins.yaml and save again\n  Once you confirm it, Board and Agenda start on the next daemon restart: `fy daemon restart`\n',
+      'Wrote plugins.yaml, but it is not in effect yet: this change needs your confirmation: “turns work on (Board and Agenda start)”.\n  See what waits: fy config confirm\n  or take it out of plugins.yaml and save again\n  Once you confirm it, Board and Agenda start on the next daemon restart: `fy daemon restart`\n',
     );
     should(restarts).deepEqual([]);
   });

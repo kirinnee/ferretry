@@ -23,7 +23,9 @@ In CI the same hooks run split by where they are cheapest (`scripts/ci/gate-hook
 the generated config, so there is no second inventory): Quick runs `treefmt` over every file plus every
 other hook as its own bucket, in parallel; the `Full Gates` job runs `a-deadcode`, `a-deadcode-production`
 and `a-route-agreement` serially (Knip needs more than 4GB). `treefmt` runs in Quick only.
-`scripts/test/ci-sets.ts` proves the two sets together are exactly the configured hooks.
+`scripts/test/ci-sets.ts` proves the two sets together are exactly the configured hooks. The preflight (`scripts/ci/preflight.sh`) runs the
+same `quick` list; the few hooks it and the pool do not run are named, with a reason each, in `LEFT_OUT` in `gate-hooks.ts`, and a configured hook that is
+neither run nor listed there is an error.
 
 ## Hook inventory
 
@@ -53,6 +55,7 @@ and `a-route-agreement` serially (Knip needs more than 4GB). `treefmt` runs in Q
 | `a-no-harness-literal`      | no `'claude'` or `'codex'` string literal in the Runtimes daemon outside its four word files; a named list holds what is not moved yet and only shrinks                                                                                                                                           |
 | `a-no-stray-spinner`        | no browser source draws its own `animate-spin` icon; a busy mark is the shared `Spinner`                                                                                                                                                                                                          |
 | `a-no-pattern-kill`         | test code never kills processes by pattern (`pkill`, `killall`)                                                                                                                                                                                                                                   |
+| `a-settle-before-match`     | a test file that runs cases concurrently hands `.rejects` / `.resolves` only a promise that went through `settled()`                                                                                                                                                                              |
 | `a-integration-fixed-ports` | integration and SIT tests serve on port 0, never a fixed port (a literal can name a real daemon)                                                                                                                                                                                                  |
 | `a-no-outset-focus`         | a keyboard focus ring is drawn inside its control, never with an outward `outline-offset` (reports until r11-3's gate)                                                                                                                                                                            |
 | `a-no-native-select`        | the app draws every list choice as a `SelectBox`, never the browser `<select>`                                                                                                                                                                                                                    |

@@ -31,6 +31,7 @@ import {
   type RuntimeSwitchPane,
 } from '../../../../contract/index.ts';
 import type { ClockPort, SerialExecutor } from '../../ports.ts';
+import { byRecordedHarness } from '../../../../contract/records.ts';
 import { parseSessionId, type SessionId } from '../../session-id.ts';
 import type { SessionEffectLedger } from '../effects/types.ts';
 import type { CodexRuntimeCatalogCache, HarnessRuntimeCatalogs, PickerSleeper } from '../peers/harness.ts';
@@ -48,6 +49,8 @@ export interface FerretRuntimeControlDeps {
   readonly resolve: (reference: string) => Promise<FerretId | undefined>;
   /** The harness seam of one ferret, `mayTouch` applied for a `caller` (a 403 `forbidden` otherwise); none for an unknown ferret. */
   readonly seam: (ferret: FerretId, caller: FerretId | undefined) => Promise<FerretHarness | undefined>;
+  /** The current runner handle; absent for a stopped or missing ferret. Read only under its lifecycle lock. */
+  readonly currentHandleOf: (ferret: FerretId) => string | undefined;
   /** The ferret's harness's own part of the switch, built for its pane; none when that harness offers none. */
   readonly runtimeSwitchOf: (ferret: FerretId) => ((pane: RuntimeSwitchPane) => HarnessRuntimeSwitch) | undefined;
   /** The ferret as every other surface reads it. */
@@ -68,6 +71,9 @@ export interface FerretRuntimeControlDeps {
   /** The CLI a quarantined session tells a human to type. */
   readonly clientName: string;
 }
+
+/** The title Claude puts over the confirmation it asks after a model switch it did not type itself. */
+const MODEL_CONFIRMATION = /Switch model\?/u;
 
 /** A refusal the harness seam answered, as one sentence; the closed code only, never pane text. */
 function refusalSentence(failure: unknown): string {
@@ -220,6 +226,58 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     return await this.#refused(async () => await service.control(ferret, request, requestId));
   }
 
+  /**
+   * Whether `control` would take this request, decided by the same rule and answered without typing or pressing anything:
+   * it refuses what the harness cannot express, in the harness's own words, and says nothing for a busy pane (that is
+   * not its question). It is how a change is proved worth QUEUEING.
+   */
+  async check(caller: FerretId | undefined, target: string, request: RuntimeControlRequest): Promise<void> {
+    const { ferret, service } = await this.#open(caller, target);
+    await this.#refused(async () => await service.check(ferret, request));
+  }
+
+  /**
+   * Whether the effect ledger already holds this request id for the ferret (a control of it began or finished). Reach is asked as
+   * for a control; it types and writes nothing.
+   */
+  async requestUsed(caller: FerretId | undefined, target: string, requestId: string): Promise<boolean> {
+    const { ferret, service } = await this.#open(caller, target);
+    return await this.#refused(async () => await service.used(ferret, requestId));
+  }
+
+  /**
+   * Whether this ferret's harness takes a model and its effort in ONE drive (Codex's picker does) rather than as a control
+   * each (Claude refuses the pair). A ferret that cannot be read, or a harness this does not know, is not asked to combine.
+   */
+  async takesEffortWithModel(ferret: FerretId): Promise<boolean> {
+    const view = await this.deps.view(parseSessionId(ferret));
+    if (view === undefined) return false;
+    try {
+      return byRecordedHarness(view.config.harness, { claude: () => false, codex: () => true });
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Whether the ferret's pane is parked at Claude's "Switch model?" confirmation, which Claude asks after a switch it did not
+   * type itself. Reads the screen and presses nothing; a pane that cannot be read says no (the change is judged by what the
+   * pane shows, never failed by a look). Reach is asked as for a control. PR 4014's startup-screens handler answers the
+   * dialog; until it is on this base, a person is the only one who can.
+   */
+  async modelConfirmOpen(caller: FerretId | undefined, target: string): Promise<boolean> {
+    const ferret = await this.deps.resolve(target);
+    if (ferret === undefined) return false;
+    const seam = await this.deps.seam(ferret, caller);
+    if (seam === undefined) return false;
+    try {
+      const captured = await seam.form?.capture();
+      return captured?.ok === true && MODEL_CONFIRMATION.test(captured.value.visible);
+    } catch {
+      return false;
+    }
+  }
+
   /** The service for one ferret, or the refusal that says why there is none. */
   async #open(
     caller: FerretId | undefined,
@@ -278,6 +336,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
       },
       catalog: harness.liveCatalog ?? NO_LIVE_CATALOG,
       serial: deps.serial,
+      currentHandle: () => deps.currentHandleOf(ferret),
       sleeper: deps.sleeper,
       clock: deps.clock,
       clientName: deps.clientName,

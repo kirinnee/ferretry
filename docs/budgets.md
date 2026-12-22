@@ -7,7 +7,8 @@ A login can carry a **daily and/or weekly budget in US dollars**, each with two 
   auto-resume or migration onto it. Ferrets already running on it keep going.
 - **Hard limit** — once they have spent at least this much, the daemon also **stops the ferrets running
   on it**: each is interrupted, then stopped with its turn saved, so it can be resumed after the reset or
-  moved to another login. The owner gets **one** notification with a ping, per login per period.
+  moved to another login. The owner gets **one** notification with a ping per login per period (an agenda notice
+  naming the login, the limit, the ferrets stopped and how to go on), and each stopped ferret's **lead** is told once.
 
 A day resets at local midnight and a week at Monday 00:00, in the budget's owner-approved time zone.
 
@@ -59,8 +60,8 @@ it); 1 when it is held or a call failed.
 **"In effect" is what the kernel says, never the meter.** `GET /v1/usage/budgets` answers `limits` (and `timeZone`, `publicFeed`)
 from the version of `usage.yaml` in effect, with the `etag` of the text on disk they were read with, and `budgets`, the METER
 (spend, level, pause: the last measurement, which lags a save). A save is built on `limits`, never on the meter, and always
-sends that `etag`: a stale one is a 409 and nothing is written, so a limit someone just lowered can never go back up through
-a stale copy. After a 409 `fy` reads again once and applies only the fields the person named to the new values (a second
+sends that `etag` (the route REQUIRES it: a save without one is a 400): a stale one is a 409 and nothing is written, and the edit's `from` (what it began from) must still be what is in effect, so a limit someone just lowered does not go back up through
+a stale copy. **One case is left open:** a confirm puts a waiting text into effect without changing it, so the etag does not move, and a save of a login that started in that same instant sends the login's whole entry, so a value the person did not touch can land over what the confirm just lowered. The save's answer and the next frame show what is in effect (`docs/config-files.md`, "A confirm does not move the etag"). After a 409 `fy` reads again once and applies only the fields the person named to the new values (a second
 409 is said, nothing saved); the form keeps what was typed, shows the new values and waits for Save again.
 
 ### Who may change it
@@ -131,26 +132,43 @@ restart it reads the week again before it judges anything.
 
 ## Enforcement
 
-| What                                              | Past the trigger                                                     | Past the hard limit                                                    |
-| ------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `fy new`, `fy start`, resume, revive, auto-resume | Refused: the login is published unavailable, with the reason         | Same                                                                   |
-| `fy recommend`, Pack routing                      | Skipped; a Pack start that names it is refused with `over_budget`    | Same                                                                   |
-| Warden autoMigrate, `fy fleet recommend`          | Skip it                                                              | Same                                                                   |
-| Ferrets already running on it                     | Keep running                                                         | Interrupted, then stopped with their turn saved                        |
-| The owner                                         | Sees the state on the login (app, `fy login check`)                  | One notification with a ping, naming the ferrets stopped               |
-| The reset                                         | The next check (within a minute) publishes the login available again | Same; stopped ferrets stay stopped until someone resumes or moves them |
+| What                                              | Past the trigger                                                     | Past the hard limit                                                         |
+| ------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `fy new`, `fy start`, resume, revive, auto-resume | Refused: the login is published unavailable, with the reason         | Same                                                                        |
+| `fy recommend`, Pack routing                      | Skipped; a Pack start that names it is refused with `over_budget`    | Same                                                                        |
+| Warden autoMigrate, `fy fleet recommend`          | Skip it                                                              | Same                                                                        |
+| Ferrets already running on it                     | Keep running                                                         | Interrupted, then stopped with their turn saved                             |
+| The owner                                         | Sees the state on the login (app, `fy login check`)                  | One notification with a ping, naming the ferrets stopped                    |
+| The leads of the ferrets stopped                  | Nothing                                                              | One line per lead per login per period; none for a ferret with no live lead |
+| The reset                                         | The next check (within a minute) publishes the login available again | Same; stopped ferrets stay stopped until someone resumes or moves them      |
 
 A login held by its budget uses the same "published unavailable, with a reason" path as a `disabled` one
 ([disabling.md](disabling.md)), so every launch path honours it without a check of its own. The published
 reason names the limit and the reset, never the running amount, so a fleet is republished only when a login's
 standing changes.
 
-The hard-limit notice names, for each ferret it stopped, the command that moves it:
-`fy migrate <id> -a <runtime>` with a runtime of the same kind on a login within its budget. Ferretry does
-not move a ferret itself unless the owner switched `autoMigrate` on for `budget_exceeded` in `warden.yaml`
-([config-files.md](config-files.md#moving-a-ferret-that-hit-a-limit)): then, before stopping a ferret, the
-Warden moves it to another ready login, and the notice names it under "Moved to another login by the Warden". A ferret stopped for its budget is not a crash: the Warden does not revive it and
-auto-resume after a restart skips it.
+**What the owner is told, once.** The hard-limit notice is ONE Asks notice (raised once per login per period under the
+key `budget:<login>:<period>:<reset>`, so a restart or a second tick never raises it again) with a ping. It names the login,
+what it spent against which limit, the ferrets stopped, when the period resets (in the budget's time zone) and the ways on:
+start the same work on another login, wait for the reset and `fy resume <id>`, or raise the limit with
+`fy login budget <id> --daily-hard <amount>` (or `--weekly-hard`; a raise waits for the owner's confirmation).
+
+**What each lead is told, once.** The Warden hears `usage.budget-reached` and tells every stopped ferret's live autonomous
+lead ONE line per lead per login per period, naming that lead's stopped ferrets, the limit and the reset (the Warden's
+lead-telling, deduplicated and kept across a restart). A ferret with no live lead (a top-level ferret, an interactive lead, a
+lead that has finished) is skipped: the owner already has the notice above, and no second owner notice is raised for it.
+
+**What the stop says.** Each ferret is stopped with the reason `login spend limit: "<login>" spent $A this day|week on this
+machine, past its $B hard limit`, so its cause record (`fy status <ferret>`) names the cap and not "stopped by client"
+([ferret-causes.md](ferret-causes.md)).
+
+**Ferretry never moves a ferret at a hard limit.** The hard limit only stops. The Warden's setting "move when its login
+passes its hard budget" (`budget_exceeded` in `autoMove.when`) is **not active yet**: Usage never asks the Warden to move a
+ferret at a hard limit, so no surface offers it, the defaults leave it out, and `fy config check` says "not active yet" for
+a `warden.yaml` that still names it (the file is read as written, never refused). The notice says the way on instead: start the
+same work on another login (it names one that is not held), or wait for the reset and `fy resume <id>`, or raise the limit. A person
+who wants an existing ferret on another login moves it with `fy ferret move <id> -a <runtime>`. A ferret stopped for its budget is not
+a crash: the Warden does not revive it and auto-resume after a restart skips it.
 
 The budget check runs on its **own timer**, not the Warden sweep, so it holds with the Warden switched off, and
 the hard stop never waits on the publish: a fleet that will not publish (a broken runtime elsewhere) does not
@@ -181,3 +199,5 @@ back at boot, so a fleet published before the first count of the week finishes c
   service with its tick (`service.ts`) and the notice (`notice.ts`).
 - `packages/daemon/src/adapters/budget/ports.ts`: sessions from storage, sub-agent transcripts, the told
   record.
+
+When a raise waits for a login and nothing is typed there is nothing to save, so the form offers `Keep $300` (the limits in effect, sent as the person's own word, which takes the waiting change out of the file); with something typed, `Saving replaces it` stays. A read that a newer read overtook answers what the newest one says, so "Now in effect" is never an old value after a failed newer read; `fy login budget --json` names no `budget` (null) after a 409 whose read again failed.

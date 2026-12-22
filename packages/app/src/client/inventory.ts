@@ -50,6 +50,8 @@ export type Inventory =
       readonly cause?: string;
       readonly refusal?: InventoryRefusal;
       readonly versionUnsupported?: true;
+      /** The daemon has no plugin list at all: `404 unknown_route` on `GET /v1/plugins` (a Ferretry 4 daemon). */
+      readonly listAbsent?: true;
     };
 
 /**
@@ -120,6 +122,7 @@ export function inventoryFromAnswer(answer: { readonly status: number; readonly 
     };
   return {
     kind: 'unreadable',
+    ...(answer.status === 404 && code === 'unknown_route' ? { listAbsent: true as const } : {}),
     cause:
       `the daemon answered ${answer.status}${code === undefined ? '' : ` ${code}`}${reason === undefined ? '' : `: ${reason}`}`.slice(
         0,

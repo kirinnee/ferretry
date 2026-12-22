@@ -23,8 +23,14 @@ export type SessionRuntimeFailure =
   | 'invalid'
   /** No such session. */
   | 'not_found'
-  /** The session's own condition refuses it: the wrong lifecycle window, a busy pane, a picker quarantine. */
+  /** The session's own condition refuses it: the wrong lifecycle window, a dead pane, a picker quarantine. */
   | 'refused'
+  /**
+   * The pane is alive but mid-turn (or parked on a dialog), so a native command typed now would vanish or arrive as
+   * conversation. DISTINCT FROM `refused` so a caller that may wait (a ferret changing its own settings) can queue the
+   * control for the end of the turn instead of reading it as a refusal; a person is told to wait, as before.
+   */
+  | 'busy'
   /** The harness cannot express what was asked — a level it has no command for, a model it does not
    *  advertise. A different request could succeed, which is what separates it from `refused`. */
   | 'unsupported'

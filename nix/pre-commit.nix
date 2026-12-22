@@ -92,7 +92,7 @@ pre-commit-lib.run {
       enable = true;
       name = "Contract registry agreement";
       entry = validator "scripts/validate/contract-registry.sh";
-      files = "^(docs/standards/(contracts/README|linting/index)\\.md|nix/pre-commit\\.nix|scripts/ci/test\\.sh|scripts/validate/.*\\.sh)$";
+      files = "^(docs/standards/(contracts/README|linting/index)\\.md|nix/pre-commit\\.nix|scripts/ci/test\\.sh|scripts/validate/.*\\.(sh|ts))$";
       pass_filenames = false;
       language = "system";
     };
@@ -282,6 +282,18 @@ pre-commit-lib.run {
       name = "No pattern kills in test code";
       entry = validator "scripts/validate/no-pattern-kill.sh";
       files = "(^|/)(tests|scripts/test)/";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # A test file that runs cases concurrently never hands a pending promise to `.rejects` / `.resolves`: Bun 1.4.4 spins the
+    # event loop inside those matchers and loses a child's pipe close. `settled()` waits first. See
+    # scripts/validate/settle-before-match.ts; goes with the Bun 1.5.0 bump.
+    a-settle-before-match = {
+      enable = true;
+      name = "Settle before match in concurrent tests";
+      entry = validator "scripts/validate/settle-before-match.sh";
+      files = "(\\.test\\.tsx?$|^scripts/validate/settle-before-match[^/]*$|^packages/core/kernel/testing/settled\\.ts$)";
       pass_filenames = false;
       language = "system";
     };

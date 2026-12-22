@@ -12,6 +12,7 @@
 
 export {
   daemonOfClient,
+  useAskBeforeLeaving,
   useDocumentVisible,
   Markdown,
   relativeTime,

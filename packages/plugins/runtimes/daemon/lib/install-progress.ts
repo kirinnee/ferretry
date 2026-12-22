@@ -24,12 +24,13 @@ export class InstallProgress {
   }
 
   /** A tool moves to its next step; `sentence` is said for a tool that failed (the installer's own words, never a manager's output). */
-  stage(harness: string, stage: InstallStage, sentence?: string): void {
-    const item = this.#items.get(harness);
-    if (item === undefined) return;
+  stage(harness: string, stage: InstallStage, sentence?: string, how?: string): void {
+    // A tool seen first at this step (the installers that report steps one by one) arrives with its `how`.
+    const said = how ?? this.#items.get(harness)?.how;
+    if (said === undefined) return;
     this.#items.set(harness, {
       harness,
-      how: item.how,
+      how: said,
       stage,
       ...(sentence === undefined || sentence === '' ? {} : { sentence }),
     });

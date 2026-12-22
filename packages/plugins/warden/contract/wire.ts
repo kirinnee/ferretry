@@ -101,6 +101,12 @@ export const DEFAULT_WARDEN_REVIVE = {
  * default list (lead ruling on the logins lane, Q3: move a ferret when its login ENDED).
  */
 export const WARDEN_AUTO_MOVE_TRIGGERS = ['rate_limited', 'budget_exceeded', 'login_ended'] as const;
+/**
+ * Triggers a file may still NAME (so an existing `warden.yaml` is never refused) that nothing acts on yet: `budget_exceeded`
+ * is read by no one, because Usage stops a ferret at its hard spend limit and never asks the Warden to move it. No surface
+ * offers it, the defaults leave it out, and `fy config check` says "not active yet" for a file that names it.
+ */
+export const NOT_ACTIVE_TRIGGERS: readonly (typeof WARDEN_AUTO_MOVE_TRIGGERS)[number][] = ['budget_exceeded'];
 export const WardenAutoMoveConfigSchema = z.strictObject({
   enabled: z.boolean(),
   when: z.array(z.enum(WARDEN_AUTO_MOVE_TRIGGERS)),
@@ -117,7 +123,7 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
  */
 export const DEFAULT_WARDEN_AUTO_MOVE = {
   enabled: true,
-  when: ['rate_limited', 'budget_exceeded', 'login_ended'],
+  when: ['rate_limited', 'login_ended'],
   targets: [],
   forceStopBackground: false,
   waitMinutes: 10,
@@ -269,6 +275,19 @@ export function effectiveWardenConfig(file: WardenFile): WardenConfig {
 }
 
 /**
+ * A file may still NAME `budget_exceeded` (it is never refused); `fy config check` says plainly that it does nothing yet.
+ * Reads the file as written, so a default never triggers it.
+ */
+export function wardenNotes(written: unknown): readonly string[] {
+  const when = (written as { autoMove?: { when?: unknown } } | null | undefined)?.autoMove?.when;
+  return Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
+    ? [
+        `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
+      ]
+    : [];
+}
+
+/**
  * Which edits of `warden.yaml` LOOSEN what the warden may do or spend (§7.2): a loosening edit is held for the owner.
  * Each entry is a plain sentence naming what widened. Switching things off, lowering a cap or raising a bar never loosens.
  */
@@ -347,8 +366,9 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
     ...(!(movesOn(was) && before.forceStopBackground) && movesOn(now) && after.forceStopBackground
       ? ["the Warden may now stop a ferret's own background jobs to move it"]
       : []),
+    // A trigger nothing acts on yet widens nothing: a file that still names it is never held for the owner.
     ...after.when
-      .filter(trigger => !before.when.includes(trigger))
+      .filter(trigger => !before.when.includes(trigger) && !NOT_ACTIVE_TRIGGERS.includes(trigger))
       .map(trigger => `the Warden now also moves a ferret ${AUTO_MOVE_TRIGGER_WORDS[trigger]}`),
     ...after.targets
       .filter(target => !before.targets.includes(target))
@@ -651,6 +671,18 @@ export const WardenSelfWatchSchema = z.strictObject({
 });
 export type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
 
+/** One of the Warden's own open notices about the machine (disk or memory pressure ...), in the words the Inbox shows. */
+export const WardenOpenNoticeSchema = z.strictObject({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  why: z.string(),
+  howToResolve: z.string(),
+  since: InstantSchema,
+  /** Waits on the owner (free the disk), as against one that only informs (a day line): only the first counts as a need. */
+  needsOwner: z.boolean(),
+});
+export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
+
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
   /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
@@ -681,6 +713,11 @@ export const WardenStatusViewSchema = z.looseObject({
   jevChecks: z.array(WardenJevCheckSchema).optional(),
   /** Whether Warden's own sweep is running as it should. Absent from an older daemon: nothing is said, as before. */
   selfWatch: WardenSelfWatchSchema.optional(),
+  /**
+   * The Warden's own OPEN machine notices (owner view only). Absent means "not read" (a ferret's view, or Asks could not be
+   * read), NEVER "none": a surface that says "no notifications" must have an array, empty or not.
+   */
+  notices: z.array(WardenOpenNoticeSchema).optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */
 export const WardenRunRequestSchema = z.strictObject({ spawn: z.boolean().default(false) });

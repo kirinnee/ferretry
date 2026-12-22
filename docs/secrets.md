@@ -560,6 +560,7 @@ daemon at all.
 
 - **A ferret's own process.** A ferret is a child with limit 0 (so it writes no core file) but is dumpable, and the secret a
   `use` puts in its environment is readable by the same user through `/proc/<pid>/environ` and `ptrace` as it is today.
+- **Another process of the same user reading a pipe through `/proc/<pid>/fd`.** Docker's credential helper hands its answer to docker over a pipe, and a same-user process can open that pipe by path; Yama `ptrace_scope` does not stop it (it restricts attach, not this read). It is the same limit as the line above, declared for the helper channel ([below](#the-helper-channel-a-one-shot-socket-the-kernel-checks-the-peer-of)).
 - **A core dump to a pipe handler.** Whether a `core_pattern` starting with `|` honours a limit of 0 depends on the kernel
   and the handler, and so for the daemon and its children alike: declared here, not measured by a test.
 - **A tmux server older than this change.** The server outlives daemon restarts in its own scope, so one started by a daemon
@@ -743,6 +744,134 @@ this daemon. That needs keeping ferrets out of the state home, which a later cha
 sandbox can enforce it.
 
 A `git` or `gh` child the daemon starts gets a short allow-list of non-secret names (`XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `GH_CONFIG_DIR`, `SSH_AUTH_SOCK` and the proxy variables) and never `GH_TOKEN` or `GITHUB_TOKEN`. A `systemctl`, `systemd-run` or `tmux` child gets only `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, the two names a user manager is found by (a ferret pane's limits wrapper is `systemd-run --user`, and a pane sees what its tmux server holds). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in both cases) pass through unchanged, and a proxy address may carry credentials (`user:pass@host`), so a credential written there reaches those children.
+
+### The helper channel: a one-shot socket the kernel checks the peer of
+
+A secret that a child's own helper program must fetch (docker's credential helper is the first) is not put in an
+environment variable a same-user process can read. `kernel.helperChannel` opens a `0600` Unix socket inside a kernel
+scratch folder and answers one program, and **only for a manifest with `permissions.helperChannel`, which only Accounts
+may declare** (the boot refuses any other plugin). **Linux only for now:** on macOS `open()` refuses (`linux_only`) with a
+sentence that says docker sign-in through the channel works on Linux only and to sign in with docker's own `docker login`
+on that Mac instead; no `ps`, `xucred` or `LOCAL_PEERPID` code ships, because none was proved on a Mac. Bun's own listener
+hands a handler no descriptor, so the socket is opened through `bun:ffi`, and every fact below is read by the **kernel**
+about the connecting process, never claimed by it (`SO_PEERCRED` for the pid, `/proc` for the rest). The listener and every
+connection are non-blocking and close-on-exec, and each flag is **read back** after it is set: a descriptor that would
+block refuses to open, because it would stop the daemon's main thread.
+
+**The run folder, the program and `config.json` are held, and docker is given paths through the daemon's descriptors.** The scratch
+folder is opened once and kept open. The channel opens the bound helper program once too (read-only, compared with the identity it
+had when it was bound) and, for each file the caller declares (docker's `config.json`), makes a memory file (`memfd`) sealed
+against writing, growing, shrinking and further sealing. All of them are close-on-exec, and the flag is read back. The caller
+gives docker `PATH`, `DOCKER_CONFIG`, the helper entry and the socket path spelled `/proc/<daemon pid>/fd/<n>/…`
+(`ScratchDirectory.anchored`), so renaming or swapping the folder's own name, or any folder above it, changes nothing docker
+resolves; the helper entry is a link whose text is exactly `/proc/<daemon pid>/fd/<m>` (`HelperChannel.program`), so the kernel
+starts the very file that was bound, whatever its path was renamed to; and `docker-config/config.json` is a link to a sealed
+memory file the same way. **The channel's deadline only stops it listening and delivering; every one of these descriptors stays
+open until the caller's `close()`, after docker has ended**, because a descriptor number that was closed could be given to
+another file, which docker would then start or read through the old path. There is no fallback to a plain path: a folder, a
+program or a file that cannot be reached that way refuses to seal.
+
+Bytes go to a peer only when **all** of these hold, at **three looks** (before a byte is read, after its request, and after
+the caller's answer, right before the write):
+
+1. its uid is the daemon's uid;
+2. the pid is the socket's own, and the facts read are about that pid;
+3. it is a **direct child of the process the caller named with `parent()`**, that process has the start time recorded at
+   spawn (a **reused pid** is refused), and the peer did not start before it or change between looks;
+4. the run folder is **sealed** and **nothing in it changed** since (below);
+5. the file it runs is the file the helper program had **when it was bound** (device and inode taken at bind, never read
+   again from the path), and the bound program still verifies;
+6. its **arguments** are exactly the expected list;
+7. its **environment** holds only **allowed names** (what the daemon gives docker, what docker adds, the socket variable),
+   each with its exact value where one was given. Any other name refuses — `BUN_*`, `NODE_*`, `LD_*`, `DYLD_*`,
+   `GLIBC_TUNABLES`, anything — and an environment that is empty or cannot be read refuses;
+8. its request is one line, exactly `get <server>` for the **approved server**; `list`, `store` and `erase` get an empty answer;
+9. the channel is open and under its **delivery cap** (1 to 4), and the caller's own answer — where Accounts rechecks its
+   approval — runs between the second and third look; a channel closed meanwhile writes nothing. A `get` that arrives before
+   `serve()` is recorded as `unserved` and uses no delivery. The answer's bytes are wiped after the write.
+
+**Why a sealed folder and not a challenge to the helper.** The kernel names the process that holds the connection, but a
+pid, a parent and a start time all survive an `exec`: a program put in the helper's place could set up its own standard
+output, or share the connection, and then run the genuine file. What is true instead: **if nothing docker could start was
+changed from before docker started until the bytes are written, docker's child IS the genuine helper from its first
+instruction, so it opened its own connection, and its output goes to docker.** "Nothing docker could start" is three things.
+(a) **The program:** the entry is a link to the daemon's own descriptor of the bound file, so the program is not looked up by
+a path anyone can swap; `verify()` still catches bytes changed in place, because that moves the change time. (b) **`config.json`:**
+a sealed memory file, which the kernel keeps unchangeable: it refuses the write seal while ANY writable mapping of it exists,
+and refuses a writable mapping once it is sealed, so no descriptor or mapping opened before the seal can change what docker
+reads, and a change that is put back cannot happen either. The seals are read back and a missing one refuses; if the file cannot be
+made, `seal()` refuses. (c) **The names:** after the caller's last write, `seal()` records device, inode and change time
+(nanoseconds) of the folder, each directory, the helper entry and each file; waits out the clock tick of the newest recorded
+time (20 ms; it waits at most 250 ms and refuses when the time is further ahead, which means the clock was set back);
+**lists the run folder and every sealed folder and refuses any name that was not declared** (`h.sock` is allowed; `HOME`, `bin` and `docker-config` are sealed folders like any other: the real docker client was
+observed to write nothing into `HOME`, because `DOCKER_CONFIG` is set and its plugins come from the config folder and the
+root-owned system folders; a caller may still name a folder it does not seal as `unsealed`, which must then be empty and real); checks what is there; and records again. docker may start only after it
+returns. At every look the same facts are read again and **any difference refuses with `folder`**; a folder changed and changed
+back moves a change time and is refused.
+
+**What each step rests on — every assumption, written down.**
+
+1. **Docker is genuine.** It is the program the caller bound with `bindProgram`, which takes only a root-owned path for docker.
+2. **System plugin folders are root's.** Docker's own plugin folders under `/usr` and the Nix store are root-owned, and `PATH` is
+   the sealed `bin` folder only.
+3. **Docker's working directory is the anchored folder**, since a helper name with a slash is resolved from it.
+4. **Docker's standard output is not a terminal** (its hooks and plugins need one).
+5. **The caller gives an EXACT value for every environment name** (`PATH`, `DOCKER_CONFIG`, `HOME`, `DOCKER_HOST`, the socket
+   variable). A name listed without a value accepts any value, so Accounts builds ONE record and uses it twice: it is what docker
+   is started with and what the channel is told, so no name can lack a value or exist in only one. A docker that adds a name (the
+   nixpkgs `docker` wrapper adds `DOCKER_CLI_PLUGIN_DIRS` and prepends to `PATH`) is refused with `environment` and gets nothing.
+6. **The folder, the program and the sealed files stay held until docker has ended.** The caller's `close()` ends them. If the
+   folder is closed early, every look throws and the peer is refused.
+7. **An install the user can write is trusted as it was when bound.** `bindProgram` also accepts the client beside the daemon
+   (`~/.local/bin`). Replaced BEFORE it was bound, or its bytes changed through a mapping made earlier, it is not seen: the
+   trust there is the trust in the install itself.
+8. **The clock.** The filesystem stamps a change time on every rename, link, unlink and ordinary write, with a clock not behind
+   this process's by more than the tick waited. It does NOT stamp every write: a write through a shared writable memory mapping may
+   leave the change time alone, which is why `config.json` is a sealed memory file and not a file this seal watches.
+9. **Only names inside the folder change its content.** A same-user process that writes the daemon's memory or descriptors has the
+   token without this channel (the same-user limit below).
+10. **The daemon stays dumpable**, so docker can open `/proc/<daemon pid>/fd/<n>`; the daemon looking at itself cannot prove that
+    for docker, so a docker that cannot fails closed.
+11. **Docker writes no name into a sealed folder** (`HOME` included) during a push or a pull; if it did, the seal would see it and refuse
+    (nothing is delivered). Observed with docker 29.6.2: nothing is written before the helper answers (the run's fake-Engine
+    proof covers the rest; see below).
+12. **`HOME` is not watched after the seal unless the caller seals it: Accounts seals it** (it names `home` among the sealed directories), and the helper reads nothing from it. `HOME` is the run's own sealed folder, and the compiled client, started under the
+    helper's name, makes no file-system call that names it (a test runs the release-built binary under `strace` with trap files in
+    `HOME`).
+13. **The arguments and environment read from `/proc` are not the proof.** They are the process's own memory, and a process can
+    rewrite them after it started. The argument above does not need them to be read-only: it rests on the program being the genuine
+    file from its first instruction (the held descriptor and the seal), and the arguments and environment are a further check.
+14. **The helper's loader and system libraries are root's.** The helper is started through the held descriptor, but the dynamic
+    loader and the libraries it loads come from root-owned system folders.
+15. **`h.sock` is not compared with the daemon's own socket.** It is allowed by name, so a socket put there before the seal gets no
+    token from this channel (a connection is judged like any other) but could give docker a false answer.
+16. **After the helper, docker sends the sign-in to `DOCKER_HOST`**, and an exact value for it does not prove who listens there (a
+    rootless docker's daemon is the user's own process).
+
+**What is proved, and what is not.** On a Linux test server, in a spike (branch `test/spike-4237`): **a shell** started the compiled
+`fy` through a link whose text was `/proc/<pid>/fd/<m>` while the folder above `fy` was swapped for a look-alike (the plain path ran
+the look-alike; the link ran `fy`). **The docker client** 29.6.2 (the repo's pinned nixpkgs, no Engine) read a `config.json` through a
+link to a sealed memory file by `/proc/<pid>/fd/<dir>/docker-config/config.json`, and started the compiled `fy` through the link, with
+the folder in its place (docker was **not** run with the folder swapped). **Not proved with a real Docker Engine:** no test server has one and none is installed. Accounts proves the rest with the same docker client against a small finite fake Engine (it records the registry login of a pull and of a push, and the run must show no refusal: no extra environment name and no name written into a sealed folder); the real-Engine case is kept as a test that skips when no Engine answers, and the PR body says where and on which commit it last ran.
+
+A check that fails, **or cannot be made**, refuses: nothing falls back, the peer gets nothing, and the refusal is told by
+**reason code only** (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `arguments`, `environment`, `folder`,
+`request`, `server`, `deliveries`, `closed`, `busy`, `timeout`, `unserved`) to the caller and to the kernel log with the
+plugin's name — the first of a code and then each power of two with its count, not one line per connection. A wrong peer is
+closed before a byte is read, and a peer is judged **in stages**: its uid first (nothing is read for another uid), then its parent
+and start time (`stat`), then the file it runs and the folder; only a peer that passed those has its `cmdline` and `environ` read,
+which are the process's own memory. One connection has **one time limit** (5 s) that **ends the connection**: when it runs out
+the descriptor closes and the slot is free, whether the peer is silent, slow or not reading, a fact read is stuck, or the caller's
+answer has not come, and the refusal is `timeout` (a close during the answer is `closed`). At most **8** connections are open,
+and `close()` and the deadline end every open one (the deadline is 10 minutes at most) and remove the socket file the channel made. **Declared gap:** the refusal reaches the kernel log and the caller's own callback, not yet a
+Gate audit kind of its own (`helper.refused`).
+
+**Declared gap: another process of the same user can open a process's pipes through `/proc/<pid>/fd`.** That is a
+read-level access which Yama `ptrace_scope=1` does **not** restrict, so "an unrelated same-user process cannot attach" does
+not close it. A same-user process that can ptrace the helper or its parent, or open docker's pipes this way, reads the token
+there; user space cannot prevent it. It is **the same limit as a secret in a child's environment** (readable through
+`/proc/<pid>/environ` and `ptrace`, see "What this does not protect against" above), not a new class. Docker sign-in is
+**off by default**, and the screen where a person turns it on says so.
 
 ## References in configuration
 
@@ -1062,8 +1191,9 @@ per-document plan (one refused document writes nothing of the set).
   look-alike of a pointer, a blank and a token shape, a pointer in a URL's user part, a value starting `.`, a pointer never
   closed, past W's 4096-character window, one item holding blanks) are held by the net, not by the cutter
   (`kernel-cutter-f1-f7-pin.test.ts`). **Every value Runtimes shows is netted**, place by place (one rule for a value of any shape beside its name,
-  `valueWithheld` / `valueSaid` in `command-line.ts`, judging the PARSED value under the name the document holds it by, the last
-  path segment, never the quoted display key):
+  `hiddenValue` in `@ferretry/std/credential-words` (`valueSaid` in `command-line.ts` says it in a sentence), judging the PARSED value
+  under the name the document holds it by, the last path segment, never the quoted display key; each surface names its reading of
+  the key-like runs (`hide`, `show`, `settings`, `words`), decided in that one place):
   - **Arguments and launch flags**, in the detail, the Resolved view and the runtime list's overridden flags: each list is
     cut, then judged by W's flag rule AND its raw-secret rule (a token shape in a word withholds the list); a refused word
     withholds the whole list in words.
@@ -3998,11 +4128,7 @@ lookup, immediately before spawn. A synchronous final check makes a revoke or fe
 check already in flight. A new approval does not revive that old use. Revocation prevents a pending authenticated
 step from starting; it cannot undo a request already sent or remove a token from an already running npm process.
 The current run finishes or times out; rotate the registry token to invalidate a credential already delivered.
-There is no outstanding Docker helper authority: Docker runs never start.
-
-**Docker is not supported yet.** Every `fy account run docker` request refuses before account selection, token access
-or spawn. Use your own signed-in Docker client in an owner terminal. No registry credential route, retrieval verb,
-nonce or credential-helper script is installed. This also refuses every Engine/context/config override spelling.
+Docker uses the same authority and revocation through a different delivery: [the docker section below](#docker-push-and-pull-through-the-attested-credential-helper-w3-3a2-accounts).
 
 **Audit.** One `agent.tool` record per attempted authenticated run: ferret, account id, tool, registry and outcome.
 No token, child environment or internal exception is included.
@@ -4011,9 +4137,62 @@ No token, child environment or internal exception is included.
 
 - The preload guards the Node `http`/`https` request layer used by the installed npm transport. If npm moves to another
   transport, that new layer needs its own enforced boundary and installed-CLI proof before credential use is supported.
-- **docker credential helper: needs a peer-attested helper channel**. A readable environment nonce and a live Docker PID
-  do not authenticate its helper. Before enabling Docker, bind delivery to the exact helper process on a daemon-owned
-  private channel; pin an owner-approved local Engine with a command/option allowlist; check scope and revocation again
-  before delivery; prove the installed helper, Docker Hub's canonical key and saved credential types with a real client.
 - A same-user process can inspect the running npm child's environment, as the general use boundary already declares.
   Masking does not protect against transformed output or an approved program deliberately exfiltrating a credential.
+
+## docker: push and pull through the attested credential helper (W3-3a2: `accounts`)
+
+**Off by default.** Docker sign-in does nothing until the owner turns it on: `dockerSignIn: true` in `accounts.yaml`, or the 'Docker sign-in' switch on Settings › Accounts. Off means off everywhere: no helper, no channel, no run folder; the setting is read before anything is made and again right before docker starts, and a missing, broken or unreadable setting is off. Turning it on is a loosening, held for the owner by the same rule as any other (the screen says it waits); turning it off is a tightening, written at once. The screen says the same-user limit in one line ('Another program running as your user could catch the login while docker signs in.'; the declared gap below says how: through `/proc/<pid>/fd`, `ptrace` or memory) and that it is Linux only for now. The screen also says, beside the switch, 'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.' On macOS the switch is disabled and the daemon refuses to turn it on: use docker's own login on that machine. A device that may not change secrets settings sees the switch and cannot move it; a change is recorded as a `secrets.changed` audit entry, like the account switch.
+
+**What works.** `fy account run docker -- push <image>` and `fy account run docker -- pull <image>` (with `--quiet`, and
+`--platform os/arch` for a pull). The account is chosen and approved exactly as for npm (an **API key** account whose
+credential-destination domain matches the registry, Docker Hub by default as `index.docker.io`; the image reference
+must name that registry, and a Docker Hub reference with no host is Docker Hub). The account also holds the **username**
+Docker sends with the token. Every other command or spelling is refused by never being listed: `login`, `logout`, `run`, plugin
+commands (`buildx`, `compose`), `--all-tags`, and every host, context, config and TLS option.
+
+**How the token reaches Docker without being in its environment.** Docker starts in a private run folder with `PATH` set to
+that folder's `bin/` alone, `DOCKER_CONFIG` set to a config holding exactly one entry, `credHelpers` naming the product
+client (`docker-credential-<client>`, a link in `bin/` whose text is the channel's own descriptor of the bound client,
+`/proc/<daemon pid>/fd/<m>`) for that one registry — no `auths`, no
+`credsStore`, no `currentContext`, no `proxies` — and `DOCKER_HOST` set to the local Engine socket
+(`unix:///var/run/docker.sock`, never a TCP, SSH or context address). The only variable naming the daemon is
+`FY_HELPER_SOCKET`, the path of a `0600` socket in that folder. When Docker needs a credential it runs the helper, which
+connects to that socket; the daemon gives the credential to **that peer only**, over [the kernel's helper
+channel](#the-helper-channel-a-one-shot-socket-the-kernel-checks-the-peer-of) (peer uid, a direct child of the exact
+Docker the daemon started, running the bound client, an environment of only the names it was given, `get` for the approved registry, at most four
+deliveries). Docker's output is masked for the token even though it is in no variable. The `config.json` is not written by the caller: the kernel makes it a sealed memory file and the
+folder's `docker-config/config.json` a link to it, so it cannot change after the seal (one more name in the folder, or a
+changed one, fails the seal and the run).
+
+**Revocation.** The approval is checked after program lookup, after the channel opens, right before spawn (synchronously, so
+a revoke or ferret stop wins) and at each delivery; a delivery after a revoke is "not found" to Docker and the run fails
+with a credential error. A connection the channel refused (a sibling process, a swapped helper link, a reused pid) gets
+nothing and is recorded by reason code only.
+
+**Audit.** One `agent.tool` record per run, as for npm, plus `deliveries` (a count) and, when any connection was refused, the
+`helperRefusals`: every distinct reason code with the last count the kernel told (`code:count`: the kernel tells the first refusal and then each power of two, 1, 2, 4, 8 …, so the real number is at least that; `uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `request`, `server`, `deliveries`, `closed`, `arguments`, `environment`, `folder`, `busy`, `timeout`, `unserved`), each with its count, comma-joined in first-seen order, Never a token, a username or an environment.
+
+**Declared gaps.**
+
+- **Same-user ptrace / memory read.** On Linux with Yama `ptrace_scope=1` (this box: `1`) an unrelated same-user
+  process cannot attach to docker or the helper. With `ptrace_scope=0`, or on macOS for non-hardened binaries, it can
+  read the token from the helper's or docker's memory. Not fixable from user space; same class as npm's readable child env.
+- **docker CLI memory and the Engine.** docker holds the token in memory and sends it to `dockerd`. The channel protects
+  the **delivery**, not what docker or the Engine do with it.
+- **The run folder after the seal.** `config.json` is a sealed memory file and the helper entry the channel's own descriptor of
+  the bound program, so neither can be swapped; a name replaced inside the folder is seen as `folder` at the next look. What stays
+  declared: the looks are points in time, a docker that adds an environment name or writes a name into a sealed folder fails
+  closed, and the daemon must stay dumpable so docker can open `/proc/<pid>/fd/<n>`.
+- **Which docker runs, and a docker that adds settings of its own.** The program is found by the lookup of plain `docker` on the daemon's own search path (never a path in the command, never a state-home folder), the first one wins, and it is bound by identity. One addition, decided by **location alone** (the wrapper is never read, guessed or run): when that docker resolves to exactly `/nix/store/<one package folder>/bin/docker` and the same folder holds `libexec/docker/docker` as a regular file with no link on its way, **that plain client** is bound (root-owned file and folders, identity re-checked) and started instead, because the Nix wrapper adds `DOCKER_CLI_PLUGIN_DIRS` and a `PATH` entry. A plain client that is there but cannot be bound is **refused, with no fallback to the wrapper**; a missing client, a link, another folder or a look-alike outside `/nix/store` leaves today's lookup as it was. Any other docker that still adds a name is refused by the channel with `environment` and gets no login; the run's error text then ends with: 'Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Install your system's docker client package (on Ubuntu: docker.io) and put it first on Ferretry’s path, or sign in with docker's own login in a terminal on this machine.' The environment check is never loosened, and the screen beside the switch shows which docker would be used, by path. The trust is the Nix store's own: any package folder of that shape with such a file is taken, as any `/nix/store` docker is today.
+- **A run is stopped after 4 minutes (240 seconds).** `fy account run` has one cap of 240 seconds, as `fy tool run` has, under the daemon's loopback listener's 255 s idle limit (a longer request would be cut with its output lost): docker's default is that cap, npm keeps 120 seconds, a larger `timeoutMs` is refused by the schema, and the CLI waits 10 seconds longer than the run it asked for. When a run is stopped for its time, docker is killed, its channel and run folder are closed once it is seen to have ended (the runner waits at most 2 seconds for that and logs a code if it passes), and the CLI says in words that the run was stopped after N minutes and that the push or pull may be incomplete. If 240 seconds is too short for a real image, the answer is a later design (a run that outlives its request), not a longer request. The screen beside the switch says: 'A push or pull is stopped after 4 minutes.'
+- **Revocation after delivery.** Same as npm: a token already given cannot be taken back; rotate it.
+- **`docker` itself pinned, not trusted.** We pin its file identity; we do not audit what a given docker version does.
+- **Engine address.** This build runs Docker against `unix:///var/run/docker.sock` only. A rootless Engine, or another
+  socket the owner would approve in the Accounts config, is not supported yet: Docker then fails to connect, and nothing
+  is delivered. (The owner-approved socket setting was left out of this build; adding it is a config-schema change.)
+- **Refusals reach the kernel log and the audit record, not a kind of their own.** A refused helper connection is in the
+  run's `agent.tool` record as reason codes and in the kernel log by plugin and code; a Gate audit kind of its own
+  (`helper.refused`) is not built.
+- **Proof.** The installed-docker fixture (real `docker` CLI, real product helper, real channel) runs where `docker` is
+  installed, and its Engine half only where an Engine answers; this is **Linux only**: nothing of this is run on macOS (the channel refuses there, and the `kernel-darwin` step runs none of these files).

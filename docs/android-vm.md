@@ -14,9 +14,9 @@ The design is on the Surfaces site ("The Android VM"); this page is the contract
   after you SSH in. It calls no `aws` command and reads no instance metadata. Its tests use stand-ins for the network, apt
   and the SDK.
 - **Stop the VM when you are done.** A running VM bills by the hour whether or not a phone is open.
-- Not built yet: the worker program (`fyw`) that connects the VM to Ferretry. Until it ships, the script leaves a marked
-  `TODO(worker)` and you get an emulator you can drive by hand over SSH. The app will say "Stopped: start it" and point
-  here.
+- The worker program (`fyw`) is what connects the VM to Ferretry. The script does **not** install it (it pins no release address
+  and holds no pairing code): step 4 below does, and the script prints that it skipped it. A phone shows in the app only while its
+  emulator is **running**; starting one from the app is not built, so you start it on the VM (step 4).
 
 ## What it costs
 
@@ -89,11 +89,13 @@ downloads nothing:
 5. Installs `platform-tools` (`adb`), the emulator, and one Android system image (API 35 by default).
 6. Creates two virtual phones, `fy-phone` (Pixel 8) and `fy-tablet` (Pixel Tablet). It never overwrites one that exists.
 7. Writes `~/.config/ferretry/android-vm.env` (and sources it from `~/.profile`) so every login finds `adb` and `emulator`. Then runs `emulator -accel-check`, which says "KVM is installed and usable" or why not.
-8. **TODO(worker):** installing and registering the worker. Not built; the script prints that it skipped it.
+8. **Not done here:** installing and registering the worker (step 4). The script prints that it skipped it.
 
 Settings, all optional, are listed at the top of the script: `ANDROID_VM_API`, `ANDROID_VM_AVDS`, `ANDROID_VM_SDK_ROOT`.
 
-## Step 4: Check it by hand
+## Step 4: Start the emulator and the worker
+
+On the VM, start a phone and wait until it has booted (the app lists a phone only while it is **running and ready**):
 
 ```sh
 . ~/.config/ferretry/android-vm.env
@@ -103,6 +105,27 @@ adb exec-out screencap -p > phone.png                         # a picture of the
 ```
 
 The first boot takes a few minutes. Stop the emulator with `adb emu kill`.
+
+Then connect the VM as a worker. In the app, Settings › Machines › Add machine shows a pairing link (a live credential: it is for
+one machine, and you type it yourself). Install `fyw` on the VM from Ferretry's release for that machine (the `fyw` archive beside `fy`;
+[INSTALLATION.md](../INSTALLATION.md)), then:
+
+```sh
+fyw register '<the pairing link>'      # once: saves the key (0600) and uses up the code
+fyw run --offer android                 # stays connected; `fyw install --offer android` keeps it running across logins and reboots
+```
+
+**Know what `--offer android` offers:** every emulator that is running **and your own phone, if it is on the cable and allows USB
+debugging: anyone allowed to use phones on this daemon can then see and use it. Unplug it or turn off USB debugging to keep it out.**
+Phones that `adb` reaches over the network are listed too. Android is offered only if `adb` sees an emulator defined on the machine or a phone plugged in when the worker
+connects; if neither is there the worker says "Not offering android" and does not link for it. Define or plug one in, then start `fyw run` again.
+
+The phone tab then lists `fy-phone` (named by `adb`, for an emulator "Emulator 5554" when adb gives no model), opens it, shows its
+screen and takes taps, swipes, long presses, typed text and Back / Home / Recents. **No emulator running means an empty list**: the
+empty panel says to start one. Rotate and Shake are greyed with a reason. **Proved on a real emulator on GitHub's Linux runner (the
+real `fyw` process and the phones lane), not on a real phone** (see the proof in [remotes.md](remotes.md#the-phones-lane-on-the-worker)).
+
+`fyw install` carries `FYW_HOME`, `FYW_NAME`, `ANDROID_HOME` and `ANDROID_SDK_ROOT` from the shell you run it in into the service (a service does not read `~/.profile`), so run it after `. ~/.config/ferretry/android-vm.env`.
 
 ## Step 5: Stop it when you are done
 
@@ -126,8 +149,8 @@ Stopping is the habit. A stopped VM keeps its SDK and phones, so a restart needs
 
 ## Where this lives
 
-| Piece                                     | Path                                                       |
-| ----------------------------------------- | ---------------------------------------------------------- |
-| The bootstrap                             | `scripts/remote/android-vm-bootstrap.sh`                   |
-| Its test (KVM check, idempotence, no AWS) | `scripts/remote/android-vm-bootstrap.test.ts`              |
-| The driver that will talk to `adb`        | the worker's Android driver (not built; Surfaces piece 26) |
+| Piece                                       | Path                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------ |
+| The bootstrap                               | `scripts/remote/android-vm-bootstrap.sh`                           |
+| Its test (KVM check, idempotence, no AWS)   | `scripts/remote/android-vm-bootstrap.test.ts`                      |
+| The worker's Android driver and phones lane | `packages/plugins/remotes/agent/drivers/android`, `…/agent/phones` |

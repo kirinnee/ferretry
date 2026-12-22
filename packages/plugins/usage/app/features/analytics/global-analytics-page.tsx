@@ -23,6 +23,7 @@ import {
   type DaemonConnection,
   daemonInsightsPath,
   daemonInsightsQueryPath,
+  daemonInsightsSystemPath,
   type InsightsView,
   THIS_MACHINE_NAME,
   type UsageClient,
@@ -36,6 +37,7 @@ import { fetchCommandInsights } from '../commands/command-insights-api.ts';
 import type { CommandRequest } from '../commands/command-insights-section.tsx';
 import { AnalyticsOverviewPage } from './analytics-overview-page.tsx';
 import { AnalyticsQueryPage, type AnalyticsQueryPageProps } from './analytics-query-page.tsx';
+import { SystemPage } from '../system/system-page.tsx';
 import { InsightsTimeZonePicker } from './insights-time-zone-picker.tsx';
 
 /** The `?q=` a link brought. */
@@ -47,6 +49,7 @@ const replaceAddress = (to: string): void => globalThis.history.replaceState(glo
 const VIEWS = [
   { id: 'overview', label: 'Overview' },
   { id: 'query', label: 'Query' },
+  { id: 'system', label: 'System' },
 ] as const;
 
 export interface GlobalAnalyticsPageProps {
@@ -143,14 +146,26 @@ export function GlobalAnalyticsPage({
                 onNavigate(
                   next === 'query'
                     ? daemonInsightsQueryPath(connection.daemonId)
-                    : daemonInsightsPath(connection.daemonId),
+                    : next === 'system'
+                      ? daemonInsightsSystemPath(connection.daemonId)
+                      : daemonInsightsPath(connection.daemonId),
                 )
               }
             />
           </div>
         </div>
       </header>
-      {view === 'overview' ? (
+      {view === 'system' ? (
+        <main
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+          aria-label="System"
+          data-daemon={connection.daemonId}
+        >
+          <div className={`${INSIGHTS_COLUMN_CLASS} grid min-w-0 grid-cols-[minmax(0,1fr)] pb-8 pt-3`}>
+            <SystemPage client={client} connection={connection} onNavigate={onNavigate} />
+          </div>
+        </main>
+      ) : view === 'overview' ? (
         <main
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
           aria-label="Global insights"

@@ -1,4 +1,4 @@
-import type { Standing } from './inventory.ts';
+import type { Inventory, Standing } from './inventory.ts';
 
 /**
  * What a blocked package shows (§9.6, §5.2): ONE line in its tab, screens and panels for that daemon. The direction
@@ -34,6 +34,29 @@ export type Remedy = 'update-daemon' | 'reload-app' | 'same-build';
  * not mend a read that failed, and the app reads again by itself until it works.
  */
 export const UNREADABLE_INVENTORY_SENTENCE = `Could not read what this daemon offers. Trying again — if this stays, check that the machine is running and reachable.`;
+
+/**
+ * Whether the daemon is Ferretry 4: it has NO plugin list (`404 unknown_route` on `GET /v1/plugins`) AND its health says
+ * version `4.x`. Both are needed: a 404 alone could be a proxy, and a 4.x version with a failed read is just a failed read.
+ */
+export function isFerretryFour(inventory: Inventory | undefined, daemonVersion: string | undefined): boolean {
+  return inventory?.kind === 'unreadable' && inventory.listAbsent === true && /^4\./u.test(daemonVersion?.trim() ?? '');
+}
+
+/** What this app needs of a Ferretry 4 machine, and that 5.0 does not move its data. */
+export const FERRETRY_FOUR_NEEDS = `This app needs Ferretry 5.0. Ferretry 5.0 starts fresh: it does not take over your Ferretry 4 data.`;
+
+/**
+ * Said full-screen when this app meets a Ferretry 4 daemon, in the order a person needs it: what runs there, what this
+ * app needs, that 5.0 starts fresh, then (`FERRETRY_FOUR_DETAIL`) what to do. It never says "trying again": it never works.
+ */
+export const FERRETRY_FOUR_SENTENCE = `This machine runs Ferretry 4. ${FERRETRY_FOUR_NEEDS}`;
+
+/**
+ * What to do about a Ferretry 4 daemon. The stop page's button opens the Connect page ("Your daemons" for a person who is
+ * already paired), whose closed section "Ferretry isn't on that computer yet" holds the install steps; no address is named here.
+ */
+export const FERRETRY_FOUR_DETAIL = `To use it in this app, install Ferretry 5.0 on that machine. The button below opens the steps: look for "Ferretry isn't on that computer yet". Or keep using the Ferretry 4 app or CLI for it.`;
 
 /**
  * Said full-screen when the daemon ANSWERED the plugin list with a refusal (`401`/`403`): this device is not accepted

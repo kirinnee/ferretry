@@ -26,6 +26,124 @@ Which models a ferret may be switched to is what **the runtime it was started on
 not two of them; a model the runtime does not serve is refused unless its catalog takes custom ids. A ferret with no recorded
 runtime, or whose runtime serves no model, answers `503 runtime_catalog_unavailable` rather than guessing.
 
+### A ferret changes its own settings
+
+A ferret may change **its own** model and thinking effort — or a helper's — with the `ferret_settings` tool, or at a shell with
+the verbs below. **Fast mode is not part of this: it costs more, so it stays the owner's, and there is no `fy ferret fast`.**
+Each change goes through the same runtime control as the browser's chips (above), so **who may touch whom is unchanged**: a
+ferret reaches itself and its helpers, never its lead; a person reaches any. The tool is admitted exactly as the route is
+(`operator` on `fleet.configure`): **a Warden is refused on both**, and a Warden is never read as a person.
+
+| Verb                                         | Changes                                         |
+| -------------------------------------------- | ----------------------------------------------- |
+| `fy ferret model <model> [--effort <level>]` | the model (and, in the same change, its effort) |
+| `fy ferret effort <level>`                   | how hard it thinks (its reasoning effort)       |
+| `--ferret <id>` on either, `--json`          | another ferret; the receipt as JSON             |
+
+The `ferret_settings` tool takes `{ model?, effort?, ferret? }` and runs the very same change, so a ferret and a person get one
+behaviour. "Thinking" is the effort: the levels a model takes are its harness's own catalog's.
+
+**There is no owner ceiling yet.** A ferret may pick **any model its runtime serves, at any effort the model takes**, including the
+most capable one at the highest level; nothing ranks models or caps effort. A cap is the first follow-up after 5.0. What a ferret
+cannot do: pick a model the runtime does not serve, a level the model does not take, or reach a ferret that is not itself or its
+helper. **The login's spend budget still applies exactly as before** ([budgets.md](budgets.md)): it is keyed on the login, not on
+the model or effort, so a change here does not move a ferret off it. (As before, a model with no price adds nothing to the budget, and a login that takes any model id, such as a gateway, lets a ferret pick one: a cap is the follow-up.) — a login past its trigger starts nothing new, and past its
+hard limit Usage stops every ferret on it through Ferrets' own stop (a waiting change is then discarded, never typed).
+
+**Where the owner sees it.** In the ferret's own runtime controls (the model and effort the harness reports, read from the
+ferret's state as for any switch), in the ferret's history (`control.settings_requested`, `_applied`, `_failed`, `_discarded`)
+and in the audit log (`fleet.configured:ferret-settings`). **There is no line in the ferret's chat and no Asks notice**: the
+change shows in the controls, the history and the audit log only.
+
+**What is allowed is what the owner's runtime allows.** The change is judged by the runtime control's own plan (`check`) before
+anything waits: a model the ferret's runtime does not serve, or a level that is not in its harness's own list of levels, is refused `422
+runtime_control_unsupported` in the harness's own words (a level the harness lists but a third-party model behind it does not take, such as `xhigh` on a gateway model with three levels, is NOT refused here: the harness decides), `fy` exits non-zero and the tool answers an error. Nothing is queued
+that could not be applied.
+
+**Model and effort.** A model and an effort are two controls where the harness takes them one at a time (**Claude**: the model
+first, then the effort, never one combined control, which Claude refuses) and one picker drive where it takes both (**Codex**,
+whose effort has no command of its own: an effort alone is refused in Codex's words unless the model has an effort to target, so
+name the model with it). The effort is judged against the model it is switched to, not the one in force. The model is always
+attempted **before** the effort, so an effort is never applied to the old model.
+
+**When it applies.** A request waits until the ferret is idle and its pane is at its prompt, normally right after this turn. It
+is attempted at least every 30 s while the ferret is idle and within 60 s of any state change. A ferret that asks **from inside
+its own turn** (the usual case: its pane is busy) is never refused as busy: the receipt says _"Queued … It applies when the
+ferret is back at its prompt (normally right after this turn)."_ The request is authorised and journalled as the caller that
+asked for it, and each step it types is applied as that caller.
+
+**How a waiting request is driven (level-triggered).** One worker (`#run`) owns the request from admission to its end and is the
+only thing that frees the ferret's slot. It never relies on an event arriving at the right moment: it waits for a wake (a flag,
+so a wake that falls while it is busy is kept) or a timer, **re-reads the level** — the registry's state and its own stop flag —
+and acts on what it reads, at every await. `ferret.changed` latches a stop (or removal) before waking it. The request pins the
+registry's runner handle (pane id) at admission, and **the runtime control checks that handle again under the ferret's lifecycle
+lock before any ledger entry or key**: a stop followed by a resume between the worker's look and the control cannot type an old
+request into the resumed pane.
+
+- While the ferret is `working` or `starting`: wait for a wake, with a 60 s backstop (an in-memory read).
+- While it is `idle` but the runtime control answers `busy` (a parked prompt, a dialog): back off 1 s → 2 → 4 … capped at 30 s;
+  a wake resets the backoff. There is no expiry: the request ends when it applies, fails or the ferret stops.
+- A registry state that is `stopped`, or gone, is a stop, and is read as a level too. A keystroke already typed cannot be
+  recalled, so it is recorded as applied and then the stop wins: **later steps are never typed**, and the caller hears _the
+  ferret stopped before this change was applied_.
+- A ferret parked at `needs-input` counts as `idle`, so a request stays pending ("next turn"); it costs one pane read per ≤ 30 s.
+
+**One change at a time.** A ferret has **one** settings request, from the moment it is accepted until it is **done**: every step
+applied, a step failed, it was refused while being admitted (a spent id, a validation refusal), or the ferret stopped (the
+discard is recorded). While one exists a new one for that ferret (any id) is **refused at once** (`a settings change is already
+waiting for this ferret; try again when it is applied`). Nothing is folded, merged or replaced: the request applies **whole and
+in its own order**, and a step that fails fails the rest of **that** request with the step's reason. Another ferret has its own
+request. The caller awaits one receipt that only the worker tells, once, at the first of: refused, applied, failed, stopped, or
+"it has to wait" (`queued`); anything after `queued` goes to the ferret's history only (`control.settings_applied`, `_failed`,
+`_discarded`).
+
+The lifecycle (every row but the last has a test):
+
+| #   | State + event                                                              | →                                                           | Receipt / record                                                                      |
+| --- | -------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 1   | no slot + new request                                                      | create the slot (same tick as the lookup), start the worker | —                                                                                     |
+| 2   | any non-done state + another request                                       | refused `ALREADY_WAITING`                                   | the original untouched                                                                |
+| 3   | ADMITTING: id spent / `check` refuses / a throw                            | done (refused)                                              | the receipt rejects with the reason                                                   |
+| 4   | ADMITTING: stop latched or incarnation changed before the first step       | done (stopped)                                              | rejects `STOPPED`. Nothing typed                                                      |
+| 5   | ADMITTING ok                                                               | WAITING                                                     | —                                                                                     |
+| 6   | WAITING + latched stop or changed incarnation                              | done (stopped)                                              | rejects `STOPPED`; any queued history append gets a matching `settings_discarded` row |
+| 7   | WAITING + registry not idle                                                | wait (wake or 60 s)                                         | first time: tell `queued`                                                             |
+| 8   | WAITING + registry idle                                                    | APPLYING the next step                                      | —                                                                                     |
+| 9   | APPLYING ok, more steps, no stop                                           | APPLYING the next                                           | —                                                                                     |
+| 10  | APPLYING ok, then latched stop or changed incarnation before the next step | done (stopped)                                              | the applied part is recorded. Later steps never typed                                 |
+| 11  | APPLYING ok, last step                                                     | done (applied)                                              | `applied`, or a `settings_applied` row                                                |
+| 12  | APPLYING + `busy`                                                          | WAITING, backoff 1 s → 30 s                                 | first time: tell `queued`                                                             |
+| 13  | APPLYING + any other refusal or throw                                      | done (failed), the rest not typed                           | the reason; if stopped, `STOPPED` instead                                             |
+| 14  | APPLYING a model + "Switch model?" still open                              | done (failed, `CONFIRM_WAITING`)                            | as 13                                                                                 |
+| 15  | any state + a wake while the worker is not waiting                         | sticky flag; the next wait returns at once                  | no lost edge                                                                          |
+| 16  | the worker throws unexpectedly (including while parking after queued)      | `finally` releases                                          | untold → reject; told → a `settings_failed` row                                       |
+| 17  | the daemon restarts with a request WAITING                                 | lost (in memory)                                            | **declared gap**: the history shows `queued` with no outcome row                      |
+
+**A request id is one request, used once.** A call may name its request (`x-fy-request-id`). The id is checked **once, before
+anything else is done**, against the runtime's effect ledger (`FerretRuntimeControl.requestUsed`, asked with the request's first
+control id, which every request that typed anything typed first; a runtime no-op types nothing and so does not spend a ledger
+id): an id the ledger holds is refused with `request id <id> was already used; use a new id`, identical payload or not, so a
+finished id never replays an old effect and never conflicts. The settings service keeps no second record of spent ids. There is
+no retry-joining: a caller that is unsure whether its first call landed reads the ferret's state, or asks again under a new id.
+
+**A step refused after the receipt said `queued`** (the picker did not take it) fails the rest of its request: it is journalled
+as `control.settings_failed` (one row, naming everything that was not applied) and logged, as the caller that asked for it, and
+what was behind it is never typed. A caller still waiting hears the failing step's own reason instead of a receipt that says
+applied. The history rows are a record, not a gate: a row that cannot be written is warned about and the request is already safe.
+
+**Audit.** Each request — applied or queued — is one `fleet.configured:ferret-settings` row, whichever door it came through, and
+one `control.settings_requested` row in the **target ferret's** own history naming the caller, the outcome and the change (the
+tool's audit row has no field for the target ferret).
+
+**Claude's "Switch model?" confirm.** Claude asks it after a switch it did not type itself. The startup-screens path answers it
+(`HarnessQuirkService.afterInject` → `Runner.answerModelSwitch`, PR 4014, already in this train), so no dialog is left for a
+person. If the confirmation is nevertheless still open when the change is applied, the change fails with a sentence that names
+it and types nothing more into the pane (the effort behind it is dropped): press Enter in the ferret's pane, or switch the model
+from the app.
+
+**What is not enforced (older than this change).** `POST /v1/ferrets/:id/runtime` with `{action:"fast"}` has no refusal for a
+ferret caller, so "fast mode is the owner's" is an instruction, not a gate; it belongs with the owner-cap follow-up.
+
 ## On restart
 
 Everything the CLI itself reads at launch. **Restart CLI** (Actions, or Info › Runtime's Settings row), a
@@ -120,6 +238,40 @@ environment each pane is launched with — at every start, restart and revive �
 shows in its own row and here only after the next launch. It holds section names and sizes, never the
 prompt text. A ferret last launched before the field existed has none, and the row says "Recorded from the
 next launch".
+
+**A Claude ferret that goes on in another conversation by itself is followed.** The ferret's reader opens the conversation
+its home names, and only a launch writes that name, so a ferret whose Claude moves to another conversation while it runs
+used to be read at the old file for good: a sent message never counted as read and was typed again, up to four times.
+Claude does this at its screen "This session belongs to another account" > Copy and continue and at `/clear`. Each writes a
+NEW `<new id>.jsonl` in the SAME project folder whose first records include a lineage line (measured on Claude 2.1.353):
+`{"type":"derived-from","v":1,"sessionId":"<new id>","sessions":[{"type":"claude_code_session","id":"<earlier>","via":"<how>"},…]}`,
+oldest first. `via` is `clear` for a `/clear`, `branch` for Copy and continue (`fork` and `compact` entries can follow), and `background`
+for a `/fork` that runs in the background. The ferret's own hooks report the id Claude hands them (`SessionStart` for every
+source and `UserPromptSubmit`, below), and Ferrets follows it only on **proof by lineage**: the file is a plain file (never a link)
+in the same project folder, every record in the front of it names that id, and its FIRST `derived-from` line has `v` 1 and
+that id as `sessionId`, lists the conversation Ferrets holds, and every entry from the held conversation's first place to the
+end has a `via` in {`clear`, `branch`, `fork`, `compact`}. A `background` step, an unknown `via` or an odd shape is "no". A file with
+no `derived-from` line at all (an older Claude) is proved only by the old mark: every carried record says
+`forkedFrom: {sessionId: <held id>}`. Time proves nothing: a file that merely began after the launch is not this ferret's. A file whose complete records say nothing yet about where it came from (no lineage line and no mark) is still being started: the proof answers "not there yet", so the ten-second retry looks again and nothing is journalled early.
+Only the front of the file is read (4 MiB), and any doubt, error or odd shape is "no". The proof also says whether a `clear`
+stands between the two conversations and how long the file was when proved.
+Then, under the ferret's own queue and only while it runs on the pane and launch that reported, no other ferret's record may
+name that conversation and its lease must be free or the ferret's own. Ferrets claims the new lease, writes the record
+(`harnessConversation`, a transcript provenance that named the old one, `earlierConversation` after a `/clear`, and a fork's
+`spendFrom` boundary moved onto the new file at the end of what the copy carried, so the source ferret's spend is not counted
+twice), then the home, journals once, moves the new lease to the pane's pid and frees the ferret's other leases, so a Restart, a
+resume and a revive use the new id. **A switch that was left half-done is finished by the ferret's next report**: a report of the
+id the record already holds writes the home if it is still the old one, journals, and does the lease work (an unknown pane pid or
+a failed lease move keeps the old lease and is tried again; once confirmed for that ferret, pane, launch and conversation it is not repeated, and a daemon that restarted has no such memory, so it runs the lease step once at the first report of the ferret: a renewal of the pane's own lease and a free of the others, safe to repeat). A report that comes in while the same
+id is being retried is not lost: it is looked at once more when the first ends. The journal says `session.conversation_followed`
+(`from`, `to`; no `from` when a restarted daemon finished it) or, once per id, `session.conversation_not_followed` (`to`, `why`).
+**A background copy says nothing:** Claude's `/fork` runs outside the pane WITH the ferret's hooks and credential, and sets
+`CLAUDE_JOB_DIR` (the pane never has it); every report command, state reports such as `Stop` included, sends nothing at all when it
+is set, so a background copy's turn is never taken for the ferret's.
+**Declared gaps:** `/resume` onto an OLDER conversation inside Claude is not followed, because nothing proves that
+conversation was this ferret's; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
+its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
+the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 
 ### Where a plugin's instruction words come from
 
@@ -401,14 +553,14 @@ the owner's `~/.claude`, a repo's settings or the home's `settings.json`:
 | `Notification`, matcher `idle_prompt`                     | `waiting-idle`       |
 | `PreCompact` (beside the print hook)                      | `compaction-start`   |
 | `SessionStart`, matcher `compact` (beside the print hook) | `compaction-done`    |
+| `SessionStart` (every source), `UserPromptSubmit`         | `conversation-seen`  |
 
 Each runs ONE command that posts `{"kind": …}` to `POST /v1/ferrets/hook-event` on the daemon's own Unix socket
 (`$FY_HOME/run/fyd.sock`), as the ferret: `FY_SESSION_TOKEN`, handed to `curl` on its standard input so it is never on a
 command line. The `curl` runs in the background with a 1 s connect and 2 s total limit and every stream closed, and the
 command **exits 0 on every path** (no credential, no home, no `curl`, a daemon that is down, restarting or silent), so a
 daemon that is away never blocks or slows the harness; a report that does not arrive costs the Warden one minute (its
-timer) and nothing else. It never reads the hook's standard input, so a notification's message (which can quote a
-command) is not forwarded.
+timer) and nothing else. The state reports never read the hook's standard input, so a notification's message (which can quote a command) is not forwarded. The `conversation-seen` report reads ONE bounded piece of it (4 KB, in the background job, never waiting for the stream to end), takes the first real `"session_id":"…"` key (every `sed` runs with `LC_ALL=C`, so a character cut at the 4 KB edge cannot hide it; the job drains the rest of the stream on every path, a background `/fork` and a pane with no credential included, and never waits for `curl`, so a prompt of a megabyte never breaks Claude's pipe), accepts only letters, digits and dashes and sends `{"kind":"conversation-seen","conversation":<id>}`: never the prompt, the transcript path or any other field. It is not a `ferret.signal` (the Warden would take it for a turn) and counts in a rate window of its own (60 per minute), so it never pushes a `turn-done` out of the 30.
 
 The daemon (Ferrets, `daemon/features/hook-signal.feature.ts`) decides WHICH ferret from the caller's own credential,
 never from the body (a strict body that names a ferret, or carries anything but `kind`, is `400`), WHEN from its own clock,

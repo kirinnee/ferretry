@@ -11,6 +11,7 @@
  *   ?state=unreadable    the plugin list could not be read through the carrier
  *   ?state=needs-update  the app is newer than the machine
  *   ?state=needs-reload  both report 5.0.0 with no build stamp, so the page cannot say which is newer ("different builds")
+ *   ?state=ferretry-4    a Ferretry 4 daemon: no plugin list (404 unknown_route) and a health that says 4.x
  *   ?state=not-paired    the address names a machine this browser holds no pairing for
  *   ?state=no-key-other / not-paired-other   the same stops with a SECOND, healthy machine (kirin-laptop) paired and selected
  */
@@ -27,6 +28,7 @@ import { memoryStore } from '../../../src/storage/records.ts';
 import type { StyleId } from '../../../src/theme/catalog.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -37,6 +39,10 @@ const transport = new FakeTransport(request => {
   const path = request.path.split('?')[0];
   if (state === 'refused') throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
   if (state === 'replaced') throw new DaemonReplacedError('replaced');
+  // A Ferretry 4 daemon: its health has a 4.x version and no protocol, and it has no plugin list at all.
+  if (state === 'ferretry-4' && path === '/v1/health') return json({ ok: true, version: '4.297.4' });
+  if (state === 'ferretry-4' && path === '/v1/plugins')
+    return json({ error: 'no route GET /v1/plugins', code: 'unknown_route' }, 404);
   if (path === '/v1/health') return json({ protocol: 1, version: '5.0.0', build: 0 });
   if (path !== '/v1/plugins') return json({ ok: true });
   if (state === 'turned-away')
@@ -69,6 +75,7 @@ const runtime = new ShellRuntime({
 const missing = state === 'not-paired' || state === 'not-paired-other';
 window.history.replaceState({}, '', `${missing ? '/d/nope' : '/d/ws'}${window.location.search}`);
 const storage = memoryStore();
+startOnStudio(storage);
 const themes = new ThemePreferenceStore(storage);
 const style = params.get('style');
 if (style !== null) themes.setStyle(style as StyleId);

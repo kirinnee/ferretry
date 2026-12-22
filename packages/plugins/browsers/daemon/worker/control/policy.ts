@@ -4,7 +4,12 @@ import { type BrowserMode } from '../../../contract/index.ts';
 const browserLoginDefaultMinutes = 15;
 const browserLoginMaximumMinutes = 60;
 const browserLoginUrl = 'https://accounts.google.com/';
-const vncSupervisorKillAfterSeconds = 10;
+/**
+ * Seconds `timeout` gives x11vnc between its TERM and its own KILL. The tie that ends the supervisor when the daemon dies
+ * waits `TIED_GRACE_SECONDS` before it kills the supervisor itself, and a supervisor killed first never kills what it
+ * supervises: this stays under that grace so the supervisor's own escalation always finishes first (a test holds it).
+ */
+export const vncSupervisorKillAfterSeconds = 5;
 
 const vncPasswordAlphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const vncPasswordLength = 8;

@@ -2,13 +2,16 @@ import {
   ACTIONS_ROW_SLOT,
   COMPACTION_HISTORY_KEY,
   CompactionHistoryHook,
+  FerretsChanged,
   FerretsPort,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { audit, cap } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
 import { LessonsPort } from '@ferretry/plugin-lessons/contract';
+import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import {
   LOGIN_METER_SLOT,
   LoginChanged,
@@ -65,7 +68,8 @@ export default definePlugin({
 
   needs: { ferrets: FerretsPort, conversation: ConversationPort, logins: LoginsPort },
   // The Context view's "Suggest lesson" files a suggestion through Lessons' own route; without Lessons the call is refused.
-  uses: { lessons: LessonsPort },
+  // Calls (Time) reads the call meter of Terminals; without Terminals, or on a daemon with no meter, CPU and memory are not shown.
+  uses: { lessons: LessonsPort, terminals: TerminalsPort, asks: AsksPortV2 },
   provides: { usage: UsagePort },
 
   actions: {
@@ -157,6 +161,16 @@ export default definePlugin({
           'milliseconds, fixed kind words and the names Ferrets already shows; a ferret reads its own lineage only, no command line, message text or path',
         ),
       }),
+      route('GET /v1/ferrets/:ferretId/time/calls', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a ferret's own call times and machine numbers" },
+        guard: none(
+          "milliseconds, fixed group words, the tool names Time already shows, and the call meter's CPU and memory numbers (at least); no command line, argument or path; a ferret reads its own lineage only",
+        ),
+      }),
       route('GET /v1/usage/cost', {
         minimum: 'operator',
         caller: 'any',
@@ -164,6 +178,17 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read of token counts and estimated prices, from figures already held in memory' },
         guard: none('ferret names, login names and dollar estimates; no transcript text'),
+      }),
+      // A PERSON's read, and a ferret gets 403: the answer names every ferret and the machine's totals.
+      route('GET /v1/usage/system', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read of numbers the daemon already holds in memory; nothing changes' },
+        guard: none(
+          'the kernel’s last machine reading, ferret names and memory numbers; no command, path or process name',
+        ),
       }),
       route('GET /v1/usage/pricing', {
         minimum: 'operator',
@@ -181,7 +206,7 @@ export default definePlugin({
       }),
       route('PATCH /v1/usage/budget', {
         naturallyIdempotent:
-          "it sets the named login's budget (or the time zone) to the value given, so the same save again leaves it as it is",
+          "it sets the named login's budget (or the time zone) to the value given, so the same save again leaves it as it is; a repeat that carries `from` is answered 409 the second time (what it began from is no longer what is in effect), which is harmless: nothing is written",
         minimum: 'operator',
         // A person's: a ferret and a warden are refused `owner_only` by Gate before the body is read, and the writer holds
         // anything that loosens. The same grant `PUT /v1/config/file` asks of `usage.yaml` (`fleet.configure`).
@@ -280,6 +305,7 @@ export default definePlugin({
     screens: [
       screen('insights', { path: 'insights', nav: { label: 'Insights', icon: 'chart', order: 70 } }),
       screen('insights-query', { path: 'insights/query' }),
+      screen('insights-system', { path: 'insights/system' }),
     ],
     panels: [
       // The account's quota on a ferret's row in the list (v4 shows no quota in a top bar), and a ferret's own insights.
@@ -320,7 +346,8 @@ export default definePlugin({
     readModels: USAGE_READ_MODELS,
     publishes: [LoginPaused, LoginResumed, InsightsChanged, BudgetReached],
     // A login added, removed, signed in or out, or switched: the feed's next read probes again rather than serving the old accounts (J-0028).
-    subscribes: [LoginChanged],
+    // `ferrets.changed`: a ferret that stopped is owed an index pass within the settle time, whatever it was doing when it stopped.
+    subscribes: [LoginChanged, FerretsChanged],
   },
 
   // `ferrets.compaction-history` is the one taker: Usage keeps how long compactions take (F-0130) and fills the hook.

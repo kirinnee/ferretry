@@ -31,6 +31,8 @@ import {
   budgetZoneWords,
   DRAFT_KEYS,
   limitsDraft,
+  KEEP_WAITING_WORDS,
+  keepLabel,
   REPLACES_WAITING_WORDS,
   waitingLimitWords,
 } from '../../lib/budget-model.ts';
@@ -61,7 +63,7 @@ type SaveState =
   | { readonly status: 'applied' }
   | { readonly status: 'pending'; readonly held: readonly HeldEdit[] }
   | { readonly status: 'invalid'; readonly sentence: string; readonly held: readonly HeldEdit[] }
-  | { readonly status: 'conflict'; readonly held: readonly HeldEdit[] }
+  | { readonly status: 'conflict'; readonly held: readonly HeldEdit[]; readonly keep?: true }
   | { readonly status: 'failed'; readonly sentence: string; readonly held: readonly HeldEdit[] };
 
 const IDLE: SaveState = { status: 'idle' };
@@ -83,6 +85,8 @@ interface SaveNotes {
 /** What the page knows of the file on disk: whether a change waits in it, and what it says for this login and for the zone. */
 interface DiskView {
   readonly waiting: boolean;
+  /** The file is on disk. When it is not and its removal waits, no button can take the removal out of the file: Keep is not offered. */
+  readonly exists: boolean;
   /** The file does not check: its last good version stays in effect and nothing newer is. */
   readonly invalid: boolean;
   readonly draft: BudgetDraft | null;
@@ -96,15 +100,21 @@ interface DiskView {
 const heldOf = (save: SaveState): readonly HeldEdit[] => ('held' in save ? save.held : []);
 
 /** A budget write this app could never make well-formed was refused: the daemon says where. */
-const refusedState = (cause: unknown, held: readonly HeldEdit[]): SaveState => {
+const refusedState = (cause: unknown, held: readonly HeldEdit[], keep = false): SaveState => {
   const code = configErrorCode(cause);
   if (code === 'config_invalid') return { status: 'invalid', sentence: reasonOf(cause), held };
-  if (code === 'config_conflict') return { status: 'conflict', held };
+  if (code === 'config_conflict') return { status: 'conflict', held, ...(keep ? { keep: true as const } : {}) };
   return { status: 'failed', sentence: reasonOf(cause), held };
 };
 
 const CONFLICT_WORDS =
   'The budgets file changed on the machine, so nothing was saved. What you typed is kept. Check what is in effect now, then press Save again.';
+
+/** After a 409 on Keep nothing was typed, so the words name the button; once nothing waits any more there is no button to press. */
+const keepConflictWords = (stillWaits: boolean): string =>
+  `The budgets file changed on the machine, so nothing was saved. Check what is in effect now${
+    stillWaits ? ', then press Keep again if you still want it' : ''
+  }.`;
 
 const FIELD_HINT = 'Dollars, above 0. Leave a field empty for no limit; the hard limit is never below the trigger.';
 
@@ -248,6 +258,7 @@ export function BudgetEditor({
       const login = waiting ? readLoginBudget(file.text, credential.id) : undefined;
       setDisk({
         waiting,
+        exists: file.exists,
         invalid: file.state === 'invalid',
         draft: waiting && login !== null ? limitsDraft(login) : null,
         zone: waiting ? readMachineTimeZone(file.text) : undefined,
@@ -315,6 +326,8 @@ export function BudgetEditor({
   const current: BudgetDraft = { ...inEffectDraft, ...draft };
   const problem = budgetDraftProblem(current);
   const changed = budgetDraftChanged(current, inEffect.limits);
+  /** Keep is offered only when it can do what it says: something of THIS login waits, nothing is typed, and the file is on disk (a removal that waits is not taken out by a save). */
+  const keepOffered = thisLoginWaits && !changed && problem === null && online && disk?.exists === true;
   const removing = changed && budgetOfDraft(current) === undefined;
   const saving = save.status === 'saving';
   const held = budgetChip(budget);
@@ -333,6 +346,17 @@ export function BudgetEditor({
     setConfirming('idle');
   };
 
+  /** A 409 means the file moved: read what is in effect again (the typed fields stay), and never send by itself.
+   * The fields show what is in effect only after a read that SUCCEEDED: before it, and after a failed one, nothing is said to be current. */
+  const refused = async (cause: unknown, keep: boolean): Promise<void> => {
+    setSave(refusedState(cause, [], keep));
+    if (configErrorCode(cause) === 'config_conflict') {
+      setConflictRead({ done: false, failed: false });
+      const read = await onChanged();
+      setConflictRead({ done: true, failed: read === false });
+    }
+  };
+
   const saveBudget = async (): Promise<void> => {
     if (problem !== null || !changed || saving) return;
     setSave({ status: 'saving' });
@@ -342,14 +366,7 @@ export function BudgetEditor({
       // ONE login's whole entry, made from the fields (which started from what is in effect), in ONE call.
       answer = await saveLoginBudget(client, credential.id, budgetOfDraft(current), inEffect.etag, inEffect.limits);
     } catch (cause) {
-      setSave(refusedState(cause, []));
-      // A 409 means the file moved: read what is in effect again (the typed fields stay), and never send by itself.
-      // The fields show what is in effect only after a read that SUCCEEDED: before it, and after a failed one, nothing is said to be current.
-      if (configErrorCode(cause) === 'config_conflict') {
-        setConflictRead({ done: false, failed: false });
-        const read = await onChanged();
-        setConflictRead({ done: true, failed: read === false });
-      }
+      await refused(cause, false);
       return;
     }
     let last = answer;
@@ -379,6 +396,38 @@ export function BudgetEditor({
         ? [{ path: USAGE_FILE, etag: last.etag, changes: last.waiting }]
         : [];
     setSave(held.length > 0 ? { status: 'pending', held } : { status: 'applied' });
+    await onChanged();
+  };
+
+  /**
+   * Keep: nothing is typed, and the person says the limits IN EFFECT are what they want. It is sent as their own word, which
+   * replaces what waits. It is its OWN path, ONE call about this login's limits and nothing else: it never reaches the time
+   * zone call, so a button that promises to keep what is in effect can never start a change of the zone.
+   */
+  const keepBudget = async (): Promise<void> => {
+    if (problem !== null || changed || saving) return;
+    setSave({ status: 'saving' });
+    setNotes(null);
+    let answer: Awaited<ReturnType<typeof saveLoginBudget>>;
+    try {
+      answer = await saveLoginBudget(client, credential.id, budgetOfDraft(current), inEffect.etag, inEffect.limits);
+    } catch (cause) {
+      await refused(cause, true);
+      return;
+    }
+    own.current.add(answer.etag);
+    setNotes({
+      waiting: answer.waiting,
+      replaced: answer.replaced,
+      problem: answer.problem,
+      ...(answer.outcome === 'applied' ? { budgetInEffect: true as const } : {}),
+    });
+    setDraft(null);
+    setSave(
+      answer.outcome === 'pending'
+        ? { status: 'pending', held: [{ path: USAGE_FILE, etag: answer.etag, changes: answer.waiting }] }
+        : { status: 'applied' },
+    );
     await onChanged();
   };
 
@@ -498,8 +547,21 @@ export function BudgetEditor({
           </p>
           {thisLoginWaits ? (
             <p className="m-0 text-meta leading-base text-warn" data-budget-replaces="">
-              {REPLACES_WAITING_WORDS}
+              {changed ? REPLACES_WAITING_WORDS : keepOffered ? KEEP_WAITING_WORDS : null}
             </p>
+          ) : null}
+          {keepOffered ? (
+            <div>
+              <Button
+                type="button"
+                data-budget-keep=""
+                busy={saving}
+                disabled={saving}
+                onClick={() => void keepBudget()}
+              >
+                {keepLabel(waitingBeside, inEffectDraft)}
+              </Button>
+            </div>
           ) : null}
         </li>
         {!sayAfterSave && !fileProblem ? null : (
@@ -543,7 +605,7 @@ export function BudgetEditor({
             ) : null}
             {save.status === 'conflict' ? (
               <p role="alert" className="m-0 text-cell leading-base text-warn" data-budget-save="conflict">
-                {CONFLICT_WORDS}
+                {save.keep === true ? keepConflictWords(keepOffered) : CONFLICT_WORDS}
               </p>
             ) : null}
             {save.status === 'conflict' && conflictRead?.failed === true ? (

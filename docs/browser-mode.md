@@ -166,6 +166,23 @@ always used, so every existing sign-in stays), its own lease, DevTools port, wor
 display and its own proxy (with its own sign-in relay when it has credentials). Identities run in parallel and share nothing:
 one stopping, crashing or going idle (15 minutes, per identity) closes only its own pages.
 
+### What ends a browser
+
+A running Chrome never outlives what started it, and never ends under a person:
+
+- **The daemon dies, even by `kill -9`.** Chrome, the private display, the VNC and the worker are started _tied_ to the daemon
+  (`SpawnOptions.tied`, the kernel's own small watcher beside each): within a few seconds of the daemon no longer being their
+  parent they get SIGTERM and, after 8 s, SIGKILL. The watcher names its child by pid **and** start time, so a reused pid is
+  never signalled, and it leaves as soon as the child has gone. Linux and macOS.
+- **A ferret ends.** When a ferret is removed or archived its pages close at once; when it is stopped they close a minute
+  later if it is still stopped (a restart, a revive and a live move bring the same ferret back and close nothing). The last
+  page closing ends the Chrome. An idle or sleeping ferret keeps its browser.
+- **Never under a person.** A page a person took over, and a page a screen is watching right now, stays until they have left it,
+  and then closes. The daemon cannot see more than an attached screen, so someone using only the toolbar with no screen on the
+  page is not seen.
+- **Signed-in state stays.** Only the _running_ Chrome ends; `state/browsers/data/<key>` is never touched, so the next ferret that
+  opens the identity is signed in as before.
+
 ```yaml
 engine: chromium # the engine every identity runs; chromium is the only value
 maxRunning: 4 # how many identities may run at once (1-16, default 4); one more is refused, naming the running ones
@@ -408,10 +425,21 @@ wrong. Measured on a real Chrome 154 (headless and headed alike): 4 of 7 popular
 to a profile (2 more were SVG-only and refused before SVGs were drawn, and 1 names no icon link), 0 of 7 on a later visit, because Chrome's own icon cache
 issues no request; Chrome fetches an implicit `/favicon.ico` in the browser process, where no page event sees it.
 
+**What Chrome itself keeps, the worker reads.** Chrome keeps every icon it fetched in the profile's `Default/Favicons` and then does not
+fetch it again, so a site the profile had seen before (a revisit, or any visit after a restart) made no request to watch. The worker
+reads that file (a copy named `Favicons-fy-copy` beside it in the profile, owner-only from its creation and unlinked as soon as it is open,
+because Chrome holds the file locked; a worker killed in between leaves that one file and the next read removes it; refused above
+16 MiB or while Chrome is writing it) for the icon address the page's own document named, and the picture, which Chrome already
+scaled to 16 and 32 px, goes through the same byte checks as a fetched one. It sends nothing, runs nothing in a page, serves one
+identity's Chrome only, and gives it to the profile's own pages only: an incognito or secure page is watched like any other but reads no store, because
+the store tells which sites the shared profile has visited. Chrome writes a new icon to that file about 10 s
+after it fetched it; until then the first visit is the watcher's and the memory below. Measured on a real Chrome 154: 0 requests and
+nothing seen on every revisit that was not a reload, in the same run and after a restart; with the file read, the icon shows.
+
 **What an identity has shown, it remembers, in RAM only.** Each identity keeps a small memory of icons per origin (at most 500
 origins, least recently used forgotten first, only icons that passed every check). **It is never written to disk**: no file, no
 flush, nothing that could keep a value the status would hide, and it is lost when the daemon restarts, after which a tab shows
-the globe until Chrome loads its icon again. A later page of that origin shows the remembered icon with no request at all; a tab
+Chrome's own kept icon (above) or the globe. A later page of that origin shows the remembered icon with no request at all; a tab
 shows the globe and its reason only for an origin that identity has not shown an icon for since the daemon started. The memory is
 **per identity and never shared** (a stealth or proxied identity's origins reach no other identity), it is **not written for or read by
 a page that is not attested to be in the identity's own profile** (incognito and secure pages), it is checked with the status's own

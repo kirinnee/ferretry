@@ -27,6 +27,7 @@ import {
   WORKER_BIN,
 } from './key-file.ts';
 import { linkDialer } from './dial.ts';
+import { phoneLane } from './phones/compose.ts';
 import { stayConnected } from './reconnect.ts';
 import { register, RegisterRefusal } from './register.ts';
 
@@ -105,6 +106,10 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
   const android = createAndroidDriver(androidSystem(env));
   const apple = createAppleDriver(appleSystem());
   const browserIdentities = new Map<string, import('./drivers/browser/driver.ts').DriverChild>();
+  const timer = (delayMs: number, run: () => void): (() => void) => {
+    const handle = setTimeout(run, delayMs);
+    return () => clearTimeout(handle);
+  };
   const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
   const ended = await stayConnected({
@@ -118,10 +123,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
         await readHostedRelayFallback({ directoryUrl: HOSTED_RELAY_DIRECTORY_ORIGIN, fetcher: fetch }),
       openSocket,
       after,
-      timer: (delayMs, run) => {
-        const handle = setTimeout(run, delayMs);
-        return () => clearTimeout(handle);
-      },
+      timer,
       name: env.FYW_NAME ?? hostname(),
       offers,
       advertise: () =>
@@ -135,6 +137,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
           },
           say: line => console.log(line),
         }),
+      servePhones: phoneLane({ environment: env, timer, now: Date.now, say: line => console.log(line) }),
       serve: pipe =>
         serveBrowserChannels(
           {

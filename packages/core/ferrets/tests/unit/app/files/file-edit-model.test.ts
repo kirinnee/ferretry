@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  canFollow,
   canSave,
   type EditState,
   editOffer,
   hasUnsaved,
   lineEndings,
+  MERGED_WORDS,
+  OVERLAP_WORDS,
   phaseWords,
   reduceEdit,
   separatorOf,
   startEdit,
   unsavedQuestion,
+  updatedWords,
 } from '../../../../app/features/files/file-edit-model.ts';
 
 const V1 = 'a'.repeat(64);
@@ -200,5 +204,90 @@ describe('the words', () => {
     const many = unsavedQuestion(['1', '2', '3', '4', '5', '6', '7']);
     expect(many.message).toContain('7 files');
     expect(many.message).toContain('and 2 more');
+  });
+});
+
+describe('a change from disk reaching an open draft', () => {
+  const theirs = { content: 'c\nb\n', version: V2 };
+  const followed = (state: EditState, text: string): EditState =>
+    reduceEdit(state, {
+      type: 'followed',
+      theirs,
+      text,
+      at: 1_000,
+      kind: state.text === state.base ? 'updated' : 'merged',
+    });
+
+  it('an untouched draft takes the new text and version, says "updated", and stays clean', () => {
+    const next = followed(fresh(), 'c\nb\n');
+    expect(next).toMatchObject({
+      phase: 'clean',
+      base: 'c\nb\n',
+      version: V2,
+      text: 'c\nb\n',
+      followed: { kind: 'updated', at: 1_000 },
+    });
+    expect(hasUnsaved(next)).toBe(false);
+  });
+
+  it('typed text has the change merged in: the base moves to theirs, the text stays the person’s plus theirs, and it is still unsaved', () => {
+    const next = followed(typed(fresh(), 'one\nmine\n'), 'c\nmine\n');
+    expect(next).toMatchObject({
+      phase: 'dirty',
+      base: 'c\nb\n',
+      version: V2,
+      text: 'c\nmine\n',
+      followed: { kind: 'merged' },
+    });
+    expect(hasUnsaved(next)).toBe(true);
+  });
+
+  it('never during a save, a conflict, a merge by hand or after a lost answer: the state is left as it was', () => {
+    const conflict = reduceEdit(saving(), { type: 'changed', current: { content: 'x\n', version: V2 } });
+    const offline = reduceEdit(saving(), { type: 'offline', note: 'n' });
+    for (const state of [saving(), conflict, offline, reduceEdit(conflict, { type: 'merge-start' })]) {
+      expect(canFollow(state)).toBe(false);
+      expect(followed(state, 'c\nb\n')).toBe(state);
+      expect(reduceEdit(state, { type: 'overlapped', theirs })).toBe(state);
+    }
+  });
+
+  it('a change on the same lines touches nothing; see-overlap opens the conflict choices with it', () => {
+    const mine = typed(fresh(), 'mine\n');
+    const waiting = reduceEdit(mine, { type: 'overlapped', theirs });
+    expect(waiting).toMatchObject({ phase: 'dirty', text: 'mine\n', base: 'one\n', version: V1, incoming: theirs });
+    expect(reduceEdit(waiting, { type: 'overlapped', theirs })).toBe(waiting);
+    const choosing = reduceEdit(waiting, { type: 'see-overlap' });
+    expect(choosing).toMatchObject({ phase: 'conflict', theirs, text: 'mine\n' });
+    expect(choosing.incoming).toBeUndefined();
+    // Nothing typed has nothing to meet; and with no change waiting there is nothing to see.
+    expect(reduceEdit(fresh(), { type: 'overlapped', theirs }).incoming).toBeUndefined();
+    expect(reduceEdit(mine, { type: 'see-overlap' })).toBe(mine);
+  });
+
+  it('a change on the same lines goes when the disk goes back, when the text goes back, and when a save, a choice or a merge settles it', () => {
+    const waiting = reduceEdit(typed(fresh(), 'mine\n'), { type: 'overlapped', theirs });
+    expect(reduceEdit(waiting, { type: 'overlap-gone' }).incoming).toBeUndefined();
+    expect(typed(waiting, 'one\n').incoming).toBeUndefined();
+    expect(typed(waiting, 'mine!\n').incoming).toEqual(theirs);
+    const saved = reduceEdit(reduceEdit(waiting, { type: 'save-start' }), { type: 'changed', current: theirs });
+    expect(saved.incoming).toBeUndefined();
+    expect(reduceEdit(reduceEdit(waiting, { type: 'see-overlap' }), { type: 'use-mine' }).incoming).toBeUndefined();
+    // The save itself settles it: a real clash comes back as the save's own conflict, never as a dead button on a saved file.
+    expect(reduceEdit(waiting, { type: 'save-start' }).incoming).toBeUndefined();
+  });
+
+  it('a save clears the line about the last change from disk', () => {
+    const merged = followed(typed(fresh(), 'one\nmine\n'), 'c\nmine\n');
+    expect(reduceEdit(merged, { type: 'save-start' }).followed).toBeUndefined();
+  });
+
+  it('the words: the time of an update, the merge, the same lines', () => {
+    const at = new Date(2026, 11, 22, 13, 5).getTime();
+    expect(updatedWords(at)).toBe(
+      `Updated by a change on disk, ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
+    );
+    expect(MERGED_WORDS).toBe('A change on disk was merged into your text.');
+    expect(OVERLAP_WORDS).toContain('changed on the same lines');
   });
 });
