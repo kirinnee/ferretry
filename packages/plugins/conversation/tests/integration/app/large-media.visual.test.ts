@@ -27,24 +27,6 @@ import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { findFfmpeg, noiseWebm, THREE_MIB, toneWav } from './support/large-media-assets.ts';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_LARGE_MEDIA_SHOTS_DIR ?? '';
 
@@ -248,88 +230,90 @@ const playAndSeek = async (tab: Page, selector: string) =>
   }, selector);
 
 describe('a media file over the JSON read, in a real browser', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`plays a 3 MiB recording and seeks in it (${viewport.name}, ${scheme})`, async () => {
-        const { tab, close } = await open('type=audio&src=media:song.wav', viewport, scheme);
-        try {
-          expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-          expect(await mediaOutcome(tab)).toBe('player');
-          const read = await playAndSeek(tab, '[data-fy-render-media="audio"]');
-          measured.push({
-            case: `audio-${viewport.name}-${scheme}`,
-            fileBytes: files.get('song.wav')?.byteLength,
-            ranges: requests.filter(call => call.route === MEDIA).map(call => call.range),
-            ...read,
-          });
-          expect(read.error).toBeNull();
-          expect(read.duration).toBeGreaterThan(90);
-          expect(read.advanced).toBeGreaterThan(0.3);
-          expect(Math.abs(read.landed - read.target)).toBeLessThan(1);
-          expect(read.after).toBeGreaterThan(read.landed + 0.3);
-          expect(read.seekable).toBeGreaterThan(read.duration - 1);
-          const media = requests.filter(call => call.route === MEDIA);
-          expect(media.length).toBeGreaterThanOrEqual(1);
-          const size = files.get('song.wav')?.byteLength ?? 0;
-          expect(media[0]?.range).toBe(`bytes=0-${Math.min(MEDIA_CHUNK_BYTES, size) - 1}`);
-          expect(requests[0]?.route).toBe(FILE);
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
-          ).toBeLessThanOrEqual(0);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `audio-${viewport.name}-${scheme}.png`) });
-        } finally {
-          await close();
-        }
-      });
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`plays a 3 MiB recording and seeks in it (${viewport.name}, ${scheme})`, async () => {
+      const { tab, close } = await open('type=audio&src=media:song.wav', viewport, scheme);
+      try {
+        expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
+        expect(await mediaOutcome(tab)).toBe('player');
+        const read = await playAndSeek(tab, '[data-fy-render-media="audio"]');
+        measured.push({
+          case: `audio-${viewport.name}-${scheme}`,
+          fileBytes: files.get('song.wav')?.byteLength,
+          ranges: requests.filter(call => call.route === MEDIA).map(call => call.range),
+          ...read,
+        });
+        expect(read.error).toBeNull();
+        expect(read.duration).toBeGreaterThan(90);
+        expect(read.advanced).toBeGreaterThan(0.3);
+        expect(Math.abs(read.landed - read.target)).toBeLessThan(1);
+        expect(read.after).toBeGreaterThan(read.landed + 0.3);
+        expect(read.seekable).toBeGreaterThan(read.duration - 1);
+        const media = requests.filter(call => call.route === MEDIA);
+        expect(media.length).toBeGreaterThanOrEqual(1);
+        const size = files.get('song.wav')?.byteLength ?? 0;
+        expect(media[0]?.range).toBe(`bytes=0-${Math.min(MEDIA_CHUNK_BYTES, size) - 1}`);
+        expect(requests[0]?.route).toBe(FILE);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(
+          0,
+        );
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `audio-${viewport.name}-${scheme}.png`) });
+      } finally {
+        await close();
+      }
+    });
 
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`plays a 3 MiB video and seeks in it (${viewport.name}, ${scheme})`, async () => {
-        if (webm === undefined) {
-          console.warn('large-media: no Playwright ffmpeg on this machine; the video case did not run');
-          return;
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`plays a 3 MiB video and seeks in it (${viewport.name}, ${scheme})`, async () => {
+      if (webm === undefined) {
+        console.warn('large-media: no Playwright ffmpeg on this machine; the video case did not run');
+        return;
+      }
+      const { tab, close } = await open('type=video&src=media:clip.webm', viewport, scheme);
+      try {
+        expect(webm.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
+        expect(await mediaOutcome(tab)).toBe('player');
+        const read = await playAndSeek(tab, '[data-fy-render-media="video"]');
+        measured.push({
+          case: `video-${viewport.name}-${scheme}`,
+          fileBytes: webm.byteLength,
+          ranges: requests.filter(call => call.route === MEDIA).map(call => call.range),
+          ...read,
+        });
+        expect(read.error).toBeNull();
+        expect(read.duration).toBeGreaterThan(2);
+        expect(read.advanced).toBeGreaterThan(0.2);
+        expect(Math.abs(read.landed - read.target)).toBeLessThan(1);
+        expect(read.after).toBeGreaterThan(read.landed - 0.01);
+        const size = await tab.evaluate(() => {
+          const video = document.querySelector('video') as HTMLVideoElement;
+          return {
+            height: video.videoHeight,
+            shownWidth: video.getBoundingClientRect().width,
+            width: video.videoWidth,
+          };
+        });
+        expect(size.width).toBe(320);
+        expect(size.height).toBe(240);
+        expect(size.shownWidth).toBeGreaterThan(200);
+        expect(requests.filter(call => call.route === MEDIA).length).toBeGreaterThanOrEqual(1);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(
+          0,
+        );
+        if (shotsDir !== '') {
+          // Chromium hides a paused video's controls a moment after the pointer leaves; the shot shows them.
+          await tab.hover('video');
+          await settled(tab);
+          await tab.screenshot({ path: join(shotsDir, `video-${viewport.name}-${scheme}.png`) });
         }
-        const { tab, close } = await open('type=video&src=media:clip.webm', viewport, scheme);
-        try {
-          expect(webm.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-          expect(await mediaOutcome(tab)).toBe('player');
-          const read = await playAndSeek(tab, '[data-fy-render-media="video"]');
-          measured.push({
-            case: `video-${viewport.name}-${scheme}`,
-            fileBytes: webm.byteLength,
-            ranges: requests.filter(call => call.route === MEDIA).map(call => call.range),
-            ...read,
-          });
-          expect(read.error).toBeNull();
-          expect(read.duration).toBeGreaterThan(2);
-          expect(read.advanced).toBeGreaterThan(0.2);
-          expect(Math.abs(read.landed - read.target)).toBeLessThan(1);
-          expect(read.after).toBeGreaterThan(read.landed - 0.01);
-          const size = await tab.evaluate(() => {
-            const video = document.querySelector('video') as HTMLVideoElement;
-            return {
-              height: video.videoHeight,
-              shownWidth: video.getBoundingClientRect().width,
-              width: video.videoWidth,
-            };
-          });
-          expect(size.width).toBe(320);
-          expect(size.height).toBe(240);
-          expect(size.shownWidth).toBeGreaterThan(200);
-          expect(requests.filter(call => call.route === MEDIA).length).toBeGreaterThanOrEqual(1);
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
-          ).toBeLessThanOrEqual(0);
-          if (shotsDir !== '') {
-            // Chromium hides a paused video's controls a moment after the pointer leaves; the shot shows them.
-            await tab.hover('video');
-            await settled(tab);
-            await tab.screenshot({ path: join(shotsDir, `video-${viewport.name}-${scheme}.png`) });
-          }
-        } finally {
-          await close();
-        }
-      });
+      } finally {
+        await close();
+      }
+    });
 
   it('still shows the 1 MB row for a working-tree file of the same size', async () => {
     const { tab, close } = await open('type=audio&src=@tree-clip.wav', VIEWPORTS[0], 'light');

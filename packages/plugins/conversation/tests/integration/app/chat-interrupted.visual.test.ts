@@ -11,24 +11,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_CHAT_INTERRUPTED_SHOTS_DIR ?? '';
 const SENTENCE = 'the daemon restarted while this turn was running; it was not finished';
@@ -81,45 +63,46 @@ afterAll(async () => {
 });
 
 describe('the cut-off turn line', () => {
-  for (const width of sampledEntries([390, 1_440] as const))
-    for (const mode of schemesAt([390, 1_440] as const, width))
-      for (const [rounding, family] of Object.entries(ROUNDING))
-        it(`says the sentence whole and inside the screen, ${width}px, ${mode}, ${rounding} rounding`, async () => {
-          const phone = width === 390;
-          const context = await browser.newContext({
-            viewport: { width, height: phone ? 844 : 900 },
-            colorScheme: mode,
-            deviceScaleFactor: phone ? 2 : 1,
-            ...(phone ? { isMobile: true, hasTouch: true } : {}),
+  for (const { scheme: mode, width: width } of cells(
+    ([390, 1_440] as const).flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: entry, scheme }))),
+  ))
+    for (const [rounding, family] of Object.entries(ROUNDING))
+      it(`says the sentence whole and inside the screen, ${width}px, ${mode}, ${rounding} rounding`, async () => {
+        const phone = width === 390;
+        const context = await browser.newContext({
+          viewport: { width, height: phone ? 844 : 900 },
+          colorScheme: mode,
+          deviceScaleFactor: phone ? 2 : 1,
+          ...(phone ? { isMobile: true, hasTouch: true } : {}),
+        });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const tab = await context.newPage();
+          await tab.goto(`${origin}/?style=${family}&mode=${mode}`);
+          await tab.waitForSelector('[data-activity-interrupted]');
+          const line = tab.locator('[data-activity-interrupted]');
+          expect(await line.innerText()).toBe(SENTENCE);
+          const box = await line.boundingBox();
+          expect(box).not.toBeNull();
+          // Whole and on screen: it wraps rather than being cut, and nothing runs past either edge.
+          expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+          expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
+          const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+          expect(overflow).toBeLessThanOrEqual(0);
+          const clipped = await line.evaluate(node => {
+            const inner = node.querySelector('b') as HTMLElement;
+            return inner.scrollWidth > inner.clientWidth + 1 && getComputedStyle(inner).textOverflow === 'ellipsis';
           });
-          try {
-            const origin = server?.url.origin ?? '';
-            await context.route('**/*', async route =>
-              new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-            );
-            const tab = await context.newPage();
-            await tab.goto(`${origin}/?style=${family}&mode=${mode}`);
-            await tab.waitForSelector('[data-activity-interrupted]');
-            const line = tab.locator('[data-activity-interrupted]');
-            expect(await line.innerText()).toBe(SENTENCE);
-            const box = await line.boundingBox();
-            expect(box).not.toBeNull();
-            // Whole and on screen: it wraps rather than being cut, and nothing runs past either edge.
-            expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
-            expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
-            const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-            expect(overflow).toBeLessThanOrEqual(0);
-            const clipped = await line.evaluate(node => {
-              const inner = node.querySelector('b') as HTMLElement;
-              return inner.scrollWidth > inner.clientWidth + 1 && getComputedStyle(inner).textOverflow === 'ellipsis';
+          expect(clipped).toBe(false);
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: join(shotsDir, `chat-interrupted-${width}-${mode}-${rounding}.png`),
             });
-            expect(clipped).toBe(false);
-            if (shotsDir !== '')
-              await tab.screenshot({
-                path: join(shotsDir, `chat-interrupted-${width}-${mode}-${rounding}.png`),
-              });
-          } finally {
-            await context.close();
-          }
-        }, 60_000);
+        } finally {
+          await context.close();
+        }
+      }, 60_000);
 });

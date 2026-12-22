@@ -9,25 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cells, sceneBuilder, settled, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-const asStudio = (schemes: readonly ('light' | 'dark')[]) => schemes.map(scheme => `studio-${scheme}` as const);
-
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
@@ -77,48 +58,50 @@ const VIEWPORTS = [
 ] as const;
 
 describe('held words are one bubble', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const theme of asStudio(schemesAt(VIEWPORTS, viewport)))
-      for (const scene of ['grown', 'expired'] as const)
-        it(`${scene}: one bubble that fits (${viewport.name}, ${theme})`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          try {
-            await tab.goto(`${origin}/?theme=${theme}&scene=${scene}`);
-            await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
-            const bubbles = tab.locator('[data-live-draft]');
-            expect(await bubbles.count()).toBe(1);
-            const held = tab.locator('[data-live-draft-held]');
-            expect(await held.count()).toBe(scene === 'grown' ? 1 : 0);
-            expect(await tab.locator('[data-live-draft-not-sent]').count()).toBe(scene === 'expired' ? 1 : 0);
-            const box = await bubbles.first().boundingBox();
-            expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
-            expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
-            expect(
-              await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-            ).toBeLessThanOrEqual(0);
-            await settled(tab);
-            const report = await textContrast(tab, {
-              within: '[data-fake-chat]',
-              probes:
-                scene === 'grown'
-                  ? { words: '.fy-voice-draft__held-words', badge: '.fy-voice-draft__held-badge .kt-badge__text' }
-                  : { words: '.fy-voice-chip__words', why: '.fy-voice-chip__why' },
-            });
-            expect(report.failures).toEqual([]);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${scene}-${viewport.name}-${theme}.png`) });
-          } finally {
-            await context.close();
-          }
+  for (const { theme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry =>
+      (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme, theme: `studio-${scheme}` as const })),
+    ),
+  ))
+    for (const scene of ['grown', 'expired'] as const)
+      it(`${scene}: one bubble that fits (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          deviceScaleFactor: viewport.phone ? 2 : 1,
         });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&scene=${scene}`);
+          await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
+          const bubbles = tab.locator('[data-live-draft]');
+          expect(await bubbles.count()).toBe(1);
+          const held = tab.locator('[data-live-draft-held]');
+          expect(await held.count()).toBe(scene === 'grown' ? 1 : 0);
+          expect(await tab.locator('[data-live-draft-not-sent]').count()).toBe(scene === 'expired' ? 1 : 0);
+          const box = await bubbles.first().boundingBox();
+          expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+          expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
+          expect(
+            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          ).toBeLessThanOrEqual(0);
+          await settled(tab);
+          const report = await textContrast(tab, {
+            within: '[data-fake-chat]',
+            probes:
+              scene === 'grown'
+                ? { words: '.fy-voice-draft__held-words', badge: '.fy-voice-draft__held-badge .kt-badge__text' }
+                : { words: '.fy-voice-chip__words', why: '.fy-voice-chip__why' },
+          });
+          expect(report.failures).toEqual([]);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${scene}-${viewport.name}-${theme}.png`) });
+        } finally {
+          await context.close();
+        }
+      });
 });

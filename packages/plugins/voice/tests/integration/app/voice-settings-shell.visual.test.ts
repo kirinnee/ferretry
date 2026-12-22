@@ -17,24 +17,6 @@ import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { ON_DEVICE_MODELS } from '../../../app/lib/stt/model-catalog.ts';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
@@ -164,180 +146,182 @@ const rect = async (page: Page, selector: string) =>
     });
 
 describe('Voice settings in the real Settings shell', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
-      it(`${viewport.name} ${scheme}: Voice (this device) fits the panel, its engine cards are one height and its controls are 44 px`, async () => {
-        const { page, problems, close } = await open(viewport, scheme, 'voice');
-        try {
-          await page.waitForSelector('.fy-engine-card');
-          // The list is short (Parakeet 110M, the Google engine and the browser's voice); every engine is one press away.
-          expect(await page.locator('.fy-engine-card').count()).toBe(3);
-          // The browser's own voice has nothing measured: no bars at all (not three empty tracks), a plain sentence instead.
-          expect(await page.locator('.fy-engine-card[data-engine="browser"] [data-option-bar]').count()).toBe(0);
-          expect(await page.locator('.fy-engine-card[data-engine="browser"] .fy-engine-none').innerText()).toContain(
-            'Not measured',
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    it(`${viewport.name} ${scheme}: Voice (this device) fits the panel, its engine cards are one height and its controls are 44 px`, async () => {
+      const { page, problems, close } = await open(viewport, scheme, 'voice');
+      try {
+        await page.waitForSelector('.fy-engine-card');
+        // The list is short (Parakeet 110M, the Google engine and the browser's voice); every engine is one press away.
+        expect(await page.locator('.fy-engine-card').count()).toBe(3);
+        // The browser's own voice has nothing measured: no bars at all (not three empty tracks), a plain sentence instead.
+        expect(await page.locator('.fy-engine-card[data-engine="browser"] [data-option-bar]').count()).toBe(0);
+        expect(await page.locator('.fy-engine-card[data-engine="browser"] .fy-engine-none').innerText()).toContain(
+          'Not measured',
+        );
+        // Every bar that is drawn has a fill: an empty track is a bug.
+        expect(
+          await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>('.fy-engine-card [data-option-bar]')]
+              .filter(
+                bar =>
+                  (bar.querySelector<HTMLElement>('[data-option-bar-fill]')?.getBoundingClientRect().width ?? 0) < 1,
+              )
+              .map(bar => bar.textContent),
+          ),
+          'no empty bar',
+        ).toEqual([]);
+        // The three cards are one width wherever they wrap (three in a row, two and one, or one each): none is stretched or squeezed.
+        const rows = await page.evaluate(() => {
+          const byTop = new Map<number, number[]>();
+          for (const node of document.querySelectorAll<HTMLElement>('.fy-engine-card')) {
+            const r = node.getBoundingClientRect();
+            byTop.set(Math.round(r.top), [...(byTop.get(Math.round(r.top)) ?? []), Math.round(r.width)]);
+          }
+          return [...byTop.entries()].sort((a, b) => a[0] - b[0]).map(([, widths]) => widths);
+        });
+        const widths = rows.flat();
+        expect(widths.length).toBe(3);
+        expect(
+          Math.max(...widths) - Math.min(...widths),
+          `every card is one width: ${JSON.stringify(rows)}`,
+        ).toBeLessThanOrEqual(1);
+        await shoot(page, viewport, scheme, 'voice');
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        const panel = await rect(page, '.fy-settings-page');
+        // The panel is what the layout follows: hold the 768 case to the stacked layout (list above, panel >= 480 px).
+        if (viewport.name === '768') {
+          expect(panel.width).toBeGreaterThanOrEqual(480);
+          const nav = await rect(page, '.fy-settings-nav');
+          expect(nav.y + nav.height, 'the settings list is above the panel').toBeLessThanOrEqual(panel.y + 1);
+        }
+        expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
+        // No setting's name is squeezed into a sliver beside its control: every name has room for about two words.
+        expect(
+          await page.evaluate(() =>
+            [
+              ...document.querySelectorAll<HTMLElement>(
+                '.fy-settings-page [data-setting-row] > div:first-child > span:first-child',
+              ),
+            ]
+              .filter(label => label.getBoundingClientRect().width < 110 && label.getBoundingClientRect().width > 0)
+              .map(label => label.textContent?.slice(0, 30) ?? ''),
+          ),
+          'no setting name is squeezed',
+        ).toEqual([]);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          'no sideways scroll',
+        ).toBeLessThanOrEqual(0);
+
+        // The engine cards: every one the same fixed height, none wider than the panel.
+        const cards = await page
+          .locator('.fy-engine-card')
+          .evaluateAll(nodes =>
+            nodes.map(node => node.getBoundingClientRect()).map(r => [Math.round(r.width), Math.round(r.height)]),
           );
-          // Every bar that is drawn has a fill: an empty track is a bug.
-          expect(
-            await page.evaluate(() =>
-              [...document.querySelectorAll<HTMLElement>('.fy-engine-card [data-option-bar]')]
-                .filter(
-                  bar =>
-                    (bar.querySelector<HTMLElement>('[data-option-bar-fill]')?.getBoundingClientRect().width ?? 0) < 1,
-                )
-                .map(bar => bar.textContent),
-            ),
-            'no empty bar',
-          ).toEqual([]);
-          // The three cards are one width wherever they wrap (three in a row, two and one, or one each): none is stretched or squeezed.
-          const rows = await page.evaluate(() => {
-            const byTop = new Map<number, number[]>();
-            for (const node of document.querySelectorAll<HTMLElement>('.fy-engine-card')) {
-              const r = node.getBoundingClientRect();
-              byTop.set(Math.round(r.top), [...(byTop.get(Math.round(r.top)) ?? []), Math.round(r.width)]);
-            }
-            return [...byTop.entries()].sort((a, b) => a[0] - b[0]).map(([, widths]) => widths);
-          });
-          const widths = rows.flat();
-          expect(widths.length).toBe(3);
-          expect(
-            Math.max(...widths) - Math.min(...widths),
-            `every card is one width: ${JSON.stringify(rows)}`,
-          ).toBeLessThanOrEqual(1);
-          await shoot(page, viewport, scheme, 'voice');
-          await page.setViewportSize({ width: viewport.width, height: viewport.height });
-          const panel = await rect(page, '.fy-settings-page');
-          // The panel is what the layout follows: hold the 768 case to the stacked layout (list above, panel >= 480 px).
-          if (viewport.name === '768') {
-            expect(panel.width).toBeGreaterThanOrEqual(480);
-            const nav = await rect(page, '.fy-settings-nav');
-            expect(nav.y + nav.height, 'the settings list is above the panel').toBeLessThanOrEqual(panel.y + 1);
-          }
-          expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
-          // No setting's name is squeezed into a sliver beside its control: every name has room for about two words.
-          expect(
-            await page.evaluate(() =>
-              [
-                ...document.querySelectorAll<HTMLElement>(
-                  '.fy-settings-page [data-setting-row] > div:first-child > span:first-child',
-                ),
-              ]
-                .filter(label => label.getBoundingClientRect().width < 110 && label.getBoundingClientRect().width > 0)
-                .map(label => label.textContent?.slice(0, 30) ?? ''),
-            ),
-            'no setting name is squeezed',
-          ).toEqual([]);
-          expect(
-            await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-            'no sideways scroll',
-          ).toBeLessThanOrEqual(0);
+        expect(cards.length).toBe(ON_DEVICE_MODELS.length + 1);
+        expect(new Set(cards.map(card => card[1]))).toEqual(new Set([186]));
+        for (const [width] of cards) expect(width).toBeLessThanOrEqual(panel.width + 1);
+        // Nothing inside a card is clipped by it: every part of a card sits within the card's own edge.
+        expect(
+          await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>('.fy-engine-card')].flatMap(card => {
+              const edge = card.getBoundingClientRect();
+              return [...card.querySelectorAll<HTMLElement>('.fy-engine-body *')]
+                .filter(part => part.getBoundingClientRect().width > 0 && getComputedStyle(part).display !== 'none')
+                .filter(part => part.getBoundingClientRect().right > edge.right + 1)
+                .map(part => `${card.dataset.engine}: ${part.className}`);
+            }),
+          ),
+          'no part of a card is clipped',
+        ).toEqual([]);
 
-          // The engine cards: every one the same fixed height, none wider than the panel.
-          const cards = await page
-            .locator('.fy-engine-card')
-            .evaluateAll(nodes =>
-              nodes.map(node => node.getBoundingClientRect()).map(r => [Math.round(r.width), Math.round(r.height)]),
-            );
-          expect(cards.length).toBe(ON_DEVICE_MODELS.length + 1);
-          expect(new Set(cards.map(card => card[1]))).toEqual(new Set([186]));
-          for (const [width] of cards) expect(width).toBeLessThanOrEqual(panel.width + 1);
-          // Nothing inside a card is clipped by it: every part of a card sits within the card's own edge.
-          expect(
-            await page.evaluate(() =>
-              [...document.querySelectorAll<HTMLElement>('.fy-engine-card')].flatMap(card => {
-                const edge = card.getBoundingClientRect();
-                return [...card.querySelectorAll<HTMLElement>('.fy-engine-body *')]
-                  .filter(part => part.getBoundingClientRect().width > 0 && getComputedStyle(part).display !== 'none')
-                  .filter(part => part.getBoundingClientRect().right > edge.right + 1)
-                  .map(part => `${card.dataset.engine}: ${part.className}`);
-              }),
-            ),
-            'no part of a card is clipped',
-          ).toEqual([]);
+        // After dictating, a row of cards that stack when the PANEL is narrow, never because the window is.
+        const choices = await page
+          .locator('[data-after-dictating] .fy-cc__card')
+          .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
+        expect(choices.length).toBe(2);
+        // ChoiceCards stack by the GROUP's own width (480 px), which is narrower than the panel that holds it.
+        const group = await rect(page, '[data-after-dictating] .fy-cc');
+        if (group.width >= 480) expect(choices[0]).toBe(choices[1]);
+        else expect(choices[1]).toBeGreaterThan(choices[0] ?? 0);
 
-          // After dictating, a row of cards that stack when the PANEL is narrow, never because the window is.
-          const choices = await page
-            .locator('[data-after-dictating] .fy-cc__card')
-            .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
-          expect(choices.length).toBe(2);
-          // ChoiceCards stack by the GROUP's own width (480 px), which is narrower than the panel that holds it.
-          const group = await rect(page, '[data-after-dictating] .fy-cc');
-          if (group.width >= 480) expect(choices[0]).toBe(choices[1]);
-          else expect(choices[1]).toBeGreaterThan(choices[0] ?? 0);
+        // The device keys: ONE row of key + Save + Test + Remove, wrapping under the key when the panel is narrow.
+        const key = await rect(page, '[data-device-key="groq"] input');
+        const save = await rect(page, '[data-device-key="groq"] button[type="submit"]');
+        const test = await rect(page, '[data-device-key="groq"] button[aria-label="Test the Groq key"]');
+        expect(key.width).toBeLessThanOrEqual(36 * 16 + 1);
+        for (const button of [save, test]) expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(Math.abs(save.y - test.y)).toBeLessThanOrEqual(2);
+        // The row wraps by what fits, not by a panel breakpoint: at 768 (a 480+ px panel) the key and Save may share one
+        // line; either they do (mid-aligned), or Save has wrapped to the line under the key.
+        if (panel.width >= 700) expect(Math.abs(mid(key) - mid(save))).toBeLessThanOrEqual(2);
+        else if (save.y < key.y + key.height - 1) expect(Math.abs(mid(key) - mid(save))).toBeLessThanOrEqual(2);
+        expect(problems).toEqual([]);
+        await shoot(page, viewport, scheme, 'voice-all-engines');
+      } finally {
+        await close();
+      }
+    });
 
-          // The device keys: ONE row of key + Save + Test + Remove, wrapping under the key when the panel is narrow.
-          const key = await rect(page, '[data-device-key="groq"] input');
-          const save = await rect(page, '[data-device-key="groq"] button[type="submit"]');
-          const test = await rect(page, '[data-device-key="groq"] button[aria-label="Test the Groq key"]');
-          expect(key.width).toBeLessThanOrEqual(36 * 16 + 1);
-          for (const button of [save, test]) expect(button.height).toBeGreaterThanOrEqual(44);
-          expect(Math.abs(save.y - test.y)).toBeLessThanOrEqual(2);
-          // The row wraps by what fits, not by a panel breakpoint: at 768 (a 480+ px panel) the key and Save may share one
-          // line; either they do (mid-aligned), or Save has wrapped to the line under the key.
-          if (panel.width >= 700) expect(Math.abs(mid(key) - mid(save))).toBeLessThanOrEqual(2);
-          else if (save.y < key.y + key.height - 1) expect(Math.abs(mid(key) - mid(save))).toBeLessThanOrEqual(2);
-          expect(problems).toEqual([]);
-          await shoot(page, viewport, scheme, 'voice-all-engines');
-        } finally {
-          await close();
-        }
-      });
-
-      it(`${viewport.name} ${scheme}: Voice clean-up and Speed-ups fit the panel`, async () => {
-        for (const tab of ['voice-cleanup', 'speedups']) {
-          const { page, problems, close } = await open(viewport, scheme, tab);
-          try {
-            expect(await overflowing(page), `${tab}: nothing sticks out of the panel`).toEqual([]);
-            if (tab === 'speedups') {
-              // Shot 09: the key, Save and Test sit in one row at a width that holds them, in one height.
-              const panel = await rect(page, '.fy-settings-page');
-              const key = await rect(page, '[data-speedup="groq"] input');
-              const save = await rect(page, '[data-speedup="groq"] button[type="submit"]');
-              const test = await rect(page, '[data-speedup="groq"] button[aria-label="Test the Groq key"]');
-              expect(save.height).toBeGreaterThanOrEqual(44);
-              expect(test.height).toBeGreaterThanOrEqual(44);
-              expect(key.width).toBeLessThanOrEqual(36 * 16 + 1);
-              if (panel.width >= 700) expect(Math.abs(mid(key) - mid(save))).toBeLessThanOrEqual(2);
-            }
-            expect(problems).toEqual([]);
-            await shoot(page, viewport, scheme, tab);
-          } finally {
-            await close();
-          }
-        }
-      });
-    }
-
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`${viewport.name} ${scheme}: choosing a style off "Off" with the keyboard only stages it, and Apply says what it turns on`, async () => {
-        const { page, problems, close } = await open(viewport, scheme, 'voice-cleanup', '&style=off');
+    it(`${viewport.name} ${scheme}: Voice clean-up and Speed-ups fit the panel`, async () => {
+      for (const tab of ['voice-cleanup', 'speedups']) {
+        const { page, problems, close } = await open(viewport, scheme, tab);
         try {
-          const writes: string[] = [];
-          page.on('request', request => {
-            if (request.method() !== 'GET') writes.push(`${request.method()} ${request.url()}`);
-          });
-          await page.locator('[data-choice-cards] input[value="off"]').focus();
-          await page.keyboard.press('ArrowRight');
-          // The arrow only moved the focus: nothing is staged until Enter chooses the card.
-          expect(await page.locator('[data-cleanup-staged]').count()).toBe(0);
-          await page.keyboard.press('Enter');
-          const staged = page.locator('[data-cleanup-staged]');
-          await staged.waitFor();
-          expect(await page.locator('[data-cleanup-staged-note]').innerText()).toContain('turns hosted clean-up ON');
-          expect(await page.locator('[data-choice-cards] input[value="fix"]').isChecked()).toBe(true);
-          for (const name of ['Apply', 'Cancel'])
-            expect((await rect(page, `[data-cleanup-staged] button:text-is("${name}")`)).height).toBeGreaterThanOrEqual(
-              44,
-            );
-          expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
-          expect(writes).toEqual([]);
+          expect(await overflowing(page), `${tab}: nothing sticks out of the panel`).toEqual([]);
+          if (tab === 'speedups') {
+            // Shot 09: the key, Save and Test sit in one row at a width that holds them, in one height.
+            const panel = await rect(page, '.fy-settings-page');
+            const key = await rect(page, '[data-speedup="groq"] input');
+            const save = await rect(page, '[data-speedup="groq"] button[type="submit"]');
+            const test = await rect(page, '[data-speedup="groq"] button[aria-label="Test the Groq key"]');
+            expect(save.height).toBeGreaterThanOrEqual(44);
+            expect(test.height).toBeGreaterThanOrEqual(44);
+            expect(key.width).toBeLessThanOrEqual(36 * 16 + 1);
+            if (panel.width >= 700) expect(Math.abs(mid(key) - mid(save))).toBeLessThanOrEqual(2);
+          }
           expect(problems).toEqual([]);
-          await shoot(page, viewport, scheme, 'voice-cleanup-staged');
+          await shoot(page, viewport, scheme, tab);
         } finally {
           await close();
         }
-      });
+      }
+    });
+  }
+
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`${viewport.name} ${scheme}: choosing a style off "Off" with the keyboard only stages it, and Apply says what it turns on`, async () => {
+      const { page, problems, close } = await open(viewport, scheme, 'voice-cleanup', '&style=off');
+      try {
+        const writes: string[] = [];
+        page.on('request', request => {
+          if (request.method() !== 'GET') writes.push(`${request.method()} ${request.url()}`);
+        });
+        await page.locator('[data-choice-cards] input[value="off"]').focus();
+        await page.keyboard.press('ArrowRight');
+        // The arrow only moved the focus: nothing is staged until Enter chooses the card.
+        expect(await page.locator('[data-cleanup-staged]').count()).toBe(0);
+        await page.keyboard.press('Enter');
+        const staged = page.locator('[data-cleanup-staged]');
+        await staged.waitFor();
+        expect(await page.locator('[data-cleanup-staged-note]').innerText()).toContain('turns hosted clean-up ON');
+        expect(await page.locator('[data-choice-cards] input[value="fix"]').isChecked()).toBe(true);
+        for (const name of ['Apply', 'Cancel'])
+          expect((await rect(page, `[data-cleanup-staged] button:text-is("${name}")`)).height).toBeGreaterThanOrEqual(
+            44,
+          );
+        expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
+        expect(writes).toEqual([]);
+        expect(problems).toEqual([]);
+        await shoot(page, viewport, scheme, 'voice-cleanup-staged');
+      } finally {
+        await close();
+      }
+    });
 
   it('the Audio nav lists the device tabs in this browser’s block and the clean-up tab under the machine', async () => {
     const { page, close } = await open(VIEWPORTS[1], 'light', 'voice');
@@ -408,159 +392,158 @@ describe('Voice settings in the real Settings shell', () => {
   // r11 S5 review: a device that never chose an engine dictates with its MACHINE's default (voice.yaml). When that names the
   // browser, the card shown as selected is the browser's (its audio goes to the vendor), never Parakeet 110M; and pressing
   // 110M then is a real choice that is written, even though 110M is this device's own default.
-  for (const viewport of sampledEntries([VIEWPORTS[1], VIEWPORTS[2]]))
-    for (const scheme of schemesAt([VIEWPORTS[1], VIEWPORTS[2]], viewport))
-      it(`${viewport.name} ${scheme}: an unset device inherits a Browser machine default, and Parakeet 110M can be chosen over it`, async () => {
-        const device = viewport.phone ? 'phone' : 'computer';
-        const { page, problems, close } = await open(
-          viewport,
-          scheme,
-          'voice',
-          `&engine=none&machine=browser&device=${device}`,
+  for (const { scheme, ...viewport } of cells(
+    [VIEWPORTS[1], VIEWPORTS[2]].flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`${viewport.name} ${scheme}: an unset device inherits a Browser machine default, and Parakeet 110M can be chosen over it`, async () => {
+      const device = viewport.phone ? 'phone' : 'computer';
+      const { page, problems, close } = await open(
+        viewport,
+        scheme,
+        'voice',
+        `&engine=none&machine=browser&device=${device}`,
+      );
+      try {
+        const checked = async (): Promise<string[]> =>
+          await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLInputElement>('.fy-engine-card input[type="radio"]')]
+              .filter(radio => radio.checked)
+              .map(radio => radio.closest<HTMLElement>('.fy-engine-card')?.dataset['engine'] ?? ''),
+          );
+        await page.waitForSelector('.fy-engine-card');
+        // The machine file is read after the first paint: wait for the browser card to be the selected one.
+        await page.waitForFunction(
+          () =>
+            document.querySelector<HTMLInputElement>('.fy-engine-card[data-engine="browser"] input')?.checked === true,
         );
-        try {
-          const checked = async (): Promise<string[]> =>
-            await page.evaluate(() =>
-              [...document.querySelectorAll<HTMLInputElement>('.fy-engine-card input[type="radio"]')]
-                .filter(radio => radio.checked)
-                .map(radio => radio.closest<HTMLElement>('.fy-engine-card')?.dataset['engine'] ?? ''),
-            );
-          await page.waitForSelector('.fy-engine-card');
-          // The machine file is read after the first paint: wait for the browser card to be the selected one.
-          await page.waitForFunction(
-            () =>
-              document.querySelector<HTMLInputElement>('.fy-engine-card[data-engine="browser"] input')?.checked ===
-              true,
-          );
-          expect(await checked(), 'only the Browser card is selected').toEqual(['browser']);
-          expect(await page.locator('[data-engine-section] [role="status"]').innerText()).toContain('its vendor');
-          await shoot(page, viewport, scheme, 'voice-inherited-browser');
-          await page.setViewportSize({ width: viewport.width, height: viewport.height });
-          // Choosing 110M over the inherited Browser is written: the 110M card becomes the only one selected.
-          await page
-            .locator('.fy-engine-card[data-engine="parakeet-tdt-110m"] input[type="radio"]')
-            .check({ force: true });
-          expect(await checked(), 'only the 110M card is selected after the press').toEqual(['parakeet-tdt-110m']);
-          expect(await page.locator('[data-engine-section] [role="status"]').innerText()).toContain(
-            'never leaves this device',
-          );
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
+        expect(await checked(), 'only the Browser card is selected').toEqual(['browser']);
+        expect(await page.locator('[data-engine-section] [role="status"]').innerText()).toContain('its vendor');
+        await shoot(page, viewport, scheme, 'voice-inherited-browser');
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        // Choosing 110M over the inherited Browser is written: the 110M card becomes the only one selected.
+        await page
+          .locator('.fy-engine-card[data-engine="parakeet-tdt-110m"] input[type="radio"]')
+          .check({ force: true });
+        expect(await checked(), 'only the 110M card is selected after the press').toEqual(['parakeet-tdt-110m']);
+        expect(await page.locator('[data-engine-section] [role="status"]').innerText()).toContain(
+          'never leaves this device',
+        );
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
 
   // r11 S3a: Voice's lists are the app's SelectBox, not the browser's select.
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
-      it(`${viewport.name} ${scheme}: "Longest reading" is a SelectBox (no native select; ${viewport.phone ? 'a centred dialog' : viewport.name === '768' ? 'a centred dialog (the panel is a narrow container)' : 'a listbox under it'}); picking saves and survives a reload`, async () => {
-        const { page, problems, close } = await open(viewport, scheme, 'voice');
-        try {
-          expect(await page.locator('.fy-settings-page select').count(), 'no native select on the tab').toBe(0);
-          const box = page.locator('#auto-read-length');
-          await box.scrollIntoViewIfNeeded();
-          expect(await box.getAttribute('role')).toBe('combobox');
-          const before = (await box.innerText()).trim();
-          expect(before).not.toBe('No limit');
-          await box.click();
-          await settled(page);
-          const open = await page.evaluate(() => {
-            const panel = document.querySelector('[role="dialog"], [data-select-popover]') as HTMLElement | null;
-            const at = panel?.getBoundingClientRect();
-            const button = document.querySelector('#auto-read-length')?.getBoundingClientRect();
-            return at === undefined || button === undefined || panel === null
-              ? null
-              : {
-                  dialog: panel.getAttribute('role') === 'dialog',
-                  gap: at.top - button.bottom,
-                  above: button.top - at.bottom,
-                  dx: Math.abs(at.left + at.width / 2 - innerWidth / 2),
-                  dy: Math.abs(at.top + at.height / 2 - innerHeight / 2),
-                  options: panel.querySelectorAll('[role="option"]').length,
-                };
-          });
-          expect(open?.options, 'the five lengths').toBe(5);
-          // A phone, or a panel narrower than 600px (the stacked 768 layout): the centred dialog. Wide: the listbox.
-          const asDialog = viewport.phone || viewport.name === '768';
-          expect(open?.dialog).toBe(asDialog);
-          if (asDialog) {
-            expect(open?.dx, 'the dialog is centred across').toBeLessThanOrEqual(8);
-            expect(open?.dy, 'the dialog is centred down').toBeLessThanOrEqual(8);
-          } else {
-            // Under the button, or above it when the window's foot is too near.
-            const near = Math.min(Math.abs(open?.gap ?? 999), Math.abs(open?.above ?? 999));
-            expect(near, 'the list opens right at the button').toBeLessThanOrEqual(12);
-          }
-          if (shotsDir !== '')
-            await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-longest-reading-open.png`) });
-          await page.locator('[role="option"]', { hasText: 'No limit' }).click();
-          expect((await box.innerText()).trim()).toBe('No limit');
-          // The PERSISTED choice, not the label: the device store holds "no limit" as a null length.
-          const saved = await page.evaluate(() => {
-            for (let i = 0; i < localStorage.length; i++) {
-              const key = localStorage.key(i) as string;
-              if (/voice/i.test(key) && /maxSeconds/.test(localStorage.getItem(key) ?? ''))
-                return JSON.parse(localStorage.getItem(key) as string) as { maxSeconds: number | null };
-            }
-            return null;
-          });
-          expect(saved?.maxSeconds, 'the device store saved "no limit" as a null length').toBeNull();
-          await page.reload();
-          await page.waitForSelector('#auto-read-length');
-          expect((await page.locator('#auto-read-length').innerText()).trim(), 'the pick was saved').toBe('No limit');
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    it(`${viewport.name} ${scheme}: "Longest reading" is a SelectBox (no native select; ${viewport.phone ? 'a centred dialog' : viewport.name === '768' ? 'a centred dialog (the panel is a narrow container)' : 'a listbox under it'}); picking saves and survives a reload`, async () => {
+      const { page, problems, close } = await open(viewport, scheme, 'voice');
+      try {
+        expect(await page.locator('.fy-settings-page select').count(), 'no native select on the tab').toBe(0);
+        const box = page.locator('#auto-read-length');
+        await box.scrollIntoViewIfNeeded();
+        expect(await box.getAttribute('role')).toBe('combobox');
+        const before = (await box.innerText()).trim();
+        expect(before).not.toBe('No limit');
+        await box.click();
+        await settled(page);
+        const open = await page.evaluate(() => {
+          const panel = document.querySelector('[role="dialog"], [data-select-popover]') as HTMLElement | null;
+          const at = panel?.getBoundingClientRect();
+          const button = document.querySelector('#auto-read-length')?.getBoundingClientRect();
+          return at === undefined || button === undefined || panel === null
+            ? null
+            : {
+                dialog: panel.getAttribute('role') === 'dialog',
+                gap: at.top - button.bottom,
+                above: button.top - at.bottom,
+                dx: Math.abs(at.left + at.width / 2 - innerWidth / 2),
+                dy: Math.abs(at.top + at.height / 2 - innerHeight / 2),
+                options: panel.querySelectorAll('[role="option"]').length,
+              };
+        });
+        expect(open?.options, 'the five lengths').toBe(5);
+        // A phone, or a panel narrower than 600px (the stacked 768 layout): the centred dialog. Wide: the listbox.
+        const asDialog = viewport.phone || viewport.name === '768';
+        expect(open?.dialog).toBe(asDialog);
+        if (asDialog) {
+          expect(open?.dx, 'the dialog is centred across').toBeLessThanOrEqual(8);
+          expect(open?.dy, 'the dialog is centred down').toBeLessThanOrEqual(8);
+        } else {
+          // Under the button, or above it when the window's foot is too near.
+          const near = Math.min(Math.abs(open?.gap ?? 999), Math.abs(open?.above ?? 999));
+          expect(near, 'the list opens right at the button').toBeLessThanOrEqual(12);
         }
-      });
-    }
+        if (shotsDir !== '')
+          await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-longest-reading-open.png`) });
+        await page.locator('[role="option"]', { hasText: 'No limit' }).click();
+        expect((await box.innerText()).trim()).toBe('No limit');
+        // The PERSISTED choice, not the label: the device store holds "no limit" as a null length.
+        const saved = await page.evaluate(() => {
+          for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i) as string;
+            if (/voice/i.test(key) && /maxSeconds/.test(localStorage.getItem(key) ?? ''))
+              return JSON.parse(localStorage.getItem(key) as string) as { maxSeconds: number | null };
+          }
+          return null;
+        });
+        expect(saved?.maxSeconds, 'the device store saved "no limit" as a null length').toBeNull();
+        await page.reload();
+        await page.waitForSelector('#auto-read-length');
+        expect((await page.locator('#auto-read-length').innerText()).trim(), 'the pick was saved').toBe('No limit');
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
+  }
 
   // r11 S3a: the correction provider is the app's SelectBox too; its choice is a write the page saves.
-  for (const viewport of sampledEntries(VIEWPORTS.filter(each => each.name !== '768')))
-    for (const scheme of schemesAt(
-      VIEWPORTS.filter(each => each.name !== '768'),
-      viewport,
-    )) {
-      it(`${viewport.name} ${scheme}: "Correction provider" is a SelectBox; picking on-device saves it, picking a hosted one stages it until Apply`, async () => {
-        const { page, problems, close } = await open(viewport, scheme, 'voice');
-        try {
-          const box = page.locator('#stt-enhancement-provider');
-          await box.scrollIntoViewIfNeeded();
-          expect(await box.getAttribute('role')).toBe('combobox');
-          expect((await box.innerText()).trim()).toBe('On-device word correction');
-          const writes = async (): Promise<unknown[]> =>
-            await page.evaluate(() => (window as unknown as { __voiceWrites: unknown[] }).__voiceWrites);
-          const before = (await writes()).length;
-          await box.click();
-          await settled(page);
-          expect(
-            await page.locator('[role="dialog"] [role="option"], [data-select-popover] [role="option"]').count(),
-          ).toBe(3);
-          // A hosted provider is staged: choosing it saves nothing until Apply.
-          await page.locator('[role="option"]', { hasText: 'Groq clean-up' }).click();
-          await page.locator('[data-provider-staged]').waitFor();
-          expect((await writes()).length, 'a hosted choice saves nothing before Apply').toBe(before);
-          await page.locator('[data-provider-staged] button:text-is("Apply")').click();
-          expect((await box.innerText()).trim()).toBe('Groq clean-up');
-          const applied = (await writes()).slice(before);
-          expect(applied.length, 'Apply saves once').toBe(1);
-          expect((applied[0] as { enhancementProvider?: string }).enhancementProvider, 'the saved provider').toBe(
-            'groq',
-          );
-          // And back to on-device saves straight away.
-          await box.click();
-          await settled(page);
-          await page.locator('[role="option"]', { hasText: 'On-device word correction' }).click();
-          const back = (await writes()).slice(before + 1);
-          expect(back.length, 'on-device saves once, with no Apply').toBe(1);
-          expect((back[0] as { enhancementProvider?: string }).enhancementProvider, 'the saved provider').toBe('local');
-          expect((await box.innerText()).trim()).toBe('On-device word correction');
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
-    }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.filter(each => each.name !== '768').flatMap(entry =>
+      (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme })),
+    ),
+  )) {
+    it(`${viewport.name} ${scheme}: "Correction provider" is a SelectBox; picking on-device saves it, picking a hosted one stages it until Apply`, async () => {
+      const { page, problems, close } = await open(viewport, scheme, 'voice');
+      try {
+        const box = page.locator('#stt-enhancement-provider');
+        await box.scrollIntoViewIfNeeded();
+        expect(await box.getAttribute('role')).toBe('combobox');
+        expect((await box.innerText()).trim()).toBe('On-device word correction');
+        const writes = async (): Promise<unknown[]> =>
+          await page.evaluate(() => (window as unknown as { __voiceWrites: unknown[] }).__voiceWrites);
+        const before = (await writes()).length;
+        await box.click();
+        await settled(page);
+        expect(
+          await page.locator('[role="dialog"] [role="option"], [data-select-popover] [role="option"]').count(),
+        ).toBe(3);
+        // A hosted provider is staged: choosing it saves nothing until Apply.
+        await page.locator('[role="option"]', { hasText: 'Groq clean-up' }).click();
+        await page.locator('[data-provider-staged]').waitFor();
+        expect((await writes()).length, 'a hosted choice saves nothing before Apply').toBe(before);
+        await page.locator('[data-provider-staged] button:text-is("Apply")').click();
+        expect((await box.innerText()).trim()).toBe('Groq clean-up');
+        const applied = (await writes()).slice(before);
+        expect(applied.length, 'Apply saves once').toBe(1);
+        expect((applied[0] as { enhancementProvider?: string }).enhancementProvider, 'the saved provider').toBe('groq');
+        // And back to on-device saves straight away.
+        await box.click();
+        await settled(page);
+        await page.locator('[role="option"]', { hasText: 'On-device word correction' }).click();
+        const back = (await writes()).slice(before + 1);
+        expect(back.length, 'on-device saves once, with no Apply').toBe(1);
+        expect((back[0] as { enhancementProvider?: string }).enhancementProvider, 'the saved provider').toBe('local');
+        expect((await box.innerText()).trim()).toBe('On-device word correction');
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
+  }
 });
 
 // E193: the clean-up choice that cannot be picked yet ("One of your logins") is not drawn at all.
@@ -569,75 +552,77 @@ describe('the "Correction provider" list in Settings › Voice', () => {
     { name: '390', width: 390, height: 844, phone: true },
     { name: '1440', width: 1_440, height: 900, phone: false },
   ];
-  for (const viewport of sampledEntries(E193_VIEWPORTS))
-    for (const scheme of schemesAt(E193_VIEWPORTS, viewport))
-      it(`${viewport.name} ${scheme}: lists only the choices that work, none greyed out, no "not available yet"`, async () => {
-        const { page, problems, close } = await open(viewport, scheme, 'voice');
-        try {
-          const box = page.locator('#stt-enhancement-provider');
-          await box.scrollIntoViewIfNeeded();
-          await box.click();
-          await settled(page);
-          const options = page.locator('[role="dialog"] [role="option"], [data-select-popover] [role="option"]');
-          expect(await options.allInnerTexts()).toEqual([
-            'On-device word correction',
-            'Groq clean-up',
-            'Cerebras clean-up',
-          ]);
-          expect(await page.locator('[role="option"][aria-disabled="true"]').count(), 'no greyed-out choice').toBe(0);
-          expect(await page.locator('body').innerText()).not.toContain('not available yet');
-          if (shotsDir !== '') {
-            await mkdir(shotsDir, { recursive: true });
-            await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-correction-provider-open.png`) });
-          }
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
+  for (const { scheme, ...viewport } of cells(
+    E193_VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`${viewport.name} ${scheme}: lists only the choices that work, none greyed out, no "not available yet"`, async () => {
+      const { page, problems, close } = await open(viewport, scheme, 'voice');
+      try {
+        const box = page.locator('#stt-enhancement-provider');
+        await box.scrollIntoViewIfNeeded();
+        await box.click();
+        await settled(page);
+        const options = page.locator('[role="dialog"] [role="option"], [data-select-popover] [role="option"]');
+        expect(await options.allInnerTexts()).toEqual([
+          'On-device word correction',
+          'Groq clean-up',
+          'Cerebras clean-up',
+        ]);
+        expect(await page.locator('[role="option"][aria-disabled="true"]').count(), 'no greyed-out choice').toBe(0);
+        expect(await page.locator('body').innerText()).not.toContain('not available yet');
+        if (shotsDir !== '') {
+          await mkdir(shotsDir, { recursive: true });
+          await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-correction-provider-open.png`) });
         }
-      });
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
 });
 
 // VC U12: Google's live transcriber is one more card in Settings › Voice, drawn by the same card as every engine.
 describe('the Google live-words engine card in Settings › Voice', () => {
-  for (const viewport of sampledEntries([VIEWPORTS[1], VIEWPORTS[2]]))
-    for (const scheme of schemesAt([VIEWPORTS[1], VIEWPORTS[2]], viewport))
-      it(`${viewport.name} ${scheme}: sits in the list at the cards' height, says its size, licence and credit, and has no Accuracy bar`, async () => {
-        const device = viewport.phone ? 'phone' : 'computer';
-        const { page, problems, close } = await open(viewport, scheme, 'voice', `&device=${device}`);
-        try {
-          await page.waitForSelector('.fy-engine-card');
-          const card = page.locator('.fy-engine-card[data-engine="google-audio-transcriber"]');
-          await card.scrollIntoViewIfNeeded();
-          const parakeet = page.locator('.fy-engine-card[data-engine="parakeet-tdt-110m"]');
-          expect((await card.boundingBox())?.height, 'the same fixed height as every other card').toBe(
-            (await parakeet.boundingBox())?.height,
-          );
-          expect(await card.locator('.fy-engine-name').innerText()).toBe('Parakeet 0.6B · live');
-          expect(await card.locator('.fy-engine-chip').allInnerTexts()).toEqual(['Live words', 'On device']);
-          // Speed and Size are measured; Accuracy was not run on the 33 key terms, so it is not drawn.
-          const bars = await card.locator('.fy-engine-bars').innerText();
-          expect(bars).toContain('Speed');
-          expect(bars).toContain('Size');
-          expect(bars).not.toContain('Accuracy');
-          expect(bars).toContain('637 MB');
-          const install = card.getByRole('button', { name: /Install/u });
-          expect(await install.innerText()).toContain('637 MB');
-          expect((await install.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
-          if (shotsDir !== '')
-            await card.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-google-card.png`) });
-          await card.getByRole('button', { name: 'About Parakeet 0.6B · live' }).click();
-          const details = await card.locator('.fy-engine-details').innerText();
-          expect(details).toContain('CC-BY-4.0');
-          expect(details).toContain('Google AudioTranscriber (NVIDIA Parakeet) · CC-BY-4.0 · 25 languages');
-          expect(details).toContain('637 MB to download once');
-          expect(details).toContain('Measured (Chrome with the whole browser held to a quarter of one core');
-          expect(details).toContain('the 33 key terms were not run');
-          if (shotsDir !== '')
-            await card.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-google-card-about.png`) });
-          expect(await overflowing(page)).toEqual([]);
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
+  for (const { scheme, ...viewport } of cells(
+    [VIEWPORTS[1], VIEWPORTS[2]].flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`${viewport.name} ${scheme}: sits in the list at the cards' height, says its size, licence and credit, and has no Accuracy bar`, async () => {
+      const device = viewport.phone ? 'phone' : 'computer';
+      const { page, problems, close } = await open(viewport, scheme, 'voice', `&device=${device}`);
+      try {
+        await page.waitForSelector('.fy-engine-card');
+        const card = page.locator('.fy-engine-card[data-engine="google-audio-transcriber"]');
+        await card.scrollIntoViewIfNeeded();
+        const parakeet = page.locator('.fy-engine-card[data-engine="parakeet-tdt-110m"]');
+        expect((await card.boundingBox())?.height, 'the same fixed height as every other card').toBe(
+          (await parakeet.boundingBox())?.height,
+        );
+        expect(await card.locator('.fy-engine-name').innerText()).toBe('Parakeet 0.6B · live');
+        expect(await card.locator('.fy-engine-chip').allInnerTexts()).toEqual(['Live words', 'On device']);
+        // Speed and Size are measured; Accuracy was not run on the 33 key terms, so it is not drawn.
+        const bars = await card.locator('.fy-engine-bars').innerText();
+        expect(bars).toContain('Speed');
+        expect(bars).toContain('Size');
+        expect(bars).not.toContain('Accuracy');
+        expect(bars).toContain('637 MB');
+        const install = card.getByRole('button', { name: /Install/u });
+        expect(await install.innerText()).toContain('637 MB');
+        expect((await install.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+        if (shotsDir !== '')
+          await card.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-google-card.png`) });
+        await card.getByRole('button', { name: 'About Parakeet 0.6B · live' }).click();
+        const details = await card.locator('.fy-engine-details').innerText();
+        expect(details).toContain('CC-BY-4.0');
+        expect(details).toContain('Google AudioTranscriber (NVIDIA Parakeet) · CC-BY-4.0 · 25 languages');
+        expect(details).toContain('637 MB to download once');
+        expect(details).toContain('Measured (Chrome with the whole browser held to a quarter of one core');
+        expect(details).toContain('the 33 key terms were not run');
+        if (shotsDir !== '')
+          await card.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-google-card-about.png`) });
+        expect(await overflowing(page)).toEqual([]);
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
 });

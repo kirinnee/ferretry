@@ -63,24 +63,6 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 
-/**
- * The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly grid
- * (FY_VISUAL_GRID=full) draws both widths in both themes.
- */
-const SAMPLE = cells(
-  VIEWPORTS.flatMap(viewport =>
-    (['studio-light', 'studio-dark'] as const).map(theme => ({
-      viewport,
-      width: viewport.width,
-      scheme: theme.endsWith('dark') ? 'dark' : 'light',
-      theme,
-    })),
-  ),
-);
-const SAMPLED_VIEWPORTS = VIEWPORTS.filter(viewport => SAMPLE.some(cell => cell.viewport === viewport));
-const themesOf = (viewport: (typeof VIEWPORTS)[number]) =>
-  SAMPLE.filter(cell => cell.viewport === viewport).map(cell => cell.theme);
-
 interface Machine {
   installs: number;
   replyInstalls: number;
@@ -95,113 +77,115 @@ interface Fake {
 }
 
 describe('Voice mode set-up in the first-run Voice step', () => {
-  for (const viewport of SAMPLED_VIEWPORTS) {
-    for (const theme of themesOf(viewport)) {
-      const label = `${viewport.name}, ${theme}`;
-      const open = async (query = '') => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        const logs: string[] = [];
-        tab.on('pageerror', error => logs.push(String(error)));
-        await tab.goto(`${origin}/?theme=${theme}&machine=1${viewport.phone ? '&phone=1' : ''}${query}`);
-        await tab.locator('[data-voice-mode-setup]').waitFor({ state: 'visible' });
-        return { context, tab, logs };
-      };
-      type Tab = Awaited<ReturnType<typeof open>>['tab'];
-      const machineOf = async (tab: Tab) =>
-        (await tab.evaluate(() => (window as unknown as { __machine: Machine }).__machine)) as Machine;
-      const deviceOf = async (tab: Tab) =>
-        (await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake)) as Fake;
-      const geometry = async (tab: Tab) =>
-        await tab.evaluate(() => {
-          const section = document.querySelector('[data-voice-mode-setup]') as Element;
-          const box = section.getBoundingClientRect();
-          return {
-            scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            outside: [...section.querySelectorAll('button')].filter(
-              el => el.getBoundingClientRect().right > box.right + 1 || el.scrollWidth > el.clientWidth + 1,
-            ).length,
-            short: [...section.querySelectorAll('button')]
-              .map(el => el.getBoundingClientRect().height)
-              .filter(height => height < 43.5).length,
-          };
-        });
-      const shot = async (tab: Tab, name: string) => {
-        if (shotsDir === '') return;
-        await tab.locator('[data-voice-mode-setup]').scrollIntoViewIfNeeded();
-        await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-${name}.png`), fullPage: true });
-      };
-
-      it(`a fresh machine: optional, installs the engine and the reply voice, writes nothing to the device (${label})`, async () => {
-        const { context, tab, logs } = await open();
-        try {
-          const text = await tab.locator('[data-voice-mode-setup]').innerText();
-          expect(text).toContain('Optional');
-          expect(text).toContain('Finish later in Settings');
-          const device = await deviceOf(tab);
-          const commits = device.commits;
-          const before = await geometry(tab);
-          expect(before).toEqual({ scrollX: 0, outside: 0, short: 0 });
-          expect((await machineOf(tab)).installs).toBe(0);
-          await shot(tab, 'fresh');
-
-          await tab.getByRole('button', { name: 'Install on Studio Mac (699 MB)' }).click();
-          await tab.locator('[data-voice-engine-progress]').waitFor({ state: 'visible' });
-          await shot(tab, 'installing');
-          await tab.locator('[data-voice-engine-ready]').waitFor({ state: 'visible', timeout: 15_000 });
-          expect((await machineOf(tab)).installs).toBe(1);
-
-          await tab.getByRole('button', { name: 'Install on Studio Mac (164 MB)' }).click();
-          await tab.locator('[data-voice-reply-ready]').waitFor({ state: 'visible', timeout: 15_000 });
-          expect((await machineOf(tab)).replyInstalls).toBe(1);
-          await tab.getByRole('button', { name: 'Hear it' }).click();
-          await tab.locator('[data-voice-first-sound], [data-voice-by-device]').first().waitFor({ state: 'visible' });
-          expect((await machineOf(tab)).hearStarts).toBe(1);
-          await shot(tab, 'ready');
-          expect(await geometry(tab)).toEqual({ scrollX: 0, outside: 0, short: 0 });
-
-          // None of it was a choice this device had to keep: nothing written, and Next's commit is what it was.
-          const after = await deviceOf(tab);
-          expect(after.writes).toEqual([]);
-          expect(after.commits).toBe(commits);
-          expect(logs).toEqual([]);
-        } finally {
-          await context.close();
-        }
+  for (const { theme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry =>
+      (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme, theme: `studio-${scheme}` as const })),
+    ),
+  )) {
+    const label = `${viewport.name}, ${theme}`;
+    const open = async (query = '') => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
-
-      it(`Talk to test shows the machine's words and stops by itself after 10 seconds (${label})`, async () => {
-        const { context, tab } = await open('&engine=ready&reply=ready&talk=hearing');
-        try {
-          expect(await tab.locator('[data-voice-talk-to-test]').innerText()).toContain('up to 10 s');
-          await tab.locator('[data-voice-talk-start]').click();
-          await tab.locator('[data-voice-heard="interim"]').waitFor({ state: 'visible' });
-          expect(await tab.locator('[data-voice-heard]').innerText()).toBe('please check the build');
-          await shot(tab, 'talk-hearing');
-          const began = Date.now();
-          await tab.locator('[data-voice-talk-start]').waitFor({ state: 'visible', timeout: 15_000 });
-          const took = Date.now() - began;
-          expect(took).toBeGreaterThan(8_000);
-          const machine = await machineOf(tab);
-          expect(machine.closed).toEqual([[1000, 'voice stream ended']]);
-          expect(machine.micStopped).toBe(1);
-          expect(await tab.locator('[data-voice-outcome]').innerText()).toBe('Stopped after 10 s.');
-          await shot(tab, 'talk-stopped');
-          expect((await geometry(tab)).scrollX).toBe(0);
-        } finally {
-          await context.close();
-        }
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      const logs: string[] = [];
+      tab.on('pageerror', error => logs.push(String(error)));
+      await tab.goto(`${origin}/?theme=${theme}&machine=1${viewport.phone ? '&phone=1' : ''}${query}`);
+      await tab.locator('[data-voice-mode-setup]').waitFor({ state: 'visible' });
+      return { context, tab, logs };
+    };
+    type Tab = Awaited<ReturnType<typeof open>>['tab'];
+    const machineOf = async (tab: Tab) =>
+      (await tab.evaluate(() => (window as unknown as { __machine: Machine }).__machine)) as Machine;
+    const deviceOf = async (tab: Tab) =>
+      (await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake)) as Fake;
+    const geometry = async (tab: Tab) =>
+      await tab.evaluate(() => {
+        const section = document.querySelector('[data-voice-mode-setup]') as Element;
+        const box = section.getBoundingClientRect();
+        return {
+          scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          outside: [...section.querySelectorAll('button')].filter(
+            el => el.getBoundingClientRect().right > box.right + 1 || el.scrollWidth > el.clientWidth + 1,
+          ).length,
+          short: [...section.querySelectorAll('button')]
+            .map(el => el.getBoundingClientRect().height)
+            .filter(height => height < 43.5).length,
+        };
       });
-    }
+    const shot = async (tab: Tab, name: string) => {
+      if (shotsDir === '') return;
+      await tab.locator('[data-voice-mode-setup]').scrollIntoViewIfNeeded();
+      await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-${name}.png`), fullPage: true });
+    };
+
+    it(`a fresh machine: optional, installs the engine and the reply voice, writes nothing to the device (${label})`, async () => {
+      const { context, tab, logs } = await open();
+      try {
+        const text = await tab.locator('[data-voice-mode-setup]').innerText();
+        expect(text).toContain('Optional');
+        expect(text).toContain('Finish later in Settings');
+        const device = await deviceOf(tab);
+        const commits = device.commits;
+        const before = await geometry(tab);
+        expect(before).toEqual({ scrollX: 0, outside: 0, short: 0 });
+        expect((await machineOf(tab)).installs).toBe(0);
+        await shot(tab, 'fresh');
+
+        await tab.getByRole('button', { name: 'Install on Studio Mac (699 MB)' }).click();
+        await tab.locator('[data-voice-engine-progress]').waitFor({ state: 'visible' });
+        await shot(tab, 'installing');
+        await tab.locator('[data-voice-engine-ready]').waitFor({ state: 'visible', timeout: 15_000 });
+        expect((await machineOf(tab)).installs).toBe(1);
+
+        await tab.getByRole('button', { name: 'Install on Studio Mac (164 MB)' }).click();
+        await tab.locator('[data-voice-reply-ready]').waitFor({ state: 'visible', timeout: 15_000 });
+        expect((await machineOf(tab)).replyInstalls).toBe(1);
+        await tab.getByRole('button', { name: 'Hear it' }).click();
+        await tab.locator('[data-voice-first-sound], [data-voice-by-device]').first().waitFor({ state: 'visible' });
+        expect((await machineOf(tab)).hearStarts).toBe(1);
+        await shot(tab, 'ready');
+        expect(await geometry(tab)).toEqual({ scrollX: 0, outside: 0, short: 0 });
+
+        // None of it was a choice this device had to keep: nothing written, and Next's commit is what it was.
+        const after = await deviceOf(tab);
+        expect(after.writes).toEqual([]);
+        expect(after.commits).toBe(commits);
+        expect(logs).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it(`Talk to test shows the machine's words and stops by itself after 10 seconds (${label})`, async () => {
+      const { context, tab } = await open('&engine=ready&reply=ready&talk=hearing');
+      try {
+        expect(await tab.locator('[data-voice-talk-to-test]').innerText()).toContain('up to 10 s');
+        await tab.locator('[data-voice-talk-start]').click();
+        await tab.locator('[data-voice-heard="interim"]').waitFor({ state: 'visible' });
+        expect(await tab.locator('[data-voice-heard]').innerText()).toBe('please check the build');
+        await shot(tab, 'talk-hearing');
+        const began = Date.now();
+        await tab.locator('[data-voice-talk-start]').waitFor({ state: 'visible', timeout: 15_000 });
+        const took = Date.now() - began;
+        expect(took).toBeGreaterThan(8_000);
+        const machine = await machineOf(tab);
+        expect(machine.closed).toEqual([[1000, 'voice stream ended']]);
+        expect(machine.micStopped).toBe(1);
+        expect(await tab.locator('[data-voice-outcome]').innerText()).toBe('Stopped after 10 s.');
+        await shot(tab, 'talk-stopped');
+        expect((await geometry(tab)).scrollX).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
   }
 
   it('a machine already set up shows Ready and offers Remove, never an Install (390, light)', async () => {

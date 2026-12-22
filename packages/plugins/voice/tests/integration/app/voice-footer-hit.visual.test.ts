@@ -11,22 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledSchemes = (entries: readonly Sized[], scheme: 'light' | 'dark') => {
-  const picked = sampleGrid(entries);
-  return (['light', 'dark'] as const).filter(each => picked.some(cell => cell.scheme === each) && each === scheme);
-};
-const asStudio = (schemes: readonly ('light' | 'dark')[]) => schemes.map(scheme => `studio-${scheme}` as const);
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -115,7 +100,7 @@ const sweep = (): Sweep => {
 };
 
 describe('C59 follow-up: the Voice sticky footer is above every engine control (hit test)', () => {
-  for (const theme of asStudio(sampledSchemes([390], 'light')))
+  for (const theme of ['studio-light', 'studio-dark'] as const)
     it(`scrolling the engine list under the footer (a short phone window), the footer takes every hit (390, ${theme})`, async () => {
       const context = await browser.newContext({
         viewport: { width: 390, height: 560 },

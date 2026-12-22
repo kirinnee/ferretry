@@ -27,24 +27,6 @@ import {
 } from '../../../daemon/links/lib/conversation-index.ts';
 import { claudeRecord, MemoryHistory, memorySqlite, PARSERS } from '../../support/history-tree.ts';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
@@ -182,134 +164,132 @@ describe('the index’s answer, before any browser', () => {
 });
 
 describe('conversation titles, as the card draws them', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`at ${viewport.name} in ${scheme}: title alone, task-like, scrubbed, no model asked`, async () => {
-        requests.length = 0;
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          colorScheme: scheme,
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`at ${viewport.name} in ${scheme}: title alone, task-like, scrubbed, no model asked`, async () => {
+      requests.length = 0;
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        colorScheme: scheme,
+      });
+      try {
+        const origin = server?.url.origin ?? '';
+        const outside: string[] = [];
+        await context.route('**/*', async route => {
+          if (new URL(route.request().url()).origin === origin) return await route.continue();
+          outside.push(route.request().url());
+          return await route.abort();
         });
-        try {
-          const origin = server?.url.origin ?? '';
-          const outside: string[] = [];
-          await context.route('**/*', async route => {
-            if (new URL(route.request().url()).origin === origin) return await route.continue();
-            outside.push(route.request().url());
-            return await route.abort();
-          });
-          const tab = await context.newPage();
-          const consoleText: string[] = [];
-          tab.on('console', message => consoleText.push(message.text()));
-          tab.on('pageerror', error => consoleText.push(error.message));
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          await tab.waitForSelector('[data-row]');
-          // Kept before any assert, so a failing run (the base) still leaves its picture.
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`) });
+        const tab = await context.newPage();
+        const consoleText: string[] = [];
+        tab.on('console', message => consoleText.push(message.text()));
+        tab.on('pageerror', error => consoleText.push(error.message));
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        await tab.waitForSelector('[data-row]');
+        // Kept before any assert, so a failing run (the base) still leaves its picture.
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`) });
 
-          const card = async (id: string) =>
-            await tab.evaluate(rowId => {
-              const row = document.querySelector<HTMLElement>(`[data-row="${rowId}"]`) as HTMLElement;
-              const text: string[] = [];
-              const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-              while (walker.nextNode()) text.push(walker.currentNode.textContent ?? '');
-              const title = row.querySelector<HTMLElement>('.fy-convo-title') as HTMLElement;
-              const meta = row.querySelector<HTMLElement>('.fy-convo-meta') as HTMLElement;
-              const box = (element: HTMLElement) => element.getBoundingClientRect();
-              return {
-                title: title.textContent ?? '',
-                titleWeight: Number(getComputedStyle(title).fontWeight),
-                text,
-                hasFirstLine: row.querySelector('[data-conversation-first]') !== null,
-                hasLatestLine: row.querySelector('[data-conversation-latest]') !== null,
-                // Nothing sits between the title and the meta line: they are one line-height apart, not a line of preview.
-                gap: box(meta).top - box(title).bottom,
-                lineHeight:
-                  Number.parseFloat(getComputedStyle(title).lineHeight) || title.getBoundingClientRect().height,
-                titleLines: Math.round(
-                  box(title).height / (Number.parseFloat(getComputedStyle(title).lineHeight) || 1),
-                ),
-                overflowX: row.scrollWidth - row.clientWidth,
-                ferretBadge: row.querySelector('[data-conversation-ferret]')?.textContent ?? null,
-                ferretTooltip: row.querySelector('[data-conversation-ferret]')?.getAttribute('title') ?? null,
-              };
-            }, id);
-
-          // (a) kept by ferret ms-12, Claude Code's own title: exactly that title, no callsign, no first-message line.
-          const kept = await card(A);
-          expect(kept.title).toBe('Fix flaky login test');
-          expect(kept.text.some(text => /ms-12/iu.test(text))).toBe(false);
-          expect(kept.hasFirstLine).toBe(false);
-          expect(kept.hasLatestLine).toBe(false);
-          expect(kept.titleWeight).toBeGreaterThanOrEqual(600);
-          expect(kept.gap).toBeLessThan(kept.lineHeight);
-          expect(kept.overflowX).toBeLessThanOrEqual(0);
-          expect(kept.ferretBadge).toBe('Ferret · working');
-          expect(kept.ferretTooltip).toBe('Ms-12');
-
-          // (b) no CLI title: a task-like title, not the message's own opening.
-          const made = await card(B);
-          // The corrected title, as the card's DOM text: the parent's rule drew "Look at Why the Deploy" here.
-          expect(made.title).toBe('Deploy Script Fails on Mac');
-          expect(made.title.split(' ').length).toBeLessThanOrEqual(5);
-          expect(made.title.length).toBeLessThanOrEqual(60);
-          expect(made.title).not.toContain('/');
-          expect(made.title).not.toBe(OPENING.slice(0, 60));
-          expect(made.hasFirstLine).toBe(false);
-          expect(made.titleLines).toBe(1);
-
-          // (c) the secrets: not in the title, the page, either storage, or the console.
-          const scrubbed = await card(C);
-          // The message names a token, so no heuristic title is made from it: the plain fallback (fail closed).
-          expect(scrubbed.title).toBe('Conversation');
-          const page = await tab.evaluate(() => ({
-            html: document.documentElement.outerHTML,
-            rows: [...document.querySelectorAll('[data-row]')].map(row => row.outerHTML).join('\n'),
-            local: JSON.stringify({ ...localStorage }),
-            session: JSON.stringify({ ...sessionStorage }),
-          }));
-          for (const secret of SECRETS) {
-            expect(page.html).not.toContain(secret);
-            expect(page.local).not.toContain(secret);
-            expect(page.session).not.toContain(secret);
-            expect(consoleText.join('\n')).not.toContain(secret);
-          }
-          // The vault's mark names the secret: it is no word of any row.
-          expect(page.rows).not.toMatch(/redacted|DEPLOY_KEY/u);
-          expect(rowsJson).not.toContain(FAKE_TOKEN);
-          expect(rowsJson).not.toContain('hunter2');
-
-          // (d) the owner's own title on the ferret outranks a newer generated one.
-          expect((await card(D)).title).toBe('My own words');
-
-          // unicode survives, and nothing overflows a phone.
-          const japanese = await card(E);
-          expect(japanese.title).toBe('ログインのバグを直す');
-          for (const id of [A, B, C, D, E]) expect((await card(id)).overflowX).toBeLessThanOrEqual(0);
-
-          // (e) the page asked only for itself, its script and the rows: no model endpoint, nothing outside.
-          expect(outside).toEqual([]);
-          expect([...new Set(requests)].sort()).toEqual(['/', '/app.js', '/rows.json']);
-
-          if (shotsDir !== '') {
-            // The measured values behind the asserts, for the PR body.
-            const measured = {
-              keptTitle: kept.title,
-              gap: kept.gap,
-              lineHeight: kept.lineHeight,
-              weight: kept.titleWeight,
-              madeTitle: made.title,
-              madeLines: made.titleLines,
-              scrubbedTitle: scrubbed.title,
-              requests: [...new Set(requests)].sort(),
+        const card = async (id: string) =>
+          await tab.evaluate(rowId => {
+            const row = document.querySelector<HTMLElement>(`[data-row="${rowId}"]`) as HTMLElement;
+            const text: string[] = [];
+            const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) text.push(walker.currentNode.textContent ?? '');
+            const title = row.querySelector<HTMLElement>('.fy-convo-title') as HTMLElement;
+            const meta = row.querySelector<HTMLElement>('.fy-convo-meta') as HTMLElement;
+            const box = (element: HTMLElement) => element.getBoundingClientRect();
+            return {
+              title: title.textContent ?? '',
+              titleWeight: Number(getComputedStyle(title).fontWeight),
+              text,
+              hasFirstLine: row.querySelector('[data-conversation-first]') !== null,
+              hasLatestLine: row.querySelector('[data-conversation-latest]') !== null,
+              // Nothing sits between the title and the meta line: they are one line-height apart, not a line of preview.
+              gap: box(meta).top - box(title).bottom,
+              lineHeight: Number.parseFloat(getComputedStyle(title).lineHeight) || title.getBoundingClientRect().height,
+              titleLines: Math.round(box(title).height / (Number.parseFloat(getComputedStyle(title).lineHeight) || 1)),
+              overflowX: row.scrollWidth - row.clientWidth,
+              ferretBadge: row.querySelector('[data-conversation-ferret]')?.textContent ?? null,
+              ferretTooltip: row.querySelector('[data-conversation-ferret]')?.getAttribute('title') ?? null,
             };
-            await writeFile(join(shotsDir, `${viewport.name}-${scheme}.json`), JSON.stringify(measured, null, 2));
-          }
-        } finally {
-          await context.close();
+          }, id);
+
+        // (a) kept by ferret ms-12, Claude Code's own title: exactly that title, no callsign, no first-message line.
+        const kept = await card(A);
+        expect(kept.title).toBe('Fix flaky login test');
+        expect(kept.text.some(text => /ms-12/iu.test(text))).toBe(false);
+        expect(kept.hasFirstLine).toBe(false);
+        expect(kept.hasLatestLine).toBe(false);
+        expect(kept.titleWeight).toBeGreaterThanOrEqual(600);
+        expect(kept.gap).toBeLessThan(kept.lineHeight);
+        expect(kept.overflowX).toBeLessThanOrEqual(0);
+        expect(kept.ferretBadge).toBe('Ferret · working');
+        expect(kept.ferretTooltip).toBe('Ms-12');
+
+        // (b) no CLI title: a task-like title, not the message's own opening.
+        const made = await card(B);
+        // The corrected title, as the card's DOM text: the parent's rule drew "Look at Why the Deploy" here.
+        expect(made.title).toBe('Deploy Script Fails on Mac');
+        expect(made.title.split(' ').length).toBeLessThanOrEqual(5);
+        expect(made.title.length).toBeLessThanOrEqual(60);
+        expect(made.title).not.toContain('/');
+        expect(made.title).not.toBe(OPENING.slice(0, 60));
+        expect(made.hasFirstLine).toBe(false);
+        expect(made.titleLines).toBe(1);
+
+        // (c) the secrets: not in the title, the page, either storage, or the console.
+        const scrubbed = await card(C);
+        // The message names a token, so no heuristic title is made from it: the plain fallback (fail closed).
+        expect(scrubbed.title).toBe('Conversation');
+        const page = await tab.evaluate(() => ({
+          html: document.documentElement.outerHTML,
+          rows: [...document.querySelectorAll('[data-row]')].map(row => row.outerHTML).join('\n'),
+          local: JSON.stringify({ ...localStorage }),
+          session: JSON.stringify({ ...sessionStorage }),
+        }));
+        for (const secret of SECRETS) {
+          expect(page.html).not.toContain(secret);
+          expect(page.local).not.toContain(secret);
+          expect(page.session).not.toContain(secret);
+          expect(consoleText.join('\n')).not.toContain(secret);
         }
-      }, 60_000);
+        // The vault's mark names the secret: it is no word of any row.
+        expect(page.rows).not.toMatch(/redacted|DEPLOY_KEY/u);
+        expect(rowsJson).not.toContain(FAKE_TOKEN);
+        expect(rowsJson).not.toContain('hunter2');
+
+        // (d) the owner's own title on the ferret outranks a newer generated one.
+        expect((await card(D)).title).toBe('My own words');
+
+        // unicode survives, and nothing overflows a phone.
+        const japanese = await card(E);
+        expect(japanese.title).toBe('ログインのバグを直す');
+        for (const id of [A, B, C, D, E]) expect((await card(id)).overflowX).toBeLessThanOrEqual(0);
+
+        // (e) the page asked only for itself, its script and the rows: no model endpoint, nothing outside.
+        expect(outside).toEqual([]);
+        expect([...new Set(requests)].sort()).toEqual(['/', '/app.js', '/rows.json']);
+
+        if (shotsDir !== '') {
+          // The measured values behind the asserts, for the PR body.
+          const measured = {
+            keptTitle: kept.title,
+            gap: kept.gap,
+            lineHeight: kept.lineHeight,
+            weight: kept.titleWeight,
+            madeTitle: made.title,
+            madeLines: made.titleLines,
+            scrubbedTitle: scrubbed.title,
+            requests: [...new Set(requests)].sort(),
+          };
+          await writeFile(join(shotsDir, `${viewport.name}-${scheme}.json`), JSON.stringify(measured, null, 2));
+        }
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
 });

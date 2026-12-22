@@ -11,24 +11,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(30_000);
 
 const packageRoot = import.meta.dir;
@@ -83,60 +65,61 @@ const SCENES = [
 ] as const;
 
 describe('Add a device: phone or laptop, and the unlock switch per device', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      for (const scene of SCENES)
-        it(`draws inside the viewport with touchable controls (${viewport.name}, ${scheme}, ${scene.name})`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            colorScheme: scheme,
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          try {
-            await tab.goto(`${origin}/?theme=studio-${scheme}${scene.query}`);
-            await tab.waitForSelector('[data-device-unlock-switch]', { timeout: 15_000 });
-            const measured = await tab.evaluate(() => {
-              const box = (element: Element) => element.getBoundingClientRect();
-              const within = (element: Element) =>
-                box(element).left >= -0.5 && box(element).right <= window.innerWidth + 0.5;
-              const switches = [...document.querySelectorAll('[data-device-unlock-switch] [role="switch"]')];
-              const radios = [...document.querySelectorAll('[data-pair-form] [role="radiogroup"] label')];
-              return {
-                sideways: document.documentElement.scrollWidth - window.innerWidth,
-                switches: switches.map(element => ({ inside: within(element), height: box(element).height })),
-                radios: radios.map(element => ({ inside: within(element), height: box(element).height })),
-                blockedNotes: [...document.querySelectorAll('[data-device-unlock-blocked="yes"]')].length,
-                notes: [...document.querySelectorAll('[data-device-unlock-note]')].map(
-                  element => element.textContent ?? '',
-                ),
-              };
-            });
-            expect(measured.sideways).toBeLessThanOrEqual(0);
-            expect(measured.switches).toHaveLength(3);
-            for (const control of [...measured.switches, ...measured.radios]) expect(control.inside).toBe(true);
-            if (viewport.phone)
-              for (const control of measured.radios) expect(control.height).toBeGreaterThanOrEqual(43.5);
-            // A switch the caller may not press says why, in its own row.
-            if (scene.name === 'remote') {
-              expect(measured.blockedNotes).toBe(2);
-              expect(measured.notes.filter(note => note.includes('done at the machine'))).toHaveLength(2);
-            } else expect(measured.blockedNotes).toBe(0);
-            // The question is asked before a mint and answered (said back) once a code is on screen.
-            expect(await tab.locator('[data-pair-form]').count()).toBe(scene.name === 'code' ? 0 : 1);
-            if (shotsDir !== '')
-              await tab.screenshot({
-                fullPage: true,
-                path: join(shotsDir, `${viewport.name}-${scheme}-${scene.name}.png`),
-              });
-          } finally {
-            await context.close();
-          }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    for (const scene of SCENES)
+      it(`draws inside the viewport with touchable controls (${viewport.name}, ${scheme}, ${scene.name})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          colorScheme: scheme,
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
         });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=studio-${scheme}${scene.query}`);
+          await tab.waitForSelector('[data-device-unlock-switch]', { timeout: 15_000 });
+          const measured = await tab.evaluate(() => {
+            const box = (element: Element) => element.getBoundingClientRect();
+            const within = (element: Element) =>
+              box(element).left >= -0.5 && box(element).right <= window.innerWidth + 0.5;
+            const switches = [...document.querySelectorAll('[data-device-unlock-switch] [role="switch"]')];
+            const radios = [...document.querySelectorAll('[data-pair-form] [role="radiogroup"] label')];
+            return {
+              sideways: document.documentElement.scrollWidth - window.innerWidth,
+              switches: switches.map(element => ({ inside: within(element), height: box(element).height })),
+              radios: radios.map(element => ({ inside: within(element), height: box(element).height })),
+              blockedNotes: [...document.querySelectorAll('[data-device-unlock-blocked="yes"]')].length,
+              notes: [...document.querySelectorAll('[data-device-unlock-note]')].map(
+                element => element.textContent ?? '',
+              ),
+            };
+          });
+          expect(measured.sideways).toBeLessThanOrEqual(0);
+          expect(measured.switches).toHaveLength(3);
+          for (const control of [...measured.switches, ...measured.radios]) expect(control.inside).toBe(true);
+          if (viewport.phone)
+            for (const control of measured.radios) expect(control.height).toBeGreaterThanOrEqual(43.5);
+          // A switch the caller may not press says why, in its own row.
+          if (scene.name === 'remote') {
+            expect(measured.blockedNotes).toBe(2);
+            expect(measured.notes.filter(note => note.includes('done at the machine'))).toHaveLength(2);
+          } else expect(measured.blockedNotes).toBe(0);
+          // The question is asked before a mint and answered (said back) once a code is on screen.
+          expect(await tab.locator('[data-pair-form]').count()).toBe(scene.name === 'code' ? 0 : 1);
+          if (shotsDir !== '')
+            await tab.screenshot({
+              fullPage: true,
+              path: join(shotsDir, `${viewport.name}-${scheme}-${scene.name}.png`),
+            });
+        } finally {
+          await context.close();
+        }
+      });
 });

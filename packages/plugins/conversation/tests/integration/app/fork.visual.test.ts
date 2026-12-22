@@ -21,24 +21,6 @@ import {
   sharedChromium,
 } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(120_000);
 
 const packageRoot = import.meta.dir;
@@ -185,48 +167,48 @@ const STATES: readonly State[] = [
 ];
 
 for (const look of LOOKS) {
-  for (const viewport of sampledEntries(VIEWPORTS)) {
-    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
-      describe(`fork: ${look.style} ${viewport.name} ${scheme}`, () => {
-        for (const state of STATES) {
-          it(state.name, async () => {
-            const context = await browser.newContext({
-              viewport: { width: viewport.width, height: viewport.height },
-              deviceScaleFactor: viewport.phone ? 2 : 1,
-              hasTouch: viewport.phone,
-              isMobile: viewport.phone,
-              colorScheme: scheme,
-              reducedMotion: 'reduce',
-            });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const page = await context.newPage();
-              page.setDefaultTimeout(8_000);
-              await page.goto(
-                `${origin}/?theme=${look.palette}-${scheme}&motion=reduced&${state.query}${viewport.phone ? '&compact=1' : ''}`,
-              );
-              await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
-              await page.waitForSelector(state.name === 'menu' ? '[data-ferret-actions-menu]' : '[data-fork-form]');
-              await page.evaluate(async () => await document.fonts.ready);
-              await state.act?.(page);
-              await settled(page);
-              await state.check(page, viewport.phone);
-              if (shotsDir !== '')
-                await page.screenshot({
-                  path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
-                  fullPage: true,
-                });
-              const misses = await roundSafeMisses(page);
-              expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-            } finally {
-              await context.close();
-            }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    describe(`fork: ${look.style} ${viewport.name} ${scheme}`, () => {
+      for (const state of STATES) {
+        it(state.name, async () => {
+          const context = await browser.newContext({
+            viewport: { width: viewport.width, height: viewport.height },
+            deviceScaleFactor: viewport.phone ? 2 : 1,
+            hasTouch: viewport.phone,
+            isMobile: viewport.phone,
+            colorScheme: scheme,
+            reducedMotion: 'reduce',
           });
-        }
-      });
-    }
+          try {
+            const origin = server?.url.origin ?? '';
+            await context.route('**/*', async route =>
+              new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+            );
+            const page = await context.newPage();
+            page.setDefaultTimeout(8_000);
+            await page.goto(
+              `${origin}/?theme=${look.palette}-${scheme}&motion=reduced&${state.query}${viewport.phone ? '&compact=1' : ''}`,
+            );
+            await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
+            await page.waitForSelector(state.name === 'menu' ? '[data-ferret-actions-menu]' : '[data-fork-form]');
+            await page.evaluate(async () => await document.fonts.ready);
+            await state.act?.(page);
+            await settled(page);
+            await state.check(page, viewport.phone);
+            if (shotsDir !== '')
+              await page.screenshot({
+                path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
+                fullPage: true,
+              });
+            const misses = await roundSafeMisses(page);
+            expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        });
+      }
+    });
   }
 }

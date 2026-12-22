@@ -25,24 +25,6 @@ import {
   sharedChromium,
 } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(120_000);
 
 const packageRoot = import.meta.dir;
@@ -111,90 +93,88 @@ const STATES = [
 ] as const;
 
 for (const look of LOOKS) {
-  for (const viewport of sampledEntries(VIEWPORTS)) {
-    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
-      describe(`${look.style} ${viewport.name} ${scheme}`, () => {
-        let close = async (): Promise<void> => {};
-        const tabs = new Map<string, Page>();
-        beforeAll(async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-            colorScheme: scheme,
-            reducedMotion: 'reduce',
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          close = async () => await context.close();
-          for (const state of STATES) {
-            const tab = await context.newPage();
-            await tab.goto(
-              `${origin}/?theme=${look.palette}-${scheme}&style=${look.style}&motion=reduced${state.query}`,
-            );
-            await tab.waitForSelector('[data-scene-ready] [data-pairing-stage]');
-            await tab.evaluate(async () => await document.fonts.ready);
-            tabs.set(state.name, tab);
-            if (shotsDir !== '')
-              await tab.screenshot({
-                path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
-                fullPage: true,
-              });
-          }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    describe(`${look.style} ${viewport.name} ${scheme}`, () => {
+      let close = async (): Promise<void> => {};
+      const tabs = new Map<string, Page>();
+      beforeAll(async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
         });
-        afterAll(async () => await close());
-
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        close = async () => await context.close();
         for (const state of STATES) {
-          it(`${state.name}: no content leaves the inner rounded rectangle of its box`, async () => {
-            const misses = await roundSafeMisses(tabs.get(state.name) as Page);
-            expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-          });
-          // The gate itself is judged against the owner's bug: a button that pokes 4px out of the banner near its bottom-left corner
-          // (the banner's "Pair again" moved 18px left and 8px down). A gate that skipped partly-protruding content stayed green here.
-          if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
-            it(`${state.name}: the gate turns RED when "Pair again" is moved 18px left and 8px down`, async () => {
-              const tab = tabs.get(state.name) as Page;
-              expect(await roundSafeMisses(tab), 'the unmoved banner is round-safe').toEqual([]);
-              await tab.evaluate(() => {
-                const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
-                button.style.transform = 'translate(-18px, 8px)';
-              });
-              try {
-                const misses = await roundSafeMisses(tab);
-                expect(misses.length, 'a button poking out of its banner is a miss').toBeGreaterThan(0);
-                expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
-              } finally {
-                await tab.evaluate(() => {
-                  (document.querySelector('[data-device-refused-pair]') as HTMLElement).style.transform = '';
-                });
-              }
-            });
-          // `overflow` clips a box's CONTENTS, never the box's own edge: the same move on a button that clips its own children is
-          // the same painted protrusion, and must stay red.
-          if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
-            it(`${state.name}: the gate stays RED when the moved "Pair again" also has overflow:hidden`, async () => {
-              const tab = tabs.get(state.name) as Page;
-              await tab.evaluate(() => {
-                const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
-                button.style.overflow = 'hidden';
-                button.style.transform = 'translate(-18px, 8px)';
-              });
-              try {
-                const misses = await roundSafeMisses(tab);
-                expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
-              } finally {
-                await tab.evaluate(() => {
-                  const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
-                  button.style.overflow = '';
-                  button.style.transform = '';
-                });
-              }
+          const tab = await context.newPage();
+          await tab.goto(`${origin}/?theme=${look.palette}-${scheme}&style=${look.style}&motion=reduced${state.query}`);
+          await tab.waitForSelector('[data-scene-ready] [data-pairing-stage]');
+          await tab.evaluate(async () => await document.fonts.ready);
+          tabs.set(state.name, tab);
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
+              fullPage: true,
             });
         }
       });
-    }
+      afterAll(async () => await close());
+
+      for (const state of STATES) {
+        it(`${state.name}: no content leaves the inner rounded rectangle of its box`, async () => {
+          const misses = await roundSafeMisses(tabs.get(state.name) as Page);
+          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+        });
+        // The gate itself is judged against the owner's bug: a button that pokes 4px out of the banner near its bottom-left corner
+        // (the banner's "Pair again" moved 18px left and 8px down). A gate that skipped partly-protruding content stayed green here.
+        if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
+          it(`${state.name}: the gate turns RED when "Pair again" is moved 18px left and 8px down`, async () => {
+            const tab = tabs.get(state.name) as Page;
+            expect(await roundSafeMisses(tab), 'the unmoved banner is round-safe').toEqual([]);
+            await tab.evaluate(() => {
+              const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
+              button.style.transform = 'translate(-18px, 8px)';
+            });
+            try {
+              const misses = await roundSafeMisses(tab);
+              expect(misses.length, 'a button poking out of its banner is a miss').toBeGreaterThan(0);
+              expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
+            } finally {
+              await tab.evaluate(() => {
+                (document.querySelector('[data-device-refused-pair]') as HTMLElement).style.transform = '';
+              });
+            }
+          });
+        // `overflow` clips a box's CONTENTS, never the box's own edge: the same move on a button that clips its own children is
+        // the same painted protrusion, and must stay red.
+        if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
+          it(`${state.name}: the gate stays RED when the moved "Pair again" also has overflow:hidden`, async () => {
+            const tab = tabs.get(state.name) as Page;
+            await tab.evaluate(() => {
+              const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
+              button.style.overflow = 'hidden';
+              button.style.transform = 'translate(-18px, 8px)';
+            });
+            try {
+              const misses = await roundSafeMisses(tab);
+              expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
+            } finally {
+              await tab.evaluate(() => {
+                const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
+                button.style.overflow = '';
+                button.style.transform = '';
+              });
+            }
+          });
+      }
+    });
   }
 }

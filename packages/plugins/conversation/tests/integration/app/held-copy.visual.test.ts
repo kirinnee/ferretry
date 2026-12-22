@@ -16,24 +16,6 @@ import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_HELD_COPY_SHOTS_DIR ?? '';
 
@@ -147,27 +129,28 @@ const contrastOf = async (tab: Page, selector: string): Promise<number> =>
   }, selector);
 
 describe('the held sends’ copy, at a fixed clock', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const mode of schemesAt(VIEWPORTS, viewport))
-      it(`says what is true about an ordinary held row, readably, at ${viewport.name} in ${mode}`, async () => {
-        const context = await newContext(viewport, mode);
-        try {
-          const tab = await open(context, mode);
-          const text = await tab.locator('.fy-transcript-content').innerText();
-          expect(text).toContain('Ferretry will not send this message on its own.');
-          expect(text).toContain('If it is missing from the chat, send it again yourself.');
-          expect(text).not.toContain('kept safely');
-          expect(text).not.toContain('revived');
-          // The ordinary row's opened explanation is the sentence itself; the marked row keeps its own visible note.
-          expect(await tab.locator('[data-send-reason]').first().innerText()).toContain(ORDINARY);
-          expect(await tab.locator('[data-migration-note]').count()).toBe(1);
-          expect(await tab.locator('[data-migration-note]').innerText()).toContain('(sent before the update)');
-          for (const selector of ['[data-send-reason]', '[data-migration-note]'])
-            expect(await contrastOf(tab, selector)).toBeGreaterThanOrEqual(4.5);
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `held-copy-${viewport.name}-${mode}.png`) });
-        } finally {
-          await context.close();
-        }
-      }, 60_000);
+  for (const { scheme: mode, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`says what is true about an ordinary held row, readably, at ${viewport.name} in ${mode}`, async () => {
+      const context = await newContext(viewport, mode);
+      try {
+        const tab = await open(context, mode);
+        const text = await tab.locator('.fy-transcript-content').innerText();
+        expect(text).toContain('Ferretry will not send this message on its own.');
+        expect(text).toContain('If it is missing from the chat, send it again yourself.');
+        expect(text).not.toContain('kept safely');
+        expect(text).not.toContain('revived');
+        // The ordinary row's opened explanation is the sentence itself; the marked row keeps its own visible note.
+        expect(await tab.locator('[data-send-reason]').first().innerText()).toContain(ORDINARY);
+        expect(await tab.locator('[data-migration-note]').count()).toBe(1);
+        expect(await tab.locator('[data-migration-note]').innerText()).toContain('(sent before the update)');
+        for (const selector of ['[data-send-reason]', '[data-migration-note]'])
+          expect(await contrastOf(tab, selector)).toBeGreaterThanOrEqual(4.5);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `held-copy-${viewport.name}-${mode}.png`) });
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
 });

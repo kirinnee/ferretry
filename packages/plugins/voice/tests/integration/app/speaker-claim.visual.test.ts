@@ -9,25 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cells, sceneBuilder, settled, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-const asStudio = (schemes: readonly ('light' | 'dark')[]) => schemes.map(scheme => `studio-${scheme}` as const);
-
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
@@ -76,70 +57,73 @@ const VIEWPORTS = [
 ] as const;
 
 describe('"That was me" on a greyed dropped turn', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const theme of asStudio(schemesAt(VIEWPORTS, viewport)))
-      it(`shows the button, then the late-tap note (${viewport.name}, ${theme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        try {
-          await tab.goto(`${origin}/?theme=${theme}`);
-          await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
-          const buttons = tab.locator('[data-live-draft-claim]');
-          expect(await buttons.count()).toBe(2);
-          for (const button of await buttons.all()) {
-            expect((await button.textContent()) ?? '').toBe('That was me');
-            const box = await button.boundingBox();
-            // The chip is one small line; the button's target is the 44 px ring around its words.
-            expect(
-              await button.evaluate(node => Number.parseFloat(getComputedStyle(node, '::after').height)),
-            ).toBeGreaterThanOrEqual(43.5);
-            expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
-            expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
-          }
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-          ).toBeLessThanOrEqual(0);
-          await settled(tab);
-          const report = await textContrast(tab, {
-            within: '[data-fake-chat]',
-            probes: { words: '.fy-voice-chip__words', why: '.fy-voice-chip__why', button: '[data-live-draft-claim]' },
-          });
-          expect(report.failures).toEqual([]);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-button.png`) });
-
-          // The focus ring: tab to the first button.
-          await tab.keyboard.press('Tab');
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-focus.png`) });
-
-          await buttons.first().click();
-          expect(await tab.evaluate(() => (window as unknown as { __claims: number[] }).__claims)).toEqual([0]);
-          // The machine no longer holds turn 0: the note, no button; turn 1 keeps its button.
-          await tab.evaluate(() => (window as unknown as { __expire: (turn: number) => void }).__expire(0));
-          const note = tab.locator('[data-live-draft-unclaimed="expired"]');
-          await note.waitFor({ state: 'visible' });
-          expect(await note.textContent()).toBe('Too late to send that one. Please say it again.');
-          expect(await tab.locator('[data-live-draft-claim="0"]').count()).toBe(0);
-          await tab.evaluate(() => (window as unknown as { __fail: (turn: number) => void }).__fail(1));
-          await tab.locator('[data-live-draft-unclaimed="failed"]').waitFor({ state: 'visible' });
-          await settled(tab);
-          // The late-tap note is a warning, drawn with the status token: it reads in both themes.
-          const late = await textContrast(tab, {
-            within: '[data-fake-chat]',
-            probes: { late: '[data-live-draft-unclaimed="expired"]' },
-          });
-          expect(late.failures).toEqual([]);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-expired.png`) });
-        } finally {
-          await context.close();
-        }
+  for (const { theme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry =>
+      (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme, theme: `studio-${scheme}` as const })),
+    ),
+  ))
+    it(`shows the button, then the late-tap note (${viewport.name}, ${theme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      try {
+        await tab.goto(`${origin}/?theme=${theme}`);
+        await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
+        const buttons = tab.locator('[data-live-draft-claim]');
+        expect(await buttons.count()).toBe(2);
+        for (const button of await buttons.all()) {
+          expect((await button.textContent()) ?? '').toBe('That was me');
+          const box = await button.boundingBox();
+          // The chip is one small line; the button's target is the 44 px ring around its words.
+          expect(
+            await button.evaluate(node => Number.parseFloat(getComputedStyle(node, '::after').height)),
+          ).toBeGreaterThanOrEqual(43.5);
+          expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+          expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
+        }
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        ).toBeLessThanOrEqual(0);
+        await settled(tab);
+        const report = await textContrast(tab, {
+          within: '[data-fake-chat]',
+          probes: { words: '.fy-voice-chip__words', why: '.fy-voice-chip__why', button: '[data-live-draft-claim]' },
+        });
+        expect(report.failures).toEqual([]);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-button.png`) });
+
+        // The focus ring: tab to the first button.
+        await tab.keyboard.press('Tab');
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-focus.png`) });
+
+        await buttons.first().click();
+        expect(await tab.evaluate(() => (window as unknown as { __claims: number[] }).__claims)).toEqual([0]);
+        // The machine no longer holds turn 0: the note, no button; turn 1 keeps its button.
+        await tab.evaluate(() => (window as unknown as { __expire: (turn: number) => void }).__expire(0));
+        const note = tab.locator('[data-live-draft-unclaimed="expired"]');
+        await note.waitFor({ state: 'visible' });
+        expect(await note.textContent()).toBe('Too late to send that one. Please say it again.');
+        expect(await tab.locator('[data-live-draft-claim="0"]').count()).toBe(0);
+        await tab.evaluate(() => (window as unknown as { __fail: (turn: number) => void }).__fail(1));
+        await tab.locator('[data-live-draft-unclaimed="failed"]').waitFor({ state: 'visible' });
+        await settled(tab);
+        // The late-tap note is a warning, drawn with the status token: it reads in both themes.
+        const late = await textContrast(tab, {
+          within: '[data-fake-chat]',
+          probes: { late: '[data-live-draft-unclaimed="expired"]' },
+        });
+        expect(late.failures).toEqual([]);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-expired.png`) });
+      } finally {
+        await context.close();
+      }
+    });
 });

@@ -17,24 +17,6 @@ import { dirname, join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_VOICE_SHOTS_DIR ?? '';
 
@@ -173,31 +155,32 @@ const measure = async (tab: Page) =>
   });
 
 describe('a spoken line in a chat reply', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`is drawn as a speaker line (${viewport.name}, ${scheme})`, async () => {
-        const { tab, close } = await open(viewport, scheme);
-        try {
-          const m = await measure(tab);
-          expect(m.lines).toEqual([
-            'Let me check the build.',
-            'All twelve tests pass and the build is green, so it is safe to ship whenever you are ready to go ahead.',
-          ]);
-          expect(m.lineCount).toBe(2);
-          expect(m.rail).toBe('1px');
-          expect(m.tint).not.toBe(m.pageTint);
-          expect(m.tint).not.toBe(m.paragraphTint);
-          expect(m.markShown).toBeGreaterThan(8);
-          expect(m.contrast).toBeGreaterThanOrEqual(4.5);
-          expect(m.lineRight).toBeLessThanOrEqual(m.logRight + 1);
-          expect(m.overflow).toBeLessThanOrEqual(0);
-          expect(m.rawTag).toBe(false);
-          expect(m.teachingKeepsTag).toBe(true);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`) });
-        } finally {
-          await close();
-        }
-      });
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`is drawn as a speaker line (${viewport.name}, ${scheme})`, async () => {
+      const { tab, close } = await open(viewport, scheme);
+      try {
+        const m = await measure(tab);
+        expect(m.lines).toEqual([
+          'Let me check the build.',
+          'All twelve tests pass and the build is green, so it is safe to ship whenever you are ready to go ahead.',
+        ]);
+        expect(m.lineCount).toBe(2);
+        expect(m.rail).toBe('1px');
+        expect(m.tint).not.toBe(m.pageTint);
+        expect(m.tint).not.toBe(m.paragraphTint);
+        expect(m.markShown).toBeGreaterThan(8);
+        expect(m.contrast).toBeGreaterThanOrEqual(4.5);
+        expect(m.lineRight).toBeLessThanOrEqual(m.logRight + 1);
+        expect(m.overflow).toBeLessThanOrEqual(0);
+        expect(m.rawTag).toBe(false);
+        expect(m.teachingKeepsTag).toBe(true);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`) });
+      } finally {
+        await close();
+      }
+    });
 });
 
 describe('a whole answer inside one tag (and a tag left open)', () => {

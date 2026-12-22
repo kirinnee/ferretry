@@ -17,24 +17,6 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(30_000);
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_UI_NOTICES_SHOTS_DIR ?? '';
@@ -172,265 +154,266 @@ const shot = async (tab: Page, name: string, state: string, scheme: string): Pro
   if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-${state}.png`) });
 };
 
-for (const viewport of sampledEntries(VIEWPORTS))
-  for (const scheme of schemesAt(VIEWPORTS, viewport))
-    describe(`the ferret page's quiet chrome (${viewport.name}, ${scheme})`, () => {
-      it('draws the transcript notice as ONE line with Check again on it, the details behind a tap', async () => {
-        const { tab, close } = await open(viewport, scheme, '&notice=1');
-        try {
-          const notice = await tab.evaluate(() => {
-            const section = document.querySelector('[data-transcript-unbound]') as HTMLElement;
-            const check = [...section.querySelectorAll('button')].find(button => button.textContent === 'Check again');
-            const sentence = section.querySelector('[data-transcript-unbound-summary]') as HTMLElement;
-            return {
-              height: section.getBoundingClientRect().height,
-              checkInside: check !== undefined && section.contains(check),
-              checkTop: check?.getBoundingClientRect().top ?? -1,
-              sentenceTop: sentence.getBoundingClientRect().top,
-              checkVisible: check !== undefined && check.getBoundingClientRect().height > 0,
-              checkHeight: check?.getBoundingClientRect().height ?? 0,
-              issueVisible: (section.querySelector('[data-session-issue]') as HTMLElement).checkVisibility() ? 1 : 0,
-              separateIssue: document.querySelectorAll('[data-session-issue]:not([data-transcript-unbound] *)').length,
-            };
-          });
-          await shot(tab, viewport.name, 'notice', scheme);
-          expect(notice.checkVisible).toBe(true);
-          expect(notice.checkInside).toBe(true);
-          // One line: the sentence and the button share a row, and the whole notice is no taller than a control plus its padding.
-          expect(Math.abs(notice.checkTop - notice.sentenceTop)).toBeLessThan(20);
-          expect(notice.height).toBeLessThanOrEqual(notice.checkHeight + 16);
-          expect(notice.issueVisible).toBe(0);
-          expect(notice.separateIssue).toBe(0);
-          await tab.click('[data-transcript-unbound-summary]');
-          await shot(tab, viewport.name, 'notice-open', scheme);
-        } finally {
-          await close();
-        }
-      });
-
-      for (const style of ['studio', 'briefing'])
-        it(`focuses the composer with ONE thin ring (${style}): no thick band inside it, no second ring outside it`, async () => {
-          const { tab, close } = await open(viewport, scheme, `&style=${style}`);
-          await tab.evaluate(sel => (document.querySelector(sel) as HTMLElement).focus(), FIELD);
-          try {
-            await tab.waitForFunction(() => document.activeElement?.closest('.fy-composer-input-layer') != null);
-            const ring = await tab.evaluate(() => {
-              const row = document.querySelector('.fy-composer-row') as HTMLElement;
-              const rowStyle = getComputedStyle(row);
-              const field = getComputedStyle(document.activeElement as HTMLElement);
-              const token = Number.parseFloat(
-                getComputedStyle(document.documentElement).getPropertyValue('--focus-width'),
-              );
-              return {
-                token,
-                border: Number.parseFloat(rowStyle.borderTopWidth),
-                outline: rowStyle.outlineStyle === 'none' ? 0 : Number.parseFloat(rowStyle.outlineWidth),
-                // Every shadow's spread: a halo (outside) or a band (inset) is a spread above 0; the resting 1px highlight has none.
-                spreads: (rowStyle.boxShadow === 'none' ? [] : rowStyle.boxShadow.split(/,(?![^(]*\))/u)).map(part =>
-                  Number.parseFloat(
-                    (part.replace(/rgba?\([^)]*\)|color\([^)]*\)/gu, '').match(/-?\d+(?:\.\d+)?px/gu) ?? [])[3] ?? '0',
-                  ),
-                ),
-                fieldShadow: field.boxShadow,
-                fieldOutline: field.outlineStyle,
-              };
-            });
-            // The ring is the design system's focus token, drawn once: its width, inside the box. No halo outside, no inset band.
-            expect(ring.outline).toBe(ring.token);
-            expect(ring.border).toBeLessThanOrEqual(2);
-            expect(Math.max(0, ...ring.spreads)).toBe(0);
-            expect(ring.fieldShadow).toBe('none');
-            expect(ring.fieldOutline).toBe('none');
-            await shot(tab, viewport.name, `composer-focus-${style}`, scheme);
-          } finally {
-            await close();
-          }
-        });
-
-      for (const style of ['geist', 'antiposh'])
-        for (const texture of ['off', 'on'] as const)
-          it(`draws no pattern behind the conversation or the composer; the texture is only a faint page-edge layer when asked for (${style}, texture ${texture})`, async () => {
-            const { tab, close } = await open(
-              viewport,
-              scheme,
-              `&style=${style}${texture === 'on' ? '&texture=on' : ''}`,
-            );
-            try {
-              const read = await tab.evaluate(() => {
-                const layer = getComputedStyle(document.documentElement, '::before');
-                const bodyImage = getComputedStyle(document.body).backgroundImage;
-                const surface = getComputedStyle(document.querySelector('.kt-chat-surface') as HTMLElement);
-                const alpha = (colour: string): number => {
-                  const parts = colour.match(/[\d.]+/gu) ?? [];
-                  return parts.length < 4 ? (colour === 'transparent' ? 0 : 1) : Number.parseFloat(parts[3] ?? '1');
-                };
-                return {
-                  layerShown: layer.display !== 'none',
-                  layerImage: layer.backgroundImage,
-                  layerOpacity: Number.parseFloat(layer.opacity),
-                  layerZ: layer.zIndex,
-                  bodyFirstLayer: bodyImage.split(/,(?![^(]*\))/u)[0]?.trim(),
-                  surfaceAlpha: alpha(surface.backgroundColor),
-                };
-              });
-              // The body never draws the pattern, in any style, with the texture off or on.
-              expect(read.bodyFirstLayer).toBe('none');
-              if (texture === 'off') {
-                expect(read.layerShown).toBe(false);
-              } else {
-                expect(read.layerShown).toBe(true);
-                expect(read.layerImage).not.toBe('none');
-                // Faint, under every box that paints a background, and the chat paints the page colour over it: flat to read.
-                expect(read.layerOpacity).toBeLessThanOrEqual(0.5);
-                expect(read.layerZ).toBe('-1');
-                expect(read.surfaceAlpha).toBe(1);
-              }
-              if (!viewport.phone) {
-                // The bare page edge beside the pane: flat with the texture off, a visible faint pattern with it on. (Antiposh's own film grain
-                // is a separate overlay: it makes the count of colours non-1 in both, so only Geist is held to "exactly flat".)
-                const colours = await distinctColours(tab, { x: 0, y: 100, width: 56, height: 400 });
-                if (style === 'geist') {
-                  if (texture === 'off') expect(colours).toBe(1);
-                  else expect(colours).toBeGreaterThan(1);
-                }
-              }
-              await shot(tab, viewport.name, `texture-${style}-${texture}`, scheme);
-            } finally {
-              await close();
-            }
-          });
-
-      // A reading surface that is not the chat: Glass's panel is translucent, so with the texture on its dots showed through (review of
-      // 5747cf4f57: the Insights results table). Proof by subtraction: with the texture ON, the panel's empty body is pixel-identical
-      // whether the pattern layer is drawn or hidden, while the bare page beside it is not.
-      it('a translucent Glass panel with a results table does not show the texture through', async () => {
-        const { tab, close } = await open(viewport, scheme, '&style=glass&panel=1&texture=on');
-        try {
-          await tab.waitForSelector('[data-reading-panel] table');
-          const clips = await tab.evaluate(() => {
-            const panel = (
-              document.querySelector('[data-reading-panel] .kt-panel') as HTMLElement
-            ).getBoundingClientRect();
-            const table = (document.querySelector('[data-reading-panel] table') as HTMLElement).getBoundingClientRect();
-            return {
-              // The empty part of the panel, below the table: inside the panel's edge, with no text on it.
-              body: {
-                x: panel.x + 8,
-                y: table.bottom + 24,
-                width: panel.width - 16,
-                height: panel.bottom - table.bottom - 40,
-              },
-              // The bare page above the panel.
-              page: { x: 0, y: 4, width: 24, height: 40 },
-            };
-          });
-          const drawn = {
-            body: await tab.screenshot({ clip: clips.body }),
-            page: await tab.screenshot({ clip: clips.page }),
+for (const { scheme, ...viewport } of cells(
+  VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+))
+  describe(`the ferret page's quiet chrome (${viewport.name}, ${scheme})`, () => {
+    it('draws the transcript notice as ONE line with Check again on it, the details behind a tap', async () => {
+      const { tab, close } = await open(viewport, scheme, '&notice=1');
+      try {
+        const notice = await tab.evaluate(() => {
+          const section = document.querySelector('[data-transcript-unbound]') as HTMLElement;
+          const check = [...section.querySelectorAll('button')].find(button => button.textContent === 'Check again');
+          const sentence = section.querySelector('[data-transcript-unbound-summary]') as HTMLElement;
+          return {
+            height: section.getBoundingClientRect().height,
+            checkInside: check !== undefined && section.contains(check),
+            checkTop: check?.getBoundingClientRect().top ?? -1,
+            sentenceTop: sentence.getBoundingClientRect().top,
+            checkVisible: check !== undefined && check.getBoundingClientRect().height > 0,
+            checkHeight: check?.getBoundingClientRect().height ?? 0,
+            issueVisible: (section.querySelector('[data-session-issue]') as HTMLElement).checkVisibility() ? 1 : 0,
+            separateIssue: document.querySelectorAll('[data-session-issue]:not([data-transcript-unbound] *)').length,
           };
-          await tab.addStyleTag({ content: 'html::before { display: none !important; }' });
-          const hidden = {
-            body: await tab.screenshot({ clip: clips.body }),
-            page: await tab.screenshot({ clip: clips.page }),
-          };
-          expect(drawn.page.equals(hidden.page), 'the pattern is really on the bare page').toBe(false);
-          expect(drawn.body.equals(hidden.body), 'the panel shows none of it').toBe(true);
-          await tab.reload();
-          await tab.waitForSelector('[data-reading-panel] table');
-          await shot(tab, viewport.name, 'texture-glass-panel-on', scheme);
-        } finally {
-          await close();
-        }
-      });
-
-      it('has no stray dot on the composer’s top edge', async () => {
-        const { tab, close } = await open(viewport, scheme, '');
-        try {
-          const dots = await tab.evaluate(() => {
-            const composer = document.querySelector('.fy-composer') as HTMLElement;
-            const edge = composer.getBoundingClientRect().top;
-            return [...document.querySelectorAll<HTMLElement>('body *')]
-              .filter(element => {
-                const box = element.getBoundingClientRect();
-                const style = getComputedStyle(element);
-                return (
-                  box.width > 0 &&
-                  box.width <= 12 &&
-                  Math.abs(box.height - box.width) <= 1 &&
-                  Number.parseFloat(style.borderTopLeftRadius) >= box.width / 2 &&
-                  style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-                  Math.abs(box.top - edge) < 16 &&
-                  element.closest('button, input, textarea, svg') === null
-                );
-              })
-              .map(element => element.className);
-          });
-          expect(dots).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
-
-      for (const style of ['studio', 'briefing'])
-        it(`runs the conversation right down to the composer, and floats Jump to latest over it (${style})`, async () => {
-          const { tab, close } = await open(viewport, scheme, `&style=${style}`);
-          try {
-            await scrollTo(tab, 'end');
-            const atEnd = await tab.evaluate(() => {
-              const scroller = document.querySelector('.fy-transcript') as HTMLElement;
-              const last = document.querySelector('.fy-transcript-content > :last-child') as HTMLElement;
-              const input = document.querySelector('.fy-chat-input') as HTMLElement;
-              return {
-                gap: input.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
-                scrollerBottom: scroller.getBoundingClientRect().bottom,
-                inputTop: input.getBoundingClientRect().top,
-                pills: document.querySelectorAll('.fy-jump-latest').length,
-                shells: document.querySelectorAll('.fy-jump-latest-shell').length,
-              };
-            });
-            // The scroller ends where the composer's column begins: nothing sits between them.
-            expect(Math.abs(atEnd.scrollerBottom - atEnd.inputTop)).toBeLessThanOrEqual(1);
-            // What is left is the transcript's own bottom padding (one flow step) and the box's small top padding, never a band.
-            expect(atEnd.gap).toBeLessThanOrEqual(32);
-            expect(atEnd.pills).toBe(0);
-            await shot(tab, viewport.name, `end-${style}`, scheme);
-
-            const before = await tab.evaluate(
-              () => (document.querySelector('.fy-transcript') as HTMLElement).getBoundingClientRect().height,
-            );
-            await scrollTo(tab, 'up');
-            await tab.waitForSelector('.fy-jump-latest');
-            // The pill fades in over 140ms: measure and shoot it settled, not mid-fade.
-            await tab.waitForFunction(() =>
-              document
-                .getAnimations()
-                .filter(entry => entry.effect?.getComputedTiming().endTime !== Infinity)
-                .every(entry => entry.playState === 'finished'),
-            );
-            const up = await tab.evaluate(() => {
-              const pill = document.querySelector('.fy-jump-latest') as HTMLElement;
-              const scroller = document.querySelector('.fy-transcript') as HTMLElement;
-              const input = document.querySelector('.fy-chat-input') as HTMLElement;
-              const box = pill.getBoundingClientRect();
-              return {
-                position: getComputedStyle(pill.closest('.fy-jump-latest-shell') ?? pill).position,
-                scroller: scroller.getBoundingClientRect().height,
-                pillBottom: box.bottom,
-                inputTop: input.getBoundingClientRect().top,
-                pillTop: box.top,
-                scrollerTop: scroller.getBoundingClientRect().top,
-              };
-            });
-            expect(up.position).toBe('absolute');
-            // It takes NO layout space: the scroller is as tall as it was with no pill.
-            expect(up.scroller).toBe(before);
-            // It floats just above the composer, over the conversation.
-            expect(up.pillBottom).toBeLessThanOrEqual(up.inputTop + 1);
-            expect(up.inputTop - up.pillBottom).toBeLessThanOrEqual(24);
-            expect(up.pillTop).toBeGreaterThan(up.scrollerTop);
-            await shot(tab, viewport.name, `up-${style}`, scheme);
-          } finally {
-            await close();
-          }
         });
+        await shot(tab, viewport.name, 'notice', scheme);
+        expect(notice.checkVisible).toBe(true);
+        expect(notice.checkInside).toBe(true);
+        // One line: the sentence and the button share a row, and the whole notice is no taller than a control plus its padding.
+        expect(Math.abs(notice.checkTop - notice.sentenceTop)).toBeLessThan(20);
+        expect(notice.height).toBeLessThanOrEqual(notice.checkHeight + 16);
+        expect(notice.issueVisible).toBe(0);
+        expect(notice.separateIssue).toBe(0);
+        await tab.click('[data-transcript-unbound-summary]');
+        await shot(tab, viewport.name, 'notice-open', scheme);
+      } finally {
+        await close();
+      }
     });
+
+    for (const style of ['studio', 'briefing'])
+      it(`focuses the composer with ONE thin ring (${style}): no thick band inside it, no second ring outside it`, async () => {
+        const { tab, close } = await open(viewport, scheme, `&style=${style}`);
+        await tab.evaluate(sel => (document.querySelector(sel) as HTMLElement).focus(), FIELD);
+        try {
+          await tab.waitForFunction(() => document.activeElement?.closest('.fy-composer-input-layer') != null);
+          const ring = await tab.evaluate(() => {
+            const row = document.querySelector('.fy-composer-row') as HTMLElement;
+            const rowStyle = getComputedStyle(row);
+            const field = getComputedStyle(document.activeElement as HTMLElement);
+            const token = Number.parseFloat(
+              getComputedStyle(document.documentElement).getPropertyValue('--focus-width'),
+            );
+            return {
+              token,
+              border: Number.parseFloat(rowStyle.borderTopWidth),
+              outline: rowStyle.outlineStyle === 'none' ? 0 : Number.parseFloat(rowStyle.outlineWidth),
+              // Every shadow's spread: a halo (outside) or a band (inset) is a spread above 0; the resting 1px highlight has none.
+              spreads: (rowStyle.boxShadow === 'none' ? [] : rowStyle.boxShadow.split(/,(?![^(]*\))/u)).map(part =>
+                Number.parseFloat(
+                  (part.replace(/rgba?\([^)]*\)|color\([^)]*\)/gu, '').match(/-?\d+(?:\.\d+)?px/gu) ?? [])[3] ?? '0',
+                ),
+              ),
+              fieldShadow: field.boxShadow,
+              fieldOutline: field.outlineStyle,
+            };
+          });
+          // The ring is the design system's focus token, drawn once: its width, inside the box. No halo outside, no inset band.
+          expect(ring.outline).toBe(ring.token);
+          expect(ring.border).toBeLessThanOrEqual(2);
+          expect(Math.max(0, ...ring.spreads)).toBe(0);
+          expect(ring.fieldShadow).toBe('none');
+          expect(ring.fieldOutline).toBe('none');
+          await shot(tab, viewport.name, `composer-focus-${style}`, scheme);
+        } finally {
+          await close();
+        }
+      });
+
+    for (const style of ['geist', 'antiposh'])
+      for (const texture of ['off', 'on'] as const)
+        it(`draws no pattern behind the conversation or the composer; the texture is only a faint page-edge layer when asked for (${style}, texture ${texture})`, async () => {
+          const { tab, close } = await open(
+            viewport,
+            scheme,
+            `&style=${style}${texture === 'on' ? '&texture=on' : ''}`,
+          );
+          try {
+            const read = await tab.evaluate(() => {
+              const layer = getComputedStyle(document.documentElement, '::before');
+              const bodyImage = getComputedStyle(document.body).backgroundImage;
+              const surface = getComputedStyle(document.querySelector('.kt-chat-surface') as HTMLElement);
+              const alpha = (colour: string): number => {
+                const parts = colour.match(/[\d.]+/gu) ?? [];
+                return parts.length < 4 ? (colour === 'transparent' ? 0 : 1) : Number.parseFloat(parts[3] ?? '1');
+              };
+              return {
+                layerShown: layer.display !== 'none',
+                layerImage: layer.backgroundImage,
+                layerOpacity: Number.parseFloat(layer.opacity),
+                layerZ: layer.zIndex,
+                bodyFirstLayer: bodyImage.split(/,(?![^(]*\))/u)[0]?.trim(),
+                surfaceAlpha: alpha(surface.backgroundColor),
+              };
+            });
+            // The body never draws the pattern, in any style, with the texture off or on.
+            expect(read.bodyFirstLayer).toBe('none');
+            if (texture === 'off') {
+              expect(read.layerShown).toBe(false);
+            } else {
+              expect(read.layerShown).toBe(true);
+              expect(read.layerImage).not.toBe('none');
+              // Faint, under every box that paints a background, and the chat paints the page colour over it: flat to read.
+              expect(read.layerOpacity).toBeLessThanOrEqual(0.5);
+              expect(read.layerZ).toBe('-1');
+              expect(read.surfaceAlpha).toBe(1);
+            }
+            if (!viewport.phone) {
+              // The bare page edge beside the pane: flat with the texture off, a visible faint pattern with it on. (Antiposh's own film grain
+              // is a separate overlay: it makes the count of colours non-1 in both, so only Geist is held to "exactly flat".)
+              const colours = await distinctColours(tab, { x: 0, y: 100, width: 56, height: 400 });
+              if (style === 'geist') {
+                if (texture === 'off') expect(colours).toBe(1);
+                else expect(colours).toBeGreaterThan(1);
+              }
+            }
+            await shot(tab, viewport.name, `texture-${style}-${texture}`, scheme);
+          } finally {
+            await close();
+          }
+        });
+
+    // A reading surface that is not the chat: Glass's panel is translucent, so with the texture on its dots showed through (review of
+    // 5747cf4f57: the Insights results table). Proof by subtraction: with the texture ON, the panel's empty body is pixel-identical
+    // whether the pattern layer is drawn or hidden, while the bare page beside it is not.
+    it('a translucent Glass panel with a results table does not show the texture through', async () => {
+      const { tab, close } = await open(viewport, scheme, '&style=glass&panel=1&texture=on');
+      try {
+        await tab.waitForSelector('[data-reading-panel] table');
+        const clips = await tab.evaluate(() => {
+          const panel = (
+            document.querySelector('[data-reading-panel] .kt-panel') as HTMLElement
+          ).getBoundingClientRect();
+          const table = (document.querySelector('[data-reading-panel] table') as HTMLElement).getBoundingClientRect();
+          return {
+            // The empty part of the panel, below the table: inside the panel's edge, with no text on it.
+            body: {
+              x: panel.x + 8,
+              y: table.bottom + 24,
+              width: panel.width - 16,
+              height: panel.bottom - table.bottom - 40,
+            },
+            // The bare page above the panel.
+            page: { x: 0, y: 4, width: 24, height: 40 },
+          };
+        });
+        const drawn = {
+          body: await tab.screenshot({ clip: clips.body }),
+          page: await tab.screenshot({ clip: clips.page }),
+        };
+        await tab.addStyleTag({ content: 'html::before { display: none !important; }' });
+        const hidden = {
+          body: await tab.screenshot({ clip: clips.body }),
+          page: await tab.screenshot({ clip: clips.page }),
+        };
+        expect(drawn.page.equals(hidden.page), 'the pattern is really on the bare page').toBe(false);
+        expect(drawn.body.equals(hidden.body), 'the panel shows none of it').toBe(true);
+        await tab.reload();
+        await tab.waitForSelector('[data-reading-panel] table');
+        await shot(tab, viewport.name, 'texture-glass-panel-on', scheme);
+      } finally {
+        await close();
+      }
+    });
+
+    it('has no stray dot on the composer’s top edge', async () => {
+      const { tab, close } = await open(viewport, scheme, '');
+      try {
+        const dots = await tab.evaluate(() => {
+          const composer = document.querySelector('.fy-composer') as HTMLElement;
+          const edge = composer.getBoundingClientRect().top;
+          return [...document.querySelectorAll<HTMLElement>('body *')]
+            .filter(element => {
+              const box = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              return (
+                box.width > 0 &&
+                box.width <= 12 &&
+                Math.abs(box.height - box.width) <= 1 &&
+                Number.parseFloat(style.borderTopLeftRadius) >= box.width / 2 &&
+                style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                Math.abs(box.top - edge) < 16 &&
+                element.closest('button, input, textarea, svg') === null
+              );
+            })
+            .map(element => element.className);
+        });
+        expect(dots).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
+
+    for (const style of ['studio', 'briefing'])
+      it(`runs the conversation right down to the composer, and floats Jump to latest over it (${style})`, async () => {
+        const { tab, close } = await open(viewport, scheme, `&style=${style}`);
+        try {
+          await scrollTo(tab, 'end');
+          const atEnd = await tab.evaluate(() => {
+            const scroller = document.querySelector('.fy-transcript') as HTMLElement;
+            const last = document.querySelector('.fy-transcript-content > :last-child') as HTMLElement;
+            const input = document.querySelector('.fy-chat-input') as HTMLElement;
+            return {
+              gap: input.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
+              scrollerBottom: scroller.getBoundingClientRect().bottom,
+              inputTop: input.getBoundingClientRect().top,
+              pills: document.querySelectorAll('.fy-jump-latest').length,
+              shells: document.querySelectorAll('.fy-jump-latest-shell').length,
+            };
+          });
+          // The scroller ends where the composer's column begins: nothing sits between them.
+          expect(Math.abs(atEnd.scrollerBottom - atEnd.inputTop)).toBeLessThanOrEqual(1);
+          // What is left is the transcript's own bottom padding (one flow step) and the box's small top padding, never a band.
+          expect(atEnd.gap).toBeLessThanOrEqual(32);
+          expect(atEnd.pills).toBe(0);
+          await shot(tab, viewport.name, `end-${style}`, scheme);
+
+          const before = await tab.evaluate(
+            () => (document.querySelector('.fy-transcript') as HTMLElement).getBoundingClientRect().height,
+          );
+          await scrollTo(tab, 'up');
+          await tab.waitForSelector('.fy-jump-latest');
+          // The pill fades in over 140ms: measure and shoot it settled, not mid-fade.
+          await tab.waitForFunction(() =>
+            document
+              .getAnimations()
+              .filter(entry => entry.effect?.getComputedTiming().endTime !== Infinity)
+              .every(entry => entry.playState === 'finished'),
+          );
+          const up = await tab.evaluate(() => {
+            const pill = document.querySelector('.fy-jump-latest') as HTMLElement;
+            const scroller = document.querySelector('.fy-transcript') as HTMLElement;
+            const input = document.querySelector('.fy-chat-input') as HTMLElement;
+            const box = pill.getBoundingClientRect();
+            return {
+              position: getComputedStyle(pill.closest('.fy-jump-latest-shell') ?? pill).position,
+              scroller: scroller.getBoundingClientRect().height,
+              pillBottom: box.bottom,
+              inputTop: input.getBoundingClientRect().top,
+              pillTop: box.top,
+              scrollerTop: scroller.getBoundingClientRect().top,
+            };
+          });
+          expect(up.position).toBe('absolute');
+          // It takes NO layout space: the scroller is as tall as it was with no pill.
+          expect(up.scroller).toBe(before);
+          // It floats just above the composer, over the conversation.
+          expect(up.pillBottom).toBeLessThanOrEqual(up.inputTop + 1);
+          expect(up.inputTop - up.pillBottom).toBeLessThanOrEqual(24);
+          expect(up.pillTop).toBeGreaterThan(up.scrollerTop);
+          await shot(tab, viewport.name, `up-${style}`, scheme);
+        } finally {
+          await close();
+        }
+      });
+  });

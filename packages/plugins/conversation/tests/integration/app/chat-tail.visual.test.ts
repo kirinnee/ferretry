@@ -17,24 +17,6 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
 const packageRoot = import.meta.dir;
 
@@ -178,63 +160,64 @@ const open = async (
 };
 
 describe('the chat at its tail', () => {
-  for (const { name } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, VIEWPORTS.find(entry => entry.name === name) as Sized))
-      it(`leaves at most one row between the last message and the composer (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, '');
-        try {
-          await tab.waitForSelector('.fy-transcript-content > :last-child');
-          await tab.waitForSelector('.scene-agenda-row');
-          await framesSettled(tab);
-          await tab.evaluate(() => {
-            const scroller = document.querySelector('.fy-transcript') as HTMLElement;
-            scroller.scrollTop = scroller.scrollHeight;
-          });
-          await framesSettled(tab);
-          const gap = await tab.evaluate(() => {
-            const last = document.querySelector('.fy-transcript-content > :last-child') as HTMLElement;
-            const composer = document.querySelector('.scene-composer') as HTMLElement;
-            const row = document.querySelector('.scene-agenda-row') as HTMLElement;
-            return {
-              gap: composer.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
-              row: row.getBoundingClientRect().height,
-            };
-          });
-          // The agenda row is the one row of chrome there; the scroller's own padding and the composer's top padding
-          // are the little air around it. Two rows (the old invisible Jump row beside it) is over this.
-          expect(gap.gap).toBeLessThanOrEqual(gap.row + 28);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-chat-bottom.png`) });
-        } finally {
-          await close();
-        }
-      });
+  for (const { name, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`leaves at most one row between the last message and the composer (${name}, ${scheme})`, async () => {
+      const { tab, close } = await open(name, scheme, '');
+      try {
+        await tab.waitForSelector('.fy-transcript-content > :last-child');
+        await tab.waitForSelector('.scene-agenda-row');
+        await framesSettled(tab);
+        await tab.evaluate(() => {
+          const scroller = document.querySelector('.fy-transcript') as HTMLElement;
+          scroller.scrollTop = scroller.scrollHeight;
+        });
+        await framesSettled(tab);
+        const gap = await tab.evaluate(() => {
+          const last = document.querySelector('.fy-transcript-content > :last-child') as HTMLElement;
+          const composer = document.querySelector('.scene-composer') as HTMLElement;
+          const row = document.querySelector('.scene-agenda-row') as HTMLElement;
+          return {
+            gap: composer.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
+            row: row.getBoundingClientRect().height,
+          };
+        });
+        // The agenda row is the one row of chrome there; the scroller's own padding and the composer's top padding
+        // are the little air around it. Two rows (the old invisible Jump row beside it) is over this.
+        expect(gap.gap).toBeLessThanOrEqual(gap.row + 28);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-chat-bottom.png`) });
+      } finally {
+        await close();
+      }
+    });
 
-  for (const { name } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, VIEWPORTS.find(entry => entry.name === name) as Sized))
-      it(`leaves no band above the composer in a chat with no agenda (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, '&agenda=0');
-        try {
-          await tab.waitForSelector('.fy-transcript-content > :last-child');
-          await framesSettled(tab);
-          await tab.evaluate(() => {
-            const scroller = document.querySelector('.fy-transcript') as HTMLElement;
-            scroller.scrollTop = scroller.scrollHeight;
-          });
-          await framesSettled(tab);
-          const gap = await tab.evaluate(() => {
-            const last = document.querySelector('.fy-transcript-content > :last-child') as HTMLElement;
-            const composer = document.querySelector('.scene-composer') as HTMLElement;
-            return composer.getBoundingClientRect().top - last.getBoundingClientRect().bottom;
-          });
-          // Only the scroller's own padding and the composer's top padding: less than one row of chrome.
-          expect(gap).toBeLessThanOrEqual(40);
-          expect(await tab.locator('.fy-jump-latest-shell').count()).toBe(0);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-plain-chat-bottom.png`) });
-        } finally {
-          await close();
-        }
-      });
+  for (const { name, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`leaves no band above the composer in a chat with no agenda (${name}, ${scheme})`, async () => {
+      const { tab, close } = await open(name, scheme, '&agenda=0');
+      try {
+        await tab.waitForSelector('.fy-transcript-content > :last-child');
+        await framesSettled(tab);
+        await tab.evaluate(() => {
+          const scroller = document.querySelector('.fy-transcript') as HTMLElement;
+          scroller.scrollTop = scroller.scrollHeight;
+        });
+        await framesSettled(tab);
+        const gap = await tab.evaluate(() => {
+          const last = document.querySelector('.fy-transcript-content > :last-child') as HTMLElement;
+          const composer = document.querySelector('.scene-composer') as HTMLElement;
+          return composer.getBoundingClientRect().top - last.getBoundingClientRect().bottom;
+        });
+        // Only the scroller's own padding and the composer's top padding: less than one row of chrome.
+        expect(gap).toBeLessThanOrEqual(40);
+        expect(await tab.locator('.fy-jump-latest-shell').count()).toBe(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-plain-chat-bottom.png`) });
+      } finally {
+        await close();
+      }
+    });
 
   it('draws the Jump pill in the agenda row without changing that row or the transcript', async () => {
     const { tab, close } = await open('phone', 'light', '');

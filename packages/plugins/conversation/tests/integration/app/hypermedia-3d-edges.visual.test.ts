@@ -22,24 +22,6 @@ import { PALETTES, STYLES } from '@ferretry/app';
 import { cells, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(300_000);
 
 const packageRoot = import.meta.dir;
@@ -206,9 +188,10 @@ describe('the 3D stage colours, as three.js reads them', () => {
     const { context, page } = await openStage();
     const reads: Read[] = [];
     for (const style of STYLES)
-      for (const palette of sampledEntries(PALETTES))
-        for (const mode of schemesAt(PALETTES, palette))
-          reads.push(...(await page.evaluate(readLook, { style: style.id, palette: palette.id, mode })));
+      for (const { scheme: mode, ...palette } of cells(
+        PALETTES.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+      ))
+        reads.push(...(await page.evaluate(readLook, { style: style.id, palette: palette.id, mode })));
     await context.close();
     expect(reads.length).toBe(STYLES.length * PALETTES.length * 2 * TOKENS.length);
 

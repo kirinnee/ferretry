@@ -26,6 +26,7 @@ import {
   actionsAttached,
   blockCentred,
   cells,
+  fullGrid,
   onePrimary,
   sceneBuilder,
   settled,
@@ -249,9 +250,20 @@ const groupedCells = (
   return [...groups.values()];
 };
 
+/** A listed look sorts by its place in the list; every look NOT listed sorts after all of them. */
+const riskRank = (id: string): number => (RISKIEST.includes(id) ? RISKIEST.indexOf(id) : RISKIEST.length);
+
 const STYLE_LOOKS: readonly Look[] = [...STYLES]
-  .sort((a, b) => RISKIEST.indexOf(a.id) - RISKIEST.indexOf(b.id))
+  .sort((a, b) => riskRank(a.id) - riskRank(b.id))
   .map(entry => ({ style: entry.id, palette: entry.defaultPalette, loud: entry.loud === true }));
+
+// The looks the default run measures (the first of each width and scheme), printed once.
+if (!fullGrid())
+  console.log(
+    `connect-confirm default looks: ${groupedCells(WIDTHS, STYLE_LOOKS)
+      .map(group => `${group.width}-${group.mode}: ${group.looks.map(look => look.style).join(',')}`)
+      .join('; ')}`,
+  );
 
 describe('O4: Connect (closed and open) and Confirm, in every style, light and dark, at four widths', () => {
   // The four scenes (connect, connect-open, connect-other, confirm) are STATES: every one runs in the default run.

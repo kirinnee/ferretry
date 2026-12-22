@@ -11,24 +11,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(30_000);
 
 const packageRoot = import.meta.dir;
@@ -78,69 +60,70 @@ const VIEWPORTS = [
 ] as const;
 
 describe('Linked hosts in Settings', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`fits, wraps a long name and opens the revoke strip (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        try {
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          await tab.waitForSelector('[data-linked-host]', { timeout: 15_000 });
-          const measured = await tab.evaluate(() => {
-            const scroller = document.querySelector('[data-scene-scroll]') as HTMLElement;
-            const rows = [...document.querySelectorAll('[data-linked-host]')] as HTMLElement[];
-            const buttons = [...document.querySelectorAll('[data-linked-host-revoke]')] as HTMLElement[];
-            return {
-              rows: rows.length,
-              sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              scrollerSideways: scroller.scrollWidth - scroller.clientWidth,
-              rowsPastEdge: rows.filter(row => row.getBoundingClientRect().right > window.innerWidth + 0.5).length,
-              smallTargets: buttons.filter(button => button.getBoundingClientRect().height < 43.5).length,
-              buttons: buttons.length,
-            };
-          });
-          expect(measured.rows).toBe(3);
-          expect(measured.buttons).toBe(3);
-          expect(measured.sideways).toBeLessThanOrEqual(0);
-          expect(measured.scrollerSideways).toBeLessThanOrEqual(0);
-          expect(measured.rowsPastEdge).toBe(0);
-          expect(measured.smallTargets).toBe(0);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-list.png`) });
-
-          await tab.click('[data-linked-host-revoke="host-b"]');
-          await tab.waitForSelector('[data-linked-host-revoke="host-b"][aria-expanded="true"]');
-          const strip = await tab.evaluate(() => {
-            const box = document.querySelector('[data-linked-host-confirming]') as HTMLElement;
-            const inside = [box, ...box.querySelectorAll('*')] as HTMLElement[];
-            return {
-              sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              pastEdge: inside.filter(node => node.getBoundingClientRect().right > window.innerWidth + 0.5).length,
-              clipped: inside.filter(
-                node => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== 'visible',
-              ).length,
-              overflowing: inside.filter(node => node.scrollWidth > node.clientWidth + 1).length,
-            };
-          });
-          expect(strip.sideways).toBeLessThanOrEqual(0);
-          expect(strip.pastEdge).toBe(0);
-          expect(strip.clipped).toBe(0);
-          expect(strip.overflowing).toBe(0);
-          expect(await tab.textContent('body')).toContain('cannot link again until you pair it with a new code');
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-revoke.png`) });
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`fits, wraps a long name and opens the revoke strip (${viewport.name}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      try {
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        await tab.waitForSelector('[data-linked-host]', { timeout: 15_000 });
+        const measured = await tab.evaluate(() => {
+          const scroller = document.querySelector('[data-scene-scroll]') as HTMLElement;
+          const rows = [...document.querySelectorAll('[data-linked-host]')] as HTMLElement[];
+          const buttons = [...document.querySelectorAll('[data-linked-host-revoke]')] as HTMLElement[];
+          return {
+            rows: rows.length,
+            sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            scrollerSideways: scroller.scrollWidth - scroller.clientWidth,
+            rowsPastEdge: rows.filter(row => row.getBoundingClientRect().right > window.innerWidth + 0.5).length,
+            smallTargets: buttons.filter(button => button.getBoundingClientRect().height < 43.5).length,
+            buttons: buttons.length,
+          };
+        });
+        expect(measured.rows).toBe(3);
+        expect(measured.buttons).toBe(3);
+        expect(measured.sideways).toBeLessThanOrEqual(0);
+        expect(measured.scrollerSideways).toBeLessThanOrEqual(0);
+        expect(measured.rowsPastEdge).toBe(0);
+        expect(measured.smallTargets).toBe(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-list.png`) });
+
+        await tab.click('[data-linked-host-revoke="host-b"]');
+        await tab.waitForSelector('[data-linked-host-revoke="host-b"][aria-expanded="true"]');
+        const strip = await tab.evaluate(() => {
+          const box = document.querySelector('[data-linked-host-confirming]') as HTMLElement;
+          const inside = [box, ...box.querySelectorAll('*')] as HTMLElement[];
+          return {
+            sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            pastEdge: inside.filter(node => node.getBoundingClientRect().right > window.innerWidth + 0.5).length,
+            clipped: inside.filter(
+              node => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== 'visible',
+            ).length,
+            overflowing: inside.filter(node => node.scrollWidth > node.clientWidth + 1).length,
+          };
+        });
+        expect(strip.sideways).toBeLessThanOrEqual(0);
+        expect(strip.pastEdge).toBe(0);
+        expect(strip.clipped).toBe(0);
+        expect(strip.overflowing).toBe(0);
+        expect(await tab.textContent('body')).toContain('cannot link again until you pair it with a new code');
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-revoke.png`) });
+      } finally {
+        await context.close();
+      }
+    });
 
   it('says an empty list and an unreadable one apart', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 600 } });

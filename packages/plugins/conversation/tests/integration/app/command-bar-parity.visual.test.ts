@@ -9,25 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
-
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(90_000);
 
@@ -112,27 +94,26 @@ const withBar = async (
 };
 
 describe('Ctrl+K work search follows Board and Agenda', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      for (const scene of CASES)
-        it(`${viewport.name} ${scheme}: ${scene.name}: chips and rows agree`, () =>
-          withBar(viewport, scheme, scene.query, async tab => {
-            await tab.locator('#fy-command-bar-input').fill('relay');
-            // The source answers within its pause; when there are rows, wait for them, else give the pause time to pass.
-            if (scene.rows.length > 0) await tab.waitForSelector('[role="option"]');
-            else await settled(tab);
-            const seen = await tab.evaluate(() => ({
-              chips: [...document.querySelectorAll('[data-command-bar-filters] button')].map(b => b.textContent),
-              rows: [...document.querySelectorAll('[role="option"]')].map(o => (o as HTMLElement).innerText),
-              asked: (window as unknown as { __asked: { query?: { kind?: string } }[] }).__asked.map(
-                a => a.query?.kind,
-              ),
-            }));
-            expect(seen.chips, 'the chips').toEqual([...scene.chips]);
-            expect(seen.rows.length, 'the rows').toBe(scene.rows.length);
-            for (const [index, id] of scene.rows.entries()) expect(seen.rows[index]).toContain(id);
-            if (scene.name === 'both-off') expect(seen.asked, 'nothing was searched').toEqual([]);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${scene.name}.png`) });
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    for (const scene of CASES)
+      it(`${viewport.name} ${scheme}: ${scene.name}: chips and rows agree`, () =>
+        withBar(viewport, scheme, scene.query, async tab => {
+          await tab.locator('#fy-command-bar-input').fill('relay');
+          // The source answers within its pause; when there are rows, wait for them, else give the pause time to pass.
+          if (scene.rows.length > 0) await tab.waitForSelector('[role="option"]');
+          else await tab.waitForTimeout(400);
+          const seen = await tab.evaluate(() => ({
+            chips: [...document.querySelectorAll('[data-command-bar-filters] button')].map(b => b.textContent),
+            rows: [...document.querySelectorAll('[role="option"]')].map(o => (o as HTMLElement).innerText),
+            asked: (window as unknown as { __asked: { query?: { kind?: string } }[] }).__asked.map(a => a.query?.kind),
           }));
+          expect(seen.chips, 'the chips').toEqual([...scene.chips]);
+          expect(seen.rows.length, 'the rows').toBe(scene.rows.length);
+          for (const [index, id] of scene.rows.entries()) expect(seen.rows[index]).toContain(id);
+          if (scene.name === 'both-off') expect(seen.asked, 'nothing was searched').toEqual([]);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${scene.name}.png`) });
+        }));
 });

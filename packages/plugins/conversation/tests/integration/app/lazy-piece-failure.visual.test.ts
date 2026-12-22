@@ -22,7 +22,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 
 setDefaultTimeout(60_000);
@@ -205,7 +205,7 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
       try {
         await tab.locator(FIELD).first().click();
         await tab.keyboard.type('first part saved. ');
-        await settled(tab);
+        await tab.waitForTimeout(700);
         await openForkFromMessage(tab);
         await tab.locator(FIELD).first().click();
         await tab.keyboard.type('and the newer suffix');
@@ -326,7 +326,7 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
     try {
       await tab.locator(FIELD).first().click();
       await tab.keyboard.type('older words');
-      await settled(tab);
+      await tab.waitForTimeout(700);
       // A second tab of the same ferret saves newer words under the same key, after this box loaded and saved.
       const newer = 'newer words from the other tab';
       await tab.evaluate(words => {
@@ -345,7 +345,7 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
         const node = document.querySelector<HTMLElement>(query);
         return ((node instanceof HTMLTextAreaElement ? node.value : node?.textContent) ?? '').length > 0;
       }, FIELD);
-      await settled(tab);
+      await tab.waitForTimeout(700);
       expect(await fieldText(tab)).toBe(newer);
       const saved = await tab.evaluate(() =>
         Object.keys(localStorage).flatMap(name =>

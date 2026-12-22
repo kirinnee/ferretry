@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
 const packageRoot = import.meta.dir;
@@ -219,7 +219,7 @@ describe('a fence still streaming into the SAME message', () => {
             const w = window as unknown as { fyStream: (text: string) => void; fyMessage: string };
             w.fyStream(`${w.fyMessage}\n\n${extra}`);
           }, extra);
-        const settle = async () => await settled(tab);
+        const settle = async () => await tab.waitForTimeout(150);
 
         const steps = [
           `${TICKS}fy-render`,
@@ -327,7 +327,7 @@ describe('nothing at or after an unclosed opener draws while the message streams
       try {
         const show = async (text: string) => {
           await tab.evaluate(text => (window as unknown as { fyStream: (text: string) => void }).fyStream(text), text);
-          await settled(tab); // the shortest window that still fails on the old bug: the page quiet for 100 ms after the stream, then two frames
+          await tab.waitForTimeout(400);
           return await tab.evaluate(() => {
             const doc = document.querySelector('.dh-doc') as HTMLElement;
             return {
@@ -399,7 +399,7 @@ describe('a closing delimiter that is the last line of a message still arriving 
               ),
             [text, busy] as const,
           );
-          await settled(tab); // the shortest window that still fails on the old bug: the page quiet for 100 ms after the stream, then two frames
+          await tab.waitForTimeout(400);
           return await tab.evaluate(() => {
             const doc = document.querySelector('.dh-doc') as HTMLElement;
             return {

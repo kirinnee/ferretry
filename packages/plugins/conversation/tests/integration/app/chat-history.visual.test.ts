@@ -16,28 +16,6 @@ import type { Browser, Page } from 'playwright-core';
 import type { TranscriptHistoryControl } from '../../../app/chat/transcript-history-row.tsx';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-const sampledSchemes = (entries: readonly Sized[], scheme: 'light' | 'dark') => {
-  const picked = sampleGrid(entries);
-  return (['light', 'dark'] as const).filter(each => picked.some(cell => cell.scheme === each) && each === scheme);
-};
-
 type TranscriptHistoryStatus = TranscriptHistoryControl['status'];
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
@@ -165,39 +143,40 @@ const VIEWPORTS = [
 ] as const;
 
 describe('a pending older page has a visible loading indicator', () => {
-  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
-      it(`shows the shell bar while a held page is pending on ${name} in ${scheme}`, async () => {
-        const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
-        try {
-          const tab = await context.newPage();
-          await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}`);
-          await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
-          await framesSettled(tab);
-          await tab.evaluate(() => window.__holdOlder());
-          for (let step = 0; step < 60 && !(await tab.evaluate(() => window.__olderHeld)); step++) {
-            await wheelUp(tab, 100_000);
-            await framesSettled(tab);
-          }
-          expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
-          expect(await status(tab)).toBe('loading');
-          await pendingBarVisible(tab);
-          const box = await tab.getByRole('progressbar', { name: 'Loading', exact: true }).boundingBox();
-          expect(box?.height ?? 0).toBeGreaterThanOrEqual(3);
-          expect(box?.width ?? 0).toBeGreaterThanOrEqual(viewport.width - 1);
-          expect(box?.y).toBe(0);
-          expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
-          await shoot(tab, `${name}-${scheme}-pending-indicator`);
-          await tab.evaluate(() => window.__releaseOlder());
-          await pageShown(tab);
-        } finally {
-          await context.close();
+  for (const { name, viewport, deviceScaleFactor, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`shows the shell bar while a held page is pending on ${name} in ${scheme}`, async () => {
+      const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}`);
+        await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
+        await framesSettled(tab);
+        await tab.evaluate(() => window.__holdOlder());
+        for (let step = 0; step < 60 && !(await tab.evaluate(() => window.__olderHeld)); step++) {
+          await wheelUp(tab, 100_000);
+          await tab.waitForTimeout(20);
         }
-      }, 30_000);
+        expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
+        expect(await status(tab)).toBe('loading');
+        await pendingBarVisible(tab);
+        const box = await tab.getByRole('progressbar', { name: 'Loading', exact: true }).boundingBox();
+        expect(box?.height ?? 0).toBeGreaterThanOrEqual(3);
+        expect(box?.width ?? 0).toBeGreaterThanOrEqual(viewport.width - 1);
+        expect(box?.y).toBe(0);
+        expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
+        await shoot(tab, `${name}-${scheme}-pending-indicator`);
+        await tab.evaluate(() => window.__releaseOlder());
+        await pageShown(tab);
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
 });
 
 describe('phone search filter chips', () => {
-  for (const scheme of sampledSchemes([390], 'light'))
+  for (const scheme of ['light', 'dark'] as const)
     it(`keeps the last filter fully inside the phone in ${scheme}`, async () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
       try {
@@ -224,7 +203,7 @@ describe('phone search filter chips', () => {
 });
 
 describe('phone search input', () => {
-  for (const scheme of sampledSchemes([390], 'light'))
+  for (const scheme of ['light', 'dark'] as const)
     it(`gives the search input its row width and an unclipped placeholder in ${scheme}`, async () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
       try {
@@ -259,73 +238,74 @@ describe('phone search input', () => {
 });
 
 describe('scrolling a long chat back to its first message', () => {
-  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
-      it(`reaches the first message without a jump on a ${name} in ${scheme}`, async () => {
-        const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
-          await framesSettled(tab);
-          expect(await status(tab)).toBe('more');
+  for (const { name, viewport, deviceScaleFactor, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`reaches the first message without a jump on a ${name} in ${scheme}`, async () => {
+      const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
+        await framesSettled(tab);
+        expect(await status(tab)).toBe('more');
 
-          // The reader wheels up until a page is on its way, and holds still while it lands.
-          await tab.evaluate(() => window.__holdOlder());
-          for (let step = 0; step < 60 && (await status(tab)) !== 'loading'; step += 1) await wheelUp(tab, 600);
-          expect(await status(tab)).toBe('loading');
-          await framesSettled(tab);
-          const before = await markTopRow(tab);
-          await shoot(tab, `${name}-${scheme}-loading`);
-          await tab.evaluate(() => window.__releaseOlder());
-          await pageShown(tab);
-          await framesSettled(tab);
-          // The page went in ABOVE the reader: what they were looking at did not move.
-          expect(Math.abs((await markedRowTop(tab)) - before)).toBeLessThan(1);
-          await shoot(tab, `${name}-${scheme}-landed`);
+        // The reader wheels up until a page is on its way, and holds still while it lands.
+        await tab.evaluate(() => window.__holdOlder());
+        for (let step = 0; step < 60 && (await status(tab)) !== 'loading'; step += 1) await wheelUp(tab, 600);
+        expect(await status(tab)).toBe('loading');
+        await framesSettled(tab);
+        const before = await markTopRow(tab);
+        await shoot(tab, `${name}-${scheme}-loading`);
+        await tab.evaluate(() => window.__releaseOlder());
+        await pageShown(tab);
+        await framesSettled(tab);
+        // The page went in ABOVE the reader: what they were looking at did not move.
+        expect(Math.abs((await markedRowTop(tab)) - before)).toBeLessThan(1);
+        await shoot(tab, `${name}-${scheme}-landed`);
 
-          // A reader who outran the pages sits at the very top while one loads, and stays put when it lands.
-          await tab.evaluate(() => window.__holdOlder());
-          for (let step = 0; step < 60 && (await status(tab)) !== 'loading'; step += 1) await wheelUp(tab, 100_000);
-          await wheelUp(tab, 100_000);
-          await framesSettled(tab);
-          await tab.waitForFunction(() => document.body.innerText.includes('Loading older messages'));
-          const atTop = await markTopRow(tab);
-          await shoot(tab, `${name}-${scheme}-loading-top`);
-          await tab.evaluate(() => window.__releaseOlder());
-          await pageShown(tab);
-          await framesSettled(tab);
-          expect(Math.abs((await markedRowTop(tab)) - atTop)).toBeLessThan(1);
+        // A reader who outran the pages sits at the very top while one loads, and stays put when it lands.
+        await tab.evaluate(() => window.__holdOlder());
+        for (let step = 0; step < 60 && (await status(tab)) !== 'loading'; step += 1) await wheelUp(tab, 100_000);
+        await wheelUp(tab, 100_000);
+        await framesSettled(tab);
+        await tab.waitForFunction(() => document.body.innerText.includes('Loading older messages'));
+        const atTop = await markTopRow(tab);
+        await shoot(tab, `${name}-${scheme}-loading-top`);
+        await tab.evaluate(() => window.__releaseOlder());
+        await pageShown(tab);
+        await framesSettled(tab);
+        expect(Math.abs((await markedRowTop(tab)) - atTop)).toBeLessThan(1);
 
-          // On up to the top, page by page.
-          for (let step = 0; step < 400 && (await status(tab)) !== 'start'; step += 1) {
-            await wheelUp(tab, 4_000);
-            await framesSettled(tab);
-          }
-          expect(await status(tab)).toBe('start');
-          await wheelUp(tab, 10_000);
-          await framesSettled(tab);
-          await tab.waitForFunction(() => document.body.innerText.includes('Beginning of the conversation'));
-          await shoot(tab, `${name}-${scheme}-start`);
-
-          // Every question was retained exactly once. Far settled pieces now have measured placeholders;
-          // the first question is actually drawn at the top, and drawn questions never duplicate.
-          const questions = await tab.evaluate(() =>
-            [...document.body.innerText.matchAll(/Question (\d+):/g)].map(match => Number(match[1])),
-          );
-          expect(await tab.evaluate(() => window.__historyQuestions())).toEqual(
-            Array.from({ length: 150 }, (_, index) => index * 10),
-          );
-          expect(questions).toContain(0);
-          expect(new Set(questions).size).toBe(questions.length);
-        } finally {
-          await context.close();
+        // On up to the top, page by page.
+        for (let step = 0; step < 400 && (await status(tab)) !== 'start'; step += 1) {
+          await wheelUp(tab, 4_000);
+          await tab.waitForTimeout(20);
         }
-      }, 120_000);
+        expect(await status(tab)).toBe('start');
+        await wheelUp(tab, 10_000);
+        await framesSettled(tab);
+        await tab.waitForFunction(() => document.body.innerText.includes('Beginning of the conversation'));
+        await shoot(tab, `${name}-${scheme}-start`);
+
+        // Every question was retained exactly once. Far settled pieces now have measured placeholders;
+        // the first question is actually drawn at the top, and drawn questions never duplicate.
+        const questions = await tab.evaluate(() =>
+          [...document.body.innerText.matchAll(/Question (\d+):/g)].map(match => Number(match[1])),
+        );
+        expect(await tab.evaluate(() => window.__historyQuestions())).toEqual(
+          Array.from({ length: 150 }, (_, index) => index * 10),
+        );
+        expect(questions).toContain(0);
+        expect(new Set(questions).size).toBe(questions.length);
+      } finally {
+        await context.close();
+      }
+    }, 120_000);
 });
 
 const RETRY_CASES = [
@@ -357,7 +337,7 @@ describe('a failed older page', () => {
         await tab.evaluate(() => window.__failOlder());
         for (let step = 0; step < 60 && (await status(tab)) !== 'error'; step += 1) {
           await wheelUp(tab, 100_000);
-          await framesSettled(tab);
+          await tab.waitForTimeout(40);
         }
         expect(await status(tab)).toBe('error');
         await wheelUp(tab, 100_000);
@@ -385,65 +365,66 @@ describe('a failed older page', () => {
 });
 
 describe('searching a long chat and jumping to a match', () => {
-  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
-      it(`finds an old message, loads back to it and marks it on a ${name} in ${scheme}`, async () => {
-        const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}&search=1`);
-          await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
-          const box = tab.locator('input[type="search"]');
+  for (const { name, viewport, deviceScaleFactor, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`finds an old message, loads back to it and marks it on a ${name} in ${scheme}`, async () => {
+      const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}&search=1`);
+        await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
+        const box = tab.locator('input[type="search"]');
 
-          // A message 1,080 records back — far past the tail — found, reached and marked.
-          await box.fill('question 420:');
-          await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '1 of 1');
-          await tab.waitForSelector('[data-search-current]');
-          await framesSettled(tab);
-          const placed = await tab.evaluate(() => {
-            const row = document.querySelector('[data-search-current]') as HTMLElement;
-            const scroller = document.querySelector('.fy-transcript') as HTMLElement;
-            const r = row.getBoundingClientRect();
-            const s = scroller.getBoundingClientRect();
-            const registry = (CSS as unknown as { highlights?: Map<string, { size: number }> }).highlights;
-            return {
-              text: row.textContent ?? '',
-              inView: r.top >= s.top && r.bottom <= s.bottom,
-              painted: registry?.get('fy-search-current')?.size ?? 0,
-            };
+        // A message 1,080 records back — far past the tail — found, reached and marked.
+        await box.fill('question 420:');
+        await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '1 of 1');
+        await tab.waitForSelector('[data-search-current]');
+        await framesSettled(tab);
+        const placed = await tab.evaluate(() => {
+          const row = document.querySelector('[data-search-current]') as HTMLElement;
+          const scroller = document.querySelector('.fy-transcript') as HTMLElement;
+          const r = row.getBoundingClientRect();
+          const s = scroller.getBoundingClientRect();
+          const registry = (CSS as unknown as { highlights?: Map<string, { size: number }> }).highlights;
+          return {
+            text: row.textContent ?? '',
+            inView: r.top >= s.top && r.bottom <= s.bottom,
+            painted: registry?.get('fy-search-current')?.size ?? 0,
+          };
+        });
+        expect(placed.text).toContain('Question 420:');
+        expect(placed.inView).toBe(true);
+        expect(placed.painted).toBe(1);
+        // Every filter stays visible inside its row as the phone wraps the controls.
+        const filters = await tab.evaluate(() => {
+          const clip = document.querySelector('.fy-chat-search__filters')!.getBoundingClientRect();
+          return [...document.querySelectorAll('.fy-chat-search__chip')].map(chip => {
+            const box = chip.getBoundingClientRect();
+            return box.left >= clip.left && box.right <= clip.right;
           });
-          expect(placed.text).toContain('Question 420:');
-          expect(placed.inView).toBe(true);
-          expect(placed.painted).toBe(1);
-          // Every filter stays visible inside its row as the phone wraps the controls.
-          const filters = await tab.evaluate(() => {
-            const clip = document.querySelector('.fy-chat-search__filters')!.getBoundingClientRect();
-            return [...document.querySelectorAll('.fy-chat-search__chip')].map(chip => {
-              const box = chip.getBoundingClientRect();
-              return box.left >= clip.left && box.right <= clip.right;
-            });
-          });
-          expect(filters.length).toBe(4);
-          expect(filters.every(Boolean)).toBe(true);
-          await shoot(tab, `${name}-${scheme}-search`);
+        });
+        expect(filters.length).toBe(4);
+        expect(filters.every(Boolean)).toBe(true);
+        await shoot(tab, `${name}-${scheme}-search`);
 
-          // Many matches: the newest first, Enter walks back, and every step stays on its own row.
-          await box.fill('question 14');
-          await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '11 of 11');
-          await box.press('Enter');
-          await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '10 of 11');
-          await tab.waitForFunction(() =>
-            document.querySelector('[data-search-current]')?.textContent?.includes('Question 1480:'),
-          );
-          await shoot(tab, `${name}-${scheme}-search-many`);
-        } finally {
-          await context.close();
-        }
-      }, 120_000);
+        // Many matches: the newest first, Enter walks back, and every step stays on its own row.
+        await box.fill('question 14');
+        await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '11 of 11');
+        await box.press('Enter');
+        await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '10 of 11');
+        await tab.waitForFunction(() =>
+          document.querySelector('[data-search-current]')?.textContent?.includes('Question 1480:'),
+        );
+        await shoot(tab, `${name}-${scheme}-search-many`);
+      } finally {
+        await context.close();
+      }
+    }, 120_000);
 });
 
 declare global {

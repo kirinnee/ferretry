@@ -20,24 +20,6 @@ import { dirname, join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_HYPERMEDIA_SHOTS_DIR ?? '';
 
@@ -173,32 +155,33 @@ const measure = async (tab: Page): Promise<Measured> =>
 const seen = new Map<string, Measured>();
 
 describe('an assistant message as Durian Hypermedia', () => {
-  for (const { name } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, VIEWPORTS.find(entry => entry.name === name) as Sized))
-      it(`draws the terminal, the table, the code and the references (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, scheme);
-        try {
-          const m = await measure(tab);
-          seen.set(`${name}-${scheme}`, m);
-          expect(m.termBorder).toBe('1px');
-          expect(m.termRadius).toBeGreaterThan(0);
-          expect(m.termWidth).toBeGreaterThan(200);
-          expect(m.termWidth).toBeLessThanOrEqual(m.docWidth + 1);
-          expect(m.overflow).toBeLessThanOrEqual(0);
-          expect(m.docTheme).toBe(scheme);
-          expect(m.tableRows).toBe(2);
-          expect(m.codeSpans).toBeGreaterThan(0);
-          expect(m.listMarker).toBe('disc');
-          expect(m.terminalText).toContain('bun test');
-          // `:zelda`, `^A3` and `&F12` are proved; `&F99999` and `@src/api.ts` (no file proof here) are text.
-          expect(m.chips).toEqual([':zelda', '^A3', '&F12']);
-          expect(new Set(m.headingIds).size).toBe(m.headingIds.length);
-          expect(m.headingIds.every(id => id.startsWith('dh-'))).toBe(true);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}.png`) });
-        } finally {
-          await close();
-        }
-      });
+  for (const { name, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`draws the terminal, the table, the code and the references (${name}, ${scheme})`, async () => {
+      const { tab, close } = await open(name, scheme, scheme);
+      try {
+        const m = await measure(tab);
+        seen.set(`${name}-${scheme}`, m);
+        expect(m.termBorder).toBe('1px');
+        expect(m.termRadius).toBeGreaterThan(0);
+        expect(m.termWidth).toBeGreaterThan(200);
+        expect(m.termWidth).toBeLessThanOrEqual(m.docWidth + 1);
+        expect(m.overflow).toBeLessThanOrEqual(0);
+        expect(m.docTheme).toBe(scheme);
+        expect(m.tableRows).toBe(2);
+        expect(m.codeSpans).toBeGreaterThan(0);
+        expect(m.listMarker).toBe('disc');
+        expect(m.terminalText).toContain('bun test');
+        // `:zelda`, `^A3` and `&F12` are proved; `&F99999` and `@src/api.ts` (no file proof here) are text.
+        expect(m.chips).toEqual([':zelda', '^A3', '&F12']);
+        expect(new Set(m.headingIds).size).toBe(m.headingIds.length);
+        expect(m.headingIds.every(id => id.startsWith('dh-'))).toBe(true);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}.png`) });
+      } finally {
+        await close();
+      }
+    });
 
   for (const { name } of VIEWPORTS)
     it(`keeps author text visible and inline code literal (${name})`, async () => {

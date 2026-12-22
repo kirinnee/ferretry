@@ -11,24 +11,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_QUESTION_DRAWER_SHOTS_DIR ?? '';
 
@@ -77,44 +59,45 @@ const VIEWPORTS = [
 ] as const;
 
 describe('a pending question is one folded line until it is opened', () => {
-  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
-      it(`folds to one line, opens to the form and folds on Escape on a ${name} in ${scheme}`, async () => {
-        const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          const line = tab.locator('.fy-question-drawer-line');
-          await line.waitFor();
-          // Closed: one line, no options, no Submit.
-          expect(await line.getAttribute('aria-expanded')).toBe('false');
-          expect(await line.innerText()).toContain('asked: Fix');
-          expect(await tab.locator('input').count()).toBe(0);
-          expect(await tab.locator('.fy-question-submit').count()).toBe(0);
-          expect((await line.boundingBox())?.height ?? 999).toBeLessThanOrEqual(60);
-          if (shotsDir !== '') {
-            await settled(tab);
-            await tab.screenshot({ path: join(shotsDir, `question-${name}-${scheme}-closed.png`) });
-          }
-          // Open: the same form, answerable.
-          await line.click();
-          expect(await line.getAttribute('aria-expanded')).toBe('true');
-          await tab.locator('.fy-question-submit').waitFor();
-          expect(await tab.locator('input').count()).toBeGreaterThan(1);
-          if (shotsDir !== '') {
-            await settled(tab);
-            await tab.screenshot({ path: join(shotsDir, `question-${name}-${scheme}-open.png`) });
-          }
-          // Escape folds it; focus is back on the line.
-          await tab.keyboard.press('Escape');
-          await tab.waitForFunction(() => document.querySelectorAll('.fy-question-submit').length === 0);
-          expect(await line.getAttribute('aria-expanded')).toBe('false');
-        } finally {
-          await context.close();
+  for (const { name, viewport, deviceScaleFactor, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`folds to one line, opens to the form and folds on Escape on a ${name} in ${scheme}`, async () => {
+      const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        const line = tab.locator('.fy-question-drawer-line');
+        await line.waitFor();
+        // Closed: one line, no options, no Submit.
+        expect(await line.getAttribute('aria-expanded')).toBe('false');
+        expect(await line.innerText()).toContain('asked: Fix');
+        expect(await tab.locator('input').count()).toBe(0);
+        expect(await tab.locator('.fy-question-submit').count()).toBe(0);
+        expect((await line.boundingBox())?.height ?? 999).toBeLessThanOrEqual(60);
+        if (shotsDir !== '') {
+          await settled(tab);
+          await tab.screenshot({ path: join(shotsDir, `question-${name}-${scheme}-closed.png`) });
         }
-      }, 60_000);
+        // Open: the same form, answerable.
+        await line.click();
+        expect(await line.getAttribute('aria-expanded')).toBe('true');
+        await tab.locator('.fy-question-submit').waitFor();
+        expect(await tab.locator('input').count()).toBeGreaterThan(1);
+        if (shotsDir !== '') {
+          await settled(tab);
+          await tab.screenshot({ path: join(shotsDir, `question-${name}-${scheme}-open.png`) });
+        }
+        // Escape folds it; focus is back on the line.
+        await tab.keyboard.press('Escape');
+        await tab.waitForFunction(() => document.querySelectorAll('.fy-question-submit').length === 0);
+        expect(await line.getAttribute('aria-expanded')).toBe('false');
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
 });

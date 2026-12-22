@@ -29,24 +29,6 @@ import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { cells, gate, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_HANDOVER_SHOTS_DIR ?? '';
@@ -225,33 +207,13 @@ describe('the hand-over, captured', () => {
     'keeps every stage at a phone and a desktop, light and dark',
     async () => {
       for (const path of ['direct', 'turn-file'] as const)
-        for (const phone of sampledEntries([false, true]))
-          for (const mode of schemesAt([false, true], phone)) {
-            const context = await newContext(phone, mode);
-            try {
-              const tab = await open(context, `path=${path}&pause=1&read=0&theme=studio-${mode}`);
-              for (const [index, stage] of ['sent', 'landed', 'delivered', 'replied'].entries()) {
-                await tab.evaluate(
-                  step => (window as unknown as { __handover: { goto: (n: number) => void } }).__handover.goto(step),
-                  index,
-                );
-                await tab.waitForSelector(`[data-stage="${stage}"]`);
-                await settled(tab);
-                await tab.screenshot({
-                  path: join(shotsDir, `handover-${path}-${index}-${stage}-${phone ? 'phone' : 'desktop'}-${mode}.png`),
-                });
-              }
-            } finally {
-              await context.close();
-            }
-          }
-      // A note drained mid-turn, after a tool call: the reader's message is still the one bubble, with its ticks.
-      for (const phone of sampledEntries([false, true]))
-        for (const mode of schemesAt([false, true], phone)) {
+        for (const { scheme: mode, ...phone } of cells(
+          [false, true].flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+        )) {
           const context = await newContext(phone, mode);
           try {
-            const tab = await open(context, `path=direct&note=1&pause=1&read=0&theme=studio-${mode}`);
-            for (const [index, stage] of ['sent', 'landed', 'delivered', 'working', 'replied'].entries()) {
+            const tab = await open(context, `path=${path}&pause=1&read=0&theme=studio-${mode}`);
+            for (const [index, stage] of ['sent', 'landed', 'delivered', 'replied'].entries()) {
               await tab.evaluate(
                 step => (window as unknown as { __handover: { goto: (n: number) => void } }).__handover.goto(step),
                 index,
@@ -259,28 +221,51 @@ describe('the hand-over, captured', () => {
               await tab.waitForSelector(`[data-stage="${stage}"]`);
               await settled(tab);
               await tab.screenshot({
-                path: join(shotsDir, `handover-note-${index}-${stage}-${phone ? 'phone' : 'desktop'}-${mode}.png`),
+                path: join(shotsDir, `handover-${path}-${index}-${stage}-${phone ? 'phone' : 'desktop'}-${mode}.png`),
               });
             }
           } finally {
             await context.close();
           }
         }
+      // A note drained mid-turn, after a tool call: the reader's message is still the one bubble, with its ticks.
+      for (const { scheme: mode, ...phone } of cells(
+        [false, true].flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+      )) {
+        const context = await newContext(phone, mode);
+        try {
+          const tab = await open(context, `path=direct&note=1&pause=1&read=0&theme=studio-${mode}`);
+          for (const [index, stage] of ['sent', 'landed', 'delivered', 'working', 'replied'].entries()) {
+            await tab.evaluate(
+              step => (window as unknown as { __handover: { goto: (n: number) => void } }).__handover.goto(step),
+              index,
+            );
+            await tab.waitForSelector(`[data-stage="${stage}"]`);
+            await settled(tab);
+            await tab.screenshot({
+              path: join(shotsDir, `handover-note-${index}-${stage}-${phone ? 'phone' : 'desktop'}-${mode}.png`),
+            });
+          }
+        } finally {
+          await context.close();
+        }
+      }
       // A send still on its way after the settle time shows its way out, inside the same bubble.
       for (const stuck of ['open', 'typed'] as const)
-        for (const phone of sampledEntries([false, true]))
-          for (const mode of schemesAt([false, true], phone)) {
-            const context = await newContext(phone, mode);
-            try {
-              const tab = await open(context, `path=direct&pause=1&stuck=${stuck}&theme=studio-${mode}`);
-              await tab.waitForSelector('[data-ledger-more]');
-              await tab.screenshot({
-                path: join(shotsDir, `handover-stuck-${stuck}-${phone ? 'phone' : 'desktop'}-${mode}.png`),
-              });
-            } finally {
-              await context.close();
-            }
+        for (const { scheme: mode, ...phone } of cells(
+          [false, true].flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+        )) {
+          const context = await newContext(phone, mode);
+          try {
+            const tab = await open(context, `path=direct&pause=1&stuck=${stuck}&theme=studio-${mode}`);
+            await tab.waitForSelector('[data-ledger-more]');
+            await tab.screenshot({
+              path: join(shotsDir, `handover-stuck-${stuck}-${phone ? 'phone' : 'desktop'}-${mode}.png`),
+            });
+          } finally {
+            await context.close();
           }
+        }
     },
     120_000,
   );

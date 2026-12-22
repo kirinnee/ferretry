@@ -36,7 +36,7 @@ import should from 'should';
 import { PALETTES } from '@ferretry/app';
 import { fakeTilePng } from '../../support/app/fake-tile.ts';
 import { FY_RENDER_VISUAL_CASES } from './fixtures/fy-render-visual-cases.ts';
-import { cells, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
 /** Set to capture PNGs. Never inside the repository — the artifacts are not source. */
@@ -543,7 +543,7 @@ describe('fy-render component evidence — Lottie', () => {
       await page.mouse.move(0, 0);
       // A NEGATIVE proof: the tools must NOT fade out once the pointer leaves. Reading at once would pass
       // before a fade could begin, so the fade's own 120 ms (plus a frame of margin) is waited out.
-      await settled(page);
+      await page.waitForTimeout(200);
       should(await toolsOpacity(page)).equal(1);
       await shot('lottie-02-paused', { playing: 'false' });
     } finally {
@@ -1578,10 +1578,10 @@ describe('fy-render component evidence — a diagram never traps the scroll', ()
         touchPoints: [{ x: from.x + (by.x * step) / steps, y: from.y + (by.y * step) / steps }],
         type: 'touchMove',
       });
-      await settled(page);
+      await page.waitForTimeout(16);
     }
     await cdp.send('Input.dispatchTouchEvent', { touchPoints: [], type: 'touchEnd' });
-    await settled(page);
+    await page.waitForTimeout(400);
     await cdp.detach();
   };
 
@@ -1606,9 +1606,9 @@ describe('fy-render component evidence — a diagram never traps the scroll', ()
         // Act — a mouse wheel and a trackpad-sized wheel, both with the pointer over the picture.
         await page.mouse.move(at.x, at.y);
         await page.mouse.wheel(0, 300);
-        await settled(page);
+        await page.waitForTimeout(400);
         await page.mouse.wheel(0, 40);
-        await settled(page);
+        await page.waitForTimeout(400);
 
         // Assert — the page moved by the whole wheel, and the picture did not.
         should(await scrollY(page)).be.above(before + 300);

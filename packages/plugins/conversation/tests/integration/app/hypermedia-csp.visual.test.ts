@@ -307,7 +307,7 @@ const exercise = async (page: Page): Promise<void> => {
       `document.querySelector('.dh-doc [data-dh-mermaid] img[src^="data:image/svg+xml"]') !== null || document.querySelector('.dh-doc [data-fy-render-failure], .dh-doc .fy-render--fallback') !== null`,
       20_000,
     );
-  await settled(page, { within: 15_000 });
+  await page.waitForTimeout(hasDiagram || has3d ? 500 : 250);
 };
 
 /** Every way an author's text could have become a live part of the page, found in the message's own subtree. */
@@ -524,7 +524,7 @@ describe('an author’s chart cannot freeze the tab: the reviewer’s two charts
           source => (window as unknown as { fyStream: (text: string) => void }).fyStream(source),
           chart,
         );
-        await settled(visit.page); // the shortest window that still fails on the old bug: quiet for 100 ms after the stream, then two frames
+        await visit.page.waitForTimeout(400);
         const m = await visit.page.evaluate(() => ({
           code: [...document.querySelectorAll('.dh-doc .code-block .code-lang')].map(label => label.textContent),
           canvases: document.querySelectorAll('.dh-doc canvas').length,
@@ -549,7 +549,7 @@ describe('a held part (chart, code walk) is its readable source, with the author
       const text = [...lines, '', ':::llm', `About the ${name}.`, ':::'].join('\n');
       const visit = await open(`text=${encodeURIComponent(text)}`);
       try {
-        await settled(visit.page);
+        await visit.page.waitForTimeout(500);
         const m = await visit.page.evaluate(() => ({
           disclosures: [...document.querySelectorAll('.dh-doc details[data-fy-llm-only]')].map(d => ({
             open: (d as HTMLDetailsElement).open,

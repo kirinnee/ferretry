@@ -18,24 +18,6 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
@@ -191,220 +173,221 @@ const MOMENTS = [
 const SCENES = ['editor', 'send-key', 'suggestions', 'chat-width'] as const;
 
 describe('Conversation tab previews', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
-      it(`${viewport.name} ${scheme}: every frame is 160 x 100, plays typed then result once, and is shot at eight moments`, async () => {
-        const { tab, problems, close } = await open(viewport, scheme);
-        try {
-          const frames = tab.locator('[data-setting-preview]');
-          expect(await frames.count()).toBe(3);
-          for (const box of await frames.evaluateAll(nodes =>
-            nodes.map(node => {
-              const { width, height } = node.getBoundingClientRect();
-              return { width: Math.round(width), height: Math.round(height) };
-            }),
-          ))
-            expect(box).toEqual({ width: 160, height: 100 });
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-            'no sideways scroll',
-          ).toBeLessThanOrEqual(0);
-          for (const moment of MOMENTS) {
-            await seek(tab, LOOP_MS * moment.at);
-            if (moment.name === 'typing') {
-              // The typed words are still being revealed: the first frame's line is clipped, not whole.
-              const clip = await tab
-                .locator('.fy-cvp-typed')
-                .first()
-                .evaluate(node => getComputedStyle(node).clipPath);
-              expect(clip).not.toBe('none');
-            }
-            if (moment.name === 'result') {
-              const states = await frames.evaluateAll(nodes =>
-                nodes.map(node => {
-                  const layers = [...node.querySelectorAll('.fy-sp__layer')].map(layer =>
-                    Number(getComputedStyle(layer).opacity),
-                  );
-                  return layers;
-                }),
-              );
-              for (const layers of states) {
-                // A frame that has not changed rests: its one layer is the result. One that has played shows before gone.
-                expect(layers.at(-1)).toBe(1);
-                if (layers.length === 2) expect(layers[0]).toBe(0);
-              }
-            }
-            if (shotsDir !== '') {
-              const count = await frames.count();
-              for (let index = 0; index < count; index += 1)
-                await frames.nth(index).screenshot({
-                  path: join(shotsDir, `${viewport.name}-${scheme}-frame${index + 1}-${moment.name}.png`),
-                });
-              for (const scene of SCENES)
-                await tab.locator(`[data-scene="${scene}"]`).screenshot({
-                  path: join(shotsDir, `${viewport.name}-${scheme}-section-${scene}-${moment.name}.png`),
-                });
-            }
-          }
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
-
-      it(`${viewport.name} ${scheme}: the motion that shows each setting happens while its layer is visible`, async () => {
-        const { tab, close } = await open(viewport, scheme);
-        try {
-          const opacityOf = async (selector: string): Promise<number> =>
-            Number(
-              await tab
-                .locator(selector)
-                .first()
-                .evaluate(node => getComputedStyle(node).opacity),
-            );
-          const travelOf = async (selector: string): Promise<number> =>
-            await tab
-              .locator(selector)
-              .first()
-              .evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m42);
-          const clipOf = async (selector: string): Promise<string> =>
-            await tab
-              .locator(selector)
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    it(`${viewport.name} ${scheme}: every frame is 160 x 100, plays typed then result once, and is shot at eight moments`, async () => {
+      const { tab, problems, close } = await open(viewport, scheme);
+      try {
+        const frames = tab.locator('[data-setting-preview]');
+        expect(await frames.count()).toBe(3);
+        for (const box of await frames.evaluateAll(nodes =>
+          nodes.map(node => {
+            const { width, height } = node.getBoundingClientRect();
+            return { width: Math.round(width), height: Math.round(height) };
+          }),
+        ))
+          expect(box).toEqual({ width: 160, height: 100 });
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          'no sideways scroll',
+        ).toBeLessThanOrEqual(0);
+        for (const moment of MOMENTS) {
+          await seek(tab, LOOP_MS * moment.at);
+          if (moment.name === 'typing') {
+            // The typed words are still being revealed: the first frame's line is clipped, not whole.
+            const clip = await tab
+              .locator('.fy-cvp-typed')
               .first()
               .evaluate(node => getComputedStyle(node).clipPath);
-          const send = '[data-scene="send-key"] [data-setting-preview]';
-          const suggestions = '[data-scene="suggestions"] [data-setting-preview]';
-          // Send key (Enter sends): the key goes down while the typing layer is fully visible...
-          await seek(tab, LOOP_MS * 0.3);
-          expect(await opacityOf(`${send} .fy-sp__layer--before`)).toBe(1);
-          expect(
-            await tab
-              .locator(`${send} .fy-cvp-key--press`)
-              .first()
-              .evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).a),
-          ).toBeLessThan(1);
-          // ...and the bubble is still travelling up (several px) once the result layer is fully in, then rests.
-          await seek(tab, LOOP_MS * 0.56);
-          expect(await opacityOf(`${send} .fy-sp__layer--after`)).toBe(1);
-          expect(await travelOf(`${send} .fy-cvp-bubble`)).toBeGreaterThan(2);
-          await seek(tab, LOOP_MS * 0.85);
-          expect(await travelOf(`${send} .fy-cvp-bubble`)).toBe(0);
-          // Suggestions: the Agents menu is mid pop-in with its layer arriving over the typing...
-          await seek(tab, LOOP_MS * 0.46);
-          expect(await opacityOf(`${suggestions} .fy-sp__layer--after`)).toBeGreaterThan(0.5);
-          const popping = await opacityOf(`${suggestions} .fy-cvp-pop--agents`);
-          expect(popping).toBeGreaterThan(0.05);
-          expect(popping).toBeLessThan(0.95);
-          // ...then settled, while the Skills menu is its own menu that has not opened yet...
-          await seek(tab, LOOP_MS * 0.62);
-          expect(await opacityOf(`${suggestions} .fy-sp__layer--after`)).toBe(1);
-          expect(await opacityOf(`${suggestions} .fy-cvp-pop--agents`)).toBe(1);
-          expect(await opacityOf(`${suggestions} .fy-cvp-pop--skills`)).toBe(0);
-          // ...and the Agents menu closes as the `$` is typed and the Skills menu opens in its place, where it rests.
-          await seek(tab, LOOP_MS * 0.99);
-          expect(await opacityOf(`${suggestions} .fy-cvp-pop--agents`)).toBe(0);
-          expect(await opacityOf(`${suggestions} .fy-cvp-pop--skills`)).toBe(1);
-          expect(await clipOf(`${suggestions} .fy-cvp-typed--skill`)).not.toContain('100%');
-          // Enter starts a new line: the second line types while the result layer is visible.
-          await tab.locator('[data-scene="send-key"]').getByText('⌘/Ctrl+↵ sends').click();
-          await seek(tab, LOOP_MS * 0.7);
-          expect(await opacityOf(`${send} .fy-sp__layer--after`)).toBe(1);
-          const typing = await clipOf(`${send} .fy-cvp-typed--late`);
-          expect(typing).not.toBe('none');
-          expect(typing).not.toBe('inset(0px 100% 0px 0px)');
-        } finally {
-          await close();
-        }
-      });
-
-      it(`${viewport.name} ${scheme}: the suggestion cards (P1's ChoiceCards) sit in one row at desktop width, stay under 64px on a phone, and the (i) ends the line`, async () => {
-        const { tab, close } = await open(viewport, scheme);
-        try {
-          const boxes = await tab
-            .locator('[data-scene="suggestions"] .fy-cc__card')
-            .evaluateAll(cards => cards.map(card => card.getBoundingClientRect().toJSON() as DOMRect));
-          expect(boxes.length).toBe(3);
-          expect(await tab.locator('[data-scene="suggestions"] .fy-cc-card').count(), 'the stand-in is gone').toBe(0);
-          const group = (await tab.locator('[data-scene="suggestions"] .fy-cc__grid').boundingBox())?.width ?? 0;
-          // The content column of the Settings shell at 1280 is about 714px wide (the owner's screenshot).
-          if (!viewport.phone) {
-            const page = (await tab.locator('.fy-settings-page').boundingBox())?.width ?? 0;
-            expect(page).toBeGreaterThan(700);
-            for (const box of boxes) expect(box.width).toBeLessThanOrEqual(320);
-            // Layout position, not the painted box: `nudge` leaves the chosen card held at the start of its pop (scale 0.98), which
-            // moves its painted top by a fraction of a pixel and, after rounding, would read as a second row.
-            const rows = await tab
-              .locator('[data-scene="suggestions"] .fy-cc__card')
-              .evaluateAll(cards => cards.map(card => (card as HTMLElement).offsetTop));
-            expect(new Set(rows).size, '3 cards in ONE row').toBe(1);
-            expect(boxes[2]!.right - boxes[0]!.left).toBeLessThanOrEqual(group + 1);
-          } else {
-            // Below 480px of the group's own width the cards stack, and stay short.
-            for (const box of boxes) expect(box.height).toBeLessThan(64);
-            expect(new Set(boxes.map(box => Math.round(box.top))).size).toBe(3);
+            expect(clip).not.toBe('none');
           }
-          // The keys are a mono line, and the shell's `.fy-page label` rule did not turn a card into a block.
-          const card = tab.locator('[data-scene="suggestions"] .fy-cc__card').first();
-          expect(await card.evaluate(node => getComputedStyle(node).display)).toBe('flex');
-          expect(await card.locator('.fy-cc__line').evaluate(node => getComputedStyle(node).fontFamily)).toMatch(
-            /mono|monospace/i,
-          );
-          const text = await tab.locator('[data-suggestions-detail]').boundingBox();
-          const info = await tab.locator('[data-suggestions-detail] button').boundingBox();
-          // The (i) sits on the last line of the sentence, not under it.
-          expect((info?.y ?? 0) + (info?.height ?? 0)).toBeLessThanOrEqual((text?.y ?? 0) + (text?.height ?? 0) + 1);
-          expect(info?.y).toBeGreaterThanOrEqual((text?.y ?? 0) - 1);
-        } finally {
-          await close();
-        }
-      });
-
-      it(`${viewport.name} ${scheme}: choosing another value replays that frame from its start`, async () => {
-        const { tab, close } = await open(viewport, scheme);
-        try {
-          const suggestions = tab.locator('[data-scene="suggestions"] [data-setting-preview]');
-          expect(await suggestions.getAttribute('data-sp-value')).toBe('ladder-skills');
-          await tab.locator('[data-scene="suggestions"] input[value="symbols"]').check({ force: true });
-          await tab.waitForFunction(
-            () =>
-              document
-                .querySelector('[data-scene="suggestions"] [data-setting-preview]')
-                ?.getAttribute('data-sp-value') === 'symbols-skills',
-          );
-          expect(await suggestions.locator('.fy-cvp-typed').first().textContent()).toBe(':');
-          expect(await tab.locator('[data-scene="suggestions"] .fy-cvp-pop-title').allTextContents()).toEqual([
-            'Agents',
-            'Skills',
-          ]);
-          await tab.locator('[data-scene="send-key"]').getByText('⌘/Ctrl+↵ sends').click();
-          expect(
-            await tab.locator('[data-scene="send-key"] [data-setting-preview]').first().getAttribute('data-sp-label'),
-          ).toBe('The key starts a new line');
-        } finally {
-          await close();
-        }
-      });
-
-      it(`${viewport.name} ${scheme}: with motion reduced every frame holds its result and nothing runs`, async () => {
-        const { tab, close } = await open(viewport, scheme, '&motion=reduced');
-        try {
-          const states = await tab
-            .locator('[data-setting-preview]')
-            .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-sp-state')));
-          expect(states).toEqual(['still', 'still', 'still']);
-          expect(await tab.locator('.fy-sp__layer--before').count()).toBe(0);
-          expect(await tab.evaluate(() => document.getAnimations().length)).toBe(0);
-          expect(await tab.locator('[data-cvp-motion="still"]').count()).toBe(1);
-          if (shotsDir !== '')
+          if (moment.name === 'result') {
+            const states = await frames.evaluateAll(nodes =>
+              nodes.map(node => {
+                const layers = [...node.querySelectorAll('.fy-sp__layer')].map(layer =>
+                  Number(getComputedStyle(layer).opacity),
+                );
+                return layers;
+              }),
+            );
+            for (const layers of states) {
+              // A frame that has not changed rests: its one layer is the result. One that has played shows before gone.
+              expect(layers.at(-1)).toBe(1);
+              if (layers.length === 2) expect(layers[0]).toBe(0);
+            }
+          }
+          if (shotsDir !== '') {
+            const count = await frames.count();
+            for (let index = 0; index < count; index += 1)
+              await frames.nth(index).screenshot({
+                path: join(shotsDir, `${viewport.name}-${scheme}-frame${index + 1}-${moment.name}.png`),
+              });
             for (const scene of SCENES)
-              await tab
-                .locator(`[data-scene="${scene}"]`)
-                .screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-section-${scene}-reduced.png`) });
-        } finally {
-          await close();
+              await tab.locator(`[data-scene="${scene}"]`).screenshot({
+                path: join(shotsDir, `${viewport.name}-${scheme}-section-${scene}-${moment.name}.png`),
+              });
+          }
         }
-      });
-    }
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${viewport.name} ${scheme}: the motion that shows each setting happens while its layer is visible`, async () => {
+      const { tab, close } = await open(viewport, scheme);
+      try {
+        const opacityOf = async (selector: string): Promise<number> =>
+          Number(
+            await tab
+              .locator(selector)
+              .first()
+              .evaluate(node => getComputedStyle(node).opacity),
+          );
+        const travelOf = async (selector: string): Promise<number> =>
+          await tab
+            .locator(selector)
+            .first()
+            .evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m42);
+        const clipOf = async (selector: string): Promise<string> =>
+          await tab
+            .locator(selector)
+            .first()
+            .evaluate(node => getComputedStyle(node).clipPath);
+        const send = '[data-scene="send-key"] [data-setting-preview]';
+        const suggestions = '[data-scene="suggestions"] [data-setting-preview]';
+        // Send key (Enter sends): the key goes down while the typing layer is fully visible...
+        await seek(tab, LOOP_MS * 0.3);
+        expect(await opacityOf(`${send} .fy-sp__layer--before`)).toBe(1);
+        expect(
+          await tab
+            .locator(`${send} .fy-cvp-key--press`)
+            .first()
+            .evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).a),
+        ).toBeLessThan(1);
+        // ...and the bubble is still travelling up (several px) once the result layer is fully in, then rests.
+        await seek(tab, LOOP_MS * 0.56);
+        expect(await opacityOf(`${send} .fy-sp__layer--after`)).toBe(1);
+        expect(await travelOf(`${send} .fy-cvp-bubble`)).toBeGreaterThan(2);
+        await seek(tab, LOOP_MS * 0.85);
+        expect(await travelOf(`${send} .fy-cvp-bubble`)).toBe(0);
+        // Suggestions: the Agents menu is mid pop-in with its layer arriving over the typing...
+        await seek(tab, LOOP_MS * 0.46);
+        expect(await opacityOf(`${suggestions} .fy-sp__layer--after`)).toBeGreaterThan(0.5);
+        const popping = await opacityOf(`${suggestions} .fy-cvp-pop--agents`);
+        expect(popping).toBeGreaterThan(0.05);
+        expect(popping).toBeLessThan(0.95);
+        // ...then settled, while the Skills menu is its own menu that has not opened yet...
+        await seek(tab, LOOP_MS * 0.62);
+        expect(await opacityOf(`${suggestions} .fy-sp__layer--after`)).toBe(1);
+        expect(await opacityOf(`${suggestions} .fy-cvp-pop--agents`)).toBe(1);
+        expect(await opacityOf(`${suggestions} .fy-cvp-pop--skills`)).toBe(0);
+        // ...and the Agents menu closes as the `$` is typed and the Skills menu opens in its place, where it rests.
+        await seek(tab, LOOP_MS * 0.99);
+        expect(await opacityOf(`${suggestions} .fy-cvp-pop--agents`)).toBe(0);
+        expect(await opacityOf(`${suggestions} .fy-cvp-pop--skills`)).toBe(1);
+        expect(await clipOf(`${suggestions} .fy-cvp-typed--skill`)).not.toContain('100%');
+        // Enter starts a new line: the second line types while the result layer is visible.
+        await tab.locator('[data-scene="send-key"]').getByText('⌘/Ctrl+↵ sends').click();
+        await seek(tab, LOOP_MS * 0.7);
+        expect(await opacityOf(`${send} .fy-sp__layer--after`)).toBe(1);
+        const typing = await clipOf(`${send} .fy-cvp-typed--late`);
+        expect(typing).not.toBe('none');
+        expect(typing).not.toBe('inset(0px 100% 0px 0px)');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${viewport.name} ${scheme}: the suggestion cards (P1's ChoiceCards) sit in one row at desktop width, stay under 64px on a phone, and the (i) ends the line`, async () => {
+      const { tab, close } = await open(viewport, scheme);
+      try {
+        const boxes = await tab
+          .locator('[data-scene="suggestions"] .fy-cc__card')
+          .evaluateAll(cards => cards.map(card => card.getBoundingClientRect().toJSON() as DOMRect));
+        expect(boxes.length).toBe(3);
+        expect(await tab.locator('[data-scene="suggestions"] .fy-cc-card').count(), 'the stand-in is gone').toBe(0);
+        const group = (await tab.locator('[data-scene="suggestions"] .fy-cc__grid').boundingBox())?.width ?? 0;
+        // The content column of the Settings shell at 1280 is about 714px wide (the owner's screenshot).
+        if (!viewport.phone) {
+          const page = (await tab.locator('.fy-settings-page').boundingBox())?.width ?? 0;
+          expect(page).toBeGreaterThan(700);
+          for (const box of boxes) expect(box.width).toBeLessThanOrEqual(320);
+          // Layout position, not the painted box: `nudge` leaves the chosen card held at the start of its pop (scale 0.98), which
+          // moves its painted top by a fraction of a pixel and, after rounding, would read as a second row.
+          const rows = await tab
+            .locator('[data-scene="suggestions"] .fy-cc__card')
+            .evaluateAll(cards => cards.map(card => (card as HTMLElement).offsetTop));
+          expect(new Set(rows).size, '3 cards in ONE row').toBe(1);
+          expect(boxes[2]!.right - boxes[0]!.left).toBeLessThanOrEqual(group + 1);
+        } else {
+          // Below 480px of the group's own width the cards stack, and stay short.
+          for (const box of boxes) expect(box.height).toBeLessThan(64);
+          expect(new Set(boxes.map(box => Math.round(box.top))).size).toBe(3);
+        }
+        // The keys are a mono line, and the shell's `.fy-page label` rule did not turn a card into a block.
+        const card = tab.locator('[data-scene="suggestions"] .fy-cc__card').first();
+        expect(await card.evaluate(node => getComputedStyle(node).display)).toBe('flex');
+        expect(await card.locator('.fy-cc__line').evaluate(node => getComputedStyle(node).fontFamily)).toMatch(
+          /mono|monospace/i,
+        );
+        const text = await tab.locator('[data-suggestions-detail]').boundingBox();
+        const info = await tab.locator('[data-suggestions-detail] button').boundingBox();
+        // The (i) sits on the last line of the sentence, not under it.
+        expect((info?.y ?? 0) + (info?.height ?? 0)).toBeLessThanOrEqual((text?.y ?? 0) + (text?.height ?? 0) + 1);
+        expect(info?.y).toBeGreaterThanOrEqual((text?.y ?? 0) - 1);
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${viewport.name} ${scheme}: choosing another value replays that frame from its start`, async () => {
+      const { tab, close } = await open(viewport, scheme);
+      try {
+        const suggestions = tab.locator('[data-scene="suggestions"] [data-setting-preview]');
+        expect(await suggestions.getAttribute('data-sp-value')).toBe('ladder-skills');
+        await tab.locator('[data-scene="suggestions"] input[value="symbols"]').check({ force: true });
+        await tab.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-scene="suggestions"] [data-setting-preview]')
+              ?.getAttribute('data-sp-value') === 'symbols-skills',
+        );
+        expect(await suggestions.locator('.fy-cvp-typed').first().textContent()).toBe(':');
+        expect(await tab.locator('[data-scene="suggestions"] .fy-cvp-pop-title').allTextContents()).toEqual([
+          'Agents',
+          'Skills',
+        ]);
+        await tab.locator('[data-scene="send-key"]').getByText('⌘/Ctrl+↵ sends').click();
+        expect(
+          await tab.locator('[data-scene="send-key"] [data-setting-preview]').first().getAttribute('data-sp-label'),
+        ).toBe('The key starts a new line');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${viewport.name} ${scheme}: with motion reduced every frame holds its result and nothing runs`, async () => {
+      const { tab, close } = await open(viewport, scheme, '&motion=reduced');
+      try {
+        const states = await tab
+          .locator('[data-setting-preview]')
+          .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-sp-state')));
+        expect(states).toEqual(['still', 'still', 'still']);
+        expect(await tab.locator('.fy-sp__layer--before').count()).toBe(0);
+        expect(await tab.evaluate(() => document.getAnimations().length)).toBe(0);
+        expect(await tab.locator('[data-cvp-motion="still"]').count()).toBe(1);
+        if (shotsDir !== '')
+          for (const scene of SCENES)
+            await tab
+              .locator(`[data-scene="${scene}"]`)
+              .screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-section-${scene}-reduced.png`) });
+      } finally {
+        await close();
+      }
+    });
+  }
 
   it('the suggestions frame plays once on a choice, then rests beyond two play lengths with nothing running', async () => {
     // Real time, nothing frozen or seeked: this is the owner's shot 02 (select once; the scene must not loop).

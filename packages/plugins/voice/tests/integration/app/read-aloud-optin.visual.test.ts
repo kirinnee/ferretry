@@ -19,24 +19,6 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
@@ -98,122 +80,122 @@ const readAloudButtons = async (page: Page): Promise<number> =>
   await page.getByRole('button', { name: 'Read aloud' }).count();
 
 describe('r11 S12: Read aloud is opt-in', () => {
-  for (const viewport of sampledEntries(VIEWPORTS)) {
-    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
-      it(`${viewport.name} ${scheme}: none by default; the Voice switch turns it on for every message, and it stays on`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          colorScheme: scheme,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const page = await context.newPage();
-        page.setDefaultTimeout(8_000);
-        const problems: string[] = [];
-        page.on('pageerror', error => problems.push(error.message));
-        const open = async (view: 'chat' | 'settings'): Promise<void> => {
-          await page.goto(`${origin}/?view=${view}&theme=studio-${scheme}`);
-          await page.waitForSelector(view === 'chat' ? '[data-message]' : '[data-auto-read-settings]');
-        };
-        try {
-          // 1. A fresh device: three assistant messages, no button anywhere.
-          await open('chat');
-          expect(await page.locator('[data-message]').count()).toBe(3);
-          await settled(page);
-          expect(await readAloudButtons(page)).toBe(0);
-          expect(await page.getByText('Read aloud', { exact: false }).count()).toBe(0);
-          await shoot(page, viewport, scheme, '1-chat-default');
-
-          // 2. Settings › Voice: the switch is there, labelled, and OFF.
-          await open('settings');
-          const toggle = page.getByRole('switch', { name: 'Show Read aloud on each reply' });
-          expect(await toggle.count()).toBe(1);
-          expect(await toggle.getAttribute('aria-checked')).toBe('false');
-          expect(await page.getByText('Off by default.', { exact: false }).count()).toBeGreaterThan(0);
-          await shoot(page, viewport, scheme, '2-settings-off');
-          await toggle.click();
-          expect(await toggle.getAttribute('aria-checked')).toBe('true');
-          await shoot(page, viewport, scheme, '3-settings-on');
-
-          // ... and back in the chat every assistant message has exactly one button.
-          await open('chat');
-          await page.waitForSelector('.fy-read-aloud-button');
-          expect(await readAloudButtons(page)).toBe(3);
-          for (const message of await page.locator('[data-message]').all())
-            expect(await message.getByRole('button', { name: 'Read aloud' }).count()).toBe(1);
-          await shoot(page, viewport, scheme, '4-chat-on');
-
-          // 3. A reload: still on (stored on this device).
-          await page.reload();
-          await page.waitForSelector('.fy-read-aloud-button');
-          expect(await readAloudButtons(page)).toBe(3);
-
-          // 5. Off again: the buttons go.
-          await open('settings');
-          await page.getByRole('switch', { name: 'Show Read aloud on each reply' }).click();
-          await open('chat');
-          await settled(page);
-          expect(await readAloudButtons(page)).toBe(0);
-
-          // 4. A record from before the field existed (format 1, no `readAloudButton`): no button.
-          await page.evaluate(
-            ([key]) => localStorage.setItem(key as string, JSON.stringify({ format: 1, autoRead: false, rate: 1.1 })),
-            [SETTINGS_KEY],
-          );
-          await open('chat');
-          await settled(page);
-          expect(await readAloudButtons(page)).toBe(0);
-          expect(problems).toEqual([]);
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    it(`${viewport.name} ${scheme}: none by default; the Voice switch turns it on for every message, and it stays on`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        colorScheme: scheme,
       });
-    }
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      page.setDefaultTimeout(8_000);
+      const problems: string[] = [];
+      page.on('pageerror', error => problems.push(error.message));
+      const open = async (view: 'chat' | 'settings'): Promise<void> => {
+        await page.goto(`${origin}/?view=${view}&theme=studio-${scheme}`);
+        await page.waitForSelector(view === 'chat' ? '[data-message]' : '[data-auto-read-settings]');
+      };
+      try {
+        // 1. A fresh device: three assistant messages, no button anywhere.
+        await open('chat');
+        expect(await page.locator('[data-message]').count()).toBe(3);
+        await page.waitForTimeout(250);
+        expect(await readAloudButtons(page)).toBe(0);
+        expect(await page.getByText('Read aloud', { exact: false }).count()).toBe(0);
+        await shoot(page, viewport, scheme, '1-chat-default');
+
+        // 2. Settings › Voice: the switch is there, labelled, and OFF.
+        await open('settings');
+        const toggle = page.getByRole('switch', { name: 'Show Read aloud on each reply' });
+        expect(await toggle.count()).toBe(1);
+        expect(await toggle.getAttribute('aria-checked')).toBe('false');
+        expect(await page.getByText('Off by default.', { exact: false }).count()).toBeGreaterThan(0);
+        await shoot(page, viewport, scheme, '2-settings-off');
+        await toggle.click();
+        expect(await toggle.getAttribute('aria-checked')).toBe('true');
+        await shoot(page, viewport, scheme, '3-settings-on');
+
+        // ... and back in the chat every assistant message has exactly one button.
+        await open('chat');
+        await page.waitForSelector('.fy-read-aloud-button');
+        expect(await readAloudButtons(page)).toBe(3);
+        for (const message of await page.locator('[data-message]').all())
+          expect(await message.getByRole('button', { name: 'Read aloud' }).count()).toBe(1);
+        await shoot(page, viewport, scheme, '4-chat-on');
+
+        // 3. A reload: still on (stored on this device).
+        await page.reload();
+        await page.waitForSelector('.fy-read-aloud-button');
+        expect(await readAloudButtons(page)).toBe(3);
+
+        // 5. Off again: the buttons go.
+        await open('settings');
+        await page.getByRole('switch', { name: 'Show Read aloud on each reply' }).click();
+        await open('chat');
+        await page.waitForTimeout(250);
+        expect(await readAloudButtons(page)).toBe(0);
+
+        // 4. A record from before the field existed (format 1, no `readAloudButton`): no button.
+        await page.evaluate(
+          ([key]) => localStorage.setItem(key as string, JSON.stringify({ format: 1, autoRead: false, rate: 1.1 })),
+          [SETTINGS_KEY],
+        );
+        await open('chat');
+        await page.waitForTimeout(250);
+        expect(await readAloudButtons(page)).toBe(0);
+        expect(problems).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
   }
 });
 
 describe('L96: the older-computer note names the Read aloud switch', () => {
-  for (const viewport of sampledEntries(VIEWPORTS)) {
-    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
-      it(`${viewport.name} ${scheme}: the note quotes the label of the switch that is on screen`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          colorScheme: scheme,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const page = await context.newPage();
-        page.setDefaultTimeout(8_000);
-        const problems: string[] = [];
-        page.on('pageerror', error => problems.push(error.message));
-        try {
-          await page.goto(`${origin}/?view=settings&older=1&theme=studio-${scheme}`);
-          await page.waitForSelector('[data-auto-read-needs-update]');
-          const note = (await page.locator('[data-auto-read-needs-update]').textContent()) ?? '';
-          const switchLabel = 'Show Read aloud on each reply';
-          expect(await page.getByRole('switch', { name: switchLabel }).count()).toBe(1);
-          expect(note).toContain(`“${switchLabel}”`);
-          expect(note).not.toContain('still works');
-          // The note is whole on screen: not clipped sideways and not wider than the viewport.
-          const box = await page.locator('[data-auto-read-needs-update]').boundingBox();
-          expect(box === null ? 0 : box.x + box.width).toBeLessThanOrEqual(viewport.width);
-          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          await shoot(page, viewport, scheme, '6-older-machine-note');
-          expect(problems).toEqual([]);
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    it(`${viewport.name} ${scheme}: the note quotes the label of the switch that is on screen`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        colorScheme: scheme,
       });
-    }
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      page.setDefaultTimeout(8_000);
+      const problems: string[] = [];
+      page.on('pageerror', error => problems.push(error.message));
+      try {
+        await page.goto(`${origin}/?view=settings&older=1&theme=studio-${scheme}`);
+        await page.waitForSelector('[data-auto-read-needs-update]');
+        const note = (await page.locator('[data-auto-read-needs-update]').textContent()) ?? '';
+        const switchLabel = 'Show Read aloud on each reply';
+        expect(await page.getByRole('switch', { name: switchLabel }).count()).toBe(1);
+        expect(note).toContain(`“${switchLabel}”`);
+        expect(note).not.toContain('still works');
+        // The note is whole on screen: not clipped sideways and not wider than the viewport.
+        const box = await page.locator('[data-auto-read-needs-update]').boundingBox();
+        expect(box === null ? 0 : box.x + box.width).toBeLessThanOrEqual(viewport.width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await shoot(page, viewport, scheme, '6-older-machine-note');
+        expect(problems).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
   }
 });

@@ -11,24 +11,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(120_000);
 
 const packageRoot = import.meta.dir;
@@ -82,76 +64,77 @@ const VIEWPORTS = [
 ] as const;
 
 describe('the voice markers in the chat', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const mode of schemesAt(VIEWPORTS, viewport)) {
-      const open = async (before: boolean) => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: mode,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        await tab.goto(`${origin}/?mode=${mode}${before ? '&before=1' : ''}`);
-        await tab.locator('[data-scene-spoken] article').first().waitFor({ state: 'visible' });
-        return { context, tab };
-      };
-
-      it(`before: the raw markers are what was drawn (${viewport.name}, ${mode})`, async () => {
-        const { context, tab } = await open(true);
-        try {
-          const text = await tab.locator('.scene-chat').innerText();
-          expect(text).toContain('(voice) check the logs');
-          expect(text).toContain('[cut after:');
-          expect(text).toContain('(voice mode on) (voice) check the logs');
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `before-${viewport.name}-${mode}.png`) });
-        } finally {
-          await context.close();
-        }
+  for (const { scheme: mode, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    const open = async (before: boolean) => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: mode,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      await tab.goto(`${origin}/?mode=${mode}${before ? '&before=1' : ''}`);
+      await tab.locator('[data-scene-spoken] article').first().waitFor({ state: 'visible' });
+      return { context, tab };
+    };
 
-      it(`after: quiet chips in the person's bubble, no raw marker, nothing past the screen (${viewport.name}, ${mode})`, async () => {
-        const { context, tab } = await open(false);
-        try {
-          const text = await tab.locator('.scene-chat').innerText();
-          expect(text).not.toContain('(voice');
-          expect(text).not.toContain('[cut after');
-          expect(text).toContain('Voice mode on');
-          const chips = await tab.locator('[data-voice-marker]').allInnerTexts();
-          expect(chips).toEqual([
-            'Voice mode on',
-            'Spoken',
-            'Spoken',
-            "You cut in after: 'use the old name, and then'",
-            'Spoken',
-          ]);
-          // The ON chip sits inside the person's own bubble, with their words, never a row of its own.
-          expect(await tab.locator('[data-scene-spoken] article').first().innerText()).toContain('check the logs');
-          expect(
-            await tab.locator('[data-scene-spoken] article').first().locator('[data-voice-marker="entry"]').count(),
-          ).toBe(1);
-          expect(await tab.locator('[data-scene-spoken] p').allInnerTexts()).toEqual([
-            'check the logs for the failing build',
-            'and tell me what failed',
-            'stop, use the other folder instead',
-          ]);
-          // The chips wrap inside their bubble: nothing is wider than the screen.
-          for (const chip of await tab.locator('[data-voice-marker]').all()) {
-            const box = await chip.boundingBox();
-            expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
-            expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 0.5);
-          }
-          expect(
-            await tab.evaluate(() => (document.querySelector('.scene-chat')?.scrollWidth ?? 0) - window.innerWidth),
-          ).toBeLessThanOrEqual(0);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-${viewport.name}-${mode}.png`) });
-        } finally {
-          await context.close();
+    it(`before: the raw markers are what was drawn (${viewport.name}, ${mode})`, async () => {
+      const { context, tab } = await open(true);
+      try {
+        const text = await tab.locator('.scene-chat').innerText();
+        expect(text).toContain('(voice) check the logs');
+        expect(text).toContain('[cut after:');
+        expect(text).toContain('(voice mode on) (voice) check the logs');
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `before-${viewport.name}-${mode}.png`) });
+      } finally {
+        await context.close();
+      }
+    });
+
+    it(`after: quiet chips in the person's bubble, no raw marker, nothing past the screen (${viewport.name}, ${mode})`, async () => {
+      const { context, tab } = await open(false);
+      try {
+        const text = await tab.locator('.scene-chat').innerText();
+        expect(text).not.toContain('(voice');
+        expect(text).not.toContain('[cut after');
+        expect(text).toContain('Voice mode on');
+        const chips = await tab.locator('[data-voice-marker]').allInnerTexts();
+        expect(chips).toEqual([
+          'Voice mode on',
+          'Spoken',
+          'Spoken',
+          "You cut in after: 'use the old name, and then'",
+          'Spoken',
+        ]);
+        // The ON chip sits inside the person's own bubble, with their words, never a row of its own.
+        expect(await tab.locator('[data-scene-spoken] article').first().innerText()).toContain('check the logs');
+        expect(
+          await tab.locator('[data-scene-spoken] article').first().locator('[data-voice-marker="entry"]').count(),
+        ).toBe(1);
+        expect(await tab.locator('[data-scene-spoken] p').allInnerTexts()).toEqual([
+          'check the logs for the failing build',
+          'and tell me what failed',
+          'stop, use the other folder instead',
+        ]);
+        // The chips wrap inside their bubble: nothing is wider than the screen.
+        for (const chip of await tab.locator('[data-voice-marker]').all()) {
+          const box = await chip.boundingBox();
+          expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+          expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 0.5);
         }
-      });
-    }
+        expect(
+          await tab.evaluate(() => (document.querySelector('.scene-chat')?.scrollWidth ?? 0) - window.innerWidth),
+        ).toBeLessThanOrEqual(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-${viewport.name}-${mode}.png`) });
+      } finally {
+        await context.close();
+      }
+    });
+  }
 });

@@ -10,24 +10,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(30_000);
 
 const packageRoot = import.meta.dir;
@@ -77,37 +59,38 @@ const VIEWPORTS = [
 ] as const;
 
 describe('the pair screen', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`names a paired machine by the name its owner gave it, with no sideways scroll (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        try {
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          await tab.waitForFunction(() => document.body.innerText.includes('Your daemons'), undefined, {
-            timeout: 15_000,
-          });
-          const text = await tab.evaluate(() => document.body.innerText);
-          expect(text).toContain('pebox');
-          expect(text).toContain('kirin-laptop');
-          const overflow = await tab.evaluate(
-            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          );
-          expect(overflow, 'the screen does not scroll sideways').toBeLessThanOrEqual(0);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-pair.png`), fullPage: true });
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`names a paired machine by the name its owner gave it, with no sideways scroll (${viewport.name}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      try {
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        await tab.waitForFunction(() => document.body.innerText.includes('Your daemons'), undefined, {
+          timeout: 15_000,
+        });
+        const text = await tab.evaluate(() => document.body.innerText);
+        expect(text).toContain('pebox');
+        expect(text).toContain('kirin-laptop');
+        const overflow = await tab.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(overflow, 'the screen does not scroll sideways').toBeLessThanOrEqual(0);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-pair.png`), fullPage: true });
+      } finally {
+        await context.close();
+      }
+    });
 });

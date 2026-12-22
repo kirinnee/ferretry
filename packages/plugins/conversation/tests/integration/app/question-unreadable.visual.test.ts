@@ -11,24 +11,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_QUESTION_UNREADABLE_SHOTS_DIR ?? '';
 
@@ -77,31 +59,32 @@ const VIEWPORTS = [
 ] as const;
 
 describe('a question form the daemon could not read safely', () => {
-  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
-      it(`says what happened and where to answer on a ${name} in ${scheme}`, async () => {
-        const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          await tab.locator('input').first().check();
-          await tab.locator('.fy-question-submit').click();
-          const alert = tab.locator('[role="alert"]');
-          await alert.waitFor();
-          expect(await alert.innerText()).toBe(
-            "Couldn't read this question's form safely, so nothing was sent. Answer it at the terminal (the Console tab).",
-          );
-          expect(await tab.locator('.fy-question-console').count()).toBe(1);
-          if (shotsDir !== '') {
-            await settled(tab);
-            await tab.screenshot({ path: join(shotsDir, `unreadable-${name}-${scheme}.png`) });
-          }
-        } finally {
-          await context.close();
+  for (const { name, viewport, deviceScaleFactor, scheme } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`says what happened and where to answer on a ${name} in ${scheme}`, async () => {
+      const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        await tab.locator('input').first().check();
+        await tab.locator('.fy-question-submit').click();
+        const alert = tab.locator('[role="alert"]');
+        await alert.waitFor();
+        expect(await alert.innerText()).toBe(
+          "Couldn't read this question's form safely, so nothing was sent. Answer it at the terminal (the Console tab).",
+        );
+        expect(await tab.locator('.fy-question-console').count()).toBe(1);
+        if (shotsDir !== '') {
+          await settled(tab);
+          await tab.screenshot({ path: join(shotsDir, `unreadable-${name}-${scheme}.png`) });
         }
-      }, 60_000);
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
 });

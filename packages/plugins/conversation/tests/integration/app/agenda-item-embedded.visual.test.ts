@@ -13,24 +13,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_AGENDA_ITEM_EMBEDDED_SHOTS_DIR ?? '';
 
@@ -78,97 +60,98 @@ const VIEWPORTS = [
 ] as const;
 
 describe('an open agenda item whose ferret is waiting on a question', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`keeps the reply box and its Send beside the question's form (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        const problems: string[] = [];
-        tab.on('pageerror', error => problems.push(error.message));
-        try {
-          await tab.goto(`${origin}/?theme=studio-${scheme}&question=1`);
-          try {
-            await tab.waitForSelector('[data-fake-conversation] [data-embedded]', { timeout: 8_000 });
-          } catch (error) {
-            throw new Error(`the scene did not draw: ${String(error)}\n${problems.join('\n')}`);
-          }
-          await settled(tab);
-          const found = await tab.evaluate(() => {
-            const send = [...document.querySelectorAll('button')].find(button =>
-              (button.getAttribute('aria-label') ?? button.textContent ?? '').trim().toLowerCase().startsWith('send'),
-            );
-            const box = send?.getBoundingClientRect();
-            return {
-              form: document.querySelector('.fy-question-form') !== null,
-              send: send !== undefined,
-              sendVisible: box !== undefined && box.bottom <= window.innerHeight && box.top >= 0,
-              overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            };
-          });
-          expect(found.form, 'the chat’s own question form is there').toBe(true);
-          expect(found.send, 'the item’s reply box has its Send').toBe(true);
-          expect(found.sendVisible, 'Send is on screen').toBe(true);
-          expect(found.overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-question-send.png`) });
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`keeps the reply box and its Send beside the question's form (${viewport.name}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      const problems: string[] = [];
+      tab.on('pageerror', error => problems.push(error.message));
+      try {
+        await tab.goto(`${origin}/?theme=studio-${scheme}&question=1`);
+        try {
+          await tab.waitForSelector('[data-fake-conversation] [data-embedded]', { timeout: 8_000 });
+        } catch (error) {
+          throw new Error(`the scene did not draw: ${String(error)}\n${problems.join('\n')}`);
+        }
+        await settled(tab);
+        const found = await tab.evaluate(() => {
+          const send = [...document.querySelectorAll('button')].find(button =>
+            (button.getAttribute('aria-label') ?? button.textContent ?? '').trim().toLowerCase().startsWith('send'),
+          );
+          const box = send?.getBoundingClientRect();
+          return {
+            form: document.querySelector('.fy-question-form') !== null,
+            send: send !== undefined,
+            sendVisible: box !== undefined && box.bottom <= window.innerHeight && box.top >= 0,
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        expect(found.form, 'the chat’s own question form is there').toBe(true);
+        expect(found.send, 'the item’s reply box has its Send').toBe(true);
+        expect(found.sendVisible, 'Send is on screen').toBe(true);
+        expect(found.overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-question-send.png`) });
+      } finally {
+        await context.close();
+      }
+    });
 });
 
 describe('an open agenda item', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`draws the ask and its conversation, with no terminal or side panels (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        const problems: string[] = [];
-        tab.on('pageerror', error => problems.push(error.message));
-        try {
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          try {
-            await tab.waitForSelector('[data-fake-conversation] [data-embedded]', { timeout: 8_000 });
-          } catch (error) {
-            throw new Error(`the scene did not draw: ${String(error)}\n${problems.join('\n')}`);
-          }
-          await settled(tab);
-          const found = await tab.evaluate(() => ({
-            asked: document.body.textContent?.includes('Which fix should I apply?') === true,
-            chat: document.querySelector('[data-fake-conversation] [data-chat-messages]') !== null,
-            side: document.querySelectorAll('[data-slot="ferret.side"], [data-slot="ferret.toolbar"]').length,
-            passkey: document.body.textContent?.includes('passkey') === true,
-            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          }));
-          expect(found.asked, 'the ask is on the page').toBe(true);
-          expect(found.chat, 'its conversation is under it').toBe(true);
-          expect(found.side, 'no toolbar or side panels').toBe(0);
-          expect(found.passkey, 'nothing asks for a passkey').toBe(false);
-          expect(found.overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-open-item.png`) });
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`draws the ask and its conversation, with no terminal or side panels (${viewport.name}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      const problems: string[] = [];
+      tab.on('pageerror', error => problems.push(error.message));
+      try {
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        try {
+          await tab.waitForSelector('[data-fake-conversation] [data-embedded]', { timeout: 8_000 });
+        } catch (error) {
+          throw new Error(`the scene did not draw: ${String(error)}\n${problems.join('\n')}`);
+        }
+        await settled(tab);
+        const found = await tab.evaluate(() => ({
+          asked: document.body.textContent?.includes('Which fix should I apply?') === true,
+          chat: document.querySelector('[data-fake-conversation] [data-chat-messages]') !== null,
+          side: document.querySelectorAll('[data-slot="ferret.side"], [data-slot="ferret.toolbar"]').length,
+          passkey: document.body.textContent?.includes('passkey') === true,
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        expect(found.asked, 'the ask is on the page').toBe(true);
+        expect(found.chat, 'its conversation is under it').toBe(true);
+        expect(found.side, 'no toolbar or side panels').toBe(0);
+        expect(found.passkey, 'nothing asks for a passkey').toBe(false);
+        expect(found.overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-open-item.png`) });
+      } finally {
+        await context.close();
+      }
+    });
 });

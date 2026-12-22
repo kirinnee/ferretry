@@ -16,20 +16,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { buildViteScene, type ViteScene } from '../../support/vite-scene.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
-
-/**
- * The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly grid
- * (FY_VISUAL_GRID=full) draws both widths in both themes.
- */
-const sampledSizes = (sizes: readonly (readonly [number, number, string])[]) =>
-  cells(
-    sizes.flatMap(([width, height, label]) =>
-      (['light', 'dark'] as const).map(theme => ({ width, height, label, scheme: theme, theme })),
-    ),
-  );
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_HYPERMEDIA_SHOTS_DIR ?? '';
@@ -358,23 +347,24 @@ describe.skip('the family colours on the 3D stage (r2 review: every family edge 
 });
 
 describe('the pictures: the held animation and tabs beside the parts that draw', () => {
-  for (const { width, height, label, theme } of sampledSizes([
+  for (const [width, height, label] of [
     // Tall enough for the whole message (the log opens scrolled to its end, so the first lines would be cut off).
     [390, 1_900, '390'],
     [1_280, 1_300, '1280'],
-  ] as const))
-    it(`${label} ${theme}: shows the animation and the tabs as code, and draws the parts beside them`, async () => {
-      const { context, page, found, state } = await show(SHOWCASE, { width, height, theme: `studio-${theme}` });
-      if (shotsDir !== '') {
-        await mkdir(shotsDir, { recursive: true });
-        await page.screenshot({ path: join(shotsDir, `engines-${label}-${theme}.png`), fullPage: false });
-      }
-      await context.close();
-      expect(state.stages).toBe(0);
-      expect(state.shown).toContain(':::tabs');
-      expect(state.shown).toContain('array a: 5 2 8 1');
-      expect(found).toEqual({ csp: [], errors: [] });
-    }, 90_000);
+  ] as const)
+    for (const theme of ['light', 'dark'] as const)
+      it(`${label} ${theme}: shows the animation and the tabs as code, and draws the parts beside them`, async () => {
+        const { context, page, found, state } = await show(SHOWCASE, { width, height, theme: `studio-${theme}` });
+        if (shotsDir !== '') {
+          await mkdir(shotsDir, { recursive: true });
+          await page.screenshot({ path: join(shotsDir, `engines-${label}-${theme}.png`), fullPage: false });
+        }
+        await context.close();
+        expect(state.stages).toBe(0);
+        expect(state.shown).toContain(':::tabs');
+        expect(state.shown).toContain('array a: 5 2 8 1');
+        expect(found).toEqual({ csp: [], errors: [] });
+      }, 90_000);
 });
 
 /** A message over a pre-parse limit (fake data: a reading list of 60 links, all one paragraph). */
@@ -384,30 +374,31 @@ const LIMITED = [
 ].join('\n');
 
 describe('the plain-text fallback of a message over a pre-parse limit (r12 H11a)', () => {
-  for (const { width, height, label, theme } of sampledSizes([
+  for (const [width, height, label] of [
     // Tall enough for the whole message (the log opens scrolled to its end, so the note would be cut off).
     [390, 1_900, '390'],
     [1_280, 900, '1280'],
-  ] as const))
-    it(`${label} ${theme}: shows the message as text under its note, draws nothing, with 0 violations`, async () => {
-      const { context, page, found } = await show(LIMITED, { width, height, theme: `studio-${theme}` });
-      if (shotsDir !== '') {
-        await mkdir(shotsDir, { recursive: true });
-        await page.screenshot({ path: join(shotsDir, `plain-${label}-${theme}.png`), fullPage: false });
-      }
-      const drawn = await page.evaluate(() => ({
-        note: document.querySelector('[data-fy-plain-note]')?.textContent ?? null,
-        text: document.querySelector('pre.fy-hm-plain')?.textContent ?? '',
-        links: document.querySelectorAll('.fy-hm a').length,
-        docs: document.querySelectorAll('.dh-doc').length,
-        wide: document.documentElement.scrollWidth > window.innerWidth + 1,
-      }));
-      await context.close();
-      expect(drawn.note).toBe('shown as plain text');
-      expect(drawn.text).toBe(LIMITED);
-      expect(drawn.links).toBe(0);
-      expect(drawn.docs).toBe(0);
-      expect(drawn.wide).toBe(false);
-      expect(found).toEqual({ csp: [], errors: [] });
-    }, 90_000);
+  ] as const)
+    for (const theme of ['light', 'dark'] as const)
+      it(`${label} ${theme}: shows the message as text under its note, draws nothing, with 0 violations`, async () => {
+        const { context, page, found } = await show(LIMITED, { width, height, theme: `studio-${theme}` });
+        if (shotsDir !== '') {
+          await mkdir(shotsDir, { recursive: true });
+          await page.screenshot({ path: join(shotsDir, `plain-${label}-${theme}.png`), fullPage: false });
+        }
+        const drawn = await page.evaluate(() => ({
+          note: document.querySelector('[data-fy-plain-note]')?.textContent ?? null,
+          text: document.querySelector('pre.fy-hm-plain')?.textContent ?? '',
+          links: document.querySelectorAll('.fy-hm a').length,
+          docs: document.querySelectorAll('.dh-doc').length,
+          wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+        }));
+        await context.close();
+        expect(drawn.note).toBe('shown as plain text');
+        expect(drawn.text).toBe(LIMITED);
+        expect(drawn.links).toBe(0);
+        expect(drawn.docs).toBe(0);
+        expect(drawn.wide).toBe(false);
+        expect(found).toEqual({ csp: [], errors: [] });
+      }, 90_000);
 });

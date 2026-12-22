@@ -24,24 +24,8 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
-
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledModes = (entries: readonly Sized[]): readonly ('light' | 'dark')[] =>
-  (['light', 'dark'] as const).filter(mode => sampleGrid(entries).some(cell => cell.scheme === mode));
-const entriesFor = <Entry extends Sized>(entries: readonly Entry[], mode: 'light' | 'dark'): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.scheme === mode && cell.width === widthOf(entry)));
-};
 
 setDefaultTimeout(30_000);
 
@@ -237,9 +221,9 @@ const shoot = async (tab: Page, path: string): Promise<void> => {
 
 const FIELD = '.fy-composer-input-layer textarea, .fy-composer-input-layer [contenteditable="true"]';
 
-for (const mode of sampledModes(WINDOWS))
+for (const mode of ['light', 'dark'] as const)
   describe(`the compact composer (${mode})`, () => {
-    for (const size of entriesFor(WINDOWS, mode))
+    for (const size of WINDOWS)
       it(`at ${size.name}, empty: one packed row, the status line under it`, async () => {
         const { tab, close } = await open(size, mode);
         try {
@@ -350,9 +334,9 @@ for (const mode of sampledModes(WINDOWS))
       });
   });
 
-for (const mode of sampledModes([WINDOWS[1], TOUCH_1280]))
+for (const mode of ['light', 'dark'] as const)
   describe(`every composer control has 44px of usable hit area (${mode})`, () => {
-    for (const size of entriesFor([WINDOWS[1], TOUCH_1280], mode))
+    for (const size of [WINDOWS[1], TOUCH_1280])
       it(`at ${size.name}: the row's controls and the status line's buttons, inside the window`, async () => {
         const { tab, close } = await open(size, mode);
         try {
@@ -404,9 +388,9 @@ const area = async (size: (typeof WINDOWS)[number] | typeof TOUCH_1280, mode: 'l
   }
 };
 
-for (const mode of sampledModes([WINDOWS[0], WINDOWS[1], TOUCH_1280]))
+for (const mode of ['light', 'dark'] as const)
   describe(`the composer area is smaller than before #3359 (${mode})`, () => {
-    for (const size of entriesFor([WINDOWS[0], WINDOWS[1], TOUCH_1280], mode))
+    for (const size of [WINDOWS[0], WINDOWS[1], TOUCH_1280])
       it(`at ${size.name}, empty: shorter than before`, async () => {
         const { height } = await area(size, mode, false);
         expect(height, `the empty composer area (was ${BEFORE_3359[size.name].idle}px)`).toBeLessThan(

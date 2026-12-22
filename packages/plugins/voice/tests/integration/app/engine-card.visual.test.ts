@@ -12,24 +12,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 
 const packageRoot = import.meta.dir;
@@ -112,89 +94,85 @@ const shoot = async (tab: Awaited<ReturnType<typeof open>>['tab'], path: string)
 };
 
 describe('the engine cards', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const mode of schemesAt(VIEWPORTS, viewport)) {
-      it(`keeps every first-run card its fixed height (108 px, 58 px for the two with no bars), stacked one to a row, never wider than the screen (${viewport.name}, ${mode})`, async () => {
-        const { context, tab } = await open('short', viewport, mode);
-        await tab.waitForSelector('.fy-engine-card');
-        const boxes = await tab.locator('.fy-engine-card').evaluateAll(nodes =>
-          nodes.map(node => {
-            const box = node.getBoundingClientRect();
-            return {
-              height: Math.round(box.height),
-              left: Math.round(box.left),
-              top: Math.round(box.top),
-              right: box.right,
-            };
-          }),
-        );
-        expect(boxes.length).toBe(4);
-        expect(boxes.map(box => box.height)).toEqual([108, 108, 58, 58]);
-        // The first-run page is a stacked list (r11 O12): one card to a row, at every width.
-        expect(boxes.filter(box => box.top === boxes[0]?.top).length).toBe(1);
-        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        // No bar label or value is cut short with an ellipsis.
-        const clipped = await tab
-          .locator('[data-option-bar] > span:not([data-option-bar-track])')
-          .evaluateAll(nodes =>
-            nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent),
-          );
-        expect(clipped).toEqual([]);
-        // One tab stop for the whole group: the checked radio, and no other radio takes a Tab.
-        expect(await tab.locator('input[type="radio"]:checked').count()).toBe(1);
-        // The first-run bars are drawn by length alone (the page's text budget): no number beside a bar, and the one size a
-        // person sees is the Install button's, on every card that offers an install.
-        const numbered = await tab.locator('[data-option-bar-text]').count();
-        expect(numbered).toBe(0);
-        const disagree = await tab.locator('.fy-engine-card').evaluateAll(nodes =>
-          nodes.flatMap(node => {
-            const install = /\(([^)]+)\)/u.exec(node.querySelector('[data-state="idle"]')?.textContent ?? '')?.[1];
-            const offers = node.querySelector('[data-state="idle"]') !== null;
-            return offers && install === undefined ? [(node as HTMLElement).dataset.engine] : [];
-          }),
-        );
-        expect(disagree).toEqual([]);
-        // The install button is a full 44 px tall (the box itself, not a hit area around a small one).
-        const first = 'google-audio-transcriber';
-        const hit = await tab.locator(`.fy-engine-card[data-engine="${first}"] .fy-engine-mini`).evaluate(node => {
-          const after = getComputedStyle(node, '::after');
+  for (const { scheme: mode, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  )) {
+    it(`keeps every first-run card its fixed height (108 px, 58 px for the two with no bars), stacked one to a row, never wider than the screen (${viewport.name}, ${mode})`, async () => {
+      const { context, tab } = await open('short', viewport, mode);
+      await tab.waitForSelector('.fy-engine-card');
+      const boxes = await tab.locator('.fy-engine-card').evaluateAll(nodes =>
+        nodes.map(node => {
+          const box = node.getBoundingClientRect();
           return {
-            top: parseFloat(after.top),
-            bottom: parseFloat(after.bottom),
-            height: node.getBoundingClientRect().height,
+            height: Math.round(box.height),
+            left: Math.round(box.left),
+            top: Math.round(box.top),
+            right: box.right,
           };
-        });
-        expect(hit.height).toBeGreaterThanOrEqual(43.5);
-        // No card clips its own text: the card hides overflow, so a card whose content is taller than it shows a scroll height past it.
-        const cut = await tab
-          .locator('.fy-engine-card')
-          .evaluateAll(nodes =>
-            nodes
-              .filter(node => node.scrollHeight > node.clientHeight)
-              .map(node => (node as HTMLElement).dataset.engine),
-          );
-        expect(cut).toEqual([]);
-        if (shotsDir !== '') await shoot(tab, join(shotsDir, `after-short-${viewport.name}-${mode}.png`));
-        await context.close();
-      }, 60_000);
+        }),
+      );
+      expect(boxes.length).toBe(4);
+      expect(boxes.map(box => box.height)).toEqual([108, 108, 58, 58]);
+      // The first-run page is a stacked list (r11 O12): one card to a row, at every width.
+      expect(boxes.filter(box => box.top === boxes[0]?.top).length).toBe(1);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      // No bar label or value is cut short with an ellipsis.
+      const clipped = await tab
+        .locator('[data-option-bar] > span:not([data-option-bar-track])')
+        .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent));
+      expect(clipped).toEqual([]);
+      // One tab stop for the whole group: the checked radio, and no other radio takes a Tab.
+      expect(await tab.locator('input[type="radio"]:checked').count()).toBe(1);
+      // The first-run bars are drawn by length alone (the page's text budget): no number beside a bar, and the one size a
+      // person sees is the Install button's, on every card that offers an install.
+      const numbered = await tab.locator('[data-option-bar-text]').count();
+      expect(numbered).toBe(0);
+      const disagree = await tab.locator('.fy-engine-card').evaluateAll(nodes =>
+        nodes.flatMap(node => {
+          const install = /\(([^)]+)\)/u.exec(node.querySelector('[data-state="idle"]')?.textContent ?? '')?.[1];
+          const offers = node.querySelector('[data-state="idle"]') !== null;
+          return offers && install === undefined ? [(node as HTMLElement).dataset.engine] : [];
+        }),
+      );
+      expect(disagree).toEqual([]);
+      // The install button is a full 44 px tall (the box itself, not a hit area around a small one).
+      const first = 'google-audio-transcriber';
+      const hit = await tab.locator(`.fy-engine-card[data-engine="${first}"] .fy-engine-mini`).evaluate(node => {
+        const after = getComputedStyle(node, '::after');
+        return {
+          top: parseFloat(after.top),
+          bottom: parseFloat(after.bottom),
+          height: node.getBoundingClientRect().height,
+        };
+      });
+      expect(hit.height).toBeGreaterThanOrEqual(43.5);
+      // No card clips its own text: the card hides overflow, so a card whose content is taller than it shows a scroll height past it.
+      const cut = await tab
+        .locator('.fy-engine-card')
+        .evaluateAll(nodes =>
+          nodes.filter(node => node.scrollHeight > node.clientHeight).map(node => (node as HTMLElement).dataset.engine),
+        );
+      expect(cut).toEqual([]);
+      if (shotsDir !== '') await shoot(tab, join(shotsDir, `after-short-${viewport.name}-${mode}.png`));
+      await context.close();
+    }, 60_000);
 
-      it(`holds the height with every engine open and with one downloading (${viewport.name}, ${mode})`, async () => {
-        for (const view of ['all', 'downloading'] as const) {
-          const { context, tab } = await open(view, viewport, mode, viewport.phone ? 2_400 : viewport.height);
-          await tab.waitForSelector('.fy-engine-card');
-          if (view === 'all')
-            await tab.waitForFunction(() => document.querySelectorAll('.fy-engine-card').length === 4);
-          if (view === 'downloading') await tab.waitForSelector('[role="progressbar"]');
-          const heights = await tab
-            .locator('.fy-engine-card')
-            .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)));
-          expect(heights.filter(height => height !== 108 && height !== 58)).toEqual([]);
-          if (view === 'all') expect(heights.length).toBe(4);
-          if (shotsDir !== '') await shoot(tab, join(shotsDir, `after-${view}-${viewport.name}-${mode}.png`));
-          await context.close();
-        }
-      }, 60_000);
-    }
+    it(`holds the height with every engine open and with one downloading (${viewport.name}, ${mode})`, async () => {
+      for (const view of ['all', 'downloading'] as const) {
+        const { context, tab } = await open(view, viewport, mode, viewport.phone ? 2_400 : viewport.height);
+        await tab.waitForSelector('.fy-engine-card');
+        if (view === 'all') await tab.waitForFunction(() => document.querySelectorAll('.fy-engine-card').length === 4);
+        if (view === 'downloading') await tab.waitForSelector('[role="progressbar"]');
+        const heights = await tab
+          .locator('.fy-engine-card')
+          .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)));
+        expect(heights.filter(height => height !== 108 && height !== 58)).toEqual([]);
+        if (view === 'all') expect(heights.length).toBe(4);
+        if (shotsDir !== '') await shoot(tab, join(shotsDir, `after-${view}-${viewport.name}-${mode}.png`));
+        await context.close();
+      }
+    }, 60_000);
+  }
 
   it('opens the long text in place without changing the card height', async () => {
     const { context, tab } = await open('short', VIEWPORTS[0], 'light');

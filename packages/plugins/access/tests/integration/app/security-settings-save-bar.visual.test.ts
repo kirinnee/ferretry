@@ -11,24 +11,6 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(30_000);
 
 const packageRoot = import.meta.dir;
@@ -79,67 +61,68 @@ const VIEWPORTS = [
 ] as const;
 
 describe('the Security settings Save bar', () => {
-  for (const viewport of sampledEntries(VIEWPORTS))
-    for (const scheme of schemesAt(VIEWPORTS, viewport))
-      it(`covers no row at any scroll position (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        try {
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          await tab.waitForSelector('[data-security-save]', { timeout: 15_000 });
-          // The bar overlaps nothing at any scroll position: walk the page in steps and, at each, test the bar against every row.
-          const overlaps = await tab.evaluate(async () => {
-            const scroller = document.querySelector('[data-scene-scroll]') as HTMLElement;
-            const found: string[] = [];
-            const check = (at: number): void => {
-              const bar = (document.querySelector('[data-setting-savebar]') as HTMLElement).getBoundingClientRect();
-              for (const row of document.querySelectorAll('[data-security-settings] ul > li')) {
-                const box = row.getBoundingClientRect();
-                const across = Math.min(bar.bottom, box.bottom) - Math.max(bar.top, box.top);
-                if (across > 1) found.push(`${at}: ${(row.textContent ?? '').slice(0, 30)} (${Math.round(across)}px)`);
-              }
-            };
-            for (let at = 0; at <= scroller.scrollHeight; at += 60) {
-              scroller.scrollTo(0, at);
-              await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
-              check(at);
-            }
-            return found;
-          });
-          expect(overlaps).toEqual([]);
-          const bar = await tab.evaluate(() => {
-            const scroller = document.querySelector('[data-scene-scroll]');
-            scroller?.scrollTo(0, scroller.scrollHeight);
-            const box = (document.querySelector('[data-setting-savebar]') as HTMLElement).getBoundingClientRect();
-            const rows = [...document.querySelectorAll('[data-security-settings] ul > li')];
-            const last = rows.at(-1)?.getBoundingClientRect();
-            return {
-              position: getComputedStyle(document.querySelector('[data-setting-savebar]') as HTMLElement).position,
-              gap: box.top - (last?.bottom ?? 0),
-            };
-          });
-          expect(bar.position).toBe('static');
-          // Directly under the last row, with no room reserved between them.
-          expect(Math.abs(bar.gap)).toBeLessThanOrEqual(1.5);
-          if (shotsDir !== '') {
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-end.png`) });
-            await tab.evaluate(() => document.querySelector('[data-scene-scroll]')?.scrollTo(0, 0));
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-top.png`) });
-          }
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...viewport } of cells(
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`covers no row at any scroll position (${viewport.name}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      try {
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        await tab.waitForSelector('[data-security-save]', { timeout: 15_000 });
+        // The bar overlaps nothing at any scroll position: walk the page in steps and, at each, test the bar against every row.
+        const overlaps = await tab.evaluate(async () => {
+          const scroller = document.querySelector('[data-scene-scroll]') as HTMLElement;
+          const found: string[] = [];
+          const check = (at: number): void => {
+            const bar = (document.querySelector('[data-setting-savebar]') as HTMLElement).getBoundingClientRect();
+            for (const row of document.querySelectorAll('[data-security-settings] ul > li')) {
+              const box = row.getBoundingClientRect();
+              const across = Math.min(bar.bottom, box.bottom) - Math.max(bar.top, box.top);
+              if (across > 1) found.push(`${at}: ${(row.textContent ?? '').slice(0, 30)} (${Math.round(across)}px)`);
+            }
+          };
+          for (let at = 0; at <= scroller.scrollHeight; at += 60) {
+            scroller.scrollTo(0, at);
+            await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+            check(at);
+          }
+          return found;
+        });
+        expect(overlaps).toEqual([]);
+        const bar = await tab.evaluate(() => {
+          const scroller = document.querySelector('[data-scene-scroll]');
+          scroller?.scrollTo(0, scroller.scrollHeight);
+          const box = (document.querySelector('[data-setting-savebar]') as HTMLElement).getBoundingClientRect();
+          const rows = [...document.querySelectorAll('[data-security-settings] ul > li')];
+          const last = rows.at(-1)?.getBoundingClientRect();
+          return {
+            position: getComputedStyle(document.querySelector('[data-setting-savebar]') as HTMLElement).position,
+            gap: box.top - (last?.bottom ?? 0),
+          };
+        });
+        expect(bar.position).toBe('static');
+        // Directly under the last row, with no room reserved between them.
+        expect(Math.abs(bar.gap)).toBeLessThanOrEqual(1.5);
+        if (shotsDir !== '') {
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-end.png`) });
+          await tab.evaluate(() => document.querySelector('[data-scene-scroll]')?.scrollTo(0, 0));
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-top.png`) });
+        }
+      } finally {
+        await context.close();
+      }
+    });
 
   // The other half of the rule: while something is UNSAVED the bar sticks to the foot, so a long form never loses its Save.
   for (const viewport of VIEWPORTS)

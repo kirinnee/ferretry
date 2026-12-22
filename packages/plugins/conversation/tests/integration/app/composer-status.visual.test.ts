@@ -23,26 +23,6 @@ import { join } from 'node:path';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledSchemes = (entries: readonly Sized[], scheme: 'light' | 'dark') => {
-  const picked = sampleGrid(entries);
-  return (['light', 'dark'] as const).filter(each => picked.some(cell => cell.scheme === each) && each === scheme);
-};
-const sampledModes = (entries: readonly Sized[]): readonly ('light' | 'dark')[] =>
-  (['light', 'dark'] as const).filter(mode => sampleGrid(entries).some(cell => cell.scheme === mode));
-const entriesFor = <Entry extends Sized>(entries: readonly Entry[], mode: 'light' | 'dark'): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.scheme === mode && cell.width === widthOf(entry)));
-};
-
 setDefaultTimeout(30_000);
 
 const packageRoot = import.meta.dir;
@@ -162,9 +142,9 @@ const layout = async (tab: Page) =>
     };
   });
 
-for (const mode of sampledModes(WINDOWS))
+for (const mode of ['light', 'dark'] as const)
   describe(`the composer's row and status line (${mode})`, () => {
-    for (const size of entriesFor(WINDOWS, mode))
+    for (const size of WINDOWS)
       for (const usage of ['unknown', 'known', 'key'] as const)
         it(`at ${size.name}, usage ${usage}: one row of attach, text, send; the status line under it`, async () => {
           const { tab, close } = await open(size, mode, usage);
@@ -301,36 +281,37 @@ describe('the mic carries no heavy shadow in the loud theme families', () => {
 // L207a: the loud Antiposh look uppercases every control; a model's name is a name, not a shout, and capitals take more of a
 // phone's width than the chip has, so fewer letters would show before the ellipsis.
 describe('the model chip keeps the model name as it is written', () => {
-  for (const mode of sampledModes(WINDOWS))
-    for (const size of entriesFor(WINDOWS, mode))
-      it(`antiposh, ${mode}, ${size.name}: mixed case beside the context and quota readouts`, async () => {
-        const { tab, close } = await open(size, mode, 'known', 'antiposh');
-        try {
-          const seen = await tab.evaluate(() => {
-            const model = document.querySelector('[data-runtime-chip="model"]') as HTMLElement;
-            const label = model.querySelector('span') as HTMLElement;
-            return {
-              chip: getComputedStyle(model).textTransform,
-              label: getComputedStyle(label).textTransform,
-              shown: label.textContent,
-              quota: document.querySelector('.fy-composer-quota') !== null,
-            };
-          });
-          expect(seen.quota, 'the quota readout is beside it').toBe(true);
-          expect(seen.chip, 'the chip is not uppercased').toBe('none');
-          expect(seen.label, 'the name is not uppercased').toBe('none');
-          expect(seen.shown).toBe('claude-opus-5-5');
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-antiposh-chip.png`) });
-        } finally {
-          await close();
-        }
-      });
+  for (const { scheme: mode, ...size } of cells(
+    WINDOWS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+  ))
+    it(`antiposh, ${mode}, ${size.name}: mixed case beside the context and quota readouts`, async () => {
+      const { tab, close } = await open(size, mode, 'known', 'antiposh');
+      try {
+        const seen = await tab.evaluate(() => {
+          const model = document.querySelector('[data-runtime-chip="model"]') as HTMLElement;
+          const label = model.querySelector('span') as HTMLElement;
+          return {
+            chip: getComputedStyle(model).textTransform,
+            label: getComputedStyle(label).textTransform,
+            shown: label.textContent,
+            quota: document.querySelector('.fy-composer-quota') !== null,
+          };
+        });
+        expect(seen.quota, 'the quota readout is beside it').toBe(true);
+        expect(seen.chip, 'the chip is not uppercased').toBe('none');
+        expect(seen.label, 'the name is not uppercased').toBe('none');
+        expect(seen.shown).toBe('claude-opus-5-5');
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-antiposh-chip.png`) });
+      } finally {
+        await close();
+      }
+    });
 });
 
 // L7b: the keyboard opening on a phone steps the readouts aside, and the model chip went with them; the reader who wants a
 // different model mid-sentence had to close the keyboard (and lose their place) to reach it.
 describe('the model chip stays while the phone keyboard is open', () => {
-  for (const mode of sampledSchemes([390], 'light'))
+  for (const mode of ['light', 'dark'] as const)
     it(`${mode}: the chip is on screen under the draft, the draft is intact, the other readouts step aside`, async () => {
       const { tab, close } = await open(WINDOWS[1], mode, 'known');
       try {

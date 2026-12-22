@@ -16,24 +16,6 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneServerCommand, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
-/**
- * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
- * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
- */
-type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
-const widthOf = (entry: Sized): number =>
-  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
-const sampleGrid = (entries: readonly Sized[]) =>
-  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
-const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
-  const picked = sampleGrid(entries);
-  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
-};
-const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
-  sampleGrid(entries)
-    .filter(cell => cell.width === widthOf(entry))
-    .map(cell => cell.scheme);
-
 setDefaultTimeout(120_000);
 
 const scene = new URL('../../../../../app/tests/integration/fixtures/mobile-scene.tsx', import.meta.url).pathname;
@@ -80,53 +62,54 @@ const menuShown = (page: Page): Promise<boolean> =>
     );
   });
 
-for (const size of sampledEntries(WIDTHS))
-  for (const scheme of schemesAt(WIDTHS, size))
-    describe(`the chat header's Options button at ${size.name} ${scheme}`, () => {
-      it('opens its menu on a normal click, closes it again, and answers Enter and Space', async () => {
-        const context = await browser.newContext({
-          viewport: { width: size.width, height: size.height },
-          colorScheme: scheme,
-          deviceScaleFactor: size.phone ? 2 : 1,
-          hasTouch: size.phone,
-          isMobile: size.phone,
-        });
-        const page = await context.newPage();
-        page.setDefaultTimeout(15_000);
-        try {
-          await page.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${scheme}`, { timeout: 120_000 });
-          const options = page.getByRole('button', { name: 'Options', exact: true });
-          await options.waitFor({ timeout: 90_000 });
-          await expect(options.getAttribute('aria-expanded')).resolves.toBe('false');
-
-          await options.click();
-          await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
-          await page.waitForFunction(() => document.querySelector('[data-modes-body]') !== null);
-          await settled(page);
-          expect(await menuShown(page), 'the menu is on screen after a click').toBe(true);
-          if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${size.name}-${scheme}-open.png`) });
-
-          if (size.phone) await page.getByRole('button', { name: 'Close options' }).last().click();
-          else await options.click();
-          await expect(options.getAttribute('aria-expanded')).resolves.toBe('false');
-          await settled(page);
-          expect(await menuShown(page), 'the menu is gone after closing').toBe(false);
-          if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${size.name}-${scheme}-closed.png`) });
-
-          // The keyboard: Enter opens, Escape closes; Space opens again.
-          await options.focus();
-          await page.keyboard.press('Enter');
-          await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
-          await page.keyboard.press('Escape');
-          await expect(options.getAttribute('aria-expanded')).resolves.toBe('false');
-          await options.focus();
-          await page.keyboard.press('Space');
-          await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
-          // The phone's sheet slides up: the menu is on screen when it has arrived, not at the press.
-          for (let waited = 0; waited < 5_000 && !(await menuShown(page)); waited += 50) await page.waitForTimeout(50);
-          expect(await menuShown(page), 'Space opens the menu').toBe(true);
-        } finally {
-          await context.close();
-        }
+for (const { scheme, ...size } of cells(
+  WIDTHS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
+))
+  describe(`the chat header's Options button at ${size.name} ${scheme}`, () => {
+    it('opens its menu on a normal click, closes it again, and answers Enter and Space', async () => {
+      const context = await browser.newContext({
+        viewport: { width: size.width, height: size.height },
+        colorScheme: scheme,
+        deviceScaleFactor: size.phone ? 2 : 1,
+        hasTouch: size.phone,
+        isMobile: size.phone,
       });
+      const page = await context.newPage();
+      page.setDefaultTimeout(15_000);
+      try {
+        await page.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${scheme}`, { timeout: 120_000 });
+        const options = page.getByRole('button', { name: 'Options', exact: true });
+        await options.waitFor({ timeout: 90_000 });
+        await expect(options.getAttribute('aria-expanded')).resolves.toBe('false');
+
+        await options.click();
+        await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
+        await page.waitForFunction(() => document.querySelector('[data-modes-body]') !== null);
+        await settled(page);
+        expect(await menuShown(page), 'the menu is on screen after a click').toBe(true);
+        if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${size.name}-${scheme}-open.png`) });
+
+        if (size.phone) await page.getByRole('button', { name: 'Close options' }).last().click();
+        else await options.click();
+        await expect(options.getAttribute('aria-expanded')).resolves.toBe('false');
+        await settled(page);
+        expect(await menuShown(page), 'the menu is gone after closing').toBe(false);
+        if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${size.name}-${scheme}-closed.png`) });
+
+        // The keyboard: Enter opens, Escape closes; Space opens again.
+        await options.focus();
+        await page.keyboard.press('Enter');
+        await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
+        await page.keyboard.press('Escape');
+        await expect(options.getAttribute('aria-expanded')).resolves.toBe('false');
+        await options.focus();
+        await page.keyboard.press('Space');
+        await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
+        // The phone's sheet slides up: the menu is on screen when it has arrived, not at the press.
+        for (let waited = 0; waited < 5_000 && !(await menuShown(page)); waited += 50) await page.waitForTimeout(50);
+        expect(await menuShown(page), 'Space opens the menu').toBe(true);
+      } finally {
+        await context.close();
+      }
     });
+  });

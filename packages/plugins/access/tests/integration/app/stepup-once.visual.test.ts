@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -92,7 +92,7 @@ describe('Confirm it’s you says what one passkey covers', () => {
           // The machine's window is read after the first paint: wait until it has had its say.
           if (state === 'change')
             await tab.waitForFunction(text => document.body.innerText.includes(text), WINDOW_SENTENCE);
-          else await settled(tab);
+          else await tab.waitForTimeout(150);
           const text = await scope.innerText();
           const purpose = await tab.locator('[data-step-up-dialog] [id$="-purpose"]').innerText();
           if (state === 'import') {
