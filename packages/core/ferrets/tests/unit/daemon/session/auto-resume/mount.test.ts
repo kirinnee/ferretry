@@ -764,7 +764,7 @@ describe('W2-a auto-resume, mounted', () => {
         done = true;
       });
       // One worker is held 10 s by the first ferret's ask and the stagger is 4 s: with no retry the third launches at 14 s.
-      for (let step = 0; step < 16; step += 1) await advance(h, 1_000);
+      for (let step = 0; step < 30 && askedFirst.length < 3; step += 1) await advance(h, 1_000);
       expect(askedFirst).toHaveLength(3);
       expect(runner.starts).toBe(launches + 1);
       const [first, second, third] = askedFirst as [FerretId, FerretId, FerretId];

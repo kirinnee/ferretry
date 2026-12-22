@@ -37,15 +37,7 @@ wait	packages/core/asks/tests/unit/daemon/topics/round2.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round3.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round4.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round5.test.ts
-wait	packages/core/ferrets/tests/unit/app/files/address-file.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/context-actions-menu.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/ferret-list-sync.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/list-look.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/row-gesture.test.tsx
-wait	packages/core/ferrets/tests/unit/app/list/row-menu.test.tsx
 process	packages/core/ferrets/tests/unit/daemon/ferrets/launch-login-env.test.ts
-wait	packages/core/ferrets/tests/unit/daemon/moves/jobs-move.test.ts
-wait	packages/core/ferrets/tests/unit/daemon/registry/roster-load.test.ts
 process	packages/core/ferrets/tests/unit/daemon/session/filesystem/redacted-diff.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
 wait	packages/core/kernel/tests/unit/app/plugins/plugins-settings.test.tsx
