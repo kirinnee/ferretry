@@ -255,6 +255,37 @@ describe('what the reader gets', () => {
     expect(readMessage(times('[a](b) ', linkOpeners), 'p-')).not.toBeNull();
   });
 
+  it('readMessage does not apply the limits to a FILE: the worker budget and the cap decide', () => {
+    const over = times('[a](b) ', linkOpeners + 1);
+    expect(readMessage(over, 'p-', false, undefined, true)).not.toBeNull();
+    expect(readMessage(over, 'p-', false, undefined, false)).toBeNull();
+  });
+
+  it('says in one line why a FILE over the author cap is plain text, and says nothing for a chat message', async () => {
+    const big = `# Big\n\n${'x'.repeat(300_001)}`;
+    const file = await mount(
+      inShell(
+        <ReferenceSurfaceProvider surface={fixture().surface}>
+          <HypermediaProse text={big} fileKey="file:BIG.md" />
+        </ReferenceSurfaceProvider>,
+      ) as never,
+    );
+    expect(file.container.querySelector('[data-fy-plain-note]')?.textContent).toBe(
+      'Too large to format. Shown as text.',
+    );
+    expect(file.container.querySelector('pre.fy-hm-plain')?.textContent).toBe(big);
+    await file.unmount();
+    const chat = await mount(
+      inShell(
+        <ReferenceSurfaceProvider surface={fixture().surface}>
+          <HypermediaProse text={big} />
+        </ReferenceSurfaceProvider>,
+      ) as never,
+    );
+    expect(chat.container.querySelector('[data-fy-plain-note]')).toBeNull();
+    await chat.unmount();
+  });
+
   it('shows the whole message as text, with the note, and nothing drawn', async () => {
     const text = `# Not a heading\n\n${times('[a](b) ', linkOpeners + 1)}`;
     const { container, unmount } = await draw(text);
