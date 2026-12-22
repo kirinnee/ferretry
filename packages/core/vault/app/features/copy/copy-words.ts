@@ -35,6 +35,8 @@ export const SEND_NOTE = (name: string): string => `Use your passkey. The copy i
 export const SENT_NOTE = (name: string): string => `Sent and locked. Nothing is saved on ${name} yet.`;
 export const SAVE_NOTE = (accounts: number, name: string): string =>
   accounts > 0 ? `Use your passkey again to save it on ${name}.` : `Saves it on ${name}.`;
+/** While the save is on its way: leaving the Secrets page would lose the answer (docs/secrets.md). */
+export const KEEP_OPEN = 'Keep this page open until it is saved.';
 /** Said beside each press of a copy with accounts, and only there: what that press's passkey prompt shows (docs/secrets.md). */
 export const PROMPT_SHOWS_OTHER = (name: string): string => `The passkey prompt shows this fingerprint for ${name}:`;
 export const PROMPT_SHOWS_THIS = (name: string): string =>

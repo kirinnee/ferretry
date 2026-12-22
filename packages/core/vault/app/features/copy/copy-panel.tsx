@@ -111,7 +111,8 @@ function useHeld(target: DaemonReach | undefined) {
 /**
  * A copy whose save was on its way when the panel was closed. Closing must not lose its result, and opening the panel again must
  * not offer the same accounts as if nothing had happened: the section keeps the run in memory and the next opening shows it.
- * (It holds names and phases only; the sealed copy is already on its way and the run forgets it at the end.)
+ * (It holds names, phases and, until the save has an answer, the sealed copy, in memory only. After a cancelled passkey the sealed
+ * copy stays until the panel is opened again or the page is left; it is useless once its five minutes are over.)
  */
 interface KeptRun {
   readonly run: CopyRun;
@@ -219,10 +220,13 @@ export function CopyPanel({
               }),
         },
         choice.ask,
+        accountRows
+          .filter(row => choice.ask.accounts?.ids.includes(row.id) === true)
+          .map(({ id, title, seed }) => ({ id, title, seed })),
       ),
     );
     setStage('send');
-  }, [choice, target, machine, blocked, client, here, theirs]);
+  }, [choice, target, machine, blocked, client, here, theirs, accountRows]);
 
   const again = (): void => {
     setRun(undefined);
@@ -232,8 +236,8 @@ export function CopyPanel({
 
   const askedAccounts = run?.ask.accounts?.ids ?? [];
   const asked = run?.ask.names ?? [];
-  const titleOf = (id: string): string => accountRows.find(row => row.id === id)?.title ?? id;
-  const hasSeed = (id: string): boolean => accountRows.some(row => row.id === id && row.seed);
+  const titleOf = (id: string): string => run?.accounts.find(row => row.id === id)?.title ?? id;
+  const hasSeed = (id: string): boolean => run?.accounts.some(row => row.id === id && row.seed) === true;
 
   const ended =
     run !== undefined &&

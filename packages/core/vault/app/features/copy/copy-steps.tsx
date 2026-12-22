@@ -34,6 +34,7 @@ import {
   SHOW_ALL,
   SEEDS_TICK,
   SAVE_NOTE,
+  KEEP_OPEN,
   SEEDS_WHY,
   SEND_NOTE,
   SENT_NOTE,
@@ -466,7 +467,9 @@ export function SendStep({
           >
             2. Save on {machineName}
           </Button>
-          <span className="text-cell leading-base text-muted">{SAVE_NOTE(accounts, machineName)}</span>
+          <span className="text-cell leading-base text-muted">
+            {state.phase === 'saving' ? KEEP_OPEN : SAVE_NOTE(accounts, machineName)}
+          </span>
           {accounts > 0 ? <Fingerprint id={hereId} line={PROMPT_SHOWS_THIS(machineName)} /> : null}
         </li>
       </ol>
@@ -503,9 +506,10 @@ function NameList({ items }: { readonly items: readonly { readonly text: string;
           <span className={one.mono === true ? 'mono' : undefined}>{one.text}</span>
         </span>
       ))}
+      {more > 0 ? ' ' : null}
       {more > 0 ? (
         <span className="inline-flex items-center gap-1 whitespace-nowrap">
-          <span data-copy-more="">{` and ${more} more`}</span>{' '}
+          <span data-copy-more="">{`and ${more} more`}</span>{' '}
           <Button className="min-h-[44px]" onClick={() => setAll(true)} type="button" variant="quiet">
             {SHOW_ALL}
           </Button>

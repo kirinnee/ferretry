@@ -59,6 +59,13 @@ export interface ReadBack {
   readonly accounts: readonly string[] | undefined;
 }
 
+/** An account as the person ticked it: kept with the run, so a later step never needs this machine's list again to name it. */
+export interface AskedAccount {
+  readonly id: string;
+  readonly title: string;
+  readonly seed: boolean;
+}
+
 /** What the run needs from outside: the two machines' clients, how to press on the other one, and the clock. */
 export interface RunPorts {
   readonly here: VaultClient;
@@ -123,7 +130,12 @@ export class CopyRun {
   /** Set by {@link drop}: from then on nothing is sent, prompted, stored or drawn by this run. */
   #gone = false;
 
-  constructor(ports: RunPorts, ask: CopyAsk) {
+  constructor(
+    ports: RunPorts,
+    ask: CopyAsk,
+    /** The ticked accounts by title, as they were at Next. */
+    readonly accounts: readonly AskedAccount[] = [],
+  ) {
     this.#ports = ports;
     this.#ask = ask;
   }
@@ -198,7 +210,10 @@ export class CopyRun {
     if (this.#offer === undefined) {
       let offer: SecretImportOffer | undefined;
       try {
-        offer = await this.#ports.press(() => openImport(this.#ports.target, ends.here, this.#ask.names));
+        offer = await this.#ports.press(async () =>
+          // The unlock can outlive the panel: a run dropped meanwhile sends nothing.
+          this.#gone ? undefined : await openImport(this.#ports.target, ends.here, this.#ask.names),
+        );
       } catch (error) {
         if (this.#gone) return;
         const failure = failureOf(error);
@@ -266,7 +281,9 @@ export class CopyRun {
       this.#set({ phase: 'saving', openUntil: until });
       let result: SecretImportResult | undefined;
       try {
-        result = await this.#ports.press(() => fileImport(this.#ports.target, bundle));
+        result = await this.#ports.press(async () =>
+          this.#gone ? undefined : await fileImport(this.#ports.target, bundle),
+        );
       } catch (error) {
         if (this.#gone) return;
         const failure = failureOf(error);

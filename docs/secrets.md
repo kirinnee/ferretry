@@ -2029,7 +2029,7 @@ and accounts skipped (_already there, as X_).
   short list never looks complete. The daemon sends every name (256 at most, 64 characters each) and never cuts one.
 - **Pressing again, closing and leaving.** There is no _Start again_ while the save is on its way, and the 2FA tick turns off
   when the ticked accounts change, when a machine is picked and on _Start again_. Closing the panel while the save is on its way
-  does not lose its result: the Secrets page keeps that run (names and phase only) and the next opening shows it, not the
+  does not lose its result: the Secrets page keeps that run (names, phase and, until the save has an answer, the locked copy, in memory only) and the next opening shows it, not the
   choice screen. Navigating away from the Secrets page does lose it: **declared gap**, so look at the other machine's list before
   copying again. A run that is dropped (the panel closed in any other phase, or _Start again_) stays dropped: it sends nothing,
   asks for no unlock and stores nothing after any wait that was already on its way.
