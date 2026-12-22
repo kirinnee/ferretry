@@ -131,7 +131,7 @@ const client = {
         ],
       };
     if (route === 'GET /v1/logins/presets') return PROVIDER_PRESETS;
-    if (route === 'GET /v1/onboarding') return { harnesses: HARNESSES };
+    if (route === 'GET /v1/onboarding') return { steps: [], complete: false, setUp: false, harnesses: HARNESSES };
     if (route === 'GET /v1/runtimes/setup/scan') return SCAN;
     if (route === 'GET /v1/claude-code/update') return { installed: { state: 'ok', version: '2.1.0' } };
     if (route === 'GET /v1/codex/update') return { installed: { state: 'ok', version: '0.71.0' } };
