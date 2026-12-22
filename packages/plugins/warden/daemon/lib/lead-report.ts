@@ -139,6 +139,11 @@ export type LeadCause =
       readonly why: StopUnfinishedWhy;
     }
   | {
+      /** The started check (piece 24): the ferret has been `starting` far past a normal start. Lead-only; the Warden acted on nothing. */
+      readonly kind: 'slow_start';
+      readonly startingMin: number;
+    }
+  | {
       /** CI waits (piece 33): a check that hung, or a base that is broken. Lead-only: never put on the owner's list. */
       readonly kind: 'ci_wait';
       readonly why: CiWaitWhy;
@@ -180,6 +185,8 @@ export const causeDetail = (cause: LeadCause): unknown => {
       return cause.stopped;
     case 'finished':
       return cause.fact;
+    case 'slow_start':
+      return cause.startingMin;
     case 'move_rejected':
     case 'cannot_move':
     case 'stop_unfinished':
@@ -604,6 +611,19 @@ function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { ki
       };
 }
 
+function slowStartReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'slow_start' }>): LeadReport {
+  return {
+    kind: 'slow_start',
+    ferret,
+    happened: `${ferret.name} has been starting for ${cause.startingMin} min and has not become ready.`,
+    why: 'A start normally takes under two minutes; the login store or the harness may be busy or stuck. The Warden stopped and restarted nothing: a start that is only slow would run twice.',
+    options: [
+      { label: 'Wait a few more minutes if the login store is busy', commands: [] },
+      { label: 'Stop it and start it again if it is still not ready', commands: [stop(ferret)] },
+    ],
+  };
+}
+
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
@@ -631,6 +651,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return promptStuckReport(ferret);
     case 'stop_unfinished':
       return stopUnfinishedReport(ferret, cause);
+    case 'slow_start':
+      return slowStartReport(ferret, cause);
     case 'ci_wait':
       return ciWaitReport(ferret, cause);
   }

@@ -278,6 +278,25 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
+  it('should tell a slow start to the lead as a plain notice, and never reach the owner when nobody leads', async () => {
+    // Arrange
+    const led = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    const alone = harness([view({ id: 'child' })]);
+    const slow: LeadCause = { kind: 'slow_start', startingMin: 8 };
+
+    // Act
+    const outcome = await led.tell(request({ cause: slow, causeKey: 'starting:child@2026-12-22T08:00:00.000Z' }));
+    await alone.teller.tell(request({ cause: slow, causeKey: 'starting:child@2026-12-22T08:00:00.000Z' }));
+
+    // Assert
+    should(outcome).equal('lead');
+    should(led.nudges.map(sent => sent.lead)).eql(['boss']);
+    const record = Object.values(led.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_slow_start');
+    should(record?.unresolved).equal(false);
+    should(alone.notes).have.length(0);
+  });
+
   describe('a standing prompt is for the lead only', () => {
     const stuck: LeadCause = { kind: 'prompt_stuck', why: { code: 'standing' } };
     const standing = (episode = '1') => request({ cause: stuck, causeKey: `prompt:aaaaaaaaaaaaaaaa:${episode}` });

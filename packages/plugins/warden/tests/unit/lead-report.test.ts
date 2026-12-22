@@ -492,3 +492,21 @@ describe('the commands a lead is offered', () => {
     should(source).containEql("flag: '--conversation <choice>'");
   });
 });
+
+describe('what a lead is told about a start that is slow', () => {
+  it('should say how long, that nothing was stopped or restarted, and offer the lead a wait or a stop', () => {
+    // Arrange
+    const cause: LeadCause = { kind: 'slow_start', startingMin: 7 };
+
+    // Act
+    const report = buildLeadReport(WREN, cause);
+    const message = leadMessage(report);
+
+    // Assert
+    should(report.kind).equal('slow_start');
+    should(report.happened).equal('wren has been starting for 7 min and has not become ready.');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+    should(message).containEql('stopped and restarted nothing');
+    should(message).containEql('Wait a few more minutes');
+  });
+});
