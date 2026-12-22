@@ -767,6 +767,23 @@ test('a red perf tier makes an otherwise green night red, and says so in the iss
   expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
 });
 
+test('a red full-counts job makes an otherwise green night red, and says so in the issue', () => {
+  const t = setup();
+  greenNight(t);
+  const result = t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_FULL_RESULT: 'failure' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('full-count tests: failure');
+  expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
+});
+
+test('a green or skipped full-counts job changes nothing', () => {
+  for (const full of ['success', 'skipped', '']) {
+    const t = setup();
+    greenNight(t);
+    expect(t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_FULL_RESULT: full }).status).toBe(0);
+  }
+});
+
 test('a green or skipped perf tier changes nothing', () => {
   for (const perf of ['success', 'skipped', '']) {
     const t = setup();

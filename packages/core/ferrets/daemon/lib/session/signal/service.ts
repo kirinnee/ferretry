@@ -171,16 +171,19 @@ export class SessionSignalService {
   /**
    * Retires a finished session: evidence first, then the pane, then the verdict.
    *
-   * A `done` ON A RECORD THAT IS ALREADY STOPPED OR COMPLETED IS A REPLAY (a retry, a second delivery): it writes nothing
-   * and tells nobody, so one launch completes once. A new launch of the same session starts running again, so its own
-   * `done` is a new completion.
+   * A durable completion is a replay. A stopped launch may finish an interrupted write only when its durable end cause
+   * is `completed`: an owner's stop or another verdict must never be certified by a late done.
    */
   private async complete(target: SignalTarget, message: string | undefined): Promise<SignalTarget> {
-    if (target.status === 'completed' || target.status === 'stopped') return target;
+    if (target.finishedAt !== undefined) return target;
+    if (PROTECTED_SIGNAL_STATUSES.has(target.status) && target.endCause !== 'completed') return target;
     await this.ports.artifacts.writeSummary(target.id, message);
     await this.ports.artifacts.markDone(target.id, target.turn);
     await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'completion');
+    await this.ports.terminal.stop(target.id, 'completion', 'completed');
+    // The owner may have stopped it after the first read. Ferrets preserves that independent end cause.
+    const stopped = await this.require(target.id);
+    if (PROTECTED_SIGNAL_STATUSES.has(stopped.status) && stopped.endCause !== 'completed') return stopped;
     const done = await this.ports.repository.transition(target.id, {
       event: 'session.completed',
       status: 'completed',
@@ -206,7 +209,7 @@ export class SessionSignalService {
         promptReady: true,
       });
     await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'automode help protocol violation');
+    await this.ports.terminal.stop(target.id, 'automode help protocol violation', 'stopped');
     return await this.ports.repository.transition(target.id, {
       event: 'session.protocol_violation',
       status: 'failed',

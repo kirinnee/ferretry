@@ -34,6 +34,7 @@ import {
   readAccountsWithArchived,
   putSignIn,
   readLookAlike,
+  readGitAccounts,
   readHealth,
   removeAccount,
   removeSignIn,
@@ -43,18 +44,21 @@ import type { AccountOps } from './accounts-parts.tsx';
 import { AccountsScreen } from './accounts-screen.tsx';
 
 import type { AccountsHealth } from '../../../contract/routes/health.ts';
+import type { GitAccountsView } from '../../../contract/git-view.ts';
 
 interface Loaded {
   readonly list: AccountList;
   readonly lookAlike: readonly (readonly AccountId[])[];
   readonly defaults: DefaultsRead;
+  /** The Git accounts' public facts; absent when they could not be read (the list then draws none, and says nothing of them). */
+  readonly git: GitAccountsView | undefined;
 }
 
 const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 async function readAll(client: AccountsClient, pressed = false): Promise<Loaded> {
   const list = await readAccountsWithArchived(client, pressed ? { quiet: false } : {});
-  const [lookAlike, defaults] = await Promise.all([
+  const [lookAlike, defaults, git] = await Promise.all([
     readLookAlike(client).then(
       found => found.groups,
       () => [],
@@ -65,8 +69,12 @@ async function readAll(client: AccountsClient, pressed = false): Promise<Loaded>
         why: 'This daemon would not show accounts.yaml',
       }),
     ),
+    readGitAccounts(client, pressed ? { quiet: false } : {}).then(
+      found => (found.available ? found : undefined),
+      () => undefined,
+    ),
   ]);
-  return { list, lookAlike, defaults };
+  return { list, lookAlike, defaults, git };
 }
 
 export function AccountsSurface({
@@ -218,6 +226,7 @@ export function AccountsSurface({
       busy={busy}
       client={client}
       defaults={loaded.defaults}
+      git={loaded.git}
       error={error}
       list={loaded.list}
       health={health}

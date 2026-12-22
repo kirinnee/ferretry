@@ -6,6 +6,7 @@ import {
   BROWSER_SLICE,
   type CgroupHostFacts,
   FLEET_SLICE,
+  ferretSliceName,
   type FleetMemoryPort,
   type FleetSighting,
   parseCapFile,
@@ -20,7 +21,16 @@ import {
   userManagerPath,
 } from '../../lib/cgroups/index.ts';
 
-const text = async (path: string): Promise<string | undefined> => await readFile(path, 'utf8').catch(() => undefined);
+/** The two reads this adapter makes of the cgroup tree; a seam so a test can count them. */
+export interface CgroupFiles {
+  text(path: string): Promise<string | undefined>;
+  list(path: string): Promise<string[]>;
+}
+
+const hostFiles: CgroupFiles = {
+  text: async path => await readFile(path, 'utf8').catch(() => undefined),
+  list: async path => await readdir(path).catch(() => [] as string[]),
+};
 
 /** Pages are 4 KiB on every platform this runs on; `statm` counts pages. */
 const PAGE_BYTES = 4096;
@@ -32,37 +42,40 @@ const MAX_PROCESSES = 300;
  * (`.../user@UID.service/<product>_fleet.slice`; a dashed name nests as systemd nests it, see {@link sliceCgroupPath}), found from the daemon's own cgroup path.
  *
  * A slice that does not exist yet (nothing has launched) answers `undefined`, which is not an error.
+ *
+ * IT NEVER LISTS THE FOLDER. A ferret's slice outlives its ferret, so the folder can hold thousands; each look opens the
+ * slices named by `live` (the ferrets running now) and by the caller's `also`, and nothing else.
  */
 export class CgroupFleetMemory implements FleetMemoryPort {
   private readonly directory: string | undefined;
 
   constructor(
     private readonly host: CgroupHostFacts,
-    slice: string = FLEET_SLICE,
+    private readonly slice: string = FLEET_SLICE,
     cgroupRoot = '/sys/fs/cgroup',
     private readonly procRoot = '/proc',
+    /** The ids of the ferrets running now. A list that cannot be had is an empty one: the next look tries again. */
+    private readonly live: () => Promise<readonly string[]> = async () => [],
+    private readonly files: CgroupFiles = hostFiles,
   ) {
     const manager = host.ownCgroup === undefined ? undefined : userManagerPath(host.ownCgroup);
     this.directory = manager === undefined ? undefined : join(cgroupRoot, manager, ...sliceCgroupPath(slice));
   }
 
-  async read(): Promise<FleetSighting | undefined> {
+  async read(also: readonly string[] = []): Promise<FleetSighting | undefined> {
     if (this.directory === undefined) return undefined;
+    const text = async (path: string) => await this.files.text(path);
     const events = parseMemoryEvents((await text(join(this.directory, 'memory.events'))) ?? '');
     if (events === undefined) return undefined;
-    const names = await readdir(this.directory).catch(() => [] as string[]);
+    const running = await this.live().catch(() => [] as readonly string[]);
+    const names = [...new Set([...running.map(id => ferretSliceName(id, this.slice)), ...also])].filter(
+      name => sessionOfSlice(name) !== undefined || (name.startsWith(AGENT_SCOPE_PREFIX) && name.endsWith('.scope')),
+    );
     const localEvents = parseMemoryEvents((await text(join(this.directory, 'memory.events.local'))) ?? '');
     const browserEvents = parseMemoryEvents((await text(join(this.directory, BROWSER_SLICE, 'memory.events'))) ?? '');
-    const scopes = (
-      await Promise.all(
-        names
-          .filter(
-            name =>
-              sessionOfSlice(name) !== undefined || (name.startsWith(AGENT_SCOPE_PREFIX) && name.endsWith('.scope')),
-          )
-          .map(name => this.scope(name)),
-      )
-    ).filter((scope): scope is ScopeSighting => scope !== undefined);
+    const scopes = (await Promise.all(names.map(name => this.scope(name)))).filter(
+      (scope): scope is ScopeSighting => scope !== undefined,
+    );
     return {
       events,
       scopes,
@@ -75,20 +88,27 @@ export class CgroupFleetMemory implements FleetMemoryPort {
   async largest(scope: string): Promise<readonly TreeProcess[]> {
     if (this.directory === undefined) return [];
     const directory = join(this.directory, scope);
-    const children = (await readdir(directory).catch(() => [] as string[])).filter(name => name.endsWith('.scope'));
+    const children = (await this.files.list(directory)).filter(name => name.endsWith('.scope'));
     const lists = await Promise.all(
-      [directory, ...children.map(name => join(directory, name))].map(path => text(join(path, 'cgroup.procs'))),
+      [directory, ...children.map(name => join(directory, name))].map(path =>
+        this.files.text(join(path, 'cgroup.procs')),
+      ),
     );
     const pids = [...new Set(lists.flatMap(list => list?.split('\n').filter(Boolean) ?? []))];
     const processes = await Promise.all(
       pids.slice(0, MAX_PROCESSES).map(async (pid): Promise<TreeProcess | undefined> => {
         const [statm, cmdline] = await Promise.all([
-          text(join(this.procRoot, pid, 'statm')),
-          text(join(this.procRoot, pid, 'cmdline')),
+          this.files.text(join(this.procRoot, pid, 'statm')),
+          this.files.text(join(this.procRoot, pid, 'cmdline')),
         ]);
         const resident = Number(statm?.split(' ')[1]);
         if (!Number.isFinite(resident)) return undefined;
-        return { argv: (cmdline ?? '').replaceAll('\0', ' ').trim(), rssBytes: resident * PAGE_BYTES };
+        const parts = (cmdline ?? '').split('\0');
+        return {
+          argv: (cmdline ?? '').replaceAll('\0', ' ').trim(),
+          words: [parts[0] ?? '', parts[1]],
+          rssBytes: resident * PAGE_BYTES,
+        };
       }),
     );
     return processes
@@ -98,6 +118,7 @@ export class CgroupFleetMemory implements FleetMemoryPort {
 
   /** What the cgroup at `directory` really holds, read from its own files. A slice also has a swap cap. */
   private async caps(directory: string, swap: boolean): Promise<AppliedCaps> {
+    const text = async (path: string) => await this.files.text(path);
     const [high, max, swapMax, tasks, weight, cpuMax] = await Promise.all([
       text(join(directory, 'memory.high')),
       text(join(directory, 'memory.max')),
@@ -124,9 +145,10 @@ export class CgroupFleetMemory implements FleetMemoryPort {
     const directory = join(this.directory as string, name);
     // A configured slice can outlive its last scope. Only live child scopes make it a running ferret.
     if (sessionOfSlice(name) !== undefined) {
-      const children = await readdir(directory).catch(() => [] as string[]);
+      const children = await this.files.list(directory);
       if (!children.some(child => child.endsWith('.scope'))) return undefined;
     }
+    const text = async (path: string) => await this.files.text(path);
     const events = parseMemoryEvents((await text(join(directory, 'memory.events'))) ?? '');
     if (events === undefined) return undefined;
     const current = Number((await text(join(directory, 'memory.current')))?.trim());
