@@ -32,7 +32,7 @@ export interface CardActions {
 export const CardActionsContext = createContext<CardActions | undefined>(undefined);
 const useActions = (): CardActions => {
   const actions = useContext(CardActionsContext);
-  if (actions === undefined) throw new Error('A pack card is drawn outside its page');
+  if (actions === undefined) throw new Error('A pack box is drawn outside its page');
   return actions;
 };
 
