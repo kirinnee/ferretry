@@ -59,6 +59,36 @@ describe('the name rule a display reads', () => {
   });
 });
 
+describe('a credential word glued in any part of a name', () => {
+  it('hides a short value under DBPASSWORD_OLD, MYTOKEN_2 and GATEWAYTOKEN_VALUE', () => {
+    for (const name of ['DBPASSWORD_OLD', 'MYTOKEN_2', 'GATEWAYTOKEN_VALUE'])
+      expect(hiddenValue(name, '84719302')).toBe(true);
+  });
+  it('still hides a name that only ENDS in key (a stated false alarm: the mask over-hides)', () => {
+    expect(hiddenValue('PORTKEY', '84719302')).toBe(true);
+  });
+  it('leaves a value that only points at a secret, and a short value, readable', () => {
+    expect(hiddenValue('DBPASSWORD_OLD', '${secret:DB}')).toBe(false);
+    expect(hiddenValue('DBPASSWORD_OLD', '1')).toBe(false);
+  });
+});
+
+describe('a run assigned to a credential name is never left readable', () => {
+  const PASSPHRASE = 'correct-horse-battery-staple-correct-horse';
+  const texts = [`use password: ${PASSPHRASE}`, `x; password = "${PASSPHRASE}"`, `then apiKey => ${PASSPHRASE}`];
+  for (const reading of ['settings', 'words', 'show'] as const) {
+    it(`under the ${reading} reading, in a value and in a list item`, () => {
+      for (const text of texts) {
+        expect(hiddenValue('note', text, reading)).toBe(true);
+        expect(hiddenValue('note', [text], reading)).toBe(true);
+      }
+    });
+  }
+  it('leaves the same kebab words readable when nothing assigns them to a credential name', () => {
+    expect(hiddenValue('note', `use these words: ${PASSPHRASE}`, 'settings')).toBe(false);
+  });
+});
+
 describe('what each reading leaves readable', () => {
   const KEBAB = '--dangerously-bypass-approvals-and-sandbox';
   const PACKAGE = '@scope/server-sequential-thinking-extended-edition';

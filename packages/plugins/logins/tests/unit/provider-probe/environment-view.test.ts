@@ -252,3 +252,28 @@ describe('credentialEnvironmentView hides what the old logins rule hid', () => {
     should(text).containEql('plan');
   });
 });
+
+// masking-walk: a credential word glued in ANY part of a name hides a short value; PORTKEY is a stated false alarm.
+describe('credentialEnvironmentView reads a credential word glued in any part of a name', () => {
+  it('hides DBPASSWORD_OLD, MYTOKEN_2, GATEWAYTOKEN_VALUE and PORTKEY, and shows a plain name', () => {
+    // Act
+    const actual = credentialEnvironmentView(
+      login({
+        harness: 'claude',
+        env: {
+          DBPASSWORD_OLD: '84719302',
+          MYTOKEN_2: '84719302',
+          GATEWAYTOKEN_VALUE: '84719302',
+          PORTKEY: '84719302',
+          MODE: 'plan',
+        },
+      }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('84719302');
+    should(JSON.stringify(actual)).containEql('plan');
+  });
+});

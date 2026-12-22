@@ -129,3 +129,64 @@ describe('what an MCP server really names stays readable in its arguments, comma
     }
   });
 });
+
+describe('a run assigned to a credential name stays hidden in the settings entries and the Resolved view', () => {
+  const PASSPHRASE = 'correct-horse-battery-staple-correct-horse';
+  const bodies: readonly Record<string, unknown>[] = [
+    { note: `use password: ${PASSPHRASE}` },
+    { note: `x; password = "${PASSPHRASE}"` },
+    { note: `then apiKey => ${PASSPHRASE}` },
+    { note: [`use password: ${PASSPHRASE}`] },
+  ];
+  for (const body of bodies) {
+    it(`hides ${JSON.stringify(body).slice(0, 36)}`, () => {
+      // Arrange
+      const components = { settings: { base: { harness: 'claude', file: 'base.json' } } };
+      const parsed = model(components, ['settings/base']);
+
+      // Act
+      const entries = JSON.stringify(
+        componentCatalog(parsed, { ...FACTS, settingsBodies: { base: body } })
+          .kinds.flatMap(group => group.components)
+          .find(component => component.reference === 'settings/base')?.content,
+      );
+      const result = resolveProfile({ model: parsed, profile: 'p', harness: 'claude', settingsBodies: { base: body } });
+      if (!result.ok) throw new Error('expected a resolution');
+
+      // Assert
+      should(entries).not.containEql(PASSPHRASE);
+      should(JSON.stringify(resolvedEntries(result.resolved))).not.containEql(PASSPHRASE);
+    });
+  }
+});
+
+describe('one refused word withholds the whole list in the detail and in the Resolved view', () => {
+  const KEYLIKE = 'Zq8Xv3Lm9Pw2Rt7Yb4Nc6Hd1Jf5Kg0Sa';
+  const CAMEL = 'PostApiVVersionBookingCompleteIdWithBody';
+  const lists: readonly (readonly string[])[] = [
+    ['--note', KEYLIKE, '-H', 'X-Gateway-Token:', VALUE],
+    ['password', '=>', CAMEL],
+    ['db.password:', CAMEL],
+    ['cfg.secret', ':=', CAMEL],
+    ['-----BEGIN', 'PRIVATE', 'KEY-----'],
+  ];
+  for (const list of lists) {
+    it(`withholds ${JSON.stringify(list).slice(0, 44)} as flags and as arguments, in both views`, () => {
+      // Arrange
+      const flags = { settings: { base: { harness: 'claude', file: 'base.json', flags: [...list] } } };
+      const args = { mcp: { srv: { command: 'srv', args: [...list] } } };
+
+      // Act
+      const flagDetail = detailOf(flags, 'settings/base');
+      const argDetail = detailOf(args, 'mcp/srv');
+      const flagView = resolvedOf(flags, ['settings/base']);
+      const argView = resolvedOf(args, ['mcp/srv']);
+
+      // Assert — every view says the same thing: nothing of the list is shown.
+      should(flagDetail?.kind === 'settings' ? flagDetail.flagsWithheld : undefined).be.true();
+      should(argDetail?.kind === 'mcp' ? argDetail.argsWithheld : undefined).be.true();
+      for (const text of [JSON.stringify(flagDetail), JSON.stringify(argDetail), flagView, argView])
+        for (const raw of [KEYLIKE, CAMEL, VALUE, 'PRIVATE']) should(text).not.containEql(raw);
+    });
+  }
+});

@@ -8,6 +8,8 @@
  *     `writtenWithheld`, `commandWithheld`) and is not registered here;
  *  3. a production file that reaches for a piece of the old rule (`looksSecret`, `unnamedSecretRanges`, `findRawSecrets`, ...)
  *     and is not in the ledger below with its reason: a new place must say why it needs its own rule.
+ * One file is left out of the scan on purpose: `packages/core/kernel/host/config/shown-text.ts`. The kernel read mask has its own
+ * cutter and is routed through the rule by its own change, which registers it here; until then it is not walked.
  * What it does NOT catch: a new file or a new row that shows a value and asks no rule at all, and a new row in a registered
  * file whose field is not planted here. Contrast values (a model name, a path, a hash, a plain id) stay readable.
  *
