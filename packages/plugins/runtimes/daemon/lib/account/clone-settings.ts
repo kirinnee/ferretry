@@ -27,6 +27,7 @@ import {
   type CloneSettingsDecisions,
   type CloneSettingsDoc,
 } from '../../../contract/index.ts';
+import { HIDDEN_VALUE_TEXT, hiddenValue } from '@ferretry/std/credential-words';
 import { sha256Hex } from '../foreign.ts';
 import { z } from 'zod';
 import type { ConfigText } from '../ports.ts';
@@ -173,8 +174,12 @@ function canonical(value: unknown): string {
 
 const digestOf = (value: unknown): string => sha256Hex(canonical(value));
 
-/** A value as the screen shows it: configuration text, kept to a line or two. A `${secret:NAME}` stays a reference. */
-function display(value: unknown): string {
+/**
+ * A value as the screen shows it: configuration text, kept to a line or two. A `${secret:NAME}` stays a reference. A value
+ * the settings masking rule hides ({@link hiddenValue}, judged under its key) is replaced, never shown in part.
+ */
+function display(key: string, value: unknown): string {
+  if (hiddenValue(key, value, 'settings')) return HIDDEN_VALUE_TEXT;
   const text = typeof value === 'string' ? value : canonical(value);
   return text.length > 300 ? `${text.slice(0, 299)}…` : text;
 }
@@ -583,8 +588,8 @@ export function reviewCloneSettings(analysis: CloneSettingsAnalysis): CloneRevie
       key: row.key,
       outcome: row.outcome,
       ...(row.choice === undefined ? {} : { choice: row.choice }),
-      ...(row.mine === undefined ? {} : { mine: display(row.mine) }),
-      ...(row.theirs === undefined ? {} : { theirs: display(row.theirs) }),
+      ...(row.mine === undefined ? {} : { mine: display(row.key, row.mine) }),
+      ...(row.theirs === undefined ? {} : { theirs: display(row.key, row.theirs) }),
       ...(row.loosens === true ? { loosens: true } : {}),
     })),
   }));
