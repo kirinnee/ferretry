@@ -13,6 +13,7 @@ export {
   type WorkFolders,
   WorkFoldersPort,
 } from '@ferretry/kernel/contract';
+export * from './agent-control-save.ts';
 export * from './app-hooks.ts';
 export * from './callsign.ts';
 export * from './compaction-text.ts';
