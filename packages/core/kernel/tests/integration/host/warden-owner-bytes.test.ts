@@ -16,7 +16,7 @@ import golden from './fixtures/warden-status-owner-fix3.json';
  * Audit A fix 4: the owner's and an enrolled device's `GET /v1/warden/status` are BYTE FOR BYTE what they were before
  * the ferret projection existed. The golden bodies were captured from the audit-A fix 3 tip (a82d7fafe6) over this same
  * deterministic fixture: an empty Warden, then flags, actions, a blessing, a fingerprint, spawn and sweep times, a
- * target and a pack investigation, daily aggregates, a report and 55 Jev checks. `mcpOutdated` (#4123) is the one field added since. The owner is the admin bearer over the
+ * target and a pack investigation, daily aggregates, a report and 55 Jev checks. `mcpOutdated` (#4123) and the owner-only `notices` (#4278: the Warden's own open machine notices, read from Asks) are the fields added since. The owner is the admin bearer over the
  * stand-in admission's `ownerStanding` (the kernel cannot import Gate's daemon); the person is its `deviceStanding`. Both must also equal each other.
  */
 
@@ -99,6 +99,8 @@ test('audit A fix 4 the owner and a person read the same bytes the fix 3 tip ser
     const empty = await bodiesOf(host);
     expect(canonical(empty.owner)).toBe(JSON.stringify(golden.baseline));
     expect(empty.person).toBe(empty.owner);
+    // A person with the Warden capability reads the owner's whole view, the owner-only open notices included (docs/grants.md: the owner and an enrolled device read the whole fleet).
+    expect(JSON.parse(empty.person).notices).toEqual([]);
 
     const at = host.clock.now();
     const day = at.slice(0, 10);
@@ -188,6 +190,7 @@ test('audit A fix 4 the owner and a person read the same bytes the fix 3 tip ser
     const populated = await bodiesOf(host);
     expect(canonical(populated.owner)).toBe(JSON.stringify(golden.populated));
     expect(populated.person).toBe(populated.owner);
+    expect(JSON.parse(populated.person).notices).toEqual([]);
   } finally {
     await host.stop();
   }

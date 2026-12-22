@@ -46,6 +46,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
   const calls: SecretUseCommand[] = [];
   const files: Record<string, string | Uint8Array> = {};
   const modes: Record<string, number | undefined> = {};
+  const links: Record<string, string> = {};
   const audits: unknown[] = [];
   let reads = 0,
     closed = 0,
@@ -59,6 +60,10 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
       files[rel] = data;
       modes[rel] = mode;
     },
+    symlink: async (rel, target) => {
+      links[rel] = target;
+    },
+    anchored: (rel = '') => `/proc/1/fd/9/${rel}`,
     close: async () => {
       closed += 1;
     },
@@ -100,6 +105,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
     calls,
     files,
     modes,
+    links,
     audits,
     reads: () => reads,
     closed: () => closed,
@@ -209,7 +215,7 @@ describe('constrained npm account use', () => {
     expect(JSON.stringify([w.files, answer, w.audits, w.calls[0]?.command])).not.toContain(TOKEN);
     expect(w.closed()).toBe(1);
   });
-  test('refuses every Docker request before choosing an account or opening its token', async () => {
+  test('a daemon without the helper channel refuses every Docker request before choosing an account or opening its token', async () => {
     const w = world({
       accounts: {
         listing: async () => {
@@ -271,7 +277,14 @@ describe('constrained npm account use', () => {
     const p = world({
       folder: async () => {
         p.revoke();
-        return { path: '/scratch', makeDirectory: async () => {}, writeFile: async () => {}, close: async () => {} };
+        return {
+          path: '/scratch',
+          makeDirectory: async () => {},
+          writeFile: async () => {},
+          symlink: async () => {},
+          anchored: () => '/proc/1/fd/9',
+          close: async () => {},
+        };
       },
     });
     expect((await p.service.run('f1', run())).status).toBe('refused');

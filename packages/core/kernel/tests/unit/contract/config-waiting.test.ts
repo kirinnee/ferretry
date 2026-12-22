@@ -12,7 +12,7 @@ import {
 describe('the words of a save that is waiting for the owner (docs/config-files.md rule 3)', () => {
   test('the sentences come FIRST, then look-first and "all of it", then the way out', () => {
     expect(waitingChangeWords(['agents may now control Ferretry settings', 'turns simple mode off'], true)).toBe(
-      'A change is waiting: agents may now control Ferretry settings; turns simple mode off. Your change waits with it. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
+      'A change is waiting: “agents may now control Ferretry settings”; “turns simple mode off”. Your change waits with it. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
     );
     expect(waitingChangeWords(['a'])).not.toContain('Your change waits with it');
   });
@@ -33,7 +33,7 @@ describe('the words of a save that is waiting for the owner (docs/config-files.m
       joined: true,
     });
     expect(said).toBe(
-      'Wrote limits.yaml, but it is not in effect yet: a change in it was already waiting for you: agents may now control Ferretry settings. What you saved waits with it.\n  See what waits: fy config confirm\n  or take it out of limits.yaml and save again',
+      'Wrote limits.yaml, but it is not in effect yet: a change in it was already waiting for you: “agents may now control Ferretry settings”. What you saved waits with it.\n  See what waits: fy config confirm\n  or take it out of limits.yaml and save again',
     );
     expect(said).not.toContain('config confirm limits.yaml');
     expect(said.indexOf('agents may now control')).toBeLessThan(said.indexOf('config confirm'));
@@ -45,7 +45,7 @@ describe('the words of a save that is waiting for the owner (docs/config-files.m
 
   test('a status (nothing was written) names what waits first, too', () => {
     expect(waitingInTerminal({ file: 'plugins.yaml', binary: 'fy', sentences: ['turns work on'] })).toBe(
-      'config/plugins.yaml holds a change that is not in effect yet: turns work on.\n  See what waits: fy config confirm',
+      'config/plugins.yaml holds a change that is not in effect yet: “turns work on”.\n  See what waits: fy config confirm',
     );
     expect(waitingInTerminal({ file: 'plugins.yaml', binary: 'fy' })).toContain('not in effect yet.\n');
   });
@@ -69,7 +69,7 @@ describe('the words of a save that is waiting for the owner (docs/config-files.m
 describe('the words of a field save that IS in effect while somebody else’s change still waits', () => {
   test('"Saved" first, then WHAT waits, then look-first and "all of it" — never a command with a file', () => {
     expect(savedBesideWaitingWords(['agents may now control Ferretry settings'])).toBe(
-      'Saved, and in effect. A change is still waiting: agents may now control Ferretry settings. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
+      'Saved, and in effect. A change is still waiting: “agents may now control Ferretry settings”. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
     );
     expect(savedBesideWaitingWords([])).toBe('Saved, and in effect.');
     const terminal = savedBesideWaitingInTerminal({
@@ -78,7 +78,7 @@ describe('the words of a field save that IS in effect while somebody else’s ch
       sentences: ['agents may now control Ferretry settings'],
     });
     expect(terminal).toBe(
-      'limits.yaml also holds a change that is not in effect yet: agents may now control Ferretry settings.\n  See what waits: fy config confirm\n  or take it out of limits.yaml',
+      'limits.yaml also holds a change that is not in effect yet: “agents may now control Ferretry settings”.\n  See what waits: fy config confirm\n  or take it out of limits.yaml',
     );
     expect(terminal).not.toContain('config confirm limits.yaml');
     expect(terminal.indexOf('agents may now control')).toBeLessThan(terminal.indexOf('config confirm'));

@@ -48,7 +48,7 @@ function Findings({ title, lines }: { readonly title: string; readonly lines: re
 }
 
 /** `/d/<daemon>` for the machine the address bar is under (the page this panel is drawn on), or '' where it is under none. */
-const inMachine = (path: string): string => {
+export const inMachine = (path: string): string => {
   const pathname = (globalThis as { readonly location?: { readonly pathname?: string } }).location?.pathname ?? '';
   const match = /^\/d\/([^/]+)(?:\/|$)/u.exec(pathname);
   return match === null ? path : `/d/${match[1]}${path}`;

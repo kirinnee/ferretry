@@ -20,7 +20,7 @@
  */
 import { leadingFlags } from './leading.ts';
 
-export type EntrySlice = 'mcp-serve' | 'agent-stdio' | 'version' | 'full';
+export type EntrySlice = 'mcp-serve' | 'agent-stdio' | 'version' | 'docker-credential' | 'full';
 
 /** What `mcp serve` was asked with, for the slim root to refuse what it must. */
 export interface ServeInvocation {
@@ -78,7 +78,17 @@ export function acpInvocation(args: readonly string[]): AcpInvocation | undefine
   return { asOwner, rest };
 }
 
-export function entrySlice(args: readonly string[]): EntrySlice {
+/**
+ * `invokedAs` is the name the program was started under (handed in by the entry point) and `client` is the binary name: docker runs
+ * `docker-credential-<client>`, a link to this binary, and that name alone selects the helper slice — never an argument,
+ * so no `fy` command line can reach it.
+ */
+export function entrySlice(
+  args: readonly string[],
+  invoked?: { readonly as: string; readonly client: string },
+): EntrySlice {
+  if (invoked !== undefined && invoked.as.split('/').pop() === `docker-credential-${invoked.client}`)
+    return 'docker-credential';
   if (mcpServeInvocation(args) !== undefined) return 'mcp-serve';
   if (acpInvocation(args) !== undefined) return 'agent-stdio';
   const leading = leadingFlags(args);

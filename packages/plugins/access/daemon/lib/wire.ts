@@ -20,7 +20,6 @@ export {
   CAPABILITY_NAMES as DAEMON_CAPABILITIES,
   type CapabilityGrant,
   type CapabilityGrants,
-  CapabilityGrantsSchema,
   type CapabilityName as DaemonCapability,
   type CapabilityPresentation,
   DEVICE_ACTOR_PREFIX,

@@ -23,7 +23,15 @@ for (const json of [false, true])
     } as never);
     const code = await trash.build(context)['rm <paths...>']({ args: ['a', 'dirty'], options: { json } } as never);
     expect(code).toBe(1);
-    expect(calls).toEqual([['POST /v1/worktrees/trash', { body: { paths: ['/work/sub/a', '/work/sub/dirty'] } }]]);
+    expect(calls).toEqual([
+      [
+        'POST /v1/worktrees/trash',
+        {
+          body: { paths: ['/work/sub/a', '/work/sub/dirty'] },
+          headers: { 'x-fy-request-id': expect.stringMatching(/^[0-9a-f-]{36}$/u) },
+        },
+      ],
+    ]);
     if (json) expect(JSON.parse(out.join(''))).toEqual(answer);
     else {
       expect(out.join('')).toContain('/work/.fy-trash/batch/sub/a');

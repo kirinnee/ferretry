@@ -16,7 +16,7 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { instantFromEpochMs } from '@ferretry/std';
-import { type ContextAnalysis, type TimeAnalysis, TimeAnalysisSchema } from '../../contract/index.ts';
+import { type ContextAnalysis, type TimeAnalysis, TimeAnalysisSchema, TimeCallsSchema } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 
 const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
@@ -311,6 +311,23 @@ describe('GET /v1/ferrets/:ferretId/time over the real reader', () => {
     expect(await status(device('phone', ['fleet.use']))).toBe(200);
     expect(await status()).toBe(200);
     expect((await timeOf(h, 'lead', { from: '5', to: '5' })).status).toBe(400);
+    await h.stop();
+  });
+
+  test('Calls: a command left running is one run of its whole length, in Claude and in Codex, and no text leaves', async () => {
+    const h = await boot();
+    const callsOf = async (id: string) => await h.request('GET', `/v1/ferrets/${id}/time/calls`);
+    const claudeCalls = TimeCallsSchema.parse((await callsOf('lead')).json());
+    expect(claudeCalls.slowest.map(row => [row.tool, row.group, row.ms])).toEqual([['Bash', 'build', 88_000]]);
+    const codexCalls = TimeCallsSchema.parse((await callsOf('helper')).json());
+    expect(codexCalls.slowest.map(row => [row.group, row.ms])).toEqual([['build', 51_000]]);
+    // this host runs no call meter: every reading is absent and it says so
+    expect([claudeCalls.meter.state, claudeCalls.slowest[0]?.reading, claudeCalls.heaviest]).toEqual(['off', null, []]);
+    for (const text of ['Invented', 'bx1abc', 'nice bun', '/w'])
+      expect(JSON.stringify(claudeCalls)).not.toContain(text);
+    // who may read whose: a ferret reads its own lineage only
+    const as = { as: { ferret: 'helper' } } as never;
+    expect((await h.request('GET', '/v1/ferrets/lead/time/calls', as)).status).toBe(403);
     await h.stop();
   });
 });

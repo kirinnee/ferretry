@@ -47,12 +47,12 @@ export function MergingSection({
         options={MERGE_CHOICES.map(choice => ({ id: choice.value, title: choice.label, detail: choice.detail }))}
       />
       {waiting === null ? null : (
-        <div className="flex min-w-0 flex-wrap items-center gap-sm">
+        <div className="grid min-w-0 justify-items-start gap-xs">
           <p className="m-0 text-meta text-warn" role="status" data-merging-waiting={waiting}>
             {waitingChoiceWords(MERGE_CHOICES.find(choice => choice.value === waiting)?.label ?? waiting)}
           </p>
           {inForce === undefined ? null : (
-            <Button variant="ghost" size="sm" disabled={disabled} onClick={onKeep} data-merging-keep={inForce}>
+            <Button type="button" disabled={disabled} onClick={onKeep} data-merging-keep={inForce}>
               {`Keep ${MERGE_CHOICES.find(choice => choice.value === inForce)?.label ?? inForce}`}
             </Button>
           )}

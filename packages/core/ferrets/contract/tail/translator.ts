@@ -11,8 +11,9 @@ import type { TailGap, UnifiedRecord } from './unified.ts';
 
 /**
  * Where a translator stopped, opaque to everyone but that translator. It must survive a restart (persist as JSON).
- * A cursor must be a position, never carry harness text; an unfinished secret prefix inside an opaque cursor cannot
- * be detected. FT-8/FT-9 must keep their cursors position-only.
+ * A cursor is a position and counters, never harness text; an unfinished secret prefix inside an opaque cursor cannot
+ * be detected. FT-8/FT-9 keep their cursors position-only; the Claude one also holds at most 64 pairs of a tool call's id
+ * and the time Claude wrote that its command began (never the call's input), until the result comes.
  */
 export type TranslatorCursor = string;
 

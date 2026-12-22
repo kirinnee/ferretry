@@ -1669,3 +1669,80 @@ it('an owner fallback refused offline at its final Warden boundary returns its c
   should(h.stored()).eql(before);
   should(events).eql([]);
 });
+
+describe('a "login ended" notice once the login is signed in again', () => {
+  const MIN = 60_000;
+  /** A running ferret parked on login `a` (its row is saved with status running, as the walk saw): the lead was told and never reads it. */
+  const PARKED: LeadCause = {
+    kind: 'cannot_move',
+    from: 'a',
+    because: 'its login ended',
+    why: { code: 'parked', words: 'no other login can take it.', login: 'a-login', resumesItself: true },
+  };
+  async function parked(signedIn: { value: boolean | undefined | 'throws' }) {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss' })]);
+    h.ports.passiveRead = async () => 'unread';
+    h.ports.loginSignedIn = async () => {
+      if (signedIn.value === 'throws') throw new Error('logins unreadable');
+      return signedIn.value;
+    };
+    await h.tell(request({ cause: PARKED, causeKey: 'child-login-ended' }));
+    return h;
+  }
+
+  it('should send nothing from the 30-minute fallback once the login is signed in again', async () => {
+    const signedIn: { value: boolean | undefined | 'throws' } = { value: false };
+    const h = await parked(signedIn);
+    should(h.nudges).have.length(1);
+    h.advance(MIN);
+    await h.teller.reconcile();
+    signedIn.value = true;
+    h.advance(MIN);
+    await h.teller.reconcile();
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+    should(h.notes).have.length(0);
+    should(Object.values(h.stored()).map(record => record.payload?.unresolved)).eql([false]);
+  });
+
+  it('should still send the owner notice when the login stays ended', async () => {
+    const h = await parked({ value: false });
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).containEql('did not read its notice');
+  });
+
+  it('should keep the notice standing when the login cannot be read (never settled on a guess)', async () => {
+    for (const value of [undefined, 'throws'] as const) {
+      const h = await parked({ value });
+      h.advance(31 * MIN);
+      await h.teller.reconcile();
+      should(h.notes).have.length(1);
+    }
+  });
+
+  it('should send nothing once the ferret has stopped, whether or not the login is back', async () => {
+    const h = await parked({ value: false });
+    h.setFleet([view({ id: 'child', parent: 'boss', status: 'stopped' }), view({ id: 'boss' })]);
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    should(h.notes).have.length(0);
+  });
+
+  it('should leave a refused-resume notice alone: that ferret is stopped on purpose of the refusal and still needs its owner', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'stopped' }), view({ id: 'boss' })]);
+    h.ports.passiveRead = async () => 'unread';
+    h.ports.loginSignedIn = async () => true;
+    await h.tell(
+      request({
+        cause: { kind: 'cannot_move', from: 'a', because: 'x', why: { code: 'resume_refused', reason: 'no room' } },
+        causeKey: 'refused',
+      }),
+    );
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    should(h.notes).have.length(1);
+  });
+});

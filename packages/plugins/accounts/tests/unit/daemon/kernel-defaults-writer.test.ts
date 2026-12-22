@@ -58,7 +58,7 @@ describe('the accounts defaults writer beside a held edit (row 62)', () => {
     ]);
   });
 
-  it('should send the whole sections through writeAsOwner when nothing is held', async () => {
+  it('should send only the changed lines through writeAsOwner when nothing is held either', async () => {
     const { writer, calls } = portNoting(false, BEFORE);
 
     await writer.amend(file => ({ ...file, sites: { ...file.sites, 'a.example': 'three' } }), 'refuse');
@@ -66,13 +66,7 @@ describe('the accounts defaults writer beside a held edit (row 62)', () => {
     should(calls).deepEqual([
       {
         call: 'writeAsOwner',
-        edit: {
-          patch: {
-            sites: { 'a.example': 'three', 'b.example': 'two' },
-            projects: { p: { k: 'one' } },
-            folders: undefined,
-          },
-        },
+        edit: { patch: { sites: { 'a.example': 'three' } }, within: ['sites'] },
       },
     ]);
   });
@@ -128,5 +122,24 @@ describe('the accounts defaults writer says why the kernel refused a write', () 
     const error = await broken(writer.amend(file => file, 'refuse'));
 
     should(error.message).equal('accounts.yaml does not check, so it was not changed; fix it first');
+  });
+});
+
+describe('the docker sign-in line through the writer', () => {
+  it('should send the line only when this edit changed it, beside a held edit and not', async () => {
+    for (const held of [false, true]) {
+      const { writer, calls } = portNoting(held, BEFORE);
+      await writer.amend(file => ({ ...file, dockerSignIn: true }), 'refuse');
+      const edit = calls[0]!.edit as { patch: Record<string, unknown> };
+      should(edit.patch.dockerSignIn).equal(true);
+    }
+    const { writer, calls } = portNoting(false, { ...BEFORE, dockerSignIn: true });
+    await writer.amend(file => ({ ...file, sites: { 'a.example': 'three' } }), 'refuse');
+    should(Object.keys((calls[0]!.edit as { patch: object }).patch)).not.containEql('dockerSignIn');
+  });
+  it('should write an explicit false when it is turned off', async () => {
+    const { writer, calls } = portNoting(false, { ...BEFORE, dockerSignIn: true });
+    await writer.amend(file => ({ ...file, dockerSignIn: false }), 'refuse');
+    should((calls[0]!.edit as { patch: Record<string, unknown> }).patch.dockerSignIn).equal(false);
   });
 });

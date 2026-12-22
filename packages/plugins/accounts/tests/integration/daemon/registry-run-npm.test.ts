@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
@@ -209,6 +209,10 @@ beforeAll(async () => {
         writeFile: async (rel, data, mode) => {
           await writeFile(join(folder, rel), data, { mode });
         },
+        symlink: async (rel, target) => {
+          await symlink(target, join(folder, rel));
+        },
+        anchored: (rel = '') => join(folder, rel),
         close: async () => {
           await rm(folder, { recursive: true, force: true });
         },

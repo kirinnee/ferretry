@@ -68,6 +68,9 @@ const endedItself = (cause: StopCause, subject: StoppedSubject): boolean =>
 export const stoppedBy = (cause: StopCause, subject: StoppedSubject): string =>
   endedItself(cause, subject) ? 'self' : cause.actor.kind;
 
+/** One chip for a ferret whose end nobody chose: why it ended, in the sentence `fy status` says. */
+export const endedChip = (why: string): WardenChip => chip(`Ended: ${why}`, 'warn');
+
 /** One chip for a stopped ferret. By you and finishing are calm; by the Warden is a warning, since it acted alone. */
 export const stoppedChip = (cause: StopCause, subject: StoppedSubject): WardenChip =>
   chip(stoppedWords(cause, subject), cause.actor.kind === 'warden' ? 'warn' : 'pend');

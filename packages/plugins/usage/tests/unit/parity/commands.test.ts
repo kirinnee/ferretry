@@ -118,7 +118,7 @@ describe('fy login budget (was fy credential budget)', () => {
     expect(t.out[0]).toContain('60');
     // v4's line ends with where to see what it spent; what waits comes after, WHAT first and the command second.
     expect(t.out[0]).toContain('What it spent: `fy login check work`.');
-    expect(t.out[0]).toContain('holds a change that is not in effect yet: a limit goes up');
+    expect(t.out[0]).toContain('holds a change that is not in effect yet: “a limit goes up”');
     expect(t.calls.some(call => call.route === 'GET /v1/config/file')).toBe(false);
   });
 

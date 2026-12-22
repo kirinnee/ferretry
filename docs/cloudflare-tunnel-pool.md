@@ -145,7 +145,7 @@ curl --request PUT --header "Authorization: Bearer $OPERATOR_BEARER" \
 A deletion step Cloudflare refuses is retried on the next alarm; the tunnel stays counted against its
 account (and in `pendingDeletions`) until every step has succeeded. A pass deletes at most 8 tunnels
 and comes back a minute later for the rest. The Worker logs every failed step — what Cloudflare said,
-never a token — under the Worker's observability logs.
+never a token — to the console. Persisting these in Workers observability logs is disabled by default.
 
 ## Orphaned tunnels
 

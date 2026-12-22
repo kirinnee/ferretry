@@ -29,8 +29,8 @@ export interface FsCall {
   readonly route: string;
   readonly ferretId: string | undefined;
   readonly query: Readonly<Record<string, string>>;
-  /** `false` when the read was a person's press (a Retry); absent for a read the page made by itself. */
-  readonly quiet?: false;
+  /** `false` when the read was a person's press (a Retry), `true` for the page's own poll; absent for a read the page made by itself. */
+  readonly quiet?: boolean;
 }
 
 export const refusal = (status: number, code: string, message: string): DaemonCallError =>
@@ -43,7 +43,7 @@ export const fsClient = (fixture: () => FsFixture, calls: FsCall[] = []): Ferret
     init?: {
       readonly params?: Readonly<Record<string, string>>;
       readonly query?: Readonly<Record<string, string>>;
-      readonly quiet?: false;
+      readonly quiet?: boolean;
       readonly body?: unknown;
     },
   ): Promise<Answer> => {
@@ -52,7 +52,7 @@ export const fsClient = (fixture: () => FsFixture, calls: FsCall[] = []): Ferret
       route,
       ferretId: init?.params?.ferretId,
       query,
-      ...(init?.quiet === false ? { quiet: false as const } : {}),
+      ...(init?.quiet === undefined ? {} : { quiet: init.quiet }),
     });
     const path = query.path ?? '';
     const current = fixture();
@@ -72,6 +72,9 @@ export const fsClient = (fixture: () => FsFixture, calls: FsCall[] = []): Ferret
       const answer = table?.[path];
       if (answer instanceof Error) throw answer;
       const served = answer ?? { path, content: `contents of ${path}` };
+      // "Has it changed?": the machine leaves the text out while the version is the one the caller holds.
+      if (query.known !== undefined && served.version === query.known)
+        return { unchanged: true, version: served.version } as Answer;
       return { size: (served.content ?? '').length, ...served } as Answer;
     }
     if (route.endsWith('/fs/diff')) {

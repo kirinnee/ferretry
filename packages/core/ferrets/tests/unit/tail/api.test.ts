@@ -32,6 +32,17 @@ describe('the tail wire shapes', () => {
     expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(failed)))))).toEqual(failed);
   });
 
+  test('a tool result that says when its command began crosses and comes back the same', () => {
+    const row = {
+      recordId: 'r1',
+      version: { epoch: 1, seq: 4 },
+      kind: 'tool-result',
+      tool: { name: '', id: 't1' },
+      startedAt: '2026-12-22T09:00:00.250Z',
+    } as TailRecord;
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(row)))))).toEqual(row);
+  });
+
   test('a note and a row with every contract field cross and come back the same', () => {
     const row: TailRecord = {
       recordId: 't1',

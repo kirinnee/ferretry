@@ -148,6 +148,11 @@ compare_sets 'scripts/validate/*.sh entry points' "${tmp_dir}/validators-present
 compare_sets "${precommit} hook attributes" "${tmp_dir}/hooks-wired" \
   "${linting} hook inventory" "${tmp_dir}/hooks-documented" || status=1
 
+# Surface four: a validator `.ts` file that nothing runs. The `.sh` gates are compared above (one hook or CI line each); a `.ts`
+# one has no such row, so it is read from what reaches it (scripts/validate/unreached-validators.ts: the roots, the reach, the
+# few left out on purpose with a reason).
+bun scripts/validate/unreached-validators.ts || status=1
+
 cli_count="$(wc -l <"${tmp_dir}/cli-executable" | tr -d ' ')"
 cli_prose_count="$(<"${tmp_dir}/cli-prose-count")"
 if [ "${cli_count}" != "${cli_prose_count}" ]; then

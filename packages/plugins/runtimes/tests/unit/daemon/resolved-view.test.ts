@@ -110,6 +110,53 @@ describe('resolvedEntries', () => {
     });
   });
 
+  it('should apply the settings masking rule to the values it says, and show a value that rule leaves alone', () => {
+    // Arrange: obviously fake values.
+    const fakeKey = 'q7Zk3Vn9XbR2mTcYw5LpHs8JdF4aGe1UoN6iKtBxE0y=';
+    const plainRun = '/usr/local/share/themes/solarized-dark-high-contrast';
+    const model = modelWith(
+      { settings: { base: { harness: 'claude', file: 'base.json' }, over: { harness: 'claude', file: 'over.json' } } },
+      { p: { layers: ['settings/base', 'settings/over'] } },
+    );
+
+    // Act
+    const actual = resolvedEntries(
+      resolved({
+        model,
+        profile: 'p',
+        harness: 'claude',
+        settingsBodies: { base: { theme: fakeKey, font: plainRun }, over: { theme: 'dark' } },
+      }),
+    );
+
+    // Assert: the value is hidden as an overridden one, and it is nowhere in the output
+    should(entryOf(actual, 'settings', 'theme')).containDeep({
+      value: 'dark',
+      overridden: [{ value: HIDDEN, hidden: true }],
+    });
+    should(JSON.stringify(actual)).not.containEql(fakeKey);
+    should(entryOf(actual, 'settings', 'font')).containDeep({ value: plainRun });
+    should(entryOf(actual, 'settings', 'font').hidden).be.undefined();
+  });
+
+  it('should apply the settings masking rule to the winning settings value', () => {
+    // Arrange
+    const fakeKey = 'q7Zk3Vn9XbR2mTcYw5LpHs8JdF4aGe1UoN6iKtBxE0y=';
+    const model = modelWith(
+      { settings: { base: { harness: 'claude', file: 'base.json' } } },
+      { p: { layers: ['settings/base'] } },
+    );
+
+    // Act
+    const actual = resolvedEntries(
+      resolved({ model, profile: 'p', harness: 'claude', settingsBodies: { base: { theme: fakeKey } } }),
+    );
+
+    // Assert
+    should(entryOf(actual, 'settings', 'theme')).containDeep({ value: HIDDEN, hidden: true });
+    should(JSON.stringify(actual)).not.containEql(fakeKey);
+  });
+
   it('should say a model set the newest layer chose and the default it beat', () => {
     // Arrange
     const model = modelWith(
