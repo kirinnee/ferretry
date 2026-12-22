@@ -9,7 +9,10 @@ import {
   type AccountRecord,
   automaticKeysInOfferOrder,
   type LoginFieldRole,
+  type CopiedAccountsPart,
+  type CopiedFactor,
   type TwoFactorId,
+  type TwoFactorKeyRecord,
   sealedNamesOf,
   twoFactorKeySummaryOf,
 } from '../../contract/routes/index.ts';
@@ -86,6 +89,10 @@ const foldedUsername = (username: string): string => username.trim().normalize('
  * The plaintext side. Given only to the redactor and the input service; the directory holds its seal port and the
  * look-alike route its `lookAlike`. Nothing it answers leaves the daemon except into an input request's target.
  */
+/** The one sentence for an SSH key account that a copy would carry: true on both machines, and it says what to do instead. */
+export const sshKeyNotCopied = (ids: readonly string[]): string =>
+  `${ids.join(', ')} ${ids.length === 1 ? 'is an SSH key account' : 'are SSH key accounts'}: a private key never leaves the machine that holds it, so nothing was copied. Make a new key on the other machine and add its public half to your servers`;
+
 export class AccountVault implements AccountSealPort {
   private readonly documents: AccountDocuments;
 
@@ -249,6 +256,77 @@ export class AccountVault implements AccountSealPort {
     return (await this.documents.cipher.openAll({ [name]: entry })).get(name);
   }
 
+  /**
+   * THE ACCOUNTS PART OF A COPY TO ANOTHER MACHINE (W4-4b): the chosen accounts, opened, as the one plaintext the Vault's
+   * sealer then seals to the target machine. It never leaves this daemon in clear: the only caller seals it at once
+   * (`copy-accounts.ts`). A seed is opened only when `seeds` is true; recovery codes already crossed off are left behind, and
+   * so is everything an account keeps about how it was used (history, uses, observed facts, recipes, the switch).
+   */
+  async copyOut(ids: readonly AccountId[], seeds: boolean): Promise<CopiedAccountsPart> {
+    const { document } = await this.documents.read();
+    const missing = ids.filter(id => !Object.hasOwn(document.accounts, id));
+    if (missing.length > 0) throw new LoginEntryError('unknown_login', `there is no account ${missing.join(', ')}`);
+    const accounts = ids.map(id => [id, document.accounts[id] as AccountRecord] as const);
+    // A PRIVATE KEY NEVER TRAVELS, silently or otherwise: an SSH key account is refused by name before any value is opened.
+    const keys = accounts.filter(([, account]) => account.kind === 'ssh-key' || account.ssh !== undefined);
+    if (keys.length > 0) throw new LoginEntryError('invalid_change', sshKeyNotCopied(keys.map(([id]) => id)));
+    const wanted = accounts.flatMap(([, account]) => [
+      ...(account.seals.password === undefined ? [] : [account.seals.password]),
+      ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),
+      ...(account.recoveryCodes ?? []).flatMap(code => (code.usedAt === undefined ? [code.seal] : [])),
+      ...(account.note?.seal === undefined ? [] : [account.note.seal]),
+      ...(seeds
+        ? (account.factors ?? []).flatMap(key => (key.kind === 'totp' && key.seal !== undefined ? [key.seal] : []))
+        : []),
+    ]);
+    const sealed = await this.documents.readSealed();
+    const opened = await this.documents.cipher.openAll(
+      Object.fromEntries(
+        wanted.flatMap(name => (sealed.entries[name] === undefined ? [] : [[name, sealed.entries[name]] as const])),
+      ),
+    );
+    const value = (name: string): string => {
+      const text = opened.get(name);
+      if (text === undefined)
+        throw new LoginEntryError('no_such_field', 'an account has lost a value, so it cannot be copied');
+      return text;
+    };
+    return {
+      v: 1,
+      seeds,
+      accounts: accounts.map(([id, account]) => ({
+        id,
+        label: account.label,
+        kind: account.kind ?? 'login',
+        ...(account.username === undefined ? {} : { username: account.username }),
+        ...(account.seals.password === undefined ? {} : { password: value(account.seals.password) }),
+        ...(account.favourite === true ? { favourite: true as const } : {}),
+        ...(account.tags === undefined ? {} : { tags: [...account.tags] }),
+        // Sites only: a terminal place names THIS machine's short host name, which means nothing on another machine.
+        places: Object.values(document.signIns)
+          .filter(signIn => signIn.account === account.key && signIn.place.kind === 'site')
+          .map(signIn => signIn.place),
+        extras: (account.extras ?? []).map(field => ({
+          label: field.label,
+          sealed: field.seal !== undefined,
+          value: field.seal === undefined ? (field.value as string) : value(field.seal),
+        })),
+        recoveryCodes: (account.recoveryCodes ?? []).flatMap(code =>
+          code.usedAt === undefined ? [value(code.seal)] : [],
+        ),
+        ...(account.note === undefined
+          ? {}
+          : {
+              note: {
+                private: account.note.seal !== undefined,
+                text: account.note.seal === undefined ? (account.note.text as string) : value(account.note.seal),
+              },
+            }),
+        factors: (account.factors ?? []).map(copiedFactor(seeds ? value : undefined)),
+      })),
+    };
+  }
+
   async reseal(from: string, to: string): Promise<{ readonly iv: string; readonly ciphertext: string }> {
     const value = await this.open(from);
     if (value === undefined) throw new LoginEntryError('merge_refused', 'a sealed value to move is not there');
@@ -330,3 +408,25 @@ export class AccountVault implements AccountSealPort {
     );
   }
 }
+
+/** A 2FA key as it travels: its facts, and its seed only when `open` is given (the seeds tick) and Ferretry holds one. */
+const copiedFactor =
+  (open: ((seal: string) => string) | undefined) =>
+  (key: TwoFactorKeyRecord): CopiedFactor => {
+    if (key.kind === 'sms')
+      return { kind: 'sms', label: key.label, ...(key.endsWith === undefined ? {} : { endsWith: key.endsWith }) };
+    if (key.kind === 'email')
+      return { kind: 'email', label: key.label, ...(key.to === undefined ? {} : { to: key.to }) };
+    if (key.kind === 'push')
+      return { kind: 'push', label: key.label, ...(key.app === undefined ? {} : { app: key.app }) };
+    if (key.kind === 'security-key') return { kind: 'security-key', label: key.label };
+    return {
+      kind: 'totp',
+      label: key.label,
+      ...(key.issuer === undefined ? {} : { issuer: key.issuer }),
+      ...(key.accountName === undefined ? {} : { accountName: key.accountName }),
+      ...(open === undefined || key.seal === undefined || key.params === undefined
+        ? {}
+        : { seed: { value: open(key.seal), params: key.params } }),
+    };
+  };

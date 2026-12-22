@@ -7,7 +7,6 @@
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
 import type { AccountsHealth } from '../../contract/routes/health.ts';
-import { createHash } from 'node:crypto';
 import {
   CAPABILITIES,
   type CallerGovernance,
@@ -88,6 +87,7 @@ import {
   AccountSwitchUnknown,
   AccountSwitchArchived,
 } from '../lib/account-defaults.ts';
+import { accountDefaultSubject } from '../lib/account-default-subject.ts';
 import type { AccountVault } from '../lib/account-vault.ts';
 import { type AccountDirectory, type AccountListing, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
@@ -377,18 +377,6 @@ function widenRefusal(governance: CallerGovernance | undefined): ApiResponse | u
         { error: 'this device may not choose default accounts', code: grantRefusalCode(decision.refusal) },
         403,
       );
-}
-
-/**
- * The subject an `approve-account-default` proof is bound to: `ad_` and 24 hex digits of the SHA-256 of THIS default
- * (scope, place, key, account), so a proof for one line puts that line into effect and no other.
- */
-function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}` {
-  return subjectOf([change.scope, change.within ?? null, change.key, change.account]);
-}
-
-function subjectOf(parts: readonly unknown[]): `ad_${string}` {
-  return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
 }
 
 /**

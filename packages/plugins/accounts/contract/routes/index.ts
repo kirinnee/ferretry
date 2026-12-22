@@ -8,6 +8,7 @@ export * from './account-search.ts';
 export * from './accounts.ts';
 export * from './health.ts';
 export * from './common.ts';
+export * from './copy-accounts.ts';
 export * from './device-codes.ts';
 export * from './foreign.ts';
 export * from './grant-words.ts';
