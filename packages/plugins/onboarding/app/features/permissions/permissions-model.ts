@@ -8,6 +8,7 @@
  * config route and the shared one-key editor, so every other key and comment stays as it was. A harness this page does not
  * know has no file here and is simply not listed.
  */
+import type { ChoiceListOption } from '@ferretry/app';
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
 
 export type Mode = 'auto' | 'skip';
@@ -57,10 +58,48 @@ export function withMode(text: string, mode: Mode): string {
   return editConfigText(text, { ...now, permissionMode: mode }, now, undefined);
 }
 
-/** Ferretry's autonomous defaults are on exactly when every covered harness is set to Skip. */
-export const isAutonomous = (modes: Readonly<Record<string, Mode>>): boolean =>
-  Object.values(modes).every(mode => mode === 'skip');
+/** What "Keep ferrets within limits" means for each tool, in its own words (only the tools that were picked). */
+const LIMITS: Readonly<Record<string, string>> = {
+  'claude-code': 'Claude Code blocks what looks risky and sometimes asks you.',
+  codex: 'Codex changes files only in the project folder, and can ask you for more.',
+};
+/** Only Claude Code's checks can cost tokens, and only with an API key (the sentence says so itself, so it needs no read of the login). */
+const API_KEY_LINE = "With an API key, Claude's checks use some extra tokens.";
 
-/** Every covered harness set to one mode: what ticking (Skip) or unticking (Auto) the one box means. */
-export const allSetTo = (keys: readonly string[], mode: Mode): Readonly<Record<string, Mode>> =>
-  Object.fromEntries(keys.map(key => [key, mode] as const));
+/** The two choices, nothing ticked: the first (Auto) says what each picked tool does, the second (Skip) what it allows. */
+export const optionsOf = (harnesses: readonly PermissionHarness[]): readonly ChoiceListOption[] => [
+  {
+    id: 'auto',
+    title: 'Keep ferrets within limits',
+    value: [
+      ...harnesses.flatMap(harness => LIMITS[harness.key] ?? []),
+      ...(harnesses.some(harness => harness.key === 'claude-code') ? [API_KEY_LINE] : []),
+    ].join(' '),
+  },
+  {
+    id: 'skip',
+    title: 'Let ferrets act without asking',
+    value: 'They run every command without asking, even deleting files. Only on a machine you would let them wipe.',
+  },
+];
+
+/** What the files say now, for the closing page's row of a setup that was left before this question was answered. */
+export type Standing = 'skip' | 'auto' | 'mixed' | 'unknown';
+
+/** The files' modes as one standing: `unknown` when any file cannot be told (the row then says nothing rather than something untrue). */
+export function standingOf(modes: readonly (Mode | null)[]): Standing {
+  if (modes.length === 0 || modes.some(mode => mode === null)) return 'unknown';
+  if (modes.every(mode => mode === 'skip')) return 'skip';
+  if (modes.every(mode => mode === 'auto')) return 'auto';
+  return 'mixed';
+}
+
+/** The row's words: what IS, read from the files, never a fixed sentence. */
+export const standingWords = (standing: Standing): string | undefined =>
+  standing === 'skip'
+    ? 'Ferrets act without asking.'
+    : standing === 'auto'
+      ? 'Ferrets stay within limits.'
+      : standing === 'mixed'
+        ? 'Ferrets act without asking in some tools and stay within limits in others.'
+        : undefined;

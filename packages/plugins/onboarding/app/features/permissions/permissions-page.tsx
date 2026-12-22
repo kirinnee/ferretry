@@ -1,18 +1,20 @@
 /**
- * "PERMISSIONS": ONE page, ONE question for every harness the person picked, asked once in plain words with two choices:
- * "Let ferrets act without asking (recommended for your own machine)" (Skip: the harness's never-ask flag) or "Ask me before
- * risky actions" (Auto). The default, with no answer in a file, is Skip. A pick is NOT a write: only the footer's Next writes
- * (`step.commit`, contract rule 8), once per file that changed, against the etag it read; `Later` and Back never write. A file
- * the page cannot read safely (its text is withheld, it does not parse, or a change to it waits for the owner) shows its harness
- * as unknown, writes nothing and says where to change it. The dangerous-rm waiver is a separate Settings switch and is NOT
- * offered here.
+ * "HOW MUCH MAY FERRETS DO ALONE?": ONE page, ONE question for every harness the person picked, two choices and NOTHING chosen
+ * at first (a file that says nothing means Skip, owner !A525, but that is a default and not an answer): "Keep ferrets within
+ * limits" (Auto) or "Let ferrets act without asking" (Skip, the harness's never-ask flag). A person answers: the page has no
+ * "Skip for now" (the setup flow leaves it out) and the footer's Next is off until a choice is made, with three ways out so nobody
+ * is stuck: no file can be read or written (the page says which file and where to change it), or the save was held for the owner
+ * (the pick stays, the shared words say so and the next Next goes on); a failed read keeps "Try again". A pick is NOT a write: only
+ * the footer's Next writes (`step.commit`, contract rule 8), once per file that changed, against the etag it read; Back never writes.
+ * A file the page cannot read safely (its text is withheld, it does not parse, or a change to it waits for the owner) shows its
+ * harness as unknown, writes nothing and says where to change it. The dangerous-rm waiver is a separate Settings switch.
  */
-import { ChoiceList, type ChoiceListOption, StepDemo } from '@ferretry/app';
-import type { StepHost } from '@ferretry/kernel/contract';
+import { ChoiceList, StepDemo } from '@ferretry/app';
+import { HELD_SAVE_WORDS, type StepHost } from '@ferretry/kernel/contract';
 import { PermissionDemo } from '@ferretry/plugin-runtimes/import-kit';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
-import { type Mode, type PermissionHarness, allSetTo, isAutonomous, modeOf, withMode } from './permissions-model.ts';
+import { type Mode, type PermissionHarness, modeOf, optionsOf, withMode } from './permissions-model.ts';
 
 /** The route pair that reads and writes a config file (the kernel's: no plugin owns it). */
 export interface PermissionsFiles {
@@ -32,16 +34,6 @@ export interface ReadFile {
   readonly pending: boolean;
 }
 
-const OPTIONS: readonly ChoiceListOption[] = [
-  {
-    id: 'skip',
-    title: 'Let ferrets act without asking (recommended for your own machine)',
-    value: 'They run commands and change files with no prompt.',
-  },
-  { id: 'auto', title: 'Ask me before risky actions', value: 'They stop and ask first.' },
-];
-
-const HELD = 'Saved, but the owner has to confirm it before it takes effect. Press Next to go on.';
 const WAITING = 'A change to this file is waiting for your OK. Confirm or discard it in Settings › Files first.';
 
 /** What a harness's file said when the page read it: its mode, or why none can be told. */
@@ -66,12 +58,17 @@ export function PermissionsPage({
   files,
 }: {
   readonly step: StepHost | undefined;
-  /** The harnesses the person picked that have a permission mode (`coveredBy`). */
+  /** The harnesses the person picked that have a permission mode (\`coveredBy\`). */
   readonly harnesses: readonly PermissionHarness[];
   readonly files: PermissionsFiles;
 }): ReactNode {
   const [saved, setSaved] = useState<Readonly<Record<string, Saved>> | null>(null);
-  const [picked, setPicked] = useState<Readonly<Record<string, Mode>>>({});
+  /** The choice made on this page (one answer for every tool), \`null\` until a person makes it. */
+  const [picked, setPicked] = useState<Mode | null>(null);
+  /** The choice whose save was held for the owner: it stays shown, and Next goes on. */
+  const [kept, setKept] = useState<Mode | null>(null);
+  /** The files whose save was held: they wait for the owner now, which is not a file this page cannot read. */
+  const [heldFiles, setHeldFiles] = useState<readonly string[]>([]);
   /** Counts the presses of "Try again": each reads the files once more. */
   const [attempt, setAttempt] = useState(0);
   const host = useRef(step);
@@ -90,8 +87,14 @@ export function PermissionsPage({
     return Object.fromEntries(entries);
   }, [harnesses, files]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again asks for the read once more.
+  // A page with no tool that has a permission mode has nothing to ask: it passes itself over on mount, before it draws anything.
+  const none = harnesses.length === 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: \`attempt\` is how Try again asks for the read once more.
   useEffect(() => {
+    if (none) {
+      host.current?.notNeeded();
+      return;
+    }
     let current = true;
     void load().then(read => {
       if (!current) return;
@@ -101,37 +104,37 @@ export function PermissionsPage({
     return () => {
       current = false;
     };
-  }, [load, attempt]);
+  }, [load, attempt, none]);
 
-  const modeOfHarness = (key: string): Mode | null => {
-    const entry = saved?.[key];
-    return entry?.kind === 'mode' ? (picked[key] ?? entry.mode) : null;
-  };
-  const shown: Record<string, Mode> = {};
-  for (const harness of harnesses) {
-    const mode = modeOfHarness(harness.key);
-    if (mode !== null) shown[harness.key] = mode;
-  }
-  const writable = Object.keys(shown);
-  const autonomous = isAutonomous(shown);
+  const writable = harnesses.filter(harness => saved?.[harness.key]?.kind === 'mode');
+  const shown = picked ?? kept;
+  /** Next is on once a choice is made, and when there is nothing this page can read or write (nobody is stuck on it). */
+  const canGo = saved !== null && (shown !== null || writable.length === 0);
 
-  const pick = (mode: Mode): void => {
-    setPicked(allSetTo(writable, mode));
-  };
+  // The footer's Next waits for the answer: the page holds it with a disabled act that says Next (the ordinary Next comes back with the choice).
+  useEffect(() => {
+    if (saved === null) return;
+    host.current?.act?.(canGo ? null : { label: 'Next', disabled: true, onClick: () => undefined });
+  }, [saved, canGo]);
+  useEffect(() => () => host.current?.act?.(null), []);
 
-  // What Next saves follows the pick: nothing when every file already says what is shown.
+  // What Next saves follows the pick: nothing when every file already says what was picked.
   useEffect(() => {
     if (saved === null || host.current === undefined) return;
-    const changed = harnesses.filter(harness => {
-      const entry = saved[harness.key];
-      return entry?.kind === 'mode' && picked[harness.key] !== undefined && picked[harness.key] !== entry.mode;
-    });
+    const changed =
+      picked === null
+        ? []
+        : harnesses.filter(harness => {
+            const entry = saved[harness.key];
+            return entry?.kind === 'mode' && entry.mode !== picked;
+          });
     if (changed.length === 0) {
       host.current.commit(null);
       return;
     }
     host.current.commit(async () => {
       let held = false;
+      const waiting: string[] = [];
       for (const harness of changed) {
         const fresh = savedOf(
           await files.read(harness.file).catch((cause: unknown) => {
@@ -139,25 +142,37 @@ export function PermissionsPage({
           }),
         );
         if (fresh.kind !== 'mode') throw new Error(fresh.kind === 'unknown' ? WAITING : fresh.words);
-        const mode = picked[harness.key] as Mode;
         const outcome = await files
-          .write(harness.file, withMode(fresh.file.text, mode), fresh.file.etag)
+          .write(harness.file, withMode(fresh.file.text, picked as Mode), fresh.file.etag)
           .catch((cause: unknown) => {
             throw new Error(sentenceOf(cause));
           });
-        held ||= outcome === 'held';
+        if (outcome === 'held') {
+          held = true;
+          waiting.push(harness.key);
+        }
       }
       setSaved(await load());
-      setPicked({});
-      if (held) throw new Error(HELD);
+      if (held) {
+        // The pick stays shown and Next stays on: the change waits for the owner, and the next Next goes on without writing again.
+        setKept(picked);
+        setHeldFiles(current => [...current, ...waiting]);
+        setPicked(null);
+        throw new Error(HELD_SAVE_WORDS);
+      }
+      setPicked(null);
+      setKept(picked);
     });
   }, [harnesses, picked, saved, files, load]);
 
+  if (none) return null;
   if (saved === null)
     return <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>;
-  const first = harnesses.find(harness => shown[harness.key] !== undefined);
-  const skipping = harnesses.filter(harness => shown[harness.key] === 'skip');
-  const unreadable = harnesses.filter(harness => saved[harness.key]?.kind !== 'mode');
+  const first = harnesses.find(harness => saved[harness.key]?.kind === 'mode');
+  const skipping = shown === 'skip' ? writable : [];
+  const unreadable = harnesses.filter(
+    harness => saved[harness.key]?.kind !== 'mode' && !heldFiles.includes(harness.key),
+  );
   return (
     <div
       className="flex min-w-0 flex-col gap-3"
@@ -165,12 +180,12 @@ export function PermissionsPage({
       data-permissions-defaults=""
     >
       <ChoiceList
-        label="What should ferrets do before a risky action?"
+        label="How much may ferrets do alone?"
         mode="one"
         disabled={writable.length === 0}
-        groups={[{ id: 'permissions', label: 'Permissions', options: OPTIONS }]}
-        value={writable.length === 0 ? null : autonomous ? 'skip' : 'auto'}
-        onChange={next => pick(next as Mode)}
+        groups={[{ id: 'permissions', label: 'Permissions', options: optionsOf(harnesses) }]}
+        value={shown}
+        onChange={next => setPicked(next as Mode)}
       />
       {skipping.length === 0 ? null : (
         <div
@@ -178,15 +193,18 @@ export function PermissionsPage({
           role="note"
           data-permission-consequence="skip"
         >
-          <p className="m-0">
-            Runs every command without asking, even deleting files. Only on a machine you would let it wipe.
-          </p>
           {skipping.map(harness => (
             <p key={harness.key} className="m-0">
               {harness.label}: <code className="[overflow-wrap:anywhere]">{harness.flag}</code>
             </p>
           ))}
         </div>
+      )}
+      {heldFiles.length === 0 ? null : (
+        // The frame's own note clears when the page registers its (now empty) save again, so the words stay here: the shared ones, never our own.
+        <p className="m-0 text-cell text-warn" role="status" data-permissions-held="">
+          {HELD_SAVE_WORDS}
+        </p>
       )}
       {unreadable.map(harness => {
         const entry = saved[harness.key];
@@ -216,9 +234,9 @@ export function PermissionsPage({
           </p>
         );
       })}
-      {first === undefined ? null : (
+      {first === undefined || shown === null ? null : (
         <StepDemo>
-          <PermissionDemo tool={first.label} mode={shown[first.key] ?? 'skip'} />
+          <PermissionDemo tool={first.label} mode={shown} />
         </StepDemo>
       )}
     </div>

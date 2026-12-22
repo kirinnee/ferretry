@@ -1,11 +1,12 @@
 /**
- * THE "PERMISSIONS" PAGE: one question, two plain choices for every picked harness: "Let ferrets act without asking (recommended
- * for your own machine)" (Skip, the default) and "Ask me before risky actions" (Auto). A pick writes nothing until the footer's
- * Next runs the commit, which sets ONLY `permissionMode` in each file that changed.
+ * THE "PERMISSIONS" PAGE ("How much may ferrets do alone?"): one question, two choices, NOTHING chosen at first, and a person
+ * answers: the footer's Next is off until a choice is made, except when no file can be read or written (the page says which
+ * file and where to change it) or the save was held for the owner (the pick stays and Next goes on). A pick writes nothing until
+ * the footer's Next runs the commit, which sets ONLY `permissionMode` in each file that changed.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import type { StepHost } from '@ferretry/kernel/contract';
+import { HELD_SAVE_WORDS, type StepHost } from '@ferretry/kernel/contract';
 import { coveredBy, modeOf, withMode } from '../../../app/features/permissions/permissions-model.ts';
 import {
   type PermissionsFiles,
@@ -47,9 +48,12 @@ const machine = (texts: Record<string, ReadFile>, outcome: 'applied' | 'held' = 
 };
 
 const held: { save: (() => Promise<void>) | null } = { save: null };
+/** What the page told the footer about its Next (the last `act`): `null` is the ordinary Next, an act is a Next that waits. */
+const footer: { act: { label: string; disabled?: boolean } | null } = { act: null };
 
 const fakeStep = () => {
   held.save = null;
+  footer.act = null;
   const calls: string[] = [];
   const step = {
     ready: () => calls.push('ready'),
@@ -63,6 +67,10 @@ const fakeStep = () => {
       held.save = save;
     },
     busy: () => calls.push('busy'),
+    act: (spec: { label: string; disabled?: boolean } | null) => {
+      footer.act = spec;
+    },
+    say: () => undefined,
   } as unknown as StepHost;
   return { step, calls };
 };
@@ -77,6 +85,9 @@ const mountPage = async (files: PermissionsFiles, harnesses = BOTH) => {
 const root = (): HTMLElement => must(view?.container, 'page');
 const radio = (mode: 'auto' | 'skip'): HTMLInputElement =>
   must(root().querySelector<HTMLInputElement>(`[data-permissions-defaults] input[value="${mode}"]`), mode);
+
+/** Next is off (the page holds it with a disabled act) while no choice is made and a file could be written. */
+const nextIsOff = (): boolean => footer.act !== null && footer.act.disabled === true;
 
 describe('the permission mode of a config file', () => {
   it('reads the default (skip) from an empty file, the key when it is set and unknown for anything else', () => {
@@ -100,28 +111,31 @@ describe('the permission mode of a config file', () => {
   });
 });
 
-describe('Permissions: one question, two plain choices for every picked harness', () => {
-  it('asks once, in plain words, with Skip chosen by default, and writes nothing', async () => {
+describe('Permissions: one question, two choices for every picked harness, and a person answers', () => {
+  it('asks once in the final words with NOTHING chosen, holds Next, and writes nothing', async () => {
     const { files, writes } = machine({});
     const fake = await mountPage(files);
     const labels = [...root().querySelectorAll('[role="radiogroup"] label')].map(el => el.textContent);
     expect(labels).toEqual([
-      'Let ferrets act without asking (recommended for your own machine)They run commands and change files with no prompt.',
-      'Ask me before risky actionsThey stop and ask first.',
+      "Keep ferrets within limitsClaude Code blocks what looks risky and sometimes asks you. Codex changes files only in the project folder, and can ask you for more. With an API key, Claude's checks use some extra tokens.",
+      'Let ferrets act without askingThey run every command without asking, even deleting files. Only on a machine you would let them wipe.',
     ]);
-    expect(radio('skip').checked).toBe(true);
+    // A file that says nothing means Skip by default (owner !A525), but that is not an answer: nothing is ticked.
+    expect(radio('skip').checked).toBe(false);
     expect(radio('auto').checked).toBe(false);
+    expect(nextIsOff()).toBe(true);
     expect(fake.calls).toContain('ready');
     expect(held.save).toBeNull();
     expect(writes).toEqual([]);
   });
 
-  it('choosing "Ask me" sets Auto mode on every harness; the footer Next then writes ONLY permissionMode in both files', async () => {
+  it('a choice turns Next on; the footer Next then writes ONLY permissionMode in both files', async () => {
     const texts = { 'harness-claude-code.yaml': file('binary: claude\n'), 'harness-codex.yaml': file('') };
     const { files, writes } = machine(texts);
     await mountPage(files);
     await interact(async () => radio('auto').click());
     expect(radio('auto').checked).toBe(true);
+    expect(nextIsOff()).toBe(false);
     expect(writes).toEqual([]);
     expect(held.save).not.toBeNull();
     await interact(async () => held.save?.());
@@ -131,59 +145,111 @@ describe('Permissions: one question, two plain choices for every picked harness'
     ]);
   });
 
-  it('choosing "Let ferrets act" again before Next clears the commit, so Next writes nothing', async () => {
+  it('choosing "Let ferrets act" when the files already mean Skip writes nothing, and Next is on', async () => {
     const { files, writes } = machine({});
-    const fake = await mountPage(files);
-    await interact(async () => radio('auto').click());
+    await mountPage(files);
     await interact(async () => radio('skip').click());
     expect(radio('skip').checked).toBe(true);
+    expect(nextIsOff()).toBe(false);
     expect(held.save).toBeNull();
-    expect(fake.calls.at(-1)).toBe('commit:clear');
     expect(writes).toEqual([]);
   });
 
-  it('shows "Ask me" chosen when a file already says Auto, and "Let ferrets act" writes Skip to the file that said Auto', async () => {
+  it('a file that already says Auto is not a chosen answer: nothing is ticked, and "Let ferrets act" writes Skip to it', async () => {
     const { files, writes } = machine({ 'harness-codex.yaml': file('permissionMode: auto\n') });
     await mountPage(files);
-    expect(radio('auto').checked).toBe(true);
+    expect(radio('auto').checked).toBe(false);
+    expect(nextIsOff()).toBe(true);
     await interact(async () => radio('skip').click());
     await interact(async () => held.save?.());
     expect(writes.map(write => write.file)).toEqual(['harness-codex.yaml']);
     expect(writes[0]?.text).toBe('permissionMode: skip\n');
   });
 
-  it('covers only the harness that was picked', async () => {
+  it('covers only the harness that was picked, in its words', async () => {
     const { files } = machine({});
     await mountPage(files, coveredBy(['codex']));
-    expect(root().textContent).toContain('Codex:');
+    expect(root().textContent).toContain('Codex changes files only in the project folder');
     expect(root().textContent).not.toContain('Claude Code');
+    expect(root().textContent).not.toContain('API key');
   });
 
-  it('says a held write is saved but waits for the owner, and goes on after the next Next', async () => {
-    const { files } = machine({}, 'held');
+  it('names the real flag and what Skip allows once Skip is chosen', async () => {
+    const { files } = machine({});
     await mountPage(files);
-    await interact(async () => radio('auto').click());
-    await expect(held.save?.()).rejects.toThrow('the owner has to confirm');
+    expect(root().querySelector('[data-permission-consequence="skip"]')).toBeNull();
+    await interact(async () => radio('skip').click());
+    const note = must(root().querySelector('[data-permission-consequence="skip"]'), 'the warning');
+    expect(note.textContent).toContain('--dangerously-skip-permissions');
+    expect(note.textContent).toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 
-  it('writes nothing to a file it cannot read safely, and says where to change it', async () => {
+  it('(b) no file can be read or written: Next is on, and the page says which file and where to change it', async () => {
+    const { files, writes } = machine({
+      'harness-claude-code.yaml': file('permissionMode: yolo\n', { where: '/fy/config/harness-claude-code.yaml' }),
+      'harness-codex.yaml': file('permissionMode: yolo\n', { where: '/fy/config/harness-codex.yaml' }),
+    });
+    await mountPage(files);
+    expect(nextIsOff()).toBe(false);
+    expect(root().textContent).toContain('Change this at the machine: /fy/config/harness-claude-code.yaml');
+    expect(root().textContent).toContain('Change this at the machine: /fy/config/harness-codex.yaml');
+    expect(held.save).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it('one file unreadable: the other is still asked, Next waits for the choice, and only the readable one is written', async () => {
     const { files, writes } = machine({
       'harness-claude-code.yaml': file('permissionMode: yolo\n', { where: '/fy/config/harness-claude-code.yaml' }),
     });
     await mountPage(files);
+    expect(nextIsOff()).toBe(true);
     await interact(async () => radio('auto').click());
     await interact(async () => held.save?.());
     expect(writes.map(write => write.file)).toEqual(['harness-codex.yaml']);
     expect(root().textContent).toContain('Change this at the machine: /fy/config/harness-claude-code.yaml');
   });
 
-  it('names the real flag and what Skip allows while any harness skips', async () => {
-    const { files } = machine({});
+  it('(c) a held save says the shared words, keeps the pick ticked, keeps Next on, and the next Next goes on without writing again', async () => {
+    const { files, writes } = machine({}, 'held');
     await mountPage(files);
-    const note = must(root().querySelector('[data-permission-consequence="skip"]'), 'the warning');
-    expect(note.textContent).toContain('--dangerously-skip-permissions');
-    expect(note.textContent).toContain('--dangerously-bypass-approvals-and-sandbox');
-    expect(note.textContent).toContain('deleting files');
+    await interact(async () => radio('auto').click());
+    await expect(held.save?.()).rejects.toThrow(HELD_SAVE_WORDS);
+    await interact(async () => undefined);
+    expect(writes.length).toBe(2);
+    expect(radio('auto').checked).toBe(true);
+    expect(nextIsOff()).toBe(false);
+    expect(root().querySelector('[data-permissions-held]')?.textContent).toBe(HELD_SAVE_WORDS);
+    // The files now wait for the owner: that is the held save, not a file the page cannot read.
+    expect(root().querySelector('[data-permissions-unknown]')).toBeNull();
+    // Nothing is left to save: Next just goes on.
+    expect(held.save).toBeNull();
+  });
+
+  it('a save that fails keeps the pick and its error, and Next saves again', async () => {
+    let fail = true;
+    const base = machine({});
+    const files: PermissionsFiles = {
+      read: base.files.read,
+      write: async (...args) => {
+        if (fail) throw new Error('This machine did not answer.');
+        return await base.files.write(...args);
+      },
+    };
+    await mountPage(files);
+    await interact(async () => radio('auto').click());
+    await expect(held.save?.()).rejects.toThrow('did not answer');
+    expect(radio('auto').checked).toBe(true);
+    expect(nextIsOff()).toBe(false);
+    fail = false;
+    await interact(async () => held.save?.());
+    expect(base.writes.length).toBe(2);
+  });
+
+  it('passes itself over (notNeeded) when none of the picked tools has a permission mode', async () => {
+    const { files } = machine({});
+    const fake = await mountPage(files, []);
+    expect(fake.calls).toContain('notNeeded');
+    expect(fake.calls).not.toContain('ready');
   });
 });
 
@@ -215,8 +281,12 @@ describe('the page while it waits and when a read fails (B5-9)', () => {
     await mountPage(flaky, coveredBy(['claude-code']));
     const retry = must(root().querySelector<HTMLButtonElement>('[data-permissions-retry]'), 'Try again');
     expect(root().textContent).toContain('did not answer');
+    // Nothing can be read, so nothing can be chosen: Next is on (nobody is stuck), and Try again is still there.
+    expect(nextIsOff()).toBe(false);
     await interact(async () => retry.click());
     expect(reads).toBe(2);
     expect(root().querySelector('[data-permissions-retry]')).toBeNull();
+    // The read worked this time: the question is asked, and Next waits for the answer.
+    expect(nextIsOff()).toBe(true);
   });
 });
