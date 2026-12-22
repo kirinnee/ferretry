@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { vizTone } from '@ferretry/app/ui';
+import { useDataView, vizTone } from '@ferretry/app/ui';
 import type { ContextAnalysis, ContextCompaction } from '../../../contract/index.ts';
 import { axisTicks, clockText, tokensText } from './format.ts';
 import { placeCompactionLabels } from './compaction-labels.ts';
@@ -75,6 +75,7 @@ export function GrowthChart({
   readonly selected: string | undefined;
 }) {
   const [ref, width] = useWidth(analysis.growth.series.length > 0);
+  const cool = useDataView() === 'cool';
   const { growth, compactions, members } = analysis;
   if (growth.series.length === 0)
     return (
@@ -89,6 +90,12 @@ export function GrowthChart({
   const x = (t: number): number => PAD.left + ((t - t0) / (t1 - t0)) * (width - PAD.left - PAD.right);
   const y = (value: number): number => HEIGHT - PAD.bottom - (value / top) * (HEIGHT - PAD.top - PAD.bottom);
   const order = [...growth.series].sort((a, b) => Number(a.ferret === selected) - Number(b.ferret === selected));
+  // Cool: the only line, or the chosen ferret's, gets a soft fill; with several lines and none chosen there is none.
+  const filled = cool
+    ? growth.series.length === 1
+      ? growth.series[0]
+      : growth.series.find(series => series.ferret === selected)
+    : undefined;
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map(share => t0 + share * (t1 - t0));
   const nameOf = (id: string): string => members.find(member => member.id === id)?.name ?? id;
   const colourOf = (id: string): string => colourOfFerret(analysis, id);
@@ -147,6 +154,14 @@ export function GrowthChart({
             )}
           </g>
         ))}
+        {filled === undefined ? null : (
+          <path
+            d={`${stairs(filled.points, x, y)}V${String(y(0))}H${String(x(filled.points[0]?.[0] ?? t0))}Z`}
+            fill={colourOf(filled.ferret)}
+            fillOpacity={0.12}
+            stroke="none"
+          />
+        )}
         {order.map(series => (
           <path
             key={series.ferret}

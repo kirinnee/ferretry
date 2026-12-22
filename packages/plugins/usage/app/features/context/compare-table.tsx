@@ -1,4 +1,6 @@
-import { COMPARE_METRICS, type ContextAnalysis } from '../../../contract/index.ts';
+import type { COMPARE_METRICS, ContextAnalysis } from '../../../contract/index.ts';
+import { useDataView } from '@ferretry/app/ui';
+import { CompareRadar } from './compare-radar.tsx';
 import { percentText, tokensText, usdText } from './format.ts';
 
 type MetricKey = (typeof COMPARE_METRICS)[number];
@@ -21,6 +23,7 @@ const place = (value: number, low: number, high: number): number => {
  * five ended packs there is no middle, and the view says so instead of drawing a range.
  */
 export function CompareTable({ analysis }: { readonly analysis: ContextAnalysis }) {
+  const cool = useDataView() === 'cool';
   const { compare } = analysis;
   if (compare.status === 'not-enough')
     return (
@@ -31,6 +34,7 @@ export function CompareTable({ analysis }: { readonly analysis: ContextAnalysis 
     );
   return (
     <div data-context-compare="">
+      {cool ? <CompareRadar compare={compare} scope={analysis.scope} /> : null}
       <table className="ctx-t ctx-narrow">
         <thead>
           <tr>
