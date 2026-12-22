@@ -147,6 +147,8 @@ describe('the diff scratch over the kernel’s scratch folder', () => {
         void log.push(`file ${rel} ${String(mode?.toString(8))} ${String(data.length)}`),
       symlink: async (rel, target) => void log.push(`link ${rel} -> ${target}`),
       readFile: async () => new Uint8Array(),
+      identify: async () => ({ kind: 'directory' as const, dev: 0n, ino: 0n, ctimeNs: 0n }),
+      anchored: rel => (rel === undefined ? '/scratch/1' : `/scratch/1/${rel}`) as FencedPath,
       close: async () => {
         closed = true;
       },

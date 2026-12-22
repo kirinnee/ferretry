@@ -4,23 +4,60 @@ import type { BoundProgram } from './paths.ts';
 
 /**
  * A one-shot, peer-attested channel from the daemon to ONE helper program that a child of ours starts (docker's
- * credential helper). Only for a manifest with `permissions.helperChannel`, and only one plugin may hold that.
+ * credential helper). Only for a manifest with `permissions.helperChannel`, and only one plugin may hold that. Linux only:
+ * on macOS {@link HelperChannelPort.open} refuses (`linux_only`).
  *
- * The daemon accepts connections on a `0600` Unix socket inside a kernel scratch folder and gives bytes to a peer only
- * when the KERNEL says, about that peer, that it is: this user's, a direct child of the exact process the caller named
- * with {@link HelperChannel.parent}, the same live process (its start time has not changed), running the bound helper
- * program, with no loader injection in its environment; then the request must be exactly `get` for the approved server,
- * within the delivery cap, while the channel is open. Every fact is read by the kernel (`SO_PEERCRED` /
- * `LOCAL_PEERPID` for the pid, `/proc` or `ps` for the rest), never claimed by the peer. A check that fails, or that
- * cannot be made, REFUSES: nothing falls back, and the refusal is recorded by reason code only.
+ * WHY A SEALED FOLDER AND NOT A CHALLENGE TO THE HELPER. The token goes to the connection of a process the kernel names.
+ * What a kernel fact cannot say is what that process did BEFORE it was looked at: a program put in the helper's place
+ * could set up its own standard output, or hold the other end of the connection, and then run the genuine helper (the
+ * pid, the parent and the start time all survive an `exec`). The argument that closes it:
+ *
+ *   IF nothing docker could start was changed from before docker started until the bytes are written, THEN the process
+ *   docker started IS the genuine helper from its first instruction, so it opened its own connection, and its output
+ *   goes to docker, because docker is the one that chose it.
+ *
+ * "Nothing docker could start" is the run folder, and it is held, recorded and checked as follows ({@link HelperChannel.seal}):
+ * the daemon holds the run folder's descriptor, and docker is given every path THROUGH that descriptor
+ * (`ScratchDirectory.anchored`), so renaming or swapping the folder's own name or any folder above it changes nothing docker
+ * resolves. After the caller's last write the channel records device, inode and change-time (nanoseconds) of the folder, each
+ * directory, the helper entry and each file, THEN checks what is there (the entry is a link to the bound program, the
+ * file has the expected bytes), and returns only once the clock tick of the recorded times has passed, so a later change
+ * is always stamped with a later time. Before the bytes are written (and at the first look of every connection) the same
+ * facts are read again; any difference refuses with `folder`. A swap and swap-back moves a change time, so it is seen.
+ *
+ * ASSUMPTIONS, stated because the argument rests on them: (1) the filesystem stamps a change time on every rename,
+ * link, unlink and write, with a clock that is not behind the clock this process reads by more than the tick waited
+ * for (20 ms); (2) the folder's contents are changed only through names inside it, never by writing to the daemon's own
+ * memory or descriptors (a same-user process that can do that has the token without this channel: the declared
+ * same-user limit in `docs/secrets.md`); (3) docker's program, and what it starts, is the one the caller bound and
+ * the caller's own environment names, which the kernel checks from `/proc` (arguments, environment names and values).
+ * If any holds not, the argument does not either, and the doc says so.
+ *
+ * The daemon accepts connections on a `0600` Unix socket inside the run folder and gives bytes to a peer only when the
+ * KERNEL says, about that peer, that it is: this user's, a direct child of the exact process the caller named with
+ * {@link HelperChannel.parent}, the same live process (its start time has not changed), running the file the helper
+ * program had when it was BOUND, started with exactly the expected arguments and an environment of only the allowed
+ * names (and the exact values where one is given); then the request must be exactly `get` for the approved server,
+ * within the delivery cap, while the channel is open. Every fact is read by the kernel (`SO_PEERCRED` for the pid,
+ * `/proc` for the rest), never claimed by the peer. A check that fails, or that cannot be made, REFUSES: nothing falls
+ * back, and the refusal is recorded by reason code only.
  */
 export interface HelperChannelPort {
-  /** One socket at `<folder>/h.sock`, `0600`, in an existing kernel scratch folder. Nothing listens before this call. */
+  /**
+   * One socket at `<run folder>/h.sock`, `0600`, in an existing kernel scratch folder; {@link HelperChannel.path} names it
+   * THROUGH the daemon's descriptor. Nothing listens before this call. Refuses on macOS with `code: 'linux_only'`.
+   */
   open(folder: ScratchDirectory, spec: HelperChannelSpec): Promise<HelperChannel>;
 }
 
+/** One name of the helper's environment, and the exact value it must have when `value` is given. */
+export interface HelperEnvironmentName {
+  readonly name: string;
+  readonly value?: string;
+}
+
 export interface HelperChannelSpec {
-  /** The program the peer must be running, bound by `kernel.paths.bindProgram`. */
+  /** The program the peer must be running, bound by `kernel.paths.bindProgram`; the peer is compared with the identity it had when it was bound. */
   readonly helper: BoundProgram;
   /** The one server a `get` may name (docker Hub: `https://index.docker.io/v1/`), compared exactly. */
   readonly server: string;
@@ -28,8 +65,20 @@ export interface HelperChannelSpec {
   readonly maxDeliveries: 1 | 2 | 3 | 4;
   /** The channel closes itself this long after it opened, whatever happens (at most 10 minutes). */
   readonly deadlineMs: number;
-  /** Told, by reason code only, of every connection the channel refused. Never a name, a path or a byte. */
-  readonly refused?: (reason: HelperRefusal) => void;
+  /** The helper's argument list, exactly (its `argv[0]` included): any other is refused as `arguments`. */
+  readonly arguments: readonly string[];
+  /**
+   * The ONLY names the helper's environment may hold: what the daemon gives docker, what docker adds, and the variable
+   * that names the socket. Any other name (`BUN_*`, `NODE_*`, `LD_*`, `DYLD_*`, `GLIBC_TUNABLES`, anything) refuses as
+   * `environment`, an environment that is empty or cannot be read refuses, and a name given with a `value` must have it.
+   */
+  readonly environment: readonly HelperEnvironmentName[];
+  /**
+   * Told of the connections the channel refused, by reason code only (never a name, a path or a byte). Called for the
+   * first refusal of a code and then when its count reaches a power of two, with the running count, so a flood is a
+   * few calls and one count each, never one line per connection.
+   */
+  readonly refused: (reason: HelperRefusal, count: number) => void;
 }
 
 /** Why a connection got nothing. A code, never a sentence from the peer. */
@@ -44,10 +93,14 @@ export type HelperRefusal =
   | 'parent'
   /** The named parent, or the peer, is not the same live process it was (a reused pid), or the peer is older than its parent. */
   | 'reused'
-  /** The peer does not run the bound helper program (a swapped link, a shell wrapper). */
+  /** The peer does not run the file the helper program had when it was bound. */
   | 'executable'
-  /** The peer's environment carries a loader variable (`LD_*`, `DYLD_*`). */
-  | 'loader'
+  /** The peer's arguments are not exactly the expected ones. */
+  | 'arguments'
+  /** The peer's environment is empty, unreadable, or holds a name (or a value) that is not allowed. */
+  | 'environment'
+  /** The run folder was not sealed, or something in it differs from the seal. */
+  | 'folder'
   /** The request is not one well-formed line. */
   | 'request'
   /** A `get` for a server other than the approved one. */
@@ -55,22 +108,49 @@ export type HelperRefusal =
   /** The delivery cap was reached. */
   | 'deliveries'
   /** The channel was closed. */
-  | 'closed';
+  | 'closed'
+  /** More connections were open than the channel allows. */
+  | 'busy'
+  /** A connection used up its total time (reading, or the caller's answer). */
+  | 'timeout'
+  /** An attested `get` arrived before the caller's `serve()`. */
+  | 'unserved';
+
+/** What the caller wrote into the run folder, to be recorded, checked and watched. Paths are relative to the run folder. */
+export interface HelperSeal {
+  /** Folders that must exist as folders: every folder above `helper` and each file, and any other the caller names. */
+  readonly directories: readonly string[];
+  /** The helper entry docker finds: it must be a link whose own text is the bound program's path. */
+  readonly helper: string;
+  /** Files that must hold exactly these bytes (docker's `config.json`). */
+  readonly files: readonly { readonly rel: string; readonly bytes: Uint8Array }[];
+}
 
 export interface HelperChannel {
-  /** The socket's path, given to the helper through an environment variable (it is not a secret). */
+  /**
+   * The socket's path THROUGH the daemon's descriptor of the run folder (`/proc/<daemon pid>/fd/<n>/h.sock`), given to the
+   * helper through an environment variable (it is not a secret). The caller gives docker every other path the same way
+   * (`ScratchDirectory.anchored`) and keeps the folder, and so the descriptor, open until docker has ended.
+   */
   readonly path: FencedPath;
+  /**
+   * Record the run folder, check what is there, and wait out the clock tick of the recorded times. Call it after the last
+   * write and BEFORE docker is started; docker must be started only after the returned promise resolves. Refuses (throws)
+   * when what is there is not what `seal` describes, or when the folder cannot be reached through the daemon's descriptor.
+   */
+  seal(seal: HelperSeal): Promise<void>;
   /**
    * The child the helper must descend from, called right after it was spawned. A connection that arrives before this is
    * waited for (a bounded moment) and then refused as `early`.
    */
   parent(child: { readonly pid: number }): void;
   /**
-   * Each attested `get` calls this; the bytes it returns are written to the peer, and `undefined` answers "not found".
-   * Called at most `maxDeliveries` times. This is where the caller re-checks its own approval right before delivery.
+   * Each attested `get` calls this; the bytes it returns are written to the peer and then wiped, and `undefined` answers
+   * "not found". Called at most `maxDeliveries` times, and a wait for it is bounded by the connection's own time limit.
+   * This is where the caller re-checks its own approval right before delivery.
    */
   serve(answer: (request: HelperRequest) => Promise<Uint8Array | undefined>): void;
-  /** Unlinks the socket and refuses everything after. Idempotent. Always call it in `finally`. */
+  /** Ends every open connection, unlinks the socket and refuses everything after. Idempotent. Always call it in `finally`. */
   close(): Promise<void>;
 }
 

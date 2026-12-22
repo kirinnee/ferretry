@@ -4,6 +4,7 @@ import type {
   HelperChannelPort,
   HelperChannelSpec,
   HelperRequest,
+  HelperSeal,
   ScratchDirectory,
 } from '../contract/ports.ts';
 import { hostProcessFacts } from '../host/adapters/process-facts.ts';
@@ -14,6 +15,8 @@ import { judgeRequest, parseRequest } from '../host/lib/helper-attest.ts';
 export interface FakeChannel {
   readonly spec: HelperChannelSpec;
   readonly path: string;
+  /** What the plugin sealed, once it did: the fake records it and checks nothing (the kernel's own tests prove the seal). */
+  sealed: HelperSeal | undefined;
   /** The pid the plugin named with `parent()`, once it did. */
   parent: number | undefined;
   closed: boolean;
@@ -39,7 +42,8 @@ export function fakeHelperChannel(): FakeHelperChannel {
       let delivered = 0;
       const record: FakeChannel = {
         spec,
-        path: `${folder.path}/h.sock`,
+        path: folder.anchored('h.sock'),
+        sealed: undefined,
         parent: undefined,
         closed: false,
         ask: async line => {
@@ -48,9 +52,10 @@ export function fakeHelperChannel(): FakeHelperChannel {
             delivered,
             max: spec.maxDeliveries,
             closed: record.closed,
+            served: answer !== undefined,
           });
           if (verdict.kind === 'refuse') {
-            spec.refused?.(verdict.reason);
+            spec.refused(verdict.reason, 1);
             return undefined;
           }
           if (verdict.kind === 'empty') return undefined;
@@ -62,6 +67,9 @@ export function fakeHelperChannel(): FakeHelperChannel {
       channels.push(record);
       return {
         path: record.path as FencedPath,
+        seal: async seal => {
+          record.sealed = seal;
+        },
         parent: child => {
           record.parent = child.pid;
         },
@@ -83,7 +91,7 @@ export function fakeHelperChannel(): FakeHelperChannel {
 export function realHelperChannel(options: { readonly parentWaitMs?: number } = {}): HelperChannelPort {
   return helperChannelPort({
     uid: process.getuid?.() ?? -1,
-    facts: hostProcessFacts({ platform: process.platform, locatePs: async () => '/bin/ps' }),
+    facts: hostProcessFacts(),
     ...(options.parentWaitMs === undefined ? {} : { parentWaitMs: options.parentWaitMs }),
   });
 }
