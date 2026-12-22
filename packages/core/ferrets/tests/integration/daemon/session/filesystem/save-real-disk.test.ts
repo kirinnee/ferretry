@@ -154,3 +154,38 @@ describe('SAVE on a real disk', () => {
     expect(sha(await text(`${parent}/a.txt`))).toBe(landed ?? '');
   });
 });
+
+describe('the kernel file writer says the root’s refusals in the viewer’s words', () => {
+  const rootError = (refusal: string): Error =>
+    Object.assign(new Error(`root refused: ${refusal}`), { name: 'RootError', refusal });
+  const writerOver = (failure?: Error, resolves = true) =>
+    new KernelSessionFileWriter({
+      resolve: path => (resolves ? ok(path as FencedPath) : err('outside')),
+      writeBytes: async () => {
+        if (failure !== undefined) throw failure;
+      },
+    });
+  const bytes = new Uint8Array([1]);
+  const codeOf = async (writer: KernelSessionFileWriter): Promise<string> =>
+    await writer.replace('a.txt', bytes).then(
+      () => 'written',
+      (error: { code?: string }) => error.code ?? 'unknown',
+    );
+
+  test('each refusal word becomes one code, and one it does not know is raised as it is', async () => {
+    const expected: readonly [string, string][] = [
+      ['outside', 'not_found'],
+      ['link_escape', 'not_a_file'],
+      ['device_file', 'not_a_file'],
+      ['changed', 'changed'],
+      ['fenced', 'denied'],
+      ['hard_link', 'denied'],
+    ];
+    for (const [refusal, code] of expected)
+      expect([refusal, await codeOf(writerOver(rootError(refusal)))]).toEqual([refusal, code]);
+    const unknown = new Error('disk on fire');
+    await expect(writerOver(unknown).replace('a.txt', bytes)).rejects.toBe(unknown);
+    expect(await codeOf(writerOver())).toBe('written');
+    expect(await codeOf(writerOver(undefined, false))).toBe('escapes_root');
+  });
+});
