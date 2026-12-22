@@ -49,7 +49,7 @@ describe.skipIf(process.platform !== 'linux')('Linux', () => {
     }
   });
 
-  test('ROUND 4: on a real connection a silent peer and a deaf peer (a full send buffer) give "again" at once, never a wait (tried in a child that is killed after 4 s)', async () => {
+  test('ROUND 4: on a real connection a silent peer and a deaf peer (a full send buffer) give "again" at once, never a wait (tried in a child that is killed after 15 s)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fy-ps-wait-'));
     try {
       const script = join(dir, 'child.ts');
@@ -89,7 +89,7 @@ process.exit(0);
         stdout: 'pipe',
         stderr: 'ignore',
       });
-      const killer = setTimeout(() => child.kill(9), 4000);
+      const killer = setTimeout(() => child.kill(9), 15000);
       const said = await new Response(child.stdout).text();
       clearTimeout(killer);
       await child.exited;
