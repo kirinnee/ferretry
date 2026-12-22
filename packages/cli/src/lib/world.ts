@@ -71,8 +71,11 @@ export interface CliWorld {
   readonly home: string;
   readonly registry: CommandRegistry;
   probe(): Promise<Probe>;
-  /** Opens the connection on first use; starts the daemon first when none answers and this is a person's shell. */
-  connect(options: { readonly asOwner: boolean }): Promise<Connection>;
+  /**
+   * Opens the connection on first use; starts the daemon first when none answers and this is a person's shell. A
+   * `ferretBearer` is the ONE credential presented: `FY_TOKEN`, `asOwner` and the admin token are not consulted (a verb that acts only as its ferret).
+   */
+  connect(options: { readonly asOwner: boolean; readonly ferretBearer?: string }): Promise<Connection>;
   /** Starts the daemon now (`fy daemon start`). */
   launch(): Promise<LaunchResult>;
   /**

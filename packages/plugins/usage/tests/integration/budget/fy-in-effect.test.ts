@@ -36,6 +36,16 @@ async function world(readMs: number, over: { interfere?: number; judge?: 'apply'
     },
     config: { 'usage.yaml': { budgets: { work: { daily: { hard: 20 }, weekly: { hard: 100 } } }, timeZone: 'UTC' } },
   });
+  // The route REQUIRES the etag: a hand-made save of a test names none and gets the one the view carries now (fy always sends its own).
+  const rawRequest = host.request.bind(host);
+  (host as any).request = async (method: string, path: string, init?: any) => {
+    if (method === 'PATCH' && path === '/v1/usage/budget' && init?.body !== undefined && !('etag' in init.body)) {
+      const view = (await rawRequest('GET', '/v1/usage/budgets')).json() as { etag: string };
+      return await rawRequest(method, path, { ...init, body: { ...init.body, etag: view.etag } });
+    }
+    return await rawRequest(method, path, init);
+  };
+
   const sent: Record<string, unknown>[] = [];
   const answers: { budgets: Record<string, { daily?: { hard?: number }; weekly?: { hard?: number } }> }[] = [];
   const client = {

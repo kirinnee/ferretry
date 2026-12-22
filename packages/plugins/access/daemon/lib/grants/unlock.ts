@@ -3,13 +3,26 @@ import { GrantError } from './service.ts';
 import { isGovernedCaller } from './policy.ts';
 import type { GrantAuditPort, GrantClock } from './types.ts';
 
+/** What the machine holds of one device's unlock: its form and whether it asks to unlock. */
+interface UnlockState {
+  readonly form: DeviceForm;
+  readonly unlock: boolean;
+}
+
 /** Where each paired device's form and unlock are held. `PairingService` satisfies it structurally. */
 interface DeviceUnlockStore {
   /** Whether the machine asks the device to unlock now, or nothing for a device that is unknown or revoked. */
   deviceUnlock(deviceId: string): boolean | undefined;
   deviceForm(deviceId: string): DeviceForm | undefined;
-  /** Records a change, reporting whether the device was still there to change. */
-  setDeviceUnlock(deviceId: string, form: DeviceForm, unlock: boolean): Promise<boolean>;
+  /**
+   * Changes the device's form and unlock INSIDE the document's write chain: `make` is handed what is true in that turn and
+   * answers the new state (`undefined`: no change, nothing written; a throw: nothing written). Answers before and after,
+   * or nothing for a device that is not there (unknown, or revoked meanwhile).
+   */
+  changeDeviceUnlock(
+    deviceId: string,
+    make: (current: UnlockState) => UnlockState | undefined,
+  ): Promise<{ readonly before: UnlockState; readonly after: UnlockState } | undefined>;
 }
 
 export interface DeviceUnlockDeps {
@@ -39,7 +52,10 @@ export type DeviceUnlockOutcome = 'changed' | 'loosened' | 'not-found';
  * door, and cannot lower its own without the passkey. The proof is CLAIMED right before the write, so one confirmation
  * buys one change.
  *
- * It judges first and writes after: a refused change leaves nothing half done.
+ * It judges first and writes after, and BOTH happen in the document's write chain, from the state that is true in that turn
+ * (two changes that start together are worked out one after the other, the second from what the first wrote): a refused
+ * change leaves nothing half done. The passkey proof is claimed last, right before the write and only for a change that
+ * every other rule allows, as before: a refusal never takes it, and a write that then fails has spent it.
  */
 export class DeviceUnlockService {
   constructor(private readonly deps: DeviceUnlockDeps) {}
@@ -51,32 +67,37 @@ export class DeviceUnlockService {
     caller: { readonly deviceId?: string },
     claimFresh: () => boolean = () => false,
   ): Promise<DeviceUnlockOutcome> {
-    const currentUnlock = this.deps.devices.deviceUnlock(deviceId);
-    const currentForm = this.deps.devices.deviceForm(deviceId);
-    if (currentUnlock === undefined || currentForm === undefined) return 'not-found';
-    const form = patch.form ?? currentForm;
-    // A form that CHANGES takes its own starting unlock unless the patch says one; the same form leaves it alone.
-    const unlock = patch.unlock ?? (form !== currentForm ? formStartsUnlocked(form) : currentUnlock);
-    if (form === currentForm && unlock === currentUnlock) return 'changed';
-    const loosens = currentUnlock && !unlock;
-    if (loosens && isGovernedCaller({ loopback: presentation.local })) {
-      if (caller.deviceId !== deviceId)
-        throw new GrantError(
-          'forbidden',
-          "a device's unlock can only be turned off from the machine itself, or by that device with its own passkey. Do it at the machine, or on that device.",
-        );
-      if (!claimFresh())
-        throw new GrantError(
-          'widen-step-up-required',
-          'turning off the unlock needs a passkey confirmation for it, from this device.',
-        );
-    }
-    if (!(await this.deps.devices.setDeviceUnlock(deviceId, form, unlock))) return 'not-found';
+    // A cheap answer for a device that is not there; what is judged and changed is read again inside the chain.
+    if (this.deps.devices.deviceUnlock(deviceId) === undefined || this.deps.devices.deviceForm(deviceId) === undefined)
+      return 'not-found';
+    const written = await this.deps.devices.changeDeviceUnlock(deviceId, current => {
+      const form = patch.form ?? current.form;
+      // A form that CHANGES takes its own starting unlock unless the patch says one; the same form leaves it alone.
+      const unlock = patch.unlock ?? (form !== current.form ? formStartsUnlocked(form) : current.unlock);
+      if (form === current.form && unlock === current.unlock) return undefined;
+      if (current.unlock && !unlock && isGovernedCaller({ loopback: presentation.local })) {
+        if (caller.deviceId !== deviceId)
+          throw new GrantError(
+            'forbidden',
+            "a device's unlock can only be turned off from the machine itself, or by that device with its own passkey. Do it at the machine, or on that device.",
+          );
+        if (!claimFresh())
+          throw new GrantError(
+            'widen-step-up-required',
+            'turning off the unlock needs a passkey confirmation for it, from this device.',
+          );
+      }
+      return { form, unlock };
+    });
+    if (written === undefined) return 'not-found';
+    const { before, after } = written;
+    if (before.form === after.form && before.unlock === after.unlock) return 'changed';
+    const loosens = before.unlock && !after.unlock;
     this.deps.changed?.();
     // AFTER the write, so a record never claims a change that did not reach the document.
     await this.deps.audit.record({
       actor: presentation.actor,
-      changes: [`${deviceId}/unlock=${unlock ? 'on' : 'off'}`, `${deviceId}/form=${form}`],
+      changes: [`${deviceId}/unlock=${after.unlock ? 'on' : 'off'}`, `${deviceId}/form=${after.form}`],
       at: new Date(this.deps.clock.nowMs()).toISOString(),
     });
     return loosens ? 'loosened' : 'changed';

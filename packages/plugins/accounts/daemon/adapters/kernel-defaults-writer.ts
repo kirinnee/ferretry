@@ -88,32 +88,15 @@ export class KernelAccountDefaultsWriter implements AccountDefaultsWriter {
     const after = edit(before);
     // The owner's patch: made to BOTH versions of a file with a ferret's edit held, so the owner's line is in effect at
     // once and the ferret's suggestion stays held rather than riding into effect with it (docs/config-files.md rule 3).
-    // Beside a held edit only the lines the owner changed are sent, each section merged line by line, so the held
-    // version keeps the lines it has of its own; with nothing held the whole sections are written as before.
+    // Only the lines the owner changed are ever sent, each section merged line by line, held edit or not, so the held
+    // version keeps its own lines.
     // A write that only FOLLOWS an account act (a rename, a merge) names the lines it moves, so the judge does not take
     // them for a new choice: only an added line, or one the owner pointed at another account, needs its own proof.
     // The docker switch is one top-level line; it is sent only when this edit changed it (a lines-only edit never touches it).
     const dockerChanged = before.dockerSignIn !== after.dockerSignIn;
     const release = follows === true ? announceFollowedDefaults(before, after) : undefined;
     const outcome = await this.config
-      .writeAsOwner(
-        this.def,
-        undefined,
-        status.state === 'held'
-          ? held(before, after, dockerChanged)
-          : {
-              patch: {
-                sites: after.sites,
-                projects: after.projects,
-                folders: after.folders,
-                // The switches are written only when this edit changed them: a lines-only edit never touches them.
-                ...(JSON.stringify(before.switches) === JSON.stringify(after.switches)
-                  ? {}
-                  : { switches: after.switches }),
-                ...(dockerChanged ? { dockerSignIn: after.dockerSignIn } : {}),
-              },
-            },
-      )
+      .writeAsOwner(this.def, undefined, held(before, after, dockerChanged))
       .finally(() => release?.());
     switch (outcome.kind) {
       case 'written':
