@@ -12,19 +12,21 @@
  * (`marks.tsx`: the 64, 32 or 16 px drawing, by size), because a whole ferret in a 40 px box is a smudge.
  *
  * MOTION (`ferret.css`): blink, breathe and an ear twitch by default, and each pose has its own move. The eyes follow
- * the pointer (two css variables on the drawing, so a move costs no render) and a tap makes the ferret hop. All of it
- * is transform and opacity only, and none of it runs under reduced motion (the OS setting OR the app's own Motion =
- * Reduced: `useMotionAllowed`) or in a hidden tab (`useDocumentVisible`): you then see the still pose.
+ * the pointer in the poses whose eyes are open (two css variables on the drawing, so a move costs no render) and a tap
+ * makes the ferret hop. All of it is transform and opacity only, and none of it runs under reduced motion (the OS
+ * setting OR the app's own Motion = Reduced: `useMotionAllowed`) or in a hidden tab (`useDocumentVisible`): you then
+ * see the still pose.
  *
  * DECORATIVE: `aria-hidden`, never focusable. The words beside it carry the meaning.
  *
  * NO MARKUP STRINGS: the drawing is typed React elements, so there is no `innerHTML` and nothing for the Trusted Types
  * policy to refuse.
  */
-import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { useDocumentVisible } from '../hooks/use-document-visible.ts';
 import { cn } from '../lib/class-names.ts';
 import { useMotionAllowed } from '../use-motion-allowed.ts';
+import { BOX_VIEW, sizeStyle } from './box.ts';
 import './ferret.css';
 import { HeadMark, markSizeFor } from './marks.tsx';
 import { Arm, Defs, Head, Joint, ledgeClip, Mirror, type Paint, Paw, ThinkArm, Tail, Torso } from './parts.tsx';
@@ -39,8 +41,6 @@ export interface FerretProps {
   readonly follow?: boolean;
 }
 
-/** The picture's own box: the viewBox the whole ferret is drawn in. */
-const BOX = { x: 212, y: 72, width: 600, height: 880 } as const;
 /** At this height and over, the paper grain is drawn. */
 const PAPER_FROM = 200;
 /** At this height and under, the head drawing replaces the whole ferret. */
@@ -131,7 +131,7 @@ function PaintedFerret({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const alive = moving && visible;
-  useFollowPointer(node, follow && alive);
+  useFollowPointer(node, follow && alive && pose.eyes === 'open');
   const poke = (event: { readonly clientX: number; readonly clientY: number }): void => {
     if (!follow || !alive || node.current === null) return;
     lookAt(node.current, event.clientX, event.clientY);
@@ -142,8 +142,6 @@ function PaintedFerret({
       if (node.current !== null) lookAt(node.current, undefined, undefined);
     }, POKE_MS);
   };
-  const style: CSSProperties | undefined =
-    size === undefined ? undefined : { height: size, width: (size * BOX.width) / BOX.height };
   const raisedLeft = pose.raised === 'both';
   const raisedRight = pose.raised !== 'none';
   const paws = (
@@ -173,8 +171,8 @@ function PaintedFerret({
       focusable="false"
       onClick={poke}
       ref={node}
-      style={style}
-      viewBox={`${BOX.x} ${BOX.y} ${BOX.width} ${BOX.height}`}
+      style={sizeStyle(size)}
+      viewBox={BOX_VIEW}
     >
       <Defs paint={paint} />
       {pose.pawsBehind ? paws : null}

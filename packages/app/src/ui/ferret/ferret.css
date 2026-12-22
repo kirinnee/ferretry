@@ -76,13 +76,17 @@
   animation: fy-mascot-peek 5s ease-in-out infinite;
 }
 
-/* A tap: one hop, on its own wrapper so it can land on any pose. */
+/* A tap: one hop, on its own wrapper so it can land on any pose. Its squash pivots at the feet, like the rest of the body. */
+.fy-mascot [data-hop] {
+  transform-origin: 512px 887px;
+}
 .fy-mascot[data-live][data-poke] [data-hop] {
   animation: fy-mascot-tap 0.6s cubic-bezier(0.3, 0, 0.4, 1);
 }
 
+/* !important: the loop rules above are more specific than this one, and a hidden tab must still stop every one of them. */
 .fy-mascot[data-paused] * {
-  animation-play-state: paused;
+  animation-play-state: paused !important;
 }
 
 @keyframes fy-mascot-blink {

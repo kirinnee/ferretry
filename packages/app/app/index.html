@@ -21,12 +21,14 @@
     <meta name="apple-mobile-web-app-title" content="Ferretry" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <!-- Fleet Grid is shipped as same-origin public assets: the deployment's
-         `default-src 'self'` would reject an external icon host. The unsized SVG
-         comes first because it follows the reader's colour scheme in browser
-         chrome; the 32px PNG is a self-contained fallback for browsers without
-         SVG favicon support. iOS needs its own touch-icon link because it does
-         not read the manifest when adding the app to the home screen. -->
+    <!-- The ferret icons are shipped as same-origin public assets: the deployment's
+         `default-src 'self'` would reject an external icon host. They are drawn by
+         `scripts/local/gen-brand.ts` from the same drawings the app uses. The SVG
+         comes first and is one fixed-colour ferret head (it does not follow the
+         reader's colour scheme); the 16px and 32px PNGs are the fallback for
+         browsers without SVG favicon support. iOS needs its own touch-icon link
+         because it does not read the manifest when adding the app to the home
+         screen. -->
     <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/icons/favicon-16.png" type="image/png" sizes="16x16" />
     <link rel="icon" href="/icons/favicon-32.png" type="image/png" sizes="32x32" />
@@ -35,7 +37,9 @@
          generated themed manifests are still optional: manifestHrefFor leaves
          this href unchanged, so it is safe today and ready for that generator.
          There is no static theme_color because a resolved runtime theme supplies
-         it; background_color is the maskable icon's launch-splash field. -->
+         it. background_color is the manifest's dark #0b0b0d, the colour a phone
+         shows behind the icon while the app launches; the maskable icon paints
+         its own light paper field over it. -->
     <link id="fy-manifest" rel="manifest" href="/manifest.webmanifest" />
     <!-- Pre-paint stays classic and same-origin so it runs before first paint under CSP; theme-ids.js (generated from the
          theme pack folders) tells it which ids are real. The signed-release

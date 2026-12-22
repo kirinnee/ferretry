@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { BrandMark } from '../../../src/ui/brand-mark.tsx';
 import { Ferret } from '../../../src/ui/ferret/ferret.tsx';
 import { POSE_NAMES } from '../../../src/ui/ferret/poses.ts';
@@ -16,6 +17,7 @@ describe('Ferret', () => {
     view = undefined;
     delete document.documentElement.dataset.motion;
     Reflect.deleteProperty(document, 'visibilityState');
+    Reflect.deleteProperty(window, 'matchMedia');
   });
 
   it('draws every pose, decorative, with no script, style or foreign markup in it', async () => {
@@ -89,9 +91,21 @@ describe('Ferret', () => {
     expect(svgOf(view).hasAttribute('data-live')).toBe(false);
   });
 
-  it('looks where the pointer is without a render, and hops when tapped', async () => {
-    view = await mount(<Ferret pose="sit" />);
-    const drawing = svgOf(view);
+  it('is still when the OS asks for reduced motion', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }),
+    });
+    view = await mount(<Ferret pose="cheer" />);
+    expect(svgOf(view).hasAttribute('data-live')).toBe(false);
+  });
+
+  it('stops every loop in a hidden tab, whatever pose rule set it', () => {
+    const css = readFileSync(new URL('../../../src/ui/ferret/ferret.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.fy-mascot\[data-paused\] \*\s*\{[^}]*animation-play-state: paused !important/);
+  });
+
+  const framed = (drawing: SVGSVGElement): void => {
     drawing.getBoundingClientRect = () => ({
       bottom: 880,
       height: 880,
@@ -103,8 +117,34 @@ describe('Ferret', () => {
       y: 0,
       toJSON: () => ({}),
     });
+  };
+  const lookX = (drawing: SVGSVGElement): number => Number(drawing.style.getPropertyValue('--fy-look-x'));
+  const pointerTo = (x: number, y: number) =>
+    interact(async () => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y }));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+
+  it('looks where the pointer is without a render, and lets go of the page when it unmounts', async () => {
+    view = await mount(<Ferret pose="sit" />);
+    const drawing = svgOf(view);
+    framed(drawing);
+    await pointerTo(600, 230);
+    expect(lookX(drawing)).toBeGreaterThan(0);
+    await view.unmount();
+    view = undefined;
+    expect(lookX(drawing)).toBe(0);
+    await pointerTo(600, 230);
+    expect(lookX(drawing)).toBe(0);
+  });
+
+  it('does not follow the pointer with its eyes shut, and hops when tapped', async () => {
+    view = await mount(<Ferret pose="cheer" />);
+    const drawing = svgOf(view);
+    framed(drawing);
+    await pointerTo(600, 230);
+    expect(drawing.style.getPropertyValue('--fy-look-x')).toBe('');
     await interact(() => drawing.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 600, clientY: 230 })));
-    expect(Number(drawing.style.getPropertyValue('--fy-look-x'))).toBeGreaterThan(0);
     expect(drawing.hasAttribute('data-poke')).toBe(true);
   });
 });
