@@ -14,6 +14,11 @@ import { useBoxWidth } from './use-box-width.ts';
 import { percentOf } from './flame-model.ts';
 import {
   fitLabel,
+  GLYPH_PX,
+  levelsLine,
+  shortKindWord,
+  spreadLabels,
+  wantedAcross,
   duration,
   atLeast,
   figuresOf,
@@ -40,9 +45,13 @@ import { KIND_TONE } from './time-model.ts';
 const PHONE_BELOW_PX = 560;
 /** How tall the nodes' area is across the columns on a desktop: it follows the most crowded column, so few nodes make a short picture. */
 const ACROSS_MIN = 320;
-const ACROSS_MAX = 720;
-/** What a node of the most crowded column is given: room for its name and, under it, its figures. */
-const PER_NODE_PX = 32;
+const ACROSS_MAX = 640;
+/** The biggest band is at least this thick on a desktop when the picture may grow to ACROSS_MAX: the width of a band is the message. */
+const BIGGEST_PX = 150;
+/** The gap between two bars of a desktop column: labels move apart, not nodes. */
+const DESKTOP_GAP_PX = 8;
+/** What a label of two lines takes, and the least between two. */
+const LABEL_BLOCK_PX = 2 * LINE_PX;
 /** The room for the column headings over the picture (on a phone, over each level). */
 const HEAD_PX = 22;
 /** How long the picture is along the flow on a phone, and the band kept under its last column for that column's labels. */
@@ -96,12 +105,64 @@ export function SankeyView({
   const [point, setPoint] = useState<Picked | undefined>(undefined);
   const down = phone;
   const flow = down ? FLOW_PHONE : measured;
-  const crowded = Math.max(0, ...graph.columns.map(column => column.length));
+  const tail = down ? PHONE_TAIL : Math.min(150, Math.round(measured * 0.2));
   const across = down
     ? Math.max(120, measured)
-    : Math.min(ACROSS_MAX, Math.max(ACROSS_MIN, 30 + crowded * PER_NODE_PX));
-  const tail = down ? PHONE_TAIL : Math.min(150, Math.round(measured * 0.2));
-  const layout = useMemo(() => layoutSankey(graph, flow, across, tail), [graph, flow, across, tail]);
+    : wantedAcross(graph, { lo: ACROSS_MIN, hi: ACROSS_MAX, biggest: BIGGEST_PX, gap: DESKTOP_GAP_PX });
+  const layout = useMemo(
+    () => layoutSankey(graph, flow, across, tail, down ? undefined : DESKTOP_GAP_PX),
+    [graph, flow, across, tail, down],
+  );
+  const head = down ? 0 : HEAD_PX;
+  // desktop: each label wants its node's middle and gives way to its neighbours, so a thin node may have a label a little lower
+  const tops = useMemo(() => {
+    const out = new Map<string, { top: number; label: Label | undefined }>();
+    if (down) return out;
+    graph.columns.forEach((column, index) => {
+      const last = index === graph.columns.length - 1;
+      const placed = column
+        .filter(node => node.through !== true)
+        .map(node => layout.byId.get(node.id))
+        .filter((each): each is PlacedNode => each !== undefined)
+        .sort((a, b) => a.b - b.b);
+      const labels = placed.map(each =>
+        fitLabel(
+          each.node.name,
+          figuresOf(graph, each.node),
+          last ? Math.max(0, flow - each.a - NODE_BAR_PX - 10) : layout.step - NODE_BAR_PX - 14,
+          LABEL_BLOCK_PX,
+        ),
+      );
+      const heights = labels.map(label =>
+        label === undefined ? 0 : label.figures === undefined ? LINE_PX : LABEL_BLOCK_PX,
+      );
+      const spread = spreadLabels(
+        placed.map(each => each.b + each.thickness / 2),
+        heights,
+        across,
+      );
+      placed.forEach((each, at) => out.set(each.node.id, { top: spread[at] as number, label: labels[at] }));
+    });
+    return out;
+  }, [graph, layout, down, flow, across]);
+  // phone: a kind's short word hangs over its bar where the flows leave room; the three biggest always have theirs
+  const above = useMemo(() => {
+    const out = new Map<string, { x: number; y: number; word: string }>();
+    if (!down) return out;
+    const taken: { from: number; to: number }[] = [];
+    const kinds = layout.nodes
+      .filter(each => shortKindWord(each.node) !== undefined)
+      .sort((a, b) => b.node.ms - a.node.ms);
+    kinds.forEach((each, rank) => {
+      const word = shortKindWord(each.node) as string;
+      const wide = word.length * GLYPH_PX;
+      const x = Math.max(0, Math.min(each.b, across - wide));
+      if (rank >= 3 && taken.some(other => x < other.to + 4 && x + wide > other.from - 4)) return;
+      taken.push({ from: x, to: x + wide });
+      out.set(each.node.id, { x, y: each.a - 7, word });
+    });
+    return out;
+  }, [down, layout, across]);
   const shades = useMemo(() => {
     const out = new Map<string, number>();
     for (const column of graph.columns)
@@ -116,23 +177,31 @@ export function SankeyView({
   // one host box in every state, so its width is measured once and stays right when a kind is brought back
   const empty = graph.total <= 0;
   const labelOf = (placed: PlacedNode): Label | undefined => {
+    if (!down) return tops.get(placed.node.id)?.label;
+    // a kind says its short word over its bar; the others say their name only where it fits, and are otherwise not drawn (a tap says it)
+    if (above.has(placed.node.id) || shortKindWord(placed.node) !== undefined) return undefined;
     const peers = layout.nodes
       .filter(each => each.node.column === placed.node.column && each.node.through !== true)
       .sort((a, b) => a.b - b.b);
     const next = peers[peers.indexOf(placed) + 1];
     const room = Math.max(0, (next === undefined ? across : next.b) - placed.b);
     const lastColumn = graph.columns.findIndex(column => column.includes(placed.node)) === graph.columns.length - 1;
-    const figures = figuresOf(graph, placed.node);
-    return down
-      ? // on a phone a name that does not fit is not drawn at all: a tap says it
-        fitLabel(
-          placed.node.name,
-          figures,
-          Math.min(room, across - placed.b - 2),
-          lastColumn ? tail - 4 : layout.step - NODE_BAR_PX - 6,
-          false,
-        )
-      : fitLabel(placed.node.name, figures, lastColumn ? tail - 10 : layout.step - NODE_BAR_PX - 14, room);
+    return fitLabel(
+      placed.node.name,
+      figuresOf(graph, placed.node),
+      Math.min(room, across - placed.b - 2),
+      lastColumn ? tail - 4 : layout.step - NODE_BAR_PX - 6,
+      false,
+    );
+  };
+  // a flow into an invisible place is the flow it goes on as: the same colour, the same stripes, one band
+  const meant = (id: string | undefined) => {
+    let node = id === undefined ? undefined : layout.byId.get(id)?.node;
+    while (node?.through === true) {
+      const onward = graph.links.find(link => link.from === (node as { id: string }).id);
+      node = onward === undefined ? undefined : layout.byId.get(onward.to)?.node;
+    }
+    return node;
   };
   const flowKey = (link: { from: string; to: string }): string => linkKey(link);
   return (
@@ -172,6 +241,11 @@ export function SankeyView({
               />
             </div>
           ) : null}
+          {phone && chosen === 'diagram' ? (
+            <p className="tm-cap" data-sankey-levels="">
+              {levelsLine(graph)}
+            </p>
+          ) : null}
           {phone && chosen === 'list' ? (
             <SankeyTree graph={graph} onToggleParent={onToggleParent} onToggleRow={onToggleRow} rows={rows} />
           ) : (
@@ -179,16 +253,16 @@ export function SankeyView({
               <svg
                 aria-label="Where the time went, as flows"
                 data-following={trace === undefined ? undefined : ''}
-                height={(down ? flow : across) + HEAD_PX}
+                height={(down ? flow : across) + head}
                 role="group"
-                viewBox={`0 0 ${String(down ? across : flow)} ${String((down ? flow : across) + HEAD_PX)}`}
+                viewBox={`0 0 ${String(down ? across : flow)} ${String((down ? flow : across) + head)}`}
                 width={down ? across : flow}
               >
-                <g transform={`translate(0 ${String(HEAD_PX)})`}>
+                <g transform={`translate(0 ${String(head)})`}>
                   <g className="fy-sk-links">
                     {layout.links.map(link => {
                       const from = layout.byId.get(link.link.from)?.node;
-                      const to = layout.byId.get(link.link.to)?.node;
+                      const to = meant(link.link.to);
                       const key = flowKey(link.link);
                       const shade = shades.get(link.link.to) ?? 72;
                       const d = ribbonPath(layout, link, down, { flow, across });
@@ -245,7 +319,9 @@ export function SankeyView({
                             share={lit === undefined || node.ms <= 0 ? 1 : Math.min(1, lit / node.ms)}
                             graph={graph}
                             key={node.id}
+                            above={above.get(node.id)}
                             label={labelOf(placed)}
+                            labelTop={tops.get(node.id)?.top}
                             onActivate={() => {
                               if (node.more !== undefined) onOpen(node.column);
                               else
@@ -262,13 +338,8 @@ export function SankeyView({
                       })}
                   </g>
                 </g>
-                {graph.words.map((word, index) => (
-                  <text
-                    className="fy-sk-head"
-                    key={word}
-                    x={down ? 0 : index * layout.step}
-                    y={down ? index * layout.step + 14 : 12}
-                  >
+                {(down ? [] : graph.words).map((word, index) => (
+                  <text className="fy-sk-head" key={word} x={index * layout.step} y={12}>
                     {word}
                   </text>
                 ))}
@@ -311,6 +382,8 @@ export function SankeyView({
 function Node({
   placed,
   label,
+  labelTop,
+  above,
   graph,
   down,
   active,
@@ -324,6 +397,10 @@ function Node({
   readonly placed: PlacedNode;
   /** What it may say, cut to the room it has (none when it has none). */
   readonly label: Label | undefined;
+  /** On a desktop: where the label's top is, which may be a little away from the node when its neighbours are close. */
+  readonly labelTop?: number | undefined;
+  /** On a phone: the short word that hangs over the bar. */
+  readonly above?: { readonly x: number; readonly y: number; readonly word: string } | undefined;
   readonly graph: SankeyGraph;
   readonly down: boolean;
   readonly active: boolean;
@@ -342,8 +419,12 @@ function Node({
   const h = down ? NODE_BAR_PX : placed.thickness;
   const lines = label === undefined ? 0 : label.figures === undefined ? 1 : 2;
   // across a desktop the label sits at the node's middle when the node is tall; on a phone it hangs under the bar
-  const top = down ? y + h + 3 : y + Math.max(0, (h - lines * LINE_PX) / 2);
+  const top = down ? y + h + 3 : (labelTop ?? y + Math.max(0, (h - lines * LINE_PX) / 2));
   const left = down ? x + 1 : x + w + 5;
+  // a label that has moved off its node's middle says so with a short tick
+  const mid = y + h / 2;
+  const labelMid = top + (lines * LINE_PX) / 2;
+  const moved = !down && label !== undefined && Math.abs(labelMid - mid) > Math.max(4, h / 2);
   return (
     <g
       aria-label={nodeSentence(graph, node)}
@@ -386,6 +467,12 @@ function Node({
           y={down ? y : y + h * share}
         />
       ) : null}
+      {moved ? <line className="fy-sk-tick" x1={x + w} x2={x + w + 4} y1={mid} y2={labelMid} /> : null}
+      {above === undefined ? null : (
+        <text className="fy-sk-label" dominantBaseline="central" x={above.x} y={above.y}>
+          {above.word}
+        </text>
+      )}
       {label === undefined ? null : (
         <text className="fy-sk-label" dominantBaseline="central" x={left} y={top + LINE_PX / 2}>
           {label.name}

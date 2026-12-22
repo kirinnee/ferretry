@@ -22,11 +22,18 @@ import {
   packInputs,
   pickSentence,
   ribbonPath,
+  NODE_BAR_PX,
+  levelsLine,
+  shortKindWord,
+  SHORT_KIND_WORD,
+  spreadLabels,
+  wantedAcross,
   type SankeyGraph,
   type SankeyNode,
   shadeOf,
   traceOf,
 } from '../../../app/features/time/sankey-model.ts';
+import { KIND_WORD } from '../../../app/features/time/time-model.ts';
 import { richPack } from './support/time-rich.ts';
 
 const row = (extra: Partial<TimeBreakdownRow> & Pick<TimeBreakdownRow, 'kind' | 'ms'>): TimeBreakdownRow => ({
@@ -349,6 +356,71 @@ describe('the sankey layout', () => {
         across: 360,
       }),
     ).toBe('');
+  });
+
+  it('draws a flow that skips a column as one band: its first half ends where its second begins', () => {
+    const skip = one([
+      row({ kind: 'ci', command: 'ci', target: 'gh', ms: 10 * MIN }),
+      row({ kind: 'build', command: 'test', target: 'bun', ms: 10 * MIN }),
+    ]);
+    const layout = layoutSankey(skip, 900, 360, 100);
+    const place = layout.nodes.find(placed => placed.node.through === true);
+    if (place === undefined) throw new Error('no through place');
+    const into = layout.links.find(link => link.link.to === place.node.id);
+    if (into === undefined) throw new Error('no flow into it');
+    const path = ribbonPath(layout, into, false, { flow: 900, across: 360 });
+    // it ends at the far edge of the invisible place, where the flow on begins
+    expect(path).toContain(` ${String(place.a + NODE_BAR_PX)} `);
+    const onward = layout.links.find(link => link.link.from === place.node.id);
+    expect(
+      ribbonPath(layout, onward as never, false, { flow: 900, across: 360 }).startsWith(
+        `M ${String(place.a + NODE_BAR_PX)} `,
+      ),
+    ).toBe(true);
+  });
+
+  it('makes the picture as tall as the biggest band needs, within its bounds, and short for few nodes', () => {
+    const many = one(
+      Array.from({ length: 6 }, (_, n) => row({ kind: 'command', tool: `t${String(n)}`, ms: (n + 1) * 10 * MIN })),
+    );
+    const wanted = wantedAcross(many, { lo: 320, hi: 640, biggest: 150, gap: 8 });
+    expect(wanted).toBeGreaterThanOrEqual(320);
+    expect(wanted).toBeLessThanOrEqual(640);
+    const layout = layoutSankey(many, 900, wanted, 100, 8);
+    const biggest = Math.max(...layout.nodes.map(placed => placed.thickness));
+    expect(biggest).toBeGreaterThanOrEqual(150 - 1);
+    // one node is as short as the least allows
+    const single = one([row({ kind: 'command', tool: 'x', ms: MIN })]);
+    expect(wantedAcross(single, { lo: 320, hi: 640, biggest: 150, gap: 8 })).toBe(320);
+    // a picture that would need more than the most stops at the most
+    expect(wantedAcross(many, { lo: 100, hi: 200, biggest: 400, gap: 8 })).toBe(200);
+    expect(wantedAcross(one([], startFilters()), { lo: 320, hi: 640, biggest: 150, gap: 8 })).toBe(320);
+  });
+
+  it('spreads labels apart without moving them more than it must, and keeps them inside', () => {
+    // far apart: each at its node's middle
+    expect(spreadLabels([20, 100], [28, 28], 200)).toEqual([6, 86]);
+    // crowded: pushed down one after the other, never touching
+    const crowded = spreadLabels([10, 12, 14], [28, 28, 28], 200);
+    expect(crowded[1]).toBeGreaterThanOrEqual((crowded[0] as number) + 28);
+    expect(crowded[2]).toBeGreaterThanOrEqual((crowded[1] as number) + 28);
+    // at the end of the box: pushed back up, the first still not above the top
+    const low = spreadLabels([190, 195, 199], [28, 28, 28], 200);
+    expect((low[2] as number) + 28).toBeLessThanOrEqual(200);
+    expect(low[0]).toBeGreaterThanOrEqual(0);
+    expect(low[1]).toBeGreaterThanOrEqual((low[0] as number) + 28);
+    expect(spreadLabels([], [], 100)).toEqual([]);
+  });
+
+  it('has a short word for every kind of work, only on the nodes that say a kind, and one line for the levels', () => {
+    expect(SHORT_KIND_WORD.ci).toBe('CI');
+    expect(Object.values(SHORT_KIND_WORD).every(word => word.length > 0 && word.length <= 8)).toBe(true);
+    expect(shortKindWord({ name: KIND_WORD.model, kind: 'model' })).toBe('Thinking');
+    expect(shortKindWord({ name: 'Tests', kind: 'build' })).toBeUndefined();
+    expect(shortKindWord({ name: 'milo', kind: undefined })).toBeUndefined();
+    expect(levelsLine({ words: ['Kind of work', 'Type of command', 'Program or tool'] })).toBe(
+      'Top to bottom: kind of work, type of command, program or tool.',
+    );
   });
 
   it('draws a ribbon left to right on a desktop and top to bottom on a phone, inside the box', () => {

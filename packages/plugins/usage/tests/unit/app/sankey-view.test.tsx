@@ -396,13 +396,16 @@ describe('the sankey view', () => {
     await first.view.unmount();
 
     const diagram = await render({ look: 'diagram' });
-    // each level has its heading, in the order it runs
-    expect([...diagram.view.container.querySelectorAll('.fy-sk-head')].map(head => head.textContent)).toEqual([
-      'Kind of work',
-      'Type of command',
-      'Program or tool',
-    ]);
+    // no heading lies on the flows: one line over the picture says the levels, once
+    expect(diagram.view.container.querySelectorAll('.fy-sk-head').length).toBe(0);
+    expect(diagram.view.container.querySelector('[data-sankey-levels]')?.textContent).toBe(
+      'Top to bottom: kind of work, type of command, program or tool.',
+    );
     expect(diagram.view.container.querySelector('svg')).not.toBeNull();
+    // the kinds say their short word over their bars; the long words are not on the picture
+    const words = [...diagram.view.container.querySelectorAll('[data-node] text')].map(text => text.textContent);
+    expect(words).toContain('Builds');
+    expect(words).not.toContain('Builds and tests here');
     await diagram.view.unmount();
   });
 

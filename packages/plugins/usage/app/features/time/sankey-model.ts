@@ -561,7 +561,13 @@ export const NODE_BAR_PX = 10;
  * nodes stacked across it (`across` pixels). The same numbers run left to right on a desktop and top to bottom on a phone; the
  * caller turns them into x and y.
  */
-export function layoutSankey(graph: SankeyGraph, flow: number, across: number, tail = 0): SankeyLayout {
+export function layoutSankey(
+  graph: SankeyGraph,
+  flow: number,
+  across: number,
+  tail = 0,
+  gap: number = NODE_GAP_PX,
+): SankeyLayout {
   const placed: PlacedNode[] = [];
   const byId = new Map<string, PlacedNode>();
   const step = graph.columns.length > 1 ? Math.max(0, flow - tail - NODE_BAR_PX) / (graph.columns.length - 1) : 0;
@@ -569,7 +575,7 @@ export function layoutSankey(graph: SankeyGraph, flow: number, across: number, t
   let scale = Number.POSITIVE_INFINITY;
   for (const column of graph.columns) {
     if (column.length === 0) continue;
-    const gaps = (column.length - 1) * NODE_GAP_PX;
+    const gaps = (column.length - 1) * gap;
     const sum = column.reduce((total, node) => total + Math.max(node.ms, 1), 0);
     // what every node is given as a least is paid first, so the column never grows past its box
     scale = Math.min(scale, Math.max(0, across - gaps - column.length * NODE_MIN_PX - LABEL_TAIL_PX) / sum);
@@ -577,15 +583,14 @@ export function layoutSankey(graph: SankeyGraph, flow: number, across: number, t
   if (!Number.isFinite(scale)) scale = 0;
   graph.columns.forEach((column, index) => {
     const thicknesses = column.map(node => Math.max(NODE_MIN_PX, node.ms * scale));
-    const used =
-      thicknesses.reduce((sum, thickness) => sum + thickness, 0) + Math.max(0, column.length - 1) * NODE_GAP_PX;
+    const used = thicknesses.reduce((sum, thickness) => sum + thickness, 0) + Math.max(0, column.length - 1) * gap;
     let at = Math.max(0, (across - used) / 2);
     column.forEach((node, at2) => {
       const thickness = thicknesses[at2] as number;
       const home: PlacedNode = { node, a: index * step, b: at, length: NODE_BAR_PX, thickness };
       placed.push(home);
       byId.set(node.id, home);
-      at += thickness + NODE_GAP_PX;
+      at += thickness + gap;
     });
   });
   // flows leave a node in the order of the nodes they go to and arrive in the order of the nodes they come from: no crossing within a node
@@ -623,7 +628,8 @@ export function ribbonPath(
   const to = layout.byId.get(link.link.to);
   if (from === undefined || to === undefined) return '';
   const a0 = from.a + NODE_BAR_PX;
-  const a1 = to.a;
+  // a flow that skips a column runs on through its invisible place: this half ends where the next begins, so it is one band
+  const a1 = to.node.through === true ? to.a + NODE_BAR_PX : to.a;
   const mid = (a0 + a1) / 2;
   const point = (a: number, b: number): string => (down ? `${String(b)} ${String(a)}` : `${String(a)} ${String(b)}`);
   const top0 = link.b0;
@@ -639,6 +645,66 @@ export function ribbonPath(
     'Z',
   ].join(' ');
 }
+
+/**
+ * How far across the picture is wanted so that the biggest node is `biggest` pixels thick, within `lo` and `hi`: the width of a band
+ * is the message, so the picture grows (up to `hi`) before a band shrinks. Few nodes stay short.
+ */
+export function wantedAcross(
+  graph: SankeyGraph,
+  { lo, hi, biggest, gap }: { lo: number; hi: number; biggest: number; gap: number },
+): number {
+  const nodes = graph.columns.flat();
+  const top = Math.max(1, ...nodes.map(node => node.ms));
+  const want = biggest / top;
+  let needed = 0;
+  for (const column of graph.columns) {
+    if (column.length === 0) continue;
+    const sum = column.reduce((total, node) => total + Math.max(node.ms, 1), 0);
+    needed = Math.max(needed, sum * want + (column.length - 1) * gap + column.length * NODE_MIN_PX + LABEL_TAIL_PX);
+  }
+  return Math.min(hi, Math.max(lo, Math.ceil(needed)));
+}
+
+/**
+ * Where the labels of one column go, so that they never touch: each wants to sit at its node's middle, and gives way to the one
+ * above it (pushed down) and, at the end, to the edge (pushed up). Labels move apart; the nodes stay where their time puts them.
+ * `mids` and `heights` are in the order of the column, top to bottom; the answer is each label's top.
+ */
+export function spreadLabels(mids: readonly number[], heights: readonly number[], limit: number, pad = 2): number[] {
+  const tops: number[] = [];
+  mids.forEach((mid, index) => {
+    const wanted = Math.max(0, mid - (heights[index] as number) / 2);
+    const above = index === 0 ? 0 : (tops[index - 1] as number) + (heights[index - 1] as number) + pad;
+    tops.push(Math.max(wanted, above));
+  });
+  for (let index = tops.length - 1; index >= 0; index -= 1) {
+    const room = index === tops.length - 1 ? limit : (tops[index + 1] as number) - pad;
+    tops[index] = Math.max(0, Math.min(tops[index] as number, room - (heights[index] as number)));
+  }
+  return tops;
+}
+
+/** The short word a kind goes by over a phone's diagram, where the long words do not fit. */
+export const SHORT_KIND_WORD: Readonly<Record<TimeKind, string>> = {
+  model: 'Thinking',
+  build: 'Builds',
+  ci: 'CI',
+  sleep: 'Sleep',
+  command: 'Other',
+  ferret: 'Ferret',
+  you: 'You',
+  idle: 'Idle',
+  none: 'None',
+};
+
+/** The short word of a node of the "Kind of work" column, or nothing for any other node. */
+export const shortKindWord = (node: Pick<SankeyNode, 'name' | 'kind'>): string | undefined =>
+  node.kind !== undefined && node.name === KIND_WORD[node.kind] ? SHORT_KIND_WORD[node.kind] : undefined;
+
+/** The line over a phone's diagram that says the levels, since their words are not on the flows: "Top to bottom: …". */
+export const levelsLine = (graph: Pick<SankeyGraph, 'words'>): string =>
+  `Top to bottom: ${graph.words.map(word => word.toLowerCase()).join(', ')}.`;
 
 /** The tone of a node: its kind's colour, a neutral for a ferret or a "more". */
 export const nodeTone = (node: SankeyNode): string =>

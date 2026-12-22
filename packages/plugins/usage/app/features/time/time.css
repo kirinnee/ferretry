@@ -874,3 +874,8 @@
   stroke: var(--bg);
   stroke-width: 1px;
 }
+.fy-sk-tick {
+  stroke: var(--fg-soft);
+  stroke-width: 1px;
+  pointer-events: none;
+}
