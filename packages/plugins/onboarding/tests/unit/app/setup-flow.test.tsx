@@ -2050,12 +2050,18 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     }
   };
 
+  /** The ferret on the end page's ledge. */
+  const endPose = (): string | null | undefined =>
+    view?.container.querySelector('[data-flow-end] .fy-spf__ferret, .fy-spf__ferret')?.getAttribute('data-pose');
+
   it('the done page does not tick Runtimes when no runtime was made', async () => {
     view = await mount(setup({ machines: [withStart()] }).tree);
     await walkToEnd();
     expect(ended()).toBe(true);
     expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('later');
     expect(row('daemon:runtimes')?.querySelector('[data-mark="done"]')).toBeNull();
+    // Something is left: the ferret sits, it does not cheer.
+    expect(endPose()).toBe('sit');
   });
 
   it('and does not tick a page that was shown and left with nothing decided (Lessons, Shells), but ticks the rest', async () => {
@@ -2105,6 +2111,8 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     await walkToEnd();
     expect(ended()).toBe(true);
     expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('done');
+    // Everything is done: the ferret cheers (the deleted end-mascot test was the only one that named it).
+    expect(endPose()).toBe('cheer');
   });
 
   it('the same device whose project page was left for later (Skip for now) also ends', async () => {

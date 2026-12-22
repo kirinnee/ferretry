@@ -9,6 +9,7 @@
  * (pairing) draws just the Back place. The segments are decorative; the whole sentence (`stepProgressText`) is the progressbar's
  * `aria-valuetext`, and the eye reads only "n of m". Segments before the current one are filled, so the bar reads left to right.
  * With `pages` the segments ARE the pages (one each), so the words "Step n of m · <label> — next: <label>" and the bar are one reading.
+ * A page with no Back (the first page, create-project's first step) starts the bar at the column's left edge: no empty Back place.
  * Back lives here and nowhere else; the skip lives in the frame's actions. Colour comes from theme tokens.
  */
 import { ChevronLeft } from 'lucide-react';
@@ -68,9 +69,9 @@ export function StepProgress({
   const at = segments.findIndex(segment => segment.id === current);
   const text = stepProgressText(segments, current, step, of, pages, nextLabel);
   return (
-    <div className="fy-sp-progress" data-step-progress="">
-      <span className="fy-sp-progress__side">
-        {back === undefined ? null : (
+    <div className="fy-sp-progress" data-step-progress="" data-back={back === undefined ? 'no' : 'yes'}>
+      {back === undefined ? null : (
+        <span className="fy-sp-progress__side">
           <Button
             variant="quiet"
             className="fy-sp-progress__back"
@@ -82,8 +83,8 @@ export function StepProgress({
           >
             <ChevronLeft size={22} aria-hidden="true" />
           </Button>
-        )}
-      </span>
+        </span>
+      )}
       {segments.length === 0 ? null : (
         <>
           <div

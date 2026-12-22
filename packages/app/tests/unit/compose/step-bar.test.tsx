@@ -187,3 +187,17 @@ describe('a frame with no ferret keeps its natural height', () => {
     expect(await draw('sit')).toBe(false);
   });
 });
+
+describe('a page with no Back starts the bar at the column edge', () => {
+  it('draws no Back place without Back (data-back="no", no side box), and keeps it with Back', async () => {
+    mounted = await mount(<StepProgress {...progress('a', 'Sign in')} />);
+    const bar = must(mounted.container.querySelector('[data-step-progress]'), 'the bar');
+    expect(bar.getAttribute('data-back')).toBe('no');
+    expect(bar.querySelector('.fy-sp-progress__side')).toBeNull();
+    await mounted.unmount();
+    mounted = await mount(<StepProgress {...progress('b', 'Passkey')} back={{ onClick: () => undefined }} />);
+    const withBack = must(mounted.container.querySelector('[data-step-progress]'), 'the bar');
+    expect(withBack.getAttribute('data-back')).toBe('yes');
+    expect(withBack.querySelector('.fy-sp-progress__side [data-step-back]')).not.toBeNull();
+  });
+});

@@ -46,7 +46,7 @@ export interface FlowPageProps {
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly onLater: () => void;
-  /** The words on the footer's Later button when the page has better ones ("Skip for now" on project setup); default "Later". */
+  /** The words on the footer's skip button when the page has better ones; default "Skip for now". */
   readonly laterLabel?: string;
   /** Called once when this visit has truly drawn its own content (the page said `ready()` or put up a `busy` label). */
   readonly onShown?: () => void;

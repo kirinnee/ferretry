@@ -436,7 +436,7 @@ describe('the first run, end to end', () => {
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-flow-commit-error]').innerText(), 'Next refuses with the reason').toContain(
-          'Sign in to Claude Code and Codex, or press Later.',
+          'Sign in to Claude Code and Codex, or press Skip for now.',
         );
         expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('onboarding.sign-in');
         expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
@@ -679,13 +679,33 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-only-on]').textContent(), 'the chip names the machine').toBe(
           `Only on ${MACHINE_B.name}`,
         );
-        // The page's act is the footer primary ("Add a passkey"); "Not now" is its one quiet action and moves on.
-        await tab.locator('[data-step-quiet]').click();
+        // The page's act is the footer primary ("Add a passkey"); the way past is the frame's own *Skip for now* (the page has no quiet
+        // "Not now" of its own: that one recorded the page DONE, and the end page then ticked a passkey nobody added).
+        expect(await tab.locator('[data-step-quiet]').count(), 'the passkey page has no quiet action of its own').toBe(
+          0,
+        );
+        await tab.locator('[data-step-later]').click();
         await reach(tab, 'end');
-        expect(Object.keys(await ledgerOf(tab))).toContain('access.passkey');
-        expect((await ledgerOf(tab))['access.passkey']?.daemons, 'the passkey answer is for the new machine').toEqual([
-          B,
-        ]);
+        expect(Object.keys(await ledgerOf(tab)), 'a skipped passkey is not recorded as set').not.toContain(
+          'access.passkey',
+        );
+        expect(
+          await tab
+            .locator('[data-onboarding-summary] [data-end-row]')
+            .evaluateAll(rows =>
+              rows.filter(row => /Passkey/u.test(row.textContent ?? '')).map(row => row.getAttribute('data-end-state')),
+            ),
+          'the end page says the passkey was left for later, and never ticks it',
+        ).toEqual(['later']);
+        // ...and SAYS it is still open: the row's own note, and a link that finishes it.
+        const passkeyRow = tab.locator('[data-onboarding-summary] [data-end-row][data-end-state="later"]', {
+          hasText: 'Passkey',
+        });
+        expect(await passkeyRow.innerText(), 'the passkey row says it is left for later').toMatch(/Finish later/u);
+        expect(
+          await passkeyRow.getByRole('link', { name: 'Finish Passkey' }).count(),
+          'the passkey row links to where it is finished',
+        ).toBe(1);
         await endPage(tab, variant, 'end-pair');
         // The Pair journey's ending has the same summary: what this device now holds, and where to change it.
         const pairSummary = await tab.locator('[data-onboarding-summary]').innerText();

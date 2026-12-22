@@ -54,8 +54,9 @@
   border-block-end: 1px solid var(--border);
   display: flex;
   gap: 12px;
-  /* One height, with a one-line question or two, so the ledge and everything under it starts at one place on every page. */
-  height: calc(var(--spf-ferret) + 12px);
+  /* One height, with a one-line question or two, so the ledge and everything under it starts at one place on every page; a taller title
+     (large text, a long question) grows the row and pushes the page down, never over Back or the body. */
+  min-height: calc(var(--spf-ferret) + 12px);
 }
 .fy-spf__title {
   flex: 1 1 auto;
@@ -249,6 +250,10 @@
     .fy-spf__means {
       display: none;
     }
+    /* One row and no sentence: the room kept for the stacked actions would be empty page. */
+    .fy-spf__footer {
+      min-height: 0;
+    }
   }
 }
 @container fy-spf (min-width: 600px) {
@@ -264,7 +269,8 @@
      place for all. */
   .fy-spf__page {
     flex: 0 0 auto;
-    min-height: 620px;
+    /* 620px, but never more than the room under the bar and the stage's padding: the minimum must not make a page scroll that would fit without it. */
+    min-height: min(620px, calc(100dvh - 56px - clamp(16px, 7vh, 72px)));
   }
   .fy-spf__title {
     font-size: 1.75rem;
@@ -275,7 +281,7 @@
 }
 /* A PLAIN frame (no `pose`: the create-project dialog) keeps its natural height. Declared after the container rules so it wins. */
 .fy-spf--plain .fy-spf__head {
-  height: auto;
+  min-height: 0;
 }
 .fy-spf--plain .fy-spf__title {
   padding-block: 4px;
@@ -313,6 +319,10 @@
   gap: 12px;
   grid-template-columns: 34px minmax(0, 1fr) auto;
   min-height: 44px;
+}
+/* No Back on this page: the bar starts at the column's left edge, over the heading's edge (the row keeps its 44px height). */
+.fy-sp-progress[data-back='no'] {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .fy-sp-progress__side {
   display: flex;
@@ -382,4 +392,16 @@
 /* A choose-one list shows its empty ring too, so a page with nothing chosen reads as a question and not as a card. */
 .fy-spf__body .fy-cl[data-mode='one'] .fy-cl__row:not([data-selected='true']) .fy-cl__tick {
   border-color: var(--border-strong);
+}
+
+/* A FOCUSED FIELD IS NEVER UNDER THE STUCK ACTIONS: whatever scrolls the page keeps the actions' height clear at the bottom. */
+:root:has([data-step-page]),
+:has(> .fy-spf) {
+  scroll-padding-block-end: 120px;
+}
+@media (max-width: 599.98px) {
+  :root:has([data-step-page]),
+  :has(> .fy-spf) {
+    scroll-padding-block-end: 176px;
+  }
 }
