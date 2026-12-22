@@ -50,6 +50,34 @@ describe('cells', () => {
     expect(cells(one)).toEqual(one);
   });
 
+  it('throws, in sample and in full mode, when two rows of one width and scheme differ in a state it would drop', () => {
+    const states = [
+      { width: 390, scheme: 'light', state: 'empty' },
+      { width: 390, scheme: 'light', state: 'filled' },
+      { width: 1_280, scheme: 'dark', state: 'empty' },
+    ];
+    expect(() => cells(states)).toThrow('call cells() once per state, or name what may be dropped');
+    process.env.FY_VISUAL_GRID = 'full';
+    expect(() => cells(states)).toThrow('differ in state');
+  });
+
+  it('lets a named key be dropped on purpose, and still throws for any other that differs', () => {
+    const looks = [
+      { name: 'a', height: 800, width: 390, scheme: 'light', look: 'genz' },
+      { name: 'b', height: 900, width: 390, scheme: 'light', look: 'studio' },
+      { name: 'c', height: 800, width: 1_280, scheme: 'dark', look: 'genz' },
+    ];
+    expect(cells(looks, { sample: ['look'] }).map(row => row.name)).toEqual(['a', 'c']);
+    process.env.FY_VISUAL_GRID = 'full';
+    expect(cells(looks, { sample: ['look'] })).toHaveLength(3);
+    expect(() => cells(looks)).toThrow('differ in look');
+    const both = [
+      { width: 390, scheme: 'light', look: 'genz', state: 'x' },
+      { width: 390, scheme: 'light', look: 'studio', state: 'y' },
+    ];
+    expect(() => cells(both, { sample: ['look'] })).toThrow('differ in state');
+  });
+
   it('refuses an empty matrix: no cell would run, so the test would pass for nothing', () => {
     expect(() => cells([])).toThrow('empty');
   });

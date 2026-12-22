@@ -99,7 +99,7 @@ const ordered = [
 const ROUTE_LIST = ROUTES.filter(route => only.length === 0 || only.includes(route.name));
 
 for (const viewport of VIEWPORTS) {
-  const here = cells(ordered).filter(row => row.width === viewport.width);
+  const here = cells(ordered, { sample: ['look'] }).filter(row => row.width === viewport.width);
   if (here.length === 0) continue;
   // One page for this width, reused by every cell and route of it.
   describe(`round-safe routes at ${viewport.name}`, () => {
