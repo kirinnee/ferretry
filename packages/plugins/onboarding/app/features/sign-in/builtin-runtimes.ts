@@ -16,10 +16,10 @@
  * then apply exactly that change. This is that path and no second one. Every harness-side fact stays Runtimes' to refuse: a refusal
  * comes back as the daemon's own sentence and never throws.
  */
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { AccountChangeRequestSchema, ProposalApplyRequestSchema } from '@ferretry/plugin-runtimes/contract';
 import { z } from 'zod';
-import { HarnessViewSchema, type HarnessView } from '../../../contract/index.ts';
+import { type HarnessView, OnboardingEndpoints } from '../../../contract/index.ts';
 
 /** The plain profile the built-in runtimes start with: nothing layered, so nothing of anybody's setup is copied in. */
 const PROFILE = 'plain';
@@ -81,14 +81,12 @@ export type BuiltinRuntimesAnswer =
   | { readonly kind: 'refused'; readonly sentence: string };
 
 const ROUTES = {
-  tools: 'GET /v1/onboarding',
   runtimes: 'GET /v1/runtimes',
   profiles: 'GET /v1/runtimes/profiles',
   stage: 'POST /v1/runtimes/proposals',
   apply: 'POST /v1/runtimes/proposals/:proposalId/apply',
 } as const;
 
-const ToolsSchema = z.object({ harnesses: z.array(HarnessViewSchema).optional() });
 const RuntimesSchema = z.object({
   runtimes: z.array(z.object({ name: z.string(), harness: z.string(), credential: z.object({ id: z.string() }) })),
 });
@@ -112,7 +110,9 @@ export async function ensureBuiltinRuntimes(
   if (login === undefined) return { kind: 'later' };
   try {
     const [tools, runtimes, profiles] = await Promise.all([
-      client.call(ROUTES.tools, { quiet: true }).then(answer => ToolsSchema.parse(answer).harnesses ?? []),
+      endpointsClient(OnboardingEndpoints, client)
+        .view({ quiet: true })
+        .then(view => view.harnesses ?? []),
       client.call(ROUTES.runtimes, { quiet: true }).then(answer => RuntimesSchema.parse(answer).runtimes),
       client.call(ROUTES.profiles, { quiet: true }).then(answer => ProfilesSchema.parse(answer).profiles),
     ]);

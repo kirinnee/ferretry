@@ -3,8 +3,8 @@
  * TOPIC, `fy topic autonomy <id> own`). `grant` says so; `grants` lists the old records, which allow nothing; `revoke` deletes
  * one. The daemon decides everything; this file only sends the words and prints the answer.
  */
-import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
-import { type MergeGrant, type MergeGrantsAnswer, MergeGrantsAnswerSchema } from '../contract/index.ts';
+import { type CliContext, endpointsClient, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { GitMergeGrantEndpoints, type MergeGrant, type MergeGrantsAnswer } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 
 const OK = 0;
@@ -21,6 +21,7 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
   readonly 'merge grants': VerbHandler;
 } {
   const { client, io } = context;
+  const api = endpointsClient(GitMergeGrantEndpoints, client);
   const show = (invocation: VerbInvocation, answer: MergeGrantsAnswer, said: string): number => {
     if (invocation.options.json === true) io.out(JSON.stringify(answer, null, 2));
     else
@@ -35,9 +36,9 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
     const ferret = invocation.args[0]?.trim() ?? '';
     return ferret === '' ? undefined : ferret;
   };
-  const call = async (run: () => Promise<unknown>): Promise<MergeGrantsAnswer | undefined> => {
+  const call = async (run: () => Promise<MergeGrantsAnswer>): Promise<MergeGrantsAnswer | undefined> => {
     try {
-      return MergeGrantsAnswerSchema.parse(await run());
+      return await run();
     } catch (cause) {
       io.err(sentenceOf(cause));
       return undefined;
@@ -51,13 +52,7 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
         return USAGE;
       }
       // The daemon answers with what replaced it; there is nothing to print on success, because there is none.
-      await call(() =>
-        client.call<unknown>('PUT /v1/git-accounts/merge-grants/:ferret', {
-          params: { ferret },
-          body: {},
-          headers: { 'x-fy-request-id': crypto.randomUUID() },
-        }),
-      );
+      await call(() => api.grant({ params: { ferret }, headers: { 'x-fy-request-id': crypto.randomUUID() } }));
       return FAILED;
     },
     'merge revoke': async invocation => {
@@ -67,15 +62,12 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
         return USAGE;
       }
       const answer = await call(() =>
-        client.call<unknown>('DELETE /v1/git-accounts/merge-grants/:ferret', {
-          params: { ferret },
-          headers: { 'x-fy-request-id': crypto.randomUUID() },
-        }),
+        api.revoke({ params: { ferret }, headers: { 'x-fy-request-id': crypto.randomUUID() } }),
       );
       return answer === undefined ? FAILED : show(invocation, answer, `Deleted the old record of ${ferret}.`);
     },
     'merge grants': async invocation => {
-      const answer = await call(() => client.call<unknown>('GET /v1/git-accounts/merge-grants'));
+      const answer = await call(() => api.grants());
       return answer === undefined
         ? FAILED
         : show(invocation, answer, 'Per-session merge grants have ended; leave to merge is per topic.');

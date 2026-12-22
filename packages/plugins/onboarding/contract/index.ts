@@ -14,6 +14,7 @@ import {
   type StepView,
 } from './wire.ts';
 
+export * from './endpoints.ts';
 export * from './wire.ts';
 export * from './mcp-first-run.ts';
 export * from './mcp-setup.ts';

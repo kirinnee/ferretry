@@ -563,10 +563,10 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
   const oauthWorld = (home: string): Record<string, string> => ({
     [join(home, 'config/logins/oauth.yaml')]: claudeLogin('ferretry'),
     [join(home, 'config/profiles/plain.yaml')]: 'contents: []\n',
-    [join(home, 'config/runtimes/rt.yaml')]: 'login: oauth\nprofile: plain\nagent: true\n',
+    [join(home, 'config/runtimes/rt.yaml')]: 'login: oauth\nprofile: plain\n',
     // A runtime whose login has no credential: it exists but cannot serve a launch (needs sign-in).
     [join(home, 'config/logins/signedout.yaml')]: claudeLogin('ferretry'),
-    [join(home, 'config/runtimes/rt-signedout.yaml')]: 'login: signedout\nprofile: plain\nagent: true\n',
+    [join(home, 'config/runtimes/rt-signedout.yaml')]: 'login: signedout\nprofile: plain\n',
     [join(home, 'state/logins/credentials/oauth/.credentials.json')]: JSON.stringify({
       claudeAiOauth: {
         accessToken: FAKE_TOKEN,
@@ -691,7 +691,7 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
       [join(home, 'state/logins/credentials/off/.credentials.json')]: files[
         join(home, 'state/logins/credentials/oauth/.credentials.json')
       ] as string,
-      [join(home, 'config/runtimes/rt-off.yaml')]: 'login: off\nprofile: plain\nagent: true\n',
+      [join(home, 'config/runtimes/rt-off.yaml')]: 'login: off\nprofile: plain\n',
     };
   };
 

@@ -148,7 +148,7 @@ describe('fy merge grant | revoke | grants', () => {
     expect(answer.calls).toEqual([
       {
         route: PUT,
-        options: { params: { ferret: 'lead-1' }, body: {}, headers: { 'x-fy-request-id': expect.any(String) } },
+        options: { params: { ferret: 'lead-1' }, headers: { 'x-fy-request-id': expect.any(String) } },
       },
     ]);
   });

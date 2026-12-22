@@ -44,48 +44,6 @@ export const TERMINAL_RESUME_STATUSES: ReadonlySet<ResumableSessionStatus> = new
 const ResumeActorSchema = z.enum(['admin-cli', 'admin-ui', 'device', 'peer', 'warden', 'daemon', 'unknown']);
 export type ResumeActor = z.infer<typeof ResumeActorSchema>;
 
-export interface ResumePolicy {
-  /**
-   * Whether this is automated recovery rather than a person asking. Automatic retries must not
-   * clear the human-attention state an operator has not yet seen.
-   */
-  readonly automatic: boolean;
-  /**
-   * Whether the older label+checkout duplicate-work suppression applies. A label is a batch slug,
-   * not lineage, so it may only ever gate an automatic reviver.
-   */
-  readonly dedupeSharedRecoveryScope: boolean;
-  /**
-   * Whether a PERSON with operator standing asked, as opposed to anything else that can reach here.
-   *
-   * `automatic` cannot answer this question, because `peer` is not automatic and is also not an
-   * operator: another daemon relaying a request is a program, and the released structured-answer
-   * advisory exists precisely to be dismissed by a human who looked at the terminal. Only
-   * `admin-cli`, `admin-ui` and `device` resolve to true; peer, warden, daemon and unknown never do, and an
-   * absent value is false — so a hand-built policy that forgets the field gets the safe answer
-   * rather than operator standing.
-   */
-  readonly humanOperator?: boolean | undefined;
-  /**
-   * Whether a LIVE, healthy pane must be replaced rather than typed into.
-   *
-   * A plain resume takes the send shortcut when the harness is still at a prompt, because the
-   * cheapest way to hand a running agent its next turn is to type it. A MOVE cannot: the whole
-   * point is that a different executable answers the next turn, so typing into the pane that is
-   * already running would leave the old account serving a session whose own document says it moved.
-   *
-   * It is a policy field rather than a second method because everything else about the relaunch —
-   * the snapshot before the kill, the journalled composer discard, the turn document, the retry
-   * accounting, the launch gate and the per-session queue — is identical, and a parallel path would
-   * be those orderings written a second time.
-   */
-  readonly replaceLiveTerminal?: boolean | undefined;
-  /** Refuse if the session is no longer in this status — the state it was scheduled against. */
-  readonly expectedStatus?: ResumableSessionStatus | undefined;
-  /** Refuse if the retry counter moved, so two schedulers cannot both consume one attempt. */
-  readonly retryAttempt?: number | undefined;
-}
-
 /** What the terminal itself shows, independent of what any record claims. */
 export interface PaneObservation {
   /** A pane exists under this session's name. */
@@ -119,66 +77,6 @@ export class ResumeRefused extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ResumeRefused';
-  }
-}
-
-/** The guard failed: the session moved out from under the caller that scheduled this resume. */
-export class ResumeCancelled extends ResumeRefused {
-  constructor(expected: ResumableSessionStatus, found: ResumableSessionStatus) {
-    super(`resume guard expected status ${expected} but found ${found}`);
-    this.name = 'ResumeCancelled';
-  }
-}
-
-/**
- * A replacement pane was created but its process identity could not be recorded durably.
- *
- * This is not an ordinary readiness or delivery failure. A later probe may quite truthfully see
- * the pane alive, but preserving it would leave every durable reader addressing the incarnation
- * the revive replaced. Recovery must therefore surface the failure even when teardown also failed
- * and the unregistered replacement is still present.
- */
-export class UnregisteredResumeReplacement extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'UnregisteredResumeReplacement';
-  }
-}
-
-/**
- * The replacement pane launched, but the released advisory could not be durably acknowledged.
- *
- * It is its own class because the honest report is two facts at once: the revive WORKED, and the
- * warning the operator meant to dismiss is still standing. Recovery must therefore not relaunch
- * again, must not call the replacement a terminal failure, and must still hand the live pane to a
- * monitor — while the caller learns the dismissal did not happen.
- */
-export class ResumeAcknowledgementFailed extends Error {
-  constructor(
-    readonly id: SessionId,
-    options?: ErrorOptions,
-  ) {
-    super(
-      `session ${id} was revived, but its structured-answer advisory could not be acknowledged, so the ` +
-        `warning still stands: ${options?.cause instanceof Error ? options.cause.message : String(options?.cause ?? 'no reason given')}`,
-      options,
-    );
-    this.name = 'ResumeAcknowledgementFailed';
-  }
-}
-
-/** The label+checkout duplicate-work suppression fired. Only ever raised against an automatic reviver. */
-export class ReviveDedupeConflict extends ResumeRefused {
-  constructor(
-    readonly target: ResumeTarget,
-    readonly conflict: ResumeTarget,
-  ) {
-    super(
-      `automatic revive suppressed for session ${target.id}: live session ${conflict.id} shares ` +
-        `label ${target.label ?? ''} and checkout ${target.cwd}, the shared automatic-recovery ` +
-        `dedupe scope; resume ${target.id} explicitly to recover the original session`,
-    );
-    this.name = 'ReviveDedupeConflict';
   }
 }
 
@@ -230,33 +128,6 @@ export interface ResumeLauncher {
   confirmExit(id: SessionId): Promise<{ readonly confirmed: boolean; readonly pane: PaneObservation }>;
 }
 
-/**
- * Durable dismissal of the released structured-answer advisory, and nothing else.
- *
- * Deliberately one method with no arguments beyond the session: the resume slice must not know
- * which ledger row is being closed, because choosing the row is exactly where the old
- * composition-root wrapper went wrong — it selected by `needsHuman.includes(toolUseId)` and would
- * happily close several rows, or a failed one. The composition picks the single owned record under
- * the answer queue and fails closed when there is not exactly one.
- *
- * A rejection means the advisory stands. It is never a claim that the structured answer landed.
- *
- * IT MUST NOT TAKE THE ANSWER QUEUE ITSELF. The resume service already holds it — that is the whole
- * mechanism, see `SessionResumePorts.serial` — and the queue is not reentrant, so a nested
- * acquisition here would deadlock the dismissal against itself.
- */
-export interface ResumeAnswerAgenda {
-  /**
-   * `actor` is ATTRIBUTION, never authorization. The policy already decided whether this dismissal
-   * may happen; passing the actor through means the audit line names the operator who asked, and it
-   * means the composition root does not get a second, drifting copy of the eligibility test.
-   *
-   * A crash-gap retry — the row already `acknowledged`, the advisory still standing — appends
-   * nothing and returns, so the clear can finish.
-   */
-  acknowledge(id: SessionId, actor: ResumeActor): Promise<void>;
-}
-
 /** Where a revived agent reads its new turn. */
 export interface ResumeTurnStore {
   /**
@@ -268,15 +139,6 @@ export interface ResumeTurnStore {
   clearMarkers(id: SessionId): Promise<void>;
 }
 
-/**
- * The per-session monitor. A relaunch must disarm the old one first: otherwise that monitor sees
- * resume's own deliberate kill and writes a terminal verdict in the middle of the relaunch.
- */
-export interface ResumeMonitorControl {
-  stop(id: SessionId): Promise<void>;
-  start(id: SessionId): Promise<void>;
-}
-
 /** Whether a first launch for this session is still in flight, and how a caller waits for it. */
 export interface LaunchGate {
   launching(id: SessionId): boolean;
@@ -284,4 +146,20 @@ export interface LaunchGate {
   awaitSettled(id: SessionId, timeoutMs: number): Promise<boolean>;
   /** Registers this resume's own relaunch, so the reflex layer grants it the same amnesty. */
   register(id: SessionId): { release(): void };
+}
+
+/** What a completed resume did, so a caller can report it without re-reading the record. */
+export interface ResumeOutcome {
+  readonly target: ResumeTarget;
+  readonly disposition: 'sent' | 'revived' | 'retry-scheduled' | 'preserved';
+  /** Set when a retry was scheduled, so the caller knows when to fire it. */
+  readonly retryDelayMs?: number | undefined;
+  /**
+   * Exactly what was typed into the pane for the request's message: the message itself when it was
+   * sent to a live agent, or the pointer to the turn it was written to when a relaunch carried it.
+   * The transcript records THIS text as what the user said, so a caller proving the message arrived
+   * must look for it rather than for the message. Absent when nothing was typed, or when a failed
+   * relaunch leaves it unknown.
+   */
+  readonly delivered?: string | undefined;
 }

@@ -9,7 +9,7 @@ import type { CallStanding, RouteDescriptor } from '../../../contract/route.ts';
 import { Dispatcher, type MountedRoute } from '../../../host/dispatch.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { ExactlyOnce, MAX_ANSWER_BYTES } from '../../../host/receipts/exactly-once.ts';
-import { encodeHeld, type Held, oldReceiptsSentence, type ReceiptDb } from '../../../host/receipts/receipts-db.ts';
+import { encodeHeld, type Held, type ReceiptDb } from '../../../host/receipts/receipts-db.ts';
 import { StoreDamagedError } from '../../../host/state/errors.ts';
 import { createSliceLog } from '../../../host/pacer.ts';
 import { type MemoryReceiptDb, memoryReceiptDb } from '../../../testing/memory-receipts.ts';
@@ -473,14 +473,6 @@ describe('an unusable receipt store', () => {
     expect(told).toHaveLength(1);
     expect(receipts.trouble).toContain('left untouched');
     expect(opens).toBe(2); // a failed open is tried again by the next call, so a fixed file heals without a restart
-  });
-
-  test('the old receipts.sqlite is never opened: the doctor names it with what it means and the remedy', () => {
-    const sentence = oldReceiptsSentence('state/kernel/receipts.sqlite');
-    expect(sentence).toContain('state/kernel/receipts.sqlite');
-    expect(sentence).toContain('no longer used');
-    expect(sentence).toContain('delete it');
-    expect(sentence).toContain('unknown');
   });
 
   test('a receipt file past 1 GiB is a doctor warning', async () => {

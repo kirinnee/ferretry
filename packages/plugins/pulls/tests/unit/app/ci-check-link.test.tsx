@@ -5,7 +5,7 @@ import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/te
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { CiTab } from '../../../app/features/ci-run/ci-runs-list.tsx';
-import type { CiClient } from '../../../app/features/ci-run/ci-api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import daemon from '../../../daemon/index.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../../fixtures/fake-github/index.ts';
 import { T0, ghCheck, ghJob, ghRun, seedCi } from '../../fixtures/fake-github/ci.ts';
@@ -57,7 +57,7 @@ async function seeded() {
 }
 
 /** The app's client, answering from the real daemon routes. */
-const clientOver = (host: Awaited<ReturnType<typeof seeded>>): CiClient => ({
+const clientOver = (host: Awaited<ReturnType<typeof seeded>>): PullsClient => ({
   call: async <Answer,>(
     route: string,
     init?: { params?: Readonly<Record<string, string>>; query?: Readonly<Record<string, string>> },

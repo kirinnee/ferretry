@@ -9,9 +9,9 @@
 
 import { daemonHomeHref } from '@ferretry/app';
 
-/** The move page of one ferret on one daemon; `convert` opens it on "Move to Codex… / Move to Claude…". */
-export const movePath = (daemon: string, ferret: string, convert = false): string =>
-  `${daemonHomeHref(daemon)}/ferrets/${encodeURIComponent(ferret)}/move${convert ? '?mode=cli' : ''}`;
+/** The move page of one ferret on one daemon. */
+export const movePath = (daemon: string, ferret: string): string =>
+  `${daemonHomeHref(daemon)}/ferrets/${encodeURIComponent(ferret)}/move`;
 
 /** The ferret a route is about (`ferrets/:ferret/…`: its chat, its move page), or `undefined` for a route about none. */
 export const ferretOfRoute = (

@@ -356,9 +356,9 @@ function kindOf(input: ObservedHumanInput): SendEvidence['kind'] {
 const isReadableInput = (input: ObservedHumanInput): boolean => isRecordedHarness(recordedHarnessOf(input.harness));
 
 /**
- * The earliest instant a transcript input may count as this send's: the durable floor a person's Retry of an
- * update-unconfirmed send wrote (no slack: the input that left it unconfirmed is history), else the ordinary clock-skew
- * slack before its acceptance.
+ * The earliest instant a transcript input may count as this send's: a repair of text the harness took back sets a
+ * durable floor at its Enter (no slack: the earlier user records were rewound), else the ordinary clock-skew slack
+ * before its acceptance.
  */
 function evidenceSince(record: SendRecord, slackMs: number): number {
   return record.evidenceNotBefore === undefined

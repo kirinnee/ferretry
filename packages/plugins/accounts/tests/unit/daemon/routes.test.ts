@@ -156,24 +156,28 @@ describe('the account routes through the kernel', () => {
     ).equal(400);
   });
 
-  it('W3-1 should give every account a kind at the one-time upgrade job, and run it once', async () => {
+  it('W3-1 should persist the owner’s explicit kind and keep the password when it changes', async () => {
     const h = await host();
-    await h.request('PUT', '/v1/accounts/LEGACY', { body: { label: 'Legacy', password: 'a-lone-token-value' } });
+    should(
+      (
+        await h.request('PUT', '/v1/accounts/TOKEN', {
+          body: { label: 'Token', password: 'a-lone-token-value', kind: 'api-key' },
+        })
+      ).status,
+    ).equal(200);
     const file = accounts.manifest.data.state.find(each => each.name === 'accounts');
     if (file === undefined) throw new Error('no accounts state file');
     const stored = JSON.parse(h.state('accounts').files.get(file.path) ?? '{}') as {
       accounts: Record<string, Record<string, unknown>>;
     };
-    delete stored.accounts.LEGACY?.kind;
-    h.state('accounts').plant(file, JSON.stringify(stored));
-    await h.runJob('accounts.kinds-upgrade');
+    should(stored.accounts.TOKEN?.kind).equal('api-key');
     const kindOf = async () =>
-      (await h.request('GET', '/v1/accounts')).json<{ accounts: { kind: string }[] }>().accounts[0]?.kind;
-    should(await kindOf()).equal('api-key');
-    // Marked: the owner turns it back to a login and a second boot step leaves it alone.
-    await h.request('PUT', '/v1/accounts/LEGACY', { body: { kind: 'login' } });
-    await h.runJob('accounts.kinds-upgrade');
-    should(await kindOf()).equal('login');
+      (await h.request('GET', '/v1/accounts')).json<{ accounts: { kind: string; fields: { password: boolean } }[] }>()
+        .accounts[0];
+    should((await kindOf())?.kind).equal('api-key');
+    should((await h.request('PUT', '/v1/accounts/TOKEN', { body: { kind: 'login' } })).status).equal(200);
+    should((await kindOf())?.kind).equal('login');
+    should((await kindOf())?.fields.password).equal(true);
   });
 
   it('S70 S134 should answer a damaged store as damaged, never as an empty list', async () => {

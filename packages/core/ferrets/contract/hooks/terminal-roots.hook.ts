@@ -13,7 +13,7 @@ export interface TerminalRootsSource {
   withRemoval<T>(path: string, remove: () => Promise<T>): Promise<T>;
 }
 
-/** Terminals contributes its open shells' folders; worktree removal reads them (docs/rebuild/ports/terminals.md). */
+/** Terminals contributes its open shells' folders; worktree removal reads them. */
 export const TerminalRoots = defineHook('terminal.roots', {
   mode: 'contribute',
   item: z.custom<TerminalRootsSource>(),

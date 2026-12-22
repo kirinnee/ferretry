@@ -221,9 +221,14 @@ async function run(host: RunningHost): Promise<string> {
 /** Every folder of the stand-in store that something under the daemon's home links to: a Nix GC root. */
 async function rooted(folder: string): Promise<readonly string[]> {
   const found: string[] = [];
-  for (const entry of await readdir(folder, { withFileTypes: true })) {
+  // The daemon clears used-up builds while this walks: a folder that is gone roots nothing.
+  const gone = (error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  };
+  for (const entry of await readdir(folder, { withFileTypes: true }).catch(gone)) {
     const path = join(folder, entry.name);
-    if (entry.isSymbolicLink()) found.push(await readlink(path));
+    if (entry.isSymbolicLink()) found.push(...(await readlink(path).then(link => [link], gone)));
     else if (entry.isDirectory()) found.push(...(await rooted(path)));
   }
   return found;
