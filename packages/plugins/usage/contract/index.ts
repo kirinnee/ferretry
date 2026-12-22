@@ -27,5 +27,6 @@ export * from './readings.ts';
 export * from './spend.ts';
 export * from './state.ts';
 export * from './time.ts';
+export * from './time-pack.ts';
 export * from './wire.ts';
 export * from './words.ts';

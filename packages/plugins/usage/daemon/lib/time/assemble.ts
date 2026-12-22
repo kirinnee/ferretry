@@ -35,6 +35,7 @@ const toSpan = (span: Span, startedAt: number): TimeSpan => ({
   ...(span.target === undefined ? {} : { target: span.target }),
   ...(span.command === undefined ? {} : { command: span.command }),
   ...(span.failed === undefined ? {} : { failed: span.failed }),
+  ...(span.failures === undefined ? {} : { failures: span.failures }),
   ...(span.folded === undefined ? {} : { folded: span.folded }),
   ...(span.offset === undefined ? {} : { offset: span.offset }),
 });

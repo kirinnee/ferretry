@@ -70,6 +70,8 @@ export const TimeSpanSchema = z.strictObject({
   target: z.string().max(80).optional(),
   command: TimeCommandSchema.optional(),
   failed: z.literal(true).optional(),
+  /** How many failed commands a FOLDED span holds (it is set with `failed`); a span that failed on its own counts one. */
+  failures: Count.optional(),
   /** Set when this span stands for several short neighbours of one kind that were too narrow to draw: how many. */
   folded: Count.optional(),
   /** Where its record starts in the transcript: opens the place in the chat. Absent for a gap and a folded span. */

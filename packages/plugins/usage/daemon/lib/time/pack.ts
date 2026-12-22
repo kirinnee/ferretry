@@ -1,0 +1,330 @@
+import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import { ApiError } from '@ferretry/kernel/contract';
+import {
+  type AnalyticsPricingRate,
+  type PackLane,
+  TIME_PACK_LIMITS,
+  type TimeKind,
+  type TimePack,
+} from '../../../contract/index.ts';
+import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
+import type { Budget } from '../context/fold-reads.ts';
+import type { CostRead } from './assemble.ts';
+import type { TimeAnalyzer } from './analyzer.ts';
+import { finishedTime, splitTotalKey } from './fold.ts';
+import { failuresOf, foldSpans, type Span } from './spans.ts';
+
+/**
+ * THE PACK TIMELINE: a lead and everything under it, one lane per ferret. Each lane is the ferret's own Time fold (the very read
+ * Time makes: they join one read in flight, share its cache and its gate), drawn on the pack's clock.
+ *
+ * ONE BUDGET FOR THE WHOLE ANSWER (Context's 256 MB and 20 s), the root read first, three ferrets at once. What the limit left out is
+ * `unread` or `partial` and the next request reads on, because every fold is cached.
+ */
+
+/** A finished lane: what is kept for a ferret that is stopped and was read to its end, so a poll never reads it again. */
+interface Lane {
+  readonly startedAt: number;
+  readonly clock: number;
+  /** Folded to {@link TIME_PACK_LIMITS}.lanePieces, in ms since the epoch. */
+  readonly spans: readonly Span[];
+  readonly totals: PackLane['totals'];
+  readonly usdMicros: number | null;
+  readonly costWhy: string | undefined;
+}
+
+export const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
+const SPAN_BYTES = 120;
+
+/** Finished lanes, memory only, least recently asked for first out. The key is every fact that changes when the ferret runs again. */
+export class LaneCache {
+  readonly #entries = new Map<string, { key: string; lane: Lane; bytes: number }>();
+  #bytes = 0;
+
+  get(ferret: string, key: string): Lane | undefined {
+    const entry = this.#entries.get(ferret);
+    if (entry?.key !== key) return undefined;
+    this.#entries.delete(ferret);
+    this.#entries.set(ferret, entry);
+    return entry.lane;
+  }
+
+  set(ferret: string, key: string, lane: Lane): void {
+    const old = this.#entries.get(ferret);
+    if (old !== undefined) this.#bytes -= old.bytes;
+    this.#entries.delete(ferret);
+    const bytes = 1_024 + SPAN_BYTES * lane.spans.length;
+    for (const [other, entry] of this.#entries) {
+      if (this.#entries.size < LANE_CACHE_LIMITS.lanes && this.#bytes + bytes <= LANE_CACHE_LIMITS.bytes) break;
+      this.#bytes -= entry.bytes;
+      this.#entries.delete(other);
+    }
+    this.#entries.set(ferret, { key, lane, bytes });
+    this.#bytes += bytes;
+  }
+
+  get size(): number {
+    return this.#entries.size;
+  }
+}
+
+export interface TimePackDeps {
+  readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance' | 'cost'>;
+  readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
+  readonly list: () => Promise<readonly FerretSummary[]>;
+  readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
+  readonly nowMs: () => number;
+  readonly cache?: LaneCache;
+}
+
+/** What one ferret's read gave: its lane (when anything of it was read) and how complete that is. */
+interface LaneRead {
+  readonly status: PackLane['status'];
+  readonly live: boolean;
+  readonly lane: Lane | undefined;
+}
+
+const UNREAD_COST = 'Not read yet, so its cost is not known.';
+const NO_EVENTS = 'It has no events yet, so there is no cost.';
+const COST_UNKNOWN = 'Context could not read this ferret, so its cost is not known.';
+
+/** Context's own figure for the ferret, as a number (a floor when `why` is there) or null with why. */
+function costOf(cost: CostRead | undefined): { usdMicros: number | null; why: string | undefined } {
+  if (cost === undefined || cost.status === 'unreadable') return { usdMicros: null, why: cost?.note ?? COST_UNKNOWN };
+  const { totals } = cost.fold;
+  if (totals.calls > 0 && totals.unpricedCalls === totals.calls) return { usdMicros: null, why: totals.costWhy };
+  const doubts = [
+    totals.unpricedCalls > 0 ? totals.costWhy : undefined,
+    cost.status === 'read' ? undefined : (cost.note ?? 'The cost covers only part of the transcript.'),
+  ].filter((why): why is string => why !== undefined);
+  return { usdMicros: totals.costMicros, why: doubts.length === 0 ? undefined : doubts.join(' ') };
+}
+
+/** The ferrets in tree order: a helper right under the ferret that started it, oldest first. Depth is from the root. */
+function treeOrder(
+  root: FerretSummary,
+  members: readonly FerretSummary[],
+): { order: FerretSummary[]; depth: Map<string, number> } {
+  const children = new Map<string, FerretSummary[]>();
+  for (const member of members)
+    if (member.parent !== undefined) children.set(member.parent, [...(children.get(member.parent) ?? []), member]);
+  const order: FerretSummary[] = [];
+  const depth = new Map<string, number>();
+  const visit = (member: FerretSummary, at: number): void => {
+    depth.set(member.id, at);
+    order.push(member);
+    for (const child of (children.get(member.id) ?? []).sort(
+      (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id),
+    ))
+      visit(child, at + 1);
+  };
+  visit(root, 0);
+  return { order, depth };
+}
+
+/**
+ * Which lanes are shown when there are more than the limit: the root, then the ones still running, then the longest alive, and
+ * ALWAYS the parents of a kept one (a candidate is taken with its missing parents or not at all, so no lane hangs from nothing).
+ */
+export function chooseLanes(order: readonly FerretSummary[], now: number, limit: number): ReadonlySet<string> {
+  const root = order[0];
+  if (order.length <= limit || root === undefined) return new Set(order.map(member => member.id));
+  const byId = new Map(order.map(member => [member.id, member] as const));
+  const alive = (member: FerretSummary): number =>
+    (member.state === 'stopped' ? Date.parse(member.finishedAt ?? member.stateAt) : now) - Date.parse(member.createdAt);
+  const rest = order.slice(1);
+  const candidates = [
+    ...rest.filter(member => member.state !== 'stopped'),
+    ...rest.filter(member => member.state === 'stopped').sort((a, b) => alive(b) - alive(a)),
+  ];
+  const kept = new Set<string>([root.id]);
+  for (const candidate of candidates) {
+    const chain: string[] = [];
+    let at: FerretSummary | undefined = candidate;
+    while (at !== undefined && !kept.has(at.id)) {
+      chain.push(at.id);
+      at = at.parent === undefined ? undefined : byId.get(at.parent);
+    }
+    if (kept.size + chain.length <= limit) for (const id of chain) kept.add(id);
+  }
+  return kept;
+}
+
+export class TimePackAnalyzer {
+  readonly #cache: LaneCache;
+  constructor(private readonly deps: TimePackDeps) {
+    this.#cache = deps.cache ?? new LaneCache();
+  }
+
+  /** One answer for ONE caller: `mayRead` is that caller's reach, so a ferret never gets its lead, a sibling or a count of them. */
+  async analyze(root: FerretId, mayRead: (ferret: string) => boolean): Promise<TimePack> {
+    return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead));
+  }
+
+  async #analyze(rootId: FerretId, mayRead: (ferret: string) => boolean): Promise<TimePack> {
+    const { deps } = this;
+    const summary = await deps.get(rootId);
+    if (summary === undefined) throw new ApiError(404, `no ferret ${rootId}`, 'not_found');
+    const readable = packOf(summary, await deps.list()).filter(member => mayRead(member.id));
+    const { order, depth } = treeOrder(summary, readable);
+    const now = deps.nowMs();
+    const shown = chooseLanes(order, now, TIME_PACK_LIMITS.lanes);
+    const members = order.filter(member => shown.has(member.id));
+    const rates = await deps.rates();
+    const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: now + CONTEXT_LIMITS.elapsedMs };
+    const reads = new Map<string, LaneRead>();
+    // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
+    const readOne = async (member: FerretSummary): Promise<void> => {
+      reads.set(member.id, await this.#read(member, rates.length, budget, now));
+    };
+    await readOne(summary);
+    const rest = members.filter(member => member.id !== summary.id);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (let at = next++; at < rest.length; at = next++) await readOne(rest[at] as FerretSummary);
+    };
+    await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, rest.length) }, worker));
+
+    const starts = members.flatMap(member => {
+      const lane = reads.get(member.id)?.lane;
+      return lane === undefined ? [] : [lane.startedAt];
+    });
+    const packStart = starts.length === 0 ? undefined : Math.min(...starts);
+    const pieces = Math.max(
+      1,
+      Math.min(TIME_PACK_LIMITS.lanePieces, Math.floor(TIME_PACK_LIMITS.spans / members.length)),
+    );
+    const lanes = members.map(member =>
+      laneOf(member, reads.get(member.id) as LaneRead, packStart, pieces, depth, member.id === summary.id),
+    );
+    const wallMs = lanes.reduce((most, lane) => Math.max(most, lane.to ?? 0), 0);
+    const cut = [
+      ...(order.length > members.length ? (['lanes'] as const) : []),
+      ...(lanes.some(lane => lane.status !== 'read') ? (['time'] as const) : []),
+      ...(lanes.some(lane => lane.usdMicros === null || lane.costWhy !== undefined) ? (['cost'] as const) : []),
+    ];
+    const read = lanes.filter(lane => lane.status === 'read').length;
+    const notes = [
+      order.length > members.length
+        ? `Showing ${String(members.length)} of ${String(order.length)} ferrets: the lead, the ones still running and the longest alive.`
+        : undefined,
+      lanes.some(lane => lane.status === 'partial' || lane.status === 'unread')
+        ? `Read so far: ${String(read)} of ${String(lanes.length)} ferrets. Open Time again to read on.`
+        : undefined,
+    ].filter((note): note is string => note !== undefined);
+    return {
+      v: 1,
+      ferret: rootId,
+      computedAt: new Date(deps.nowMs()).toISOString() as TimePack['computedAt'],
+      startedAt: packStart === undefined ? null : (new Date(packStart).toISOString() as TimePack['startedAt']),
+      wallMs,
+      lanes,
+      lanesTotal: order.length,
+      handoffs: packStart === undefined ? [] : handoffsOf(members, packStart),
+      cut,
+      ...(notes.length === 0 ? {} : { note: notes.join(' ') }),
+    };
+  }
+
+  /** One ferret: its finished lane from memory when nothing of it can have changed, else the shared read. */
+  async #read(member: FerretSummary, catalog: number, budget: Budget, now: number): Promise<LaneRead> {
+    const { analyzer } = this.deps;
+    const stopped = member.state === 'stopped';
+    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${String(catalog)}`;
+    const kept = stopped ? this.#cache.get(member.id, key) : undefined;
+    if (kept !== undefined) return { status: 'read', live: false, lane: kept };
+    if (budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline)
+      return { status: 'unread', live: false, lane: undefined };
+    try {
+      const advanced = await analyzer.advance(member.id, budget);
+      const cost = await analyzer.cost(member.id, budget);
+      if (advanced.status === 'unreadable') return { status: 'unreadable', live: false, lane: undefined };
+      const live = !stopped && advanced.status === 'read';
+      const fold = finishedTime(
+        advanced.fold,
+        live ? now : undefined,
+        member.state === 'working' || member.state === 'starting',
+      );
+      if (fold.startedAt === undefined || fold.clock === undefined)
+        return { status: advanced.status === 'read' ? 'read' : 'unread', live, lane: undefined };
+      const price = costOf(cost);
+      const lane: Lane = {
+        startedAt: fold.startedAt,
+        clock: fold.clock,
+        spans: foldSpans(fold.spans, 0, TIME_PACK_LIMITS.lanePieces, false, true),
+        totals: Object.entries(fold.totals)
+          .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
+          .filter(row => row.ms > 0)
+          .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind)),
+        usdMicros: price.usdMicros,
+        costWhy: price.why,
+      };
+      const whole = advanced.status === 'read';
+      if (stopped && whole && cost?.status === 'read') this.#cache.set(member.id, key, lane);
+      return { status: whole ? 'read' : 'partial', live, lane };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
+      return { status: 'unreadable', live: false, lane: undefined };
+    }
+  }
+}
+
+/** One lane on the pack's clock, its spans folded to the pieces this pack allows each. */
+function laneOf(
+  member: FerretSummary,
+  read: LaneRead,
+  packStart: number | undefined,
+  pieces: number,
+  depth: ReadonlyMap<string, number>,
+  isRoot: boolean,
+): PackLane {
+  const { lane } = read;
+  const base = packStart ?? 0;
+  const spans =
+    lane === undefined
+      ? []
+      : foldSpans(lane.spans, 0, pieces, false, true).map(span => ({
+          kind: span.kind as TimeKind,
+          waiting: span.waiting,
+          from: span.from - base,
+          to: span.to - base,
+          ...(failuresOf(span) === 0 ? {} : { failed: true as const, failures: failuresOf(span) }),
+        }));
+  return {
+    ferret: member.id,
+    ...(isRoot || member.parent === undefined ? {} : { parent: member.parent }),
+    depth: depth.get(member.id) ?? 0,
+    name: member.name,
+    ...(member.title === undefined ? {} : { title: member.title }),
+    live: read.live,
+    status: read.status,
+    from: lane === undefined ? null : lane.startedAt - base,
+    to: lane === undefined ? null : lane.clock - base,
+    spans,
+    totals: lane?.totals ?? [],
+    usdMicros: lane === undefined ? null : lane.usdMicros,
+    ...(lane === undefined
+      ? { costWhy: read.status === 'read' ? NO_EVENTS : UNREAD_COST }
+      : lane.costWhy === undefined
+        ? {}
+        : { costWhy: lane.costWhy }),
+  };
+}
+
+/** What Ferrets knows: a helper was started by its parent at its creation, and told it was done at `finishedAt` (only if it said so). */
+function handoffsOf(members: readonly FerretSummary[], packStart: number): TimePack['handoffs'] {
+  const ids = new Set(members.map(member => member.id));
+  const at = (instant: string): number => Math.max(0, Date.parse(instant) - packStart);
+  return members
+    .flatMap(member =>
+      member.parent === undefined || !ids.has(member.parent)
+        ? []
+        : [
+            { kind: 'started' as const, from: member.parent, to: member.id, at: at(member.createdAt) },
+            ...(member.finishedAt === undefined
+              ? []
+              : [{ kind: 'finished' as const, from: member.id, to: member.parent, at: at(member.finishedAt) }]),
+          ],
+    )
+    .sort((a, b) => a.at - b.at);
+}
