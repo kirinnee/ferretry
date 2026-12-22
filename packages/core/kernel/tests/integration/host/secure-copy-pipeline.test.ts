@@ -705,8 +705,9 @@ describe('the secure-copy pipeline, on real processes and a real Chrome', () => 
     it('should refuse a selector that depends on what the page says, and still click by structure', async () => {
       const byText = await tool('browser_click', { name: 'titled', selector: 'text=Go' });
       const byAttribute = await tool('browser_click', { name: 'titled', selector: '[value^="FAKE"]' });
-      const byStructure = await tool('browser_click', { name: 'titled', selector: '#go' });
-      await tool('browser_dialog', { name: 'titled', action: 'accept' });
+      // A structural selector on an element that raises no dialog: the click that opens an alert costs the browser 18 s to answer
+      // (the dialog case above already proves it), and what is proved here is only that a structural selector still clicks.
+      const byStructure = await tool('browser_click', { name: 'titled', selector: '#a' });
 
       mustBeRefused(byText, 'depends on what the page says');
       mustBeRefused(byAttribute, 'depends on what the page says');

@@ -32,6 +32,8 @@ const snapshot = (dir: string): string[] =>
     entry => `${join(entry.parentPath, entry.name)}:${statSync(join(entry.parentPath, entry.name)).mtimeMs}`,
   );
 
+// The port-0 case ("the operating system will assign the port", exit 0) is proved HERE: a missing home is checked on FY_PORT 0, so a
+// separate port-0-only test hit the same branch and was dropped.
 test.concurrent('V-0506 R689 --check on a missing home reports it would create one, creates nothing and binds nothing', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'fyd-check-'));
   parents.push(parent);
