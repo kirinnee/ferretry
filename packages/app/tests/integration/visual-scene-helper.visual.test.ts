@@ -4,7 +4,7 @@
  * spinner or a long fade. Over a tiny scene (`fixtures/visual-scene-probe.tsx`).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
+import { cells, sceneOrigin, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 const MATRIX = [
   { name: '1280-dark', width: 1_280, scheme: 'dark' },
@@ -174,6 +174,39 @@ describe('settled', () => {
       await page.waitForSelector('[data-probe]');
       await expect(settled(page, { within: 600 })).rejects.toThrow('still loading');
       await settled(page, { loading: true, within: 600 });
+    });
+  });
+});
+
+describe('one scene server for every entry of a process', () => {
+  const first = new URL('./fixtures/visual-scene-probe.tsx', import.meta.url).pathname;
+  const second = new URL('./fixtures/visual-scene-probe-b.tsx', import.meta.url).pathname;
+  const scene = visualScene({ entry: first, server: true });
+
+  it('gives each entry an origin of its own, the same one every time, and draws each entry on its own origin', async () => {
+    const [a, b, again] = await Promise.all([sceneOrigin(first), sceneOrigin(second), sceneOrigin(first)]);
+    expect(a).not.toBe(b);
+    expect(again).toBe(a);
+    const browser = await sharedChromium();
+    for (const [origin, selector] of [
+      [a, '[data-probe]'],
+      [b, '[data-probe-b]'],
+    ] as const) {
+      const context = await browser.newContext();
+      try {
+        const page = await context.newPage();
+        await page.goto(`${origin}/`);
+        await page.waitForSelector(selector, { timeout: 30_000 });
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  it('opens a cell of a server scene through visualScene', async () => {
+    await scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await run.goto('/');
+      await page.waitForSelector('[data-probe]', { timeout: 30_000 });
     });
   });
 });
