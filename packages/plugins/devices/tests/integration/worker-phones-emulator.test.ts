@@ -20,9 +20,21 @@ const VIEWER = device('phone-1', ['device.use', 'device.configure']);
 const SEER = device('phone-2', ['device.use']);
 
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+/** Waits for `ready`; a `ready` that itself never answers (a request that hangs) fails the step too, naming it. */
 const until = async (what: string, ready: () => boolean | Promise<boolean>, seconds = 60): Promise<void> => {
-  for (let spin = 0; spin < seconds * 20; spin += 1) {
-    if (await ready()) return;
+  const deadline = Date.now() + seconds * 1000;
+  console.log(`step: ${what}`);
+  while (Date.now() < deadline) {
+    const answered = await Promise.race([
+      Promise.resolve(ready()).then(
+        ok => (ok ? 'yes' : 'no'),
+        error => `error: ${String(error)}`,
+      ),
+      sleep(Math.max(1, deadline - Date.now())).then(() => 'late'),
+    ]);
+    if (answered === 'yes') return;
+    if (answered === 'late') break;
+    if (answered.startsWith('error')) console.log(`  (${answered.slice(0, 300)})`);
     await sleep(50);
   }
   throw new Error(`never happened: ${what}`);
@@ -99,6 +111,7 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
       );
       expect([listed?.width, listed?.height]).toEqual([Number(size?.[1]), Number(size?.[2])]);
 
+      console.log('step: open');
       expect((await w.host.request('POST', `${base}/open`, { as: VIEWER })).status).toBe(200);
       const stream = await w.host.socket(`${base}/stream`, { as: SEER });
       const shots = () => pictures(stream.frames);
@@ -108,6 +121,7 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
           return ready();
         });
       await pump('a picture arrives', () => shots().length >= 1);
+      console.log('step: first picture');
       const first = shots()[0];
       expect(first?.jpeg.subarray(0, 3)).toEqual(new Uint8Array([0xff, 0xd8, 0xff]));
       expect([first?.width, first?.height]).toEqual([listed?.width, listed?.height]);
@@ -172,7 +186,8 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
       expect((await w.host.request('POST', `${base}/close`, { as: VIEWER })).status).toBe(200);
     } finally {
       w.stop();
-      await w.host.stop();
+      // A stop that hangs must never hide the failure above it (a masked failure looks like a 300 s hang).
+      await Promise.race([w.host.stop(), sleep(10_000)]);
     }
   }, 300_000);
 });
