@@ -1,5 +1,4 @@
 import should from 'should';
-import { DONE_IDLE_MS, DONE_REVIEW_WITHIN_MS } from '../../../../daemon/lib/index.ts';
 import { isoFromMs } from '../../../../daemon/lib/time.ts';
 import { enabled, harness } from '../../sweep-harness.ts';
 import { doneWorld, idleFerret, MIN, START } from '../done-world.ts';
@@ -16,7 +15,7 @@ import { proofScenario, proofTest } from '../proof-kit.ts';
 const reviewer = () =>
   idleFerret({
     reviewer: true,
-    idleSince: isoFromMs(START - DONE_IDLE_MS),
+    idleSince: isoFromMs(START - 5 * MIN),
     task: { id: 'T2', category: 'active', prs: [{ number: 40, state: 'open' }] },
   });
 
@@ -36,7 +35,7 @@ proofScenario('lifecycle-6', 'a reviewer writes its file and idles', () => {
     // Assert
     should(world.asked).have.length(1);
     should(world.stopped).have.length(1);
-    should((world.stopped[0]?.at ?? Infinity) - (START - DONE_IDLE_MS)).belowOrEqual(DONE_REVIEW_WITHIN_MS);
+    should((world.stopped[0]?.at ?? Infinity) - (START - 5 * MIN)).belowOrEqual(10 * MIN);
     should(world.told).have.length(1);
     should(world.told[0]).containDeep({ sessionId: 'f1', cause: { kind: 'finished' } });
     expectOwnerHeard(subject, none());

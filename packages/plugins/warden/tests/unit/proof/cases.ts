@@ -755,7 +755,9 @@ export const CASES: readonly ProofCase[] = [
     group: 'machine',
     title: 'Disk fills',
     test: 'fill the disk to 92 %. Temp folders go to trash; a folder with unpushed work stays.',
-    status: 'scenario',
+    status: 'pending',
+    slice:
+      'slice 28 (7-day trash); needs the real Tidy unpushed verdict (integration tier) and a disk level as an input',
   },
   {
     id: 'machine-11',

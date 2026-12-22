@@ -16,10 +16,10 @@ import { session } from '../sweep-harness.ts';
 
 export const START = Date.parse('2026-12-20T20:00:00.000Z');
 export const MIN = 60_000;
-export const IDLE_AT = START - 15 * MIN;
+export const IDLE_AT = START;
 const HEAD = 'a'.repeat(40);
 
-/** A ferret that has been idle 15 minutes, with a verdict for PR 40 and a task whose PR 12 is merged. */
+/** A ferret that goes idle at the start of the run, with a verdict for PR 40 and a task whose PR 12 is merged. */
 export const idleFerret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   sessionId: 'f1',
   name: 'name-f1',
@@ -47,13 +47,14 @@ export function doneWorld(facts: DoneFerret) {
     const base = session({
       id: 'f1',
       status: 'running',
-      state: { turnState: 'your-turn', turnStateAt: isoFromMs(IDLE_AT) },
+      state: { turnState: 'your-turn', turnStateAt: facts.idleSince },
     });
     return { ...base, config: { ...base.config, teammate: 'name-f1' } } as WardenSessionView;
   })();
   let now = START;
   let memory: Record<string, readonly string[]> = {};
   const asked: string[] = [];
+  const askedAt: number[] = [];
   const stopped: { at: number; reason: string }[] = [];
   const told: LeadRequest[] = [];
   const ports: DoneCheckPorts = {
@@ -65,6 +66,7 @@ export function doneWorld(facts: DoneFerret) {
     composerEmpty: async () => true,
     ask: async (id, message) => {
       asked.push(`${id}:${message}`);
+      askedAt.push(now);
       return { delivered: true };
     },
     stopIf: async (_id, _handle, reason, confirm) => {
@@ -90,6 +92,7 @@ export function doneWorld(facts: DoneFerret) {
   const check = new WardenDoneCheck(ports);
   return {
     asked,
+    askedAt,
     stopped,
     told,
     look: async () => await check.look(),

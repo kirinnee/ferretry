@@ -25,9 +25,12 @@ proofScenario('lifecycle-14', 'reboot with five running, two stopped by you, one
       // Arrange: the machine restarted (boot-1 to boot-2); the two stops are the last word in their cause records.
       const resumed: { id: string; message: string }[] = [];
       const fleet = new Map([...running, ...stopped].map(id => [id, dead(id)]));
-      // Core's boot pass owes a return to the ferrets that were live when the machine went down: the five, not the two stops.
+      // Core's boot pass owes every ferret that was on the machine: the stop record, not the fixture, keeps the two stopped.
       const rows = new Map<string, BootRecoveryRow>(
-        running.map(id => [id, { ferret: id, askedAt: diedAt, bootId: 'boot-2', token: `${id}-1`, phase: 'owed' }]),
+        [...running, ...stopped].map(id => [
+          id,
+          { ferret: id, askedAt: diedAt, bootId: 'boot-2', token: `${id}-1`, phase: 'owed' },
+        ]),
       );
       const subject = harness({
         config: enabled(),
