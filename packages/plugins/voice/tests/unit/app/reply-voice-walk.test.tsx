@@ -340,7 +340,7 @@ describe('a random walk of presses that do not wait for the one before (slow rea
       store.update = patch => {
         if (store.get().replyOnPhone && patch.replyOnPhone === false)
           leaves.push({ effective: world.effective(), last });
-        update(patch);
+        return update(patch);
       };
       let last = 'none';
       mounted = await mount(<Walk client={world.client as never} store={store} />);
