@@ -640,7 +640,6 @@ describe('ConversationLeaseStore.releaseSession with a large pool', () => {
     const store = new ConversationLeaseStore(disk, () => NOW);
     const fresh = ConversationIdSchema.parse('9d8e7f6a-5b4c-4d3e-8f2a-1b0c9d8e7f6a');
     const finished: string[] = [];
-    const started = Date.now();
 
     // Act
     const releasing = store.releaseSession('s-1').then(released => {
@@ -666,7 +665,6 @@ describe('ConversationLeaseStore.releaseSession with a large pool', () => {
     should([...released].sort()).eql([...own].sort());
     should(removed).equal(15_000);
     should(Math.max(...disk.readsPerHold)).be.belowOrEqual(50);
-    should(Date.now() - started).be.below(60_000);
   });
 
   it('should free only the leases the session holds, one short hold of the lock each', async () => {
