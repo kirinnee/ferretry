@@ -23,6 +23,7 @@ import {
 } from '@ferretry/app/testing';
 
 ensureDom();
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { FyRenderHtmlFrame, type FyRenderHtmlPaint } from '../../../../app/render/fy-render-html-frame.tsx';
 import type { FyRenderSandboxFailure } from '../../../../app/render/fy-render-sandbox.tsx';
 import {
@@ -194,11 +195,8 @@ const handshake = (node: FrameNode): { port: MessagePort; received: unknown[] } 
   return { port, received };
 };
 
-const settle = async (ms: number): Promise<void> => {
-  await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
-  });
-};
+const clock = pageClock();
+const settle = (ms: number): Promise<void> => clock.wait(ms);
 
 /** The inline height on the frame, as a string, or `none`. Never the instance itself. */
 const inlineHeight = (tree: ReactTestRenderer): string => {
@@ -538,6 +536,8 @@ describe('FyRenderHtmlFrame watchdogs', () => {
     run(() => port.postMessage({ height: 100, kind: 'rendered', width: 100 }));
 
     // Act
+    // The port is Bun's own: let the frame hear the message before the lifetime runs out on the page clock.
+    for (let turn = 0; turn < 20; turn += 1) await nextTurn();
     await settle(100);
 
     // Assert
