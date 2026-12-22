@@ -26,16 +26,6 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
   return async request => {
     const { etag, ...switches } = await parseBody(request, AgentControlSaveSchema);
     const before = config.fileState(LimitsConfigFile);
-    // A file that does not check is never patched: a patch of a key it got wrong would REPAIR the text, and whatever else
-    // that text says (a ferret's loosening that was never held, because it was invalid) would be judged as the person's own
-    // change and put into effect with their yes. The same answer today's setter gave ("fix it first"). The kernel's own
-    // writer is the place that closes this for every caller (PR 4234); this route does not add a door to it meanwhile.
-    if (before.state === 'invalid')
-      throw new ApiError(
-        422,
-        'limits.yaml does not check, so nothing was written: fix it first in Settings › Files (or fy config show limits.yaml)',
-        'config_invalid',
-      );
     const outcome = await config.writeAsOwner(
       LimitsConfigFile,
       undefined,

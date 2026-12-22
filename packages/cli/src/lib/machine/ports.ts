@@ -66,8 +66,11 @@ export interface IMachineGateway {
   /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
   agendaMode(): Promise<boolean | null>;
   /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
-  setAgendaMode(on: boolean): Promise<'applied' | 'held'>;
+  setAgendaMode(on: boolean): Promise<MachineFileEdit>;
 }
+
+/** What an edit of one owner's file came to; only `applied` is in effect. */
+export type MachineFileEdit = 'applied' | 'held' | 'broken';
 
 /** The slice of the terminal these verbs print through. */
 interface IMachineOutput {

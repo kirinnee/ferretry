@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readAgentControl, saveAgentControl } from '../../../app/lib/agent-control-file.ts';
+import { savePermissionMode } from '../../../app/lib/harness-permission-files.ts';
 import { scripted } from './support/client.ts';
 
 const SAVE = 'PATCH /v1/ferrets/agent-control';
@@ -13,6 +14,14 @@ const answer = (over: Record<string, unknown> = {}, control: Record<string, bool
   problem: false,
   ...over,
 });
+const once = (...answers: (unknown | Error)[]) => {
+  let turn = 0;
+  return () => {
+    const next = answers[turn++];
+    if (next instanceof Error) throw next;
+    return next;
+  };
+};
 
 describe('"What agents may control" is saved one switch at a time, from what is in effect', () => {
   test('only the switches that differ from what is IN EFFECT are sent, the one turned OFF first, never a text', async () => {
@@ -29,6 +38,8 @@ describe('"What agents may control" is saved one switch at a time, from what is 
       waiting: [],
       replaced: [],
       problem: false,
+      failure: null,
+      notSaved: [],
     });
   });
 
@@ -41,6 +52,49 @@ describe('"What agents may control" is saved one switch at a time, from what is 
     expect(saved.held).toBe(true);
     expect(saved.waiting).toEqual(['agents may now control page scripts']);
     expect(saved.agentControl.pageScripts).toBe(false);
+  });
+
+  test('the SECOND call fails (409): the first is in effect, the answer says what IS in effect and which switches were not saved', async () => {
+    const client = scripted(
+      {
+        [SAVE]: once(
+          answer({}, { terminals: false }),
+          new Error('limits.yaml changed since it was read; read it again and redo the change'),
+        ),
+      },
+      [] as never,
+    );
+    const saved = await saveAgentControl(client, EFFECT, {
+      ...EFFECT,
+      terminals: false,
+      pageScripts: true,
+      ferretrySettings: true,
+    });
+    expect(saved.agentControl).toEqual({ ...EFFECT, terminals: false });
+    expect(saved.failure).toEqual({
+      switch: 'ferretrySettings',
+      reason: 'limits.yaml changed since it was read; read it again and redo the change',
+    });
+    expect(saved.notSaved).toEqual(['ferretrySettings', 'pageScripts']);
+  });
+
+  test('the FIRST call fails (no network): nothing changed, everything is not saved, what is in effect is what it was', async () => {
+    const client = scripted({ [SAVE]: once(new Error('This machine did not answer.')) }, [] as never);
+    const saved = await saveAgentControl(client, EFFECT, { ...EFFECT, terminals: false, files: false });
+    expect(saved.agentControl).toEqual(EFFECT);
+    expect(saved.notSaved).toEqual(['terminals', 'files']);
+    expect(saved.failure?.reason).toBe('This machine did not answer.');
+  });
+
+  test('"keep it off": a switch that is off in effect is sent as off once more (that drops a waiting ON), and only that one', async () => {
+    const calls: { route: string; body?: unknown }[] = [];
+    const client = scripted(
+      { [SAVE]: answer({ replaced: ['agents may now control Ferretry settings'] }) },
+      calls as never,
+    );
+    const saved = await saveAgentControl(client, EFFECT, EFFECT, ['ferretrySettings']);
+    expect(calls.map(call => call.body)).toEqual([{ ferretrySettings: false }]);
+    expect(saved.replaced).toEqual(['agents may now control Ferretry settings']);
   });
 
   test('nothing changed, nothing sent', async () => {
@@ -58,5 +112,23 @@ describe('"What agents may control" is saved one switch at a time, from what is 
     expect(waiting).toEqual({ onDisk: { ...EFFECT, terminals: false }, waiting: true });
     const broken = await readAgentControl(scripted({ 'GET /v1/config/file': file('agentControl: nope\n', 'ok') }));
     expect(broken).toEqual({ onDisk: null, waiting: false });
+  });
+
+  test('Agent permissions: a mode that waits or sits in a file with a problem is never "applied" (the text-based saver)', async () => {
+    const file = (text: string, state: string) => ({
+      path: 'harness-claude-code.yaml',
+      exists: true,
+      text,
+      etag: 'e1',
+      state,
+    });
+    const saved = (state: string) =>
+      savePermissionMode(
+        scripted({ 'GET /v1/config/file': file('permissionMode: auto\n', state) }, [] as never),
+        'auto',
+      );
+    expect(await saved('invalid')).toBe('broken');
+    expect(await saved('pending')).toBe('held');
+    expect(await saved('ok')).toBe('applied');
   });
 });

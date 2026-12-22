@@ -401,6 +401,8 @@ describe('fy machine set (V-0316)', () => {
       'limits.yaml also holds a change that is not in effect yet: agents may now control Ferretry settings.',
     );
     should(said.indexOf('agents may now control Ferretry settings')).be.below(said.indexOf('config confirm'));
+    // The person's own switch is the LAST thing said.
+    should(said.trimEnd().split('\n').pop()).containEql('no longer use files');
     should(said).not.containEql('config confirm limits.yaml');
     // The person's own switch IS in effect: not a failure.
     should(out.exitCode).be.undefined();
@@ -415,7 +417,8 @@ describe('fy machine set (V-0316)', () => {
       scripts: 'pageScripts',
     };
     for (const [word, field] of Object.entries(words)) {
-      for (const inEffect of [true, false]) {
+      // A widening is held only while the switch is OFF in effect; a switch already on is never held.
+      for (const inEffect of [false] as const) {
         const { gateway } = fakeGateway();
         const { deps, text, out } = depsOf({
           ...gateway,
@@ -427,11 +430,60 @@ describe('fy machine set (V-0316)', () => {
             }),
         });
         await setAgentControl(deps, [word, 'on'], false);
-        should(text()).containEql(`${word} is STILL ${inEffect ? 'ON' : 'OFF'} for agents.`);
+        // It is the LAST line, after the command that lists what waits.
+        should(text().trimEnd().split('\n').pop()).equal(`${word} is STILL OFF for agents.`);
         should(text()).containEql('this change needs your confirmation: something loosens.');
         should(out.exitCode).equal(1);
       }
     }
+  });
+
+  it('V-0316 agenda mode over an agenda.yaml with a problem is refused, never called set', async () => {
+    const { gateway } = fakeGateway();
+    const { deps } = depsOf({ ...gateway, setAgendaMode: async () => 'broken' });
+    let refused: unknown;
+    await setAgendaMode(deps, ['off'], false).catch(error => (refused = error));
+    should(String(refused)).containEql('config/agenda.yaml has a problem');
+  });
+
+  it('V-0316 E) the route refuses, the file moved or the machine does not answer: the reason, then where the switch STANDS as the last line, non-zero', async () => {
+    const { gateway } = fakeGateway();
+    const refused = depsOf({
+      ...gateway,
+      setAgentControl: async () => {
+        throw new Error('limits.yaml does not check, so nothing was written');
+      },
+    });
+    let said = '';
+    await setAgentControl(refused.deps, ['browsers', 'off'], false).catch(error => (said = String(error.message)));
+    should(said.split('\n')[0]).equal('limits.yaml does not check, so nothing was written');
+    should(said.split('\n').pop()).equal('browsers is STILL ON for agents.');
+    // The machine cannot be read either: nothing is guessed.
+    const blind = depsOf({
+      ...gateway,
+      machine: async () => {
+        throw new Error('no answer');
+      },
+      setAgentControl: async () => {
+        throw new Error('This machine did not answer.');
+      },
+    });
+    let unknown = '';
+    await setAgentControl(blind.deps, ['browsers', 'off'], false).catch(error => (unknown = String(error.message)));
+    should(unknown.split('\n').pop()).containEql('Where browsers stands is not known');
+    should(unknown).not.containEql('STILL');
+  });
+
+  it('V-0316 a switch that IS in effect over a file with a problem says so, and its own line is still the last', async () => {
+    const { gateway } = fakeGateway();
+    const { deps, text } = depsOf({
+      ...gateway,
+      setAgentControl: async () =>
+        savedAnswer({ problem: true, agentControl: { ...machineView().agentControl, browsers: false } }),
+    });
+    await setAgentControl(deps, ['browsers', 'off'], false);
+    should(text()).containEql('limits.yaml has a problem, so nothing newer than its last good version is in effect.');
+    should(text().trimEnd().split('\n').pop()).containEql('no longer use browsers');
   });
 
   it('V-0316 a newer word that REPLACED a waiting change of the same switch says so, first', async () => {

@@ -304,6 +304,10 @@ export const machineShowVerb = withMachine(async (deps, ctx) => {
   );
 });
 
+/** A repeat command over a file that does not check: it already says so, but nothing it says is in effect. */
+const brokenFileWords = (file: string, binary: string): string =>
+  `config/${file} has a problem, so what it says is not in effect. Nothing was written.\n  See the problem: ${binary} config check\n  Fix it, then run this again.`;
+
 /** `machine set agent-control <kind> on|off`: one switch, written where it lives (see {@link agentControlEdit}). */
 export async function setAgentControl(deps: MachineDeps, value: readonly string[], dryRun: boolean): Promise<void> {
   const { field, on } = agentControlEdit(value, deps.binaryName);
@@ -313,35 +317,55 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
     deps.out.report(`Would turn ${kind} ${state} for agents (${LIMITS_FILE}). Nothing was changed.`);
     return;
   }
-  const saved = await deps.gateway.setAgentControl(field, on);
+  /** Where the switch stands: always the LAST line, whatever happened (it is the one thing the person wants to know). */
+  const standsOf = (inEffect: boolean): string =>
+    inEffect === on ? `${kind} is ${state} for agents.` : `${kind} is STILL ${inEffect ? 'ON' : 'OFF'} for agents.`;
+  let saved: Awaited<ReturnType<typeof deps.gateway.setAgentControl>>;
+  try {
+    saved = await deps.gateway.setAgentControl(field, on);
+  } catch (error) {
+    // The route refused, the file moved (409) or the machine did not answer: nothing is claimed, and where the switch
+    // stands is read from the machine's own view when it can be; when it cannot, that is said instead of a guess.
+    const reason = error instanceof Error ? error.message : String(error);
+    const inEffect = await deps.gateway
+      .machine()
+      .then(view => view.agentControl[field])
+      .catch(() => undefined);
+    throw new MachineCommandError(
+      `${reason}\n${
+        inEffect === undefined
+          ? `Where ${kind} stands is not known: ${deps.binaryName} machine show says.`
+          : standsOf(inEffect)
+      }`,
+    );
+  }
   // The person's newer word replaced a waiting change of this same switch: said first, before anything else.
   if (saved.replaced.length > 0) deps.out.report(replacedWaitingWords(saved.replaced));
   // The file has a problem: a save over it never reads as "all is well".
   if (saved.problem) deps.out.warn(fileProblemInTerminal({ file: LIMITS_FILE, binary: deps.binaryName }));
   if (saved.outcome === 'held') {
-    // Where the switch stands is the version IN EFFECT, which the daemon's own answer carries (defaults of every switch
-    // included), never the file's text, which is the waiting one.
-    const stands = `${kind} is STILL ${saved.agentControl[field] ? 'ON' : 'OFF'} for agents.`;
-    // WHAT waits is shown before any confirm command is named: confirming puts all of it into effect.
+    // WHAT waits is shown before any confirm command is named: confirming puts all of it into effect. Where the switch
+    // stands is the version IN EFFECT, which the daemon's own answer carries (defaults of every switch included), never the
+    // file's text, which is the waiting one.
     deps.out.warn(
-      `${stands} ${heldSaveInTerminal({
+      `${heldSaveInTerminal({
         file: LIMITS_FILE,
         binary: deps.binaryName,
         sentences: saved.waiting,
-      })}`,
+      })}\n${standsOf(saved.agentControl[field])}`,
     );
     // A save that is not in effect is not a success: a script that turned a switch on must not think it did.
     deps.out.setExitCode(EXIT.failure);
     return;
   }
-  deps.out.success(
-    `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
-  );
   // In effect, and somebody else's change still waits in the same file: it was neither put into effect nor discarded.
   if (saved.waiting.length > 0)
     deps.out.warn(
       savedBesideWaitingInTerminal({ file: LIMITS_FILE, binary: deps.binaryName, sentences: saved.waiting }),
     );
+  deps.out.success(
+    `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
+  );
 }
 
 /** `machine set agenda-mode on|off`: `agendaMode` in `agenda.yaml`, the Agenda plugin's file (Runtimes holds no copy). */
@@ -352,7 +376,8 @@ export async function setAgendaMode(deps: MachineDeps, value: readonly string[],
     deps.out.report(`Would turn agenda mode for new ferrets ${state} (${AGENDA_FILE}). Nothing was changed.`);
     return;
   }
-  await deps.gateway.setAgendaMode(state === 'on');
+  if ((await deps.gateway.setAgendaMode(state === 'on')) === 'broken')
+    throw new MachineCommandError(brokenFileWords(AGENDA_FILE, deps.binaryName));
   deps.out.success(
     `Agenda mode for new ferrets: ${state}. Applies to ferrets started after this; ferrets that already exist keep their own switch.`,
   );

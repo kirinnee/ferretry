@@ -33,6 +33,7 @@ import {
 import {
   type AgentControlSaved,
   type IMachineGateway,
+  type MachineFileEdit,
   type MachineHarness,
   MachineCommandError,
   type ToolShown,
@@ -144,7 +145,7 @@ export class ClientMachineGateway implements IMachineGateway {
     return agendaModeOf(await this.readFile(AGENDA_FILE).then(file => file.text));
   }
 
-  async setAgendaMode(on: boolean): Promise<'applied' | 'held'> {
+  async setAgendaMode(on: boolean): Promise<MachineFileEdit> {
     return await this.editFile(AGENDA_FILE, text => withAgendaMode(text, on));
   }
 
@@ -153,14 +154,16 @@ export class ClientMachineGateway implements IMachineGateway {
   }
 
   /** One owner's file edited as text (its comments and other keys stay) and written against the etag it was read at. */
-  private async editFile(path: string, edit: (text: string) => string | null): Promise<'applied' | 'held'> {
+  private async editFile(path: string, edit: (text: string) => string | null): Promise<MachineFileEdit> {
     const file = await this.readFile(path);
     const edited = edit(file.text);
     if (edited === null)
       throw new MachineCommandError(`${path} has a problem; fix it first (see \`config show ${path}\`).`);
     // The text already says it: in effect only when nothing waits. A file that is pending holds exactly this text
-    // (or somebody else's change beside it) on disk, and saying "applied" over it would hide the one thing to do next.
-    if (edited === file.text) return file.state === 'pending' ? 'held' : 'applied';
+    // (or somebody else's change beside it) on disk, and one that does not check is not in effect at all: saying
+    // "applied" over either would call a switch off that is still on.
+    if (edited === file.text)
+      return file.state === 'pending' ? 'held' : file.state === 'invalid' ? 'broken' : 'applied';
     const written = ConfigWrittenSchema.parse(
       await this.kernel.call('PUT /v1/config/file', { body: { path, text: edited, etag: file.etag } }),
     );

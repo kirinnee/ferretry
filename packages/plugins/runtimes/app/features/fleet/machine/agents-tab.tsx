@@ -78,13 +78,16 @@ function SwitchRow({
   hint,
   explanation,
   disabled = false,
+  children,
 }: {
   readonly checked: boolean;
   readonly onChange: (next: boolean) => void;
   readonly label: string;
-  readonly hint?: string;
+  readonly hint?: React.ReactNode;
   readonly explanation: string;
   readonly disabled?: boolean;
+  /** Under the row, always shown. */
+  readonly children?: React.ReactNode;
 }) {
   return (
     <SettingRow
@@ -94,7 +97,9 @@ function SwitchRow({
       control={labelId => (
         <SettingSwitch checked={checked} onChange={onChange} labelledBy={labelId} disabled={disabled} />
       )}
-    />
+    >
+      {children}
+    </SettingRow>
   );
 }
 
@@ -226,6 +231,8 @@ function AgentControlSection({
   const [left, setLeft] = useState<{ readonly held: boolean; readonly sentences: readonly string[] } | null>(null);
   const [replaced, setReplaced] = useState<readonly string[]>([]);
   const [problem, setProblem] = useState(false);
+  /** Why a switch was not saved (a call that failed after earlier ones were already in effect). */
+  const [notSaved, setNotSaved] = useState<string | null>(null);
   /** What waits in the file, beside what is in effect: the switches whose waiting value differs, and whether anything waits. */
   const [waiting, setWaiting] = useState<{ readonly kinds: readonly (keyof AgentControl)[]; readonly any: boolean }>({
     kinds: [],
@@ -261,23 +268,48 @@ function AgentControlSection({
   }, [machine.agentControl]);
 
   const pending = !sameAgentControl(draft, saved);
-  const save = (): void => {
+  /** What a save came to: what is IN EFFECT now (from the daemon's answers), what waits, and which switch was not saved. */
+  const settle = (result: Awaited<ReturnType<typeof saveAgentControl>>, wanted: AgentControl): void => {
+    setBusy(false);
+    savedRef.current = result.agentControl;
+    setSaved(result.agentControl);
+    // Each switch goes back to what is IN EFFECT (a held one waits, it is not on); only a switch that was NOT saved keeps
+    // the person's word, so it can be saved again.
+    setDraft(
+      result.notSaved.reduce<AgentControl>((next, kind) => ({ ...next, [kind]: wanted[kind] }), result.agentControl),
+    );
+    setReplaced(result.replaced);
+    setProblem(result.problem);
+    setNotSaved(
+      result.failure === null
+        ? null
+        : `${result.notSaved.map(kind => AGENT_CONTROL_WORDS[kind].title).join(', ')} ${result.notSaved.length === 1 ? 'was' : 'were'} not saved: ${result.failure.reason}`,
+    );
+    if (result.held || result.waiting.length > 0) setLeft({ held: result.held, sentences: result.waiting });
+    read();
+  };
+  const start = (): void => {
     setBusy(true);
     setRefusal(null);
     setLeft(null);
     setReplaced([]);
+    setNotSaved(null);
+  };
+  const save = (): void => {
+    start();
     saveAgentControl(client, saved, draft).then(
-      result => {
+      result => settle(result, draft),
+      (failure: unknown) => {
         setBusy(false);
-        savedRef.current = result.agentControl;
-        setSaved(result.agentControl);
-        // Each switch goes back to what is IN EFFECT: a held one waits, it is not on.
-        setDraft(result.agentControl);
-        setReplaced(result.replaced);
-        setProblem(result.problem);
-        if (result.held || result.waiting.length > 0) setLeft({ held: result.held, sentences: result.waiting });
-        read();
+        setRefusal(reasonOf(failure));
       },
+    );
+  };
+  /** "Keep it off": a waiting ON of a switch that is off in effect is dropped by saying OFF again, as `fy` does. */
+  const keepOff = (kind: keyof AgentControl): void => {
+    start();
+    saveAgentControl(client, saved, { ...saved, [kind]: false }, [kind]).then(
+      result => settle(result, { ...saved, [kind]: false }),
       (failure: unknown) => {
         setBusy(false);
         setRefusal(reasonOf(failure));
@@ -292,7 +324,15 @@ function AgentControlSection({
           checked={draft[kind]}
           label={AGENT_CONTROL_WORDS[kind].title}
           {...(waiting.kinds.includes(kind)
-            ? { hint: waitingValueWords(!saved[kind]) }
+            ? {
+                // Both: the row's own hint may be a safety sentence, and it must not vanish just when something waits.
+                hint: (
+                  <>
+                    {AGENT_CONTROL_WORDS[kind].hint === undefined ? null : `${AGENT_CONTROL_WORDS[kind].hint}. `}
+                    <span data-agent-control-waiting-value="">{waitingValueWords(!saved[kind])}</span>
+                  </>
+                ),
+              }
             : AGENT_CONTROL_WORDS[kind].hint === undefined
               ? {}
               : { hint: AGENT_CONTROL_WORDS[kind].hint })}
@@ -301,13 +341,25 @@ function AgentControlSection({
             setDraft({ ...draft, [kind]: on });
             setRefusal(null);
             setLeft(null);
+            setNotSaved(null);
           }}
-        />
+        >
+          {waiting.kinds.includes(kind) && !saved[kind] ? (
+            <Button type="button" data-agent-control-keep-off={kind} disabled={busy} onClick={() => keepOff(kind)}>
+              Keep it off
+            </Button>
+          ) : null}
+        </SwitchRow>
       ))}
       <Block>
         <p className="m-0 text-meta leading-base text-muted" data-agent-control-hint="">
           Applies to an agent’s next action on {machineName}; nothing already running is interrupted.
         </p>
+        {notSaved === null ? null : (
+          <p role="alert" className="m-0 text-cell leading-base text-err" data-agent-control-not-saved="">
+            {notSaved}
+          </p>
+        )}
         {problem ? (
           <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-problem="">
             {FILE_PROBLEM_WORDS}

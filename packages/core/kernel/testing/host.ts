@@ -719,11 +719,14 @@ async function start(world: World): Promise<TestHost> {
     if (subject !== undefined)
       for (const [path, stamped] of before)
         if (path !== subject.path && stamped.stamp.state === 'held') after.set(path, stamped);
-    if (subject?.held !== undefined)
+    if (subject?.held !== undefined) {
+      // As the real service: a held removal is marked by what it would end, the value still in effect.
+      const ends = subject.held === ABSENT_STAMP.etag ? after.get(subject.path)?.stamp.etag : undefined;
       after.set(subject.path, {
         ...(subject.name === undefined ? {} : { name: subject.name }),
-        stamp: { state: 'held', etag: subject.held },
+        stamp: { state: 'held', etag: subject.held, ...(ends === undefined ? {} : { removal: ends }) },
       });
+    }
     configStamps.set(key, after);
     for (const move of configFileMoves(before, after)) {
       configChanges.push(configChangedPayload(owner.plugin, move));

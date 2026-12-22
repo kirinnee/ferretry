@@ -79,17 +79,4 @@ describe('what the field-save route says it did', () => {
     expect(none.replaced).toEqual([]);
     expect(none.outcome).toBe('pending');
   });
-
-  test('an invalid file is refused before anything is written', async () => {
-    let wrote = false;
-    const config: AgentControlSaveConfig = {
-      ...port({ before: { state: 'invalid', inEffect: true, sentences: ['x'] }, after: OK, outcome: WRITTEN }),
-      writeAsOwner: async () => {
-        wrote = true;
-        return WRITTEN;
-      },
-    };
-    await expect(agentControlSave(config)(request({ browsers: false }))).rejects.toMatchObject({ status: 422 });
-    expect(wrote).toBe(false);
-  });
 });
