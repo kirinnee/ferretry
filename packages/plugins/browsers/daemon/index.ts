@@ -49,6 +49,8 @@ import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
 import { LoginRecovery } from './tools/recovery.ts';
+import { changePageOf } from './tools/change-page.ts';
+import { machineChange, type MachineChangePorts, machineVerify } from './tools/machine-change.ts';
 import { MACHINE_WINDOW, type MachineWindowPorts, machineSignIn } from './tools/machine-window.ts';
 import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
@@ -559,6 +561,25 @@ export function buildBrowsers(
     control: (ferret, page, lifetime) => tools.machineControl(ferret, page, lifetime),
     recovery,
   };
+  // The change-password window (W4-1b) is the machine's own page too: opened `local`, read through the guarded recovery reader and
+  // written only through the page input target. A second window (incognito) proves the new password with a fresh sign-in.
+  const machineChangeWindow: MachineChangePorts = {
+    allowed: machineWindow.allowed,
+    open: async ({ ferret, identity, url, incognito, boundOrigin }) => {
+      const page = await pages.openPage(ferret, MACHINE_WINDOW, {
+        url,
+        openedBy: { by: 'local' },
+        identity,
+        ...(incognito === true ? { incognito: true as const } : {}),
+        boundOrigin,
+      });
+      return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
+    },
+    close: machineWindow.close,
+    control: machineWindow.control,
+    pageOf: (ask, control) => changePageOf({ browser: pages, act: kernel.act, adapter: target.adapter })(ask, control),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+  };
   const tools = new BrowserTools({
     browser: pages,
     recovery,
@@ -684,7 +705,11 @@ export function buildBrowsers(
             ? {
                 copy: secureCopy,
                 profiles: { profileOf: (ferret: FerretId, key: string) => pages.profileOf(ferret, key) },
-                signIn: { run: async ask => await machineSignIn(machineWindow, ask) },
+                signIn: {
+                  run: async ask => await machineSignIn(machineWindow, ask),
+                  change: async ask => await machineChange(machineChangeWindow, ask),
+                  verify: async ask => await machineVerify(machineChangeWindow, ask),
+                },
                 pageAddressOf: async (ferret: FerretId, name: string) => await tools.pageAddressOf(ferret, name),
                 identities: {
                   guide: (guide: BrowserIdentityGuide) => {

@@ -252,6 +252,60 @@ describe('QueuePageView', () => {
     expect(row().findAllByType('textarea')).toHaveLength(1);
   });
 
+  test('a message nothing proves arrived says so in the chat’s words and offers Send again behind its warning', async () => {
+    const log: string[] = [];
+    const row = () => mounted!.root.findByProps({ 'data-queue-row': 'u1' });
+    const groups = [
+      group([
+        queued('u1', 'unconfirmed'),
+        queued('lead', 'unconfirmed', { deliveredAs: 'lead' }),
+        queued('member', 'unconfirmed', { deliveredAs: 'lead' }),
+        queued('q1', 'queued'),
+      ]),
+    ];
+    mounted = view({
+      groups,
+      handlers: { ...handlers(log), sendAgain: async again => void log.push(`again ${again.id}`) },
+    });
+    expect(text(row().findByProps({ 'data-queue-meta': 'status' }))).toBe(
+      'Not sure it arrived · the agent has not shown it',
+    );
+    expect(text(row())).not.toContain('yped');
+    // Repeating one member of a combined turn, the first included, would repeat them all; a waiting message needs none.
+    for (const other of ['lead', 'member', 'q1'])
+      expect(buttons(mounted.root.findByProps({ 'data-queue-row': other }), 'Send again')).toHaveLength(0);
+
+    run(() => buttons(row(), 'Send again')[0]?.props.onClick());
+    expect(text(row())).toContain('Sending again could make it read this twice');
+    run(() => buttons(row(), 'Not now')[0]?.props.onClick());
+    expect(buttons(row(), 'Send again anyway')).toHaveLength(0);
+    expect(log).toEqual([]);
+
+    run(() => buttons(row(), 'Send again')[0]?.props.onClick());
+    await runAsync(async () => buttons(row(), 'Send again anyway')[0]?.props.onClick());
+    expect(log).toEqual(['again u1']);
+    expect(buttons(row(), 'Send again')).toHaveLength(0);
+
+    // A refusal is said, and the choice stays; a page that cannot send again offers nothing.
+    mounted.unmount();
+    mounted = view({
+      groups,
+      handlers: {
+        ...handlers([]),
+        sendAgain: async () => {
+          throw new Error('It is still in the agent’s box.');
+        },
+      },
+    });
+    run(() => buttons(row(), 'Send again')[0]?.props.onClick());
+    await runAsync(async () => buttons(row(), 'Send again anyway')[0]?.props.onClick());
+    expect(text(row().findByProps({ role: 'status' }))).toBe('It is still in the agent’s box.');
+    expect(buttons(row(), 'Send again anyway')).toHaveLength(1);
+    mounted.unmount();
+    mounted = view({ groups });
+    expect(buttons(row(), 'Send again')).toHaveLength(0);
+  });
+
   test('a failure that is not an Error still says something', async () => {
     mounted = view({
       handlers: {

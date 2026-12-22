@@ -224,6 +224,8 @@ export class WardenStopCheck {
     }
     if (failure === undefined && (await this.ports.look(ferret).catch(() => 'unknown')) === 'ended') {
       const running = await this.seen(ferret);
+      // The read above awaited: a launch heard meanwhile is a new life, not a survivor, and nothing is said of the old one.
+      if (this.ports.launchedSince(ferret, watch.at)) return;
       if (first === 'live' && running === undefined) {
         this.ports.journal.record('fleet.warden_stop_checked', { sessionId: ferret });
         return;

@@ -17,6 +17,7 @@ import { FY_REQUEST_ID_HEADER } from '../../protocol/headers.ts';
 import type { SessionRelaunchSettings, SessionView } from '../../protocol/session.ts';
 import {
   AskToStopJobsRequestSchema,
+  type AgentJob,
   type AskToStopJobsResult,
   type ContextDowngrade,
   type ConversionPreview,
@@ -187,6 +188,11 @@ export interface SessionMoveSubsystem {
    * nothing and forces nothing — the person runs the safety check again once the agent has answered.
    */
   askToStopJobs(sessionId: string): Promise<AskToStopJobsResult>;
+  /**
+   * What the Warden reads before it moves a ferret: the agent's own background jobs the move's report POSITIVELY identifies.
+   * Advisory — the move's own gate stays the final authority; no route serves it.
+   */
+  blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
 }
 
 /** The HTTP status and code each refusal answers with. */

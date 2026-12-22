@@ -63,6 +63,8 @@ export function buildContext(deps: {
   readonly handler: RouteHandler;
   /** `GET /v1/usage/cost`: the rolling cost of live sessions, from the same cached folds. */
   readonly cost: RouteHandler;
+  /** Context's one reader of folds: Time takes its cost from the same fold, so both pages show the same number. */
+  readonly reads: FoldReads;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
@@ -132,6 +134,7 @@ export function buildContext(deps: {
   return {
     handler: contextHandler(analyzer, ferrets),
     cost: costHandler(ferrets, spend, nowMs, generationOf),
+    reads,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
   };
 }

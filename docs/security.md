@@ -313,6 +313,12 @@ Said plainly, because "zero trust" sounds like more than it is:
 - **A ferret's sign-in yes gates the whole browser profile.** One yes lets that ferret use every site already signed in
   there until it stops or 8 hours pass, not only the sites the request named. Secure mode (a fresh, empty profile) is the answer to
   wanting less ([details](input-requests.md#the-just-in-time-grant)).
+- **A saved file can change code that runs later.** A device that may _configure_ `filesystem` can save any text file a read could
+  serve in a ferret's folder (scripts, hooks, CI files included), and nothing there asks for a second look. A save is refused
+  when the file changed since it was opened, when it holds a private value, and when it is the state home or has a second name.
+  A save can also edit `.gitignore` and then read what its line hid (the deny list and the masking of private values still hold).
+  A ferret writing in the roughly one millisecond between the last look and the rename is not prevented and not detected
+  ([details](grants.md#save-file)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped

@@ -13,6 +13,7 @@ import {
   type HarnessKey,
   type PackId,
 } from '../ids.ts';
+import type { AgentJob } from '../move.ts';
 import type { RunnerHandle } from '../kinds.ts';
 import type { PackedConversation } from '../kinds/harness.ts';
 
@@ -370,4 +371,12 @@ export interface LifecycleApi {
    * or the offer was empty. A title is bounded and stripped of control characters as any other is.
    */
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
+  /**
+   * The Warden's alone (a refusal otherwise): the ferret's OWN background jobs — what its tool shell left running — that
+   * keep a move from going ahead, read fresh from the move's own safety check. A job Ferretry keeps (`fy job`) rides the
+   * move and is never listed. Empty when nothing of the agent's is in the way. Rejects when the pane cannot be read, so
+   * nothing is moved on a guess (a pane that could not be observed is a rejection, never an empty list; one PROVED gone is
+   * empty). Unbound (no moves module): absent. GAP: there is no forced stop of these jobs — see PR 4135.
+   */
+  backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
 }

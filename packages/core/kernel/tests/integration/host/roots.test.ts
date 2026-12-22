@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, link, mkdir, mkdtemp, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err, ok } from '@ferretry/std';
 import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
@@ -295,6 +295,90 @@ describe('QQ replace an existing file without following a link; links and mode a
       RootError,
     );
     void home;
+  });
+
+  describe('beforeReplace, the last look right before the rename', () => {
+    const temps = async (dir: string): Promise<string[]> => (await readdir(dir)).filter(name => name.endsWith('.tmp'));
+
+    test('is optional: a write without it replaces the file as before', async () => {
+      const { root, at, dir } = await downloads();
+      await writeFile(`${dir}/doc.txt`, 'old');
+      await root.writeText(at('doc.txt'), 'new', { replaceExisting: true });
+      expect([await Bun.file(`${dir}/doc.txt`).text(), await readdir(dir)]).toEqual(['new', ['doc.txt']]);
+    });
+
+    test('is awaited whether it is sync or async, once, with no arguments, after the new file is made and before the rename', async () => {
+      const { root, at, dir } = await downloads();
+      await writeFile(`${dir}/doc.txt`, 'old');
+      const seen: { args: number; text: string; temps: number }[] = [];
+      const look = async (...args: unknown[]): Promise<void> => {
+        seen.push({
+          args: args.length,
+          text: await Bun.file(`${dir}/doc.txt`).text(),
+          temps: (await temps(dir)).length,
+        });
+      };
+      await root.writeText(at('doc.txt'), 'mid', { replaceExisting: true, beforeReplace: look });
+      await root.writeText(at('doc.txt'), 'last', {
+        replaceExisting: true,
+        beforeReplace: (...args: unknown[]) => {
+          seen.push({ args: args.length, text: 'sync', temps: 0 });
+        },
+      });
+      expect(seen).toEqual([
+        { args: 0, text: 'old', temps: 1 },
+        { args: 0, text: 'sync', temps: 0 },
+      ]);
+      expect(await Bun.file(`${dir}/doc.txt`).text()).toBe('last');
+    });
+
+    test('a throw (sync) or a rejection (async) drops the new file, replaces nothing and is raised as it is', async () => {
+      const { root, at, dir } = await downloads();
+      await writeFile(`${dir}/doc.txt`, 'old');
+      const thrown = new Error('sync no');
+      const rejected = new Error('async no');
+      await expect(
+        root.writeText(at('doc.txt'), 'x', {
+          replaceExisting: true,
+          beforeReplace: () => {
+            throw thrown;
+          },
+        }),
+      ).rejects.toBe(thrown);
+      await expect(
+        root.writeBytes(at('doc.txt'), new Uint8Array([1]), {
+          replaceExisting: true,
+          beforeReplace: async () => {
+            throw rejected;
+          },
+        }),
+      ).rejects.toBe(rejected);
+      expect([await Bun.file(`${dir}/doc.txt`).text(), await readdir(dir)]).toEqual(['old', ['doc.txt']]);
+    });
+
+    test('has no handle to change the target or the bytes: what is written is what was asked, whatever it does', async () => {
+      const { root, at, dir } = await downloads();
+      await writeFile(`${dir}/doc.txt`, 'old');
+      await root.writeText(at('doc.txt'), 'asked', {
+        replaceExisting: true,
+        beforeReplace: () => {
+          // It could write elsewhere itself, as any code can; it cannot reach what is being written or where.
+        },
+      });
+      expect([await Bun.file(`${dir}/doc.txt`).text(), await readdir(dir)]).toEqual(['asked', ['doc.txt']]);
+    });
+
+    test('is ignored without replaceExisting (a create is never replacing anything)', async () => {
+      const { root, at, dir } = await downloads();
+      let asked = 0;
+      await root.writeText(at('fresh.txt'), 'new', {
+        exclusive: true,
+        beforeReplace: () => {
+          asked += 1;
+        },
+      });
+      expect([asked, await Bun.file(`${dir}/fresh.txt`).text()]).toEqual([0, 'new']);
+    });
   });
 
   test('entries lists each leaf with its kind, mode and hard-link count, a link listed and never followed', async () => {

@@ -24,6 +24,7 @@ import {
   type PendingCall,
   type LoginTimeline,
   loginAt,
+  noParts,
   OTHER_TOOLS,
   type ReadRow,
   type UseRow,
@@ -74,6 +75,7 @@ function startTurn(fold: FerretFold, at: number): TurnDraft {
     inNew: 0,
     out: 0,
     costMicros: 0,
+    parts: noParts(),
     unpricedCalls: 0,
     costWhy: undefined,
     priceReasons: {},
@@ -258,6 +260,7 @@ function onUsage(
   );
   const costMicros = 'micros' in priced ? priced.micros : undefined;
   const costWhy = 'why' in priced ? priced.why : undefined;
+  const parts = 'parts' in priced ? priced.parts : undefined;
   const previous = fold.last;
   const oldInput = canonical === undefined ? 0 : canonical.input + canonical.cacheRead + canonical.cacheWrite;
   const sources =
@@ -269,6 +272,45 @@ function onUsage(
           toolResults: (canonical.sources.toolResults * billed) / oldInput,
           messages: (canonical.sources.messages * billed) / oldInput,
         };
+  // What happened since the previous request, taken BEFORE the miss rules below clear it.
+  const between = canonical?.between ?? { compaction: fold.compactionBetween, settingsChanged: fold.settingsChanged };
+  const writeKnown = event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined;
+  const call: MissCall = {
+    harness: event.harness,
+    cachePolicy: event.cachePolicy,
+    at,
+    model: event.model,
+    billed,
+    cacheRead,
+    cacheWrite,
+    cacheWrite1h: event.cacheWrite1h ?? 0,
+    writeKnown,
+  };
+  const miss =
+    canonical !== undefined
+      ? null
+      : classifyMiss(
+          call,
+          previous === undefined
+            ? undefined
+            : {
+                at: previous.at,
+                harness: previous.harness,
+                cachePolicy: previous.cachePolicy,
+                model: previous.model,
+                billed: previous.billed,
+                cacheRead: previous.cacheRead,
+                cacheWrite: previous.cacheWrite,
+                cacheWrite1h: previous.cacheWrite1h ?? 0,
+                writeKnown: previous.writeKnown,
+              },
+          { compaction: fold.compactionBetween, settingsChanged: fold.settingsChanged },
+        );
+  if (canonical === undefined) {
+    fold.compactionBetween = false;
+    fold.settingsChanged = false;
+  }
+  const rebuilt = canonical?.rebuilt ?? (miss?.reason === 'ttl-gap' && !history);
   const contribution = {
     at: canonical?.at ?? timestamp ?? Number.NaN,
     offset: canonical?.offset ?? event.offset,
@@ -279,7 +321,7 @@ function onUsage(
     cachePolicy: event.cachePolicy,
     cacheWrite1h: event.cacheWrite1h ?? 0,
     writeKnown: event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined,
-    between: canonical?.between ?? { compaction: fold.compactionBetween, settingsChanged: fold.settingsChanged },
+    between,
     turn: canonical?.turn ?? turn?.n ?? 0,
     login: canonical?.login ?? loginAt(timeline, timestamp ?? Number.NaN),
     history,
@@ -289,6 +331,10 @@ function onUsage(
     output,
     costMicros,
     costWhy,
+    ...(parts === undefined ? {} : { parts }),
+    // Whether this request's cache write is the cost of a wait is settled when it is first read, below; a repeated record of
+    // the same request keeps the answer it had.
+    rebuilt,
   };
   if (!rememberCall(fold, event.messageId, contribution)) return;
   accountCall(fold, contribution, canonical);
@@ -317,38 +363,6 @@ function onUsage(
   }
   if (history) fold.carriedCalls += 1;
   if (event.messageId === undefined) fold.hasUnnamedUsage = true;
-
-  const writeKnown = event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined;
-  const call: MissCall = {
-    harness: event.harness,
-    cachePolicy: event.cachePolicy,
-    at,
-    model: event.model,
-    billed,
-    cacheRead,
-    cacheWrite,
-    cacheWrite1h: event.cacheWrite1h ?? 0,
-    writeKnown,
-  };
-  const miss = classifyMiss(
-    call,
-    previous === undefined
-      ? undefined
-      : {
-          at: previous.at,
-          harness: previous.harness,
-          cachePolicy: previous.cachePolicy,
-          model: previous.model,
-          billed: previous.billed,
-          cacheRead: previous.cacheRead,
-          cacheWrite: previous.cacheWrite,
-          cacheWrite1h: previous.cacheWrite1h ?? 0,
-          writeKnown: previous.writeKnown,
-        },
-    { compaction: fold.compactionBetween, settingsChanged: fold.settingsChanged },
-  );
-  fold.compactionBetween = false;
-  fold.settingsChanged = false;
 
   if (turn !== undefined) {
     turn.ctxAfter = context;
@@ -554,6 +568,8 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
 }
 
 function onMessage(fold: FerretFold, event: Extract<ContextEvent, { kind: 'message' }>): void {
+  // A background command's end that Claude queued while busy is a record for the timeline only: it changes no number here.
+  if (event.ended?.queued === true) return;
   const at = atMs(event.at);
   if (event.role === 'user' && !event.harness && fold.firstUserBytes === null) fold.firstUserBytes = event.bytes;
   const opens = event.role === 'user' && !event.harness && !fold.sawStarted;

@@ -10,6 +10,7 @@ import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import { gated } from '../lib/offline-guard.ts';
+import { stopJobsNotBuilt } from '../lib/auto-move-ports.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -124,11 +125,19 @@ function register({
     facts: async () => await facts.facts(),
     // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.
     ownerHold: async sessionId => await ladderHeld(sessionId),
-    // Ferrets reads no background job and its move refuses one in flight (never forced), so the mover sees none: a
-    // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
-    // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
-    blockingJobs: async () => [],
-    stopJobs: async () => ({ stopped: [], survivors: [] }),
+    // The agent's own background jobs the move's safety check POSITIVELY identifies as background work (a job Ferretry
+    // keeps rides the move and is not listed). ADVISORY: a port that is absent or a read that fails throws, and the mover
+    // then journals it and goes on to the move, whose own unforced gate stays the final authority.
+    blockingJobs: async sessionId => {
+      if (ferrets.backgroundJobs === undefined) throw new Error('Ferrets does not publish the background jobs');
+      return await ferrets.backgroundJobs(sessionId as FerretId);
+    },
+    // GAP(warden): a forced stop of the agent's jobs needs a ferret-and-pane scoped signal adapter with a verified start
+    // identity, the force setting and the owner hold re-validated at the signal boundary, and affirmative background
+    // provenance for selection (PR 4135). Until then nothing stops a process: `stopsJobs` is false, so even with
+    // "stop background jobs" on the move is held for the jobs, named, and this is never called.
+    stopsJobs: () => false,
+    stopJobs: stopJobsNotBuilt,
     move: async (sessionId, request) => {
       const moved = await gated(late.outage, async () => {
         if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
