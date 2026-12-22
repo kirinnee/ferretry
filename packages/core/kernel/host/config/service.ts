@@ -579,9 +579,12 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
 
   // ── load ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  const load = async (): Promise<void> => {
+  const load = async (withFingerprint = false): Promise<void> => {
     const preparation = loaded ? preparations.begin() : undefined;
     try {
+      // Fingerprinting is reload IO too, including the first explicit reload after a write established the baseline.
+      // An unreadable tree must still load each file on its own; the watcher reports its own fingerprint failures.
+      if (withFingerprint) bootFingerprint ??= await fingerprint().catch(() => UNKNOWN_BOOT_FINGERPRINT);
       await loadAll(preparation);
     } finally {
       preparation?.end();
@@ -1582,14 +1585,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     held: () => heldOf(settled),
     confirm,
     discard,
-    reload: async () =>
-      await serial(async () => {
-        // A tree that cannot be fingerprinted must not fail the reload: `load` reads each file on its own and keeps the
-        // last good version of one it cannot read. The failure is not logged (nothing here names file contents); the
-        // watcher reports its own fingerprint failures.
-        bootFingerprint ??= await fingerprint().catch(() => UNKNOWN_BOOT_FINGERPRINT);
-        await load();
-      }),
+    reload: async () => await serial(async () => await load(true)),
     onStateChange: listener => {
       const entry = (plugin: string, move: ConfigFileMove): void => listener(plugin, move);
       moveListeners.add(entry);
