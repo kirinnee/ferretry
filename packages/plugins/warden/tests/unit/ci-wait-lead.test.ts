@@ -262,7 +262,7 @@ describe('a CI report that must still be true when it is delivered', () => {
 describe('a slow-start report that must still be true when it is delivered', () => {
   const FERRET_STILL = { ferret: 'child', stateAt: '2026-12-21T17:50:00.000Z' };
   const slow = {
-    cause: { kind: 'slow_start', startingMin: 10 } satisfies LeadCause,
+    cause: { kind: 'slow_start', startingMin: 10, asOf: '2026-12-21T18:00:00.000Z' } satisfies LeadCause,
     causeKey: 'starting:child@2026-12-21T17:50:00.000Z',
     still: FERRET_STILL,
   };

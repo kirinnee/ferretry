@@ -282,7 +282,7 @@ describe('who is told', () => {
     // Arrange
     const led = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
     const alone = harness([view({ id: 'child' })]);
-    const slow: LeadCause = { kind: 'slow_start', startingMin: 8 };
+    const slow: LeadCause = { kind: 'slow_start', startingMin: 8, asOf: '2026-12-22T08:08:00.000Z' };
 
     // Act
     const outcome = await led.tell(request({ cause: slow, causeKey: 'starting:child@2026-12-22T08:00:00.000Z' }));

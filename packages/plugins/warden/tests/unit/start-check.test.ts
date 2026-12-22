@@ -51,7 +51,7 @@ describe('the started check: a ferret that never becomes ready', () => {
     // Assert
     should(w.told).have.length(1);
     should(w.told[0]).containEql({ sessionId: 'a', causeKey: startCauseKey(ferret('a', T0 - 6 * MIN)) });
-    should(w.told[0]?.cause).eql({ kind: 'slow_start', startingMin: 6 });
+    should(w.told[0]?.cause).eql({ kind: 'slow_start', startingMin: 6, asOf: at(T0) });
     should(w.journal).eql(['fleet.warden_slow_start']);
   });
 

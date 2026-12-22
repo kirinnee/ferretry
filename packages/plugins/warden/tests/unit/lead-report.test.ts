@@ -539,7 +539,7 @@ describe('the commands a lead is offered', () => {
 describe('what a lead is told about a start that is slow', () => {
   it('should say how long, that nothing was stopped or restarted, and offer the lead a wait or a stop', () => {
     // Arrange
-    const cause: LeadCause = { kind: 'slow_start', startingMin: 7 };
+    const cause: LeadCause = { kind: 'slow_start', startingMin: 7, asOf: '2026-12-22T23:42:00.000Z' };
 
     // Act
     const report = buildLeadReport(WREN, cause);
@@ -547,9 +547,10 @@ describe('what a lead is told about a start that is slow', () => {
 
     // Assert
     should(report.kind).equal('slow_start');
-    should(report.happened).equal('wren has been starting for 7 min and has not become ready.');
+    should(report.happened).equal('wren had been starting for 7 min and was not ready as of Dec 22, 3:42 PM PST.');
     should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
     should(message).containEql('stopped and restarted nothing');
-    should(message).containEql('Wait a few more minutes');
+    should(message).containEql('It may be ready by now: look at its state first');
+    should(message).containEql('Leave it if it is ready now');
   });
 });

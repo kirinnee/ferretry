@@ -144,6 +144,8 @@ export type LeadCause =
       /** The started check (piece 24): the ferret has been `starting` far past a normal start. Lead-only; the Warden acted on nothing. */
       readonly kind: 'slow_start';
       readonly startingMin: number;
+      /** The ISO instant the check looked: the report is dated, because a lead may read it long after. */
+      readonly asOf: string;
     }
   | {
       /** CI waits (piece 33): a check that hung, or a base that is broken. Lead-only: never put on the owner's list. */
@@ -636,11 +638,11 @@ function slowStartReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: '
   return {
     kind: 'slow_start',
     ferret,
-    happened: `${ferret.name} has been starting for ${cause.startingMin} min and has not become ready.`,
-    why: 'A start normally takes under two minutes; the login store or the harness may be busy or stuck. The Warden stopped and restarted nothing: a start that is only slow would run twice.',
+    happened: `${ferret.name} had been starting for ${cause.startingMin} min and was not ready as of ${when(cause.asOf) ?? cause.asOf}.`,
+    why: 'A start normally takes under two minutes; the login store or the harness may be busy or stuck. The Warden stopped and restarted nothing: a start that is only slow would run twice. It may be ready by now: look at its state first.',
     options: [
-      { label: 'Wait a few more minutes if the login store is busy', commands: [] },
-      { label: 'Stop it and start it again if it is still not ready', commands: [stop(ferret)] },
+      { label: 'If it is still not ready, stop it and start it again', commands: [stop(ferret)] },
+      { label: 'Leave it if it is ready now', commands: [] },
     ],
   };
 }

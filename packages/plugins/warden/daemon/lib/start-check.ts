@@ -77,7 +77,7 @@ export class WardenStartCheck {
       const outcome = await this.ports.lead({
         sessionId: ferret.id,
         causeKey: key,
-        cause: { kind: 'slow_start', startingMin: minutes },
+        cause: { kind: 'slow_start', startingMin: minutes, asOf: new Date(now).toISOString() },
         // Read again when the report is DELIVERED (a sweep or a retry later), not only now: a ferret that became ready meanwhile is dropped.
         still: { ferret: ferret.id, stateAt: ferret.stateAt },
       });

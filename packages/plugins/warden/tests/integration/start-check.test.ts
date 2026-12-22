@@ -72,7 +72,7 @@ function world(options: { held?: boolean } = {}) {
     notices: async () =>
       (await (await conversation.sends(ferretId('boss'))).sends)
         .map(send => send.message)
-        .filter(text => text.includes('has been starting for')),
+        .filter(text => text.includes('had been starting for')),
     owner: async () => (await daemonNotices(asks)).filter(notice => notice.key.includes('slow_start')),
   };
 }
@@ -89,7 +89,7 @@ describe('a ferret that has been starting too long', () => {
     // Assert
     const told = await w.notices();
     should(told).have.length(1);
-    should(told[0]).containEql('has been starting for 7 min and has not become ready');
+    should(told[0]).containEql('had been starting for 7 min and was not ready as of');
     should(await w.owner()).eql([]);
     w.stop();
   });
