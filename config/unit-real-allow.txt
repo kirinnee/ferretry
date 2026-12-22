@@ -1,29 +1,4 @@
 # Unit test files that still use a real process, server or wait: <kinds><TAB><file>. The list only shrinks (scripts/ci/unit-real-allow.ts).
-server,wait	packages/app/tests/unit/bad-network/shaper.test.ts
-wait	packages/app/tests/unit/client/feed-redial.test.ts
-wait	packages/app/tests/unit/client/inventory-reread.test.ts
-wait	packages/app/tests/unit/client/passkey-retry.test.ts
-wait	packages/app/tests/unit/client/recovery-signal.test.ts
-wait	packages/app/tests/unit/client/slow-link.test.ts
-wait	packages/app/tests/unit/compose/setting-preview.test.tsx
-wait	packages/app/tests/unit/hooks/post-process.test.ts
-wait	packages/app/tests/unit/release/serialized-writes.test.ts
-wait	packages/app/tests/unit/session/plain-close.test.ts
-wait	packages/app/tests/unit/shell/background.test.tsx
-wait	packages/app/tests/unit/shell/daemon-chooser.test.tsx
-wait	packages/app/tests/unit/shell/frame-panels.test.tsx
-wait	packages/app/tests/unit/shell/name-machine.test.tsx
-wait	packages/app/tests/unit/shell/shape-memory.test.tsx
-wait	packages/app/tests/unit/shell/simple-mode-ui.test.tsx
-wait	packages/app/tests/unit/shell/view-place.test.tsx
-wait	packages/app/tests/unit/shell/work-surfaces-off.test.tsx
-wait	packages/app/tests/unit/ui/action-button.test.tsx
-wait	packages/app/tests/unit/ui/loading.test.tsx
-wait	packages/app/tests/unit/ui/side-pane-search.test.tsx
-wait	packages/cli/tests/unit/ask.test.ts
-server	packages/cli/tests/unit/socket-transport.test.ts
-wait	packages/cli/tests/unit/update/view.test.ts
-wait	packages/cli/tests/unit/verb-option-audit.test.ts
 wait	packages/core/asks/tests/unit/app/asks-view.test.tsx
 wait	packages/core/asks/tests/unit/app/dialog-ask-card.test.tsx
 wait	packages/core/asks/tests/unit/app/requests-host.test.tsx
@@ -43,7 +18,6 @@ wait	packages/core/ferrets/tests/unit/app/list/ferret-list-sync.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/list-look.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/row-gesture.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/row-menu.test.tsx
-process	packages/core/ferrets/tests/unit/daemon/ferrets/launch-login-env.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/moves/jobs-move.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/registry/roster-load.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts

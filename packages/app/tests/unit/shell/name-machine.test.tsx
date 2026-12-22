@@ -99,7 +99,7 @@ const handler: PasskeyHandler = {
 };
 const provision = { handler, Prompts: () => null } as unknown as PasskeyProvision;
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 12; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let i = 0; i < 12; i += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 interface Options {
@@ -120,7 +120,8 @@ interface Options {
   /** Reads of the file answer with no revision (a machine that could not read it) until the test says it recovered. */
   readonly unreadableAtFirst?: boolean;
   /** How long the machine takes to answer the write, so a save can be caught while it is running. */
-  readonly writeDelayMs?: number;
+  /** The write is not answered until this settles: the "Next is still saving" window, with no timer. */
+  readonly holdWrite?: Promise<unknown>;
 }
 
 async function boot(options: Options = {}) {
@@ -144,7 +145,7 @@ async function boot(options: Options = {}) {
       });
     }
     if (path === '/v1/config/file' && request.method === 'PUT') {
-      if (options.writeDelayMs !== undefined) await new Promise(resolve => setTimeout(resolve, options.writeDelayMs));
+      await options.holdWrite;
       return options.writeAnswer ?? json({ path: 'host.yaml', etag: 'e2', outcome: 'applied' });
     }
     return json({ ok: true });
@@ -361,7 +362,14 @@ describe('Name this machine', () => {
   });
 
   test('on a flow page, Enter in the field while Next is saving writes the name once', async () => {
-    open = await boot({ path: '/d/ws/name', pairing: { askName: true }, writeDelayMs: 60 });
+    let release = (): void => undefined;
+    open = await boot({
+      path: '/d/ws/name',
+      pairing: { askName: true },
+      holdWrite: new Promise(resolve => {
+        release = () => resolve(undefined);
+      }),
+    });
     await open.typeName('Studio box');
     const saving = must(footer.save, 'the footer save')();
     await settle();
@@ -369,8 +377,8 @@ describe('Name this machine', () => {
     await interact(() =>
       must(open?.view.container.querySelector<HTMLFormElement>('[data-name-machine] form'), 'the form').requestSubmit(),
     );
+    release();
     await saving;
-    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
     await settle();
     expect(open.writes().map(write => write.body)).toEqual([
       { path: 'host.yaml', text: 'name: "Studio box"\n', etag: 'e1' },
