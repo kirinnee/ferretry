@@ -1,10 +1,10 @@
 /**
  * The host reads again from a little before the mark (a late commit, a clock that stepped back). A read again must cost a read and
- * nothing else: no second proof of a send, no older usage over a newer one, no earlier turn over a later one, even when the ids of
+ * nothing else: no older usage over a newer one, no earlier turn over a later one, even when the ids of
  * what was read have long since left the cursor's `done` list (more than MAX_DONE records inside the window).
  */
 import { describe, expect, test } from 'bun:test';
-import { decodeCursor, MAX_DONE } from '../../../tail/lib/cursor.ts';
+import { decodeCursor, digestOf, MAX_DONE } from '../../../tail/lib/cursor.ts';
 import type { OpenCodeRow, SessionRow } from '../../../tail/lib/rows.ts';
 import { message, translate } from './support.ts';
 
@@ -37,14 +37,16 @@ function flooded(first: OpenCodeRow, firstAt: number) {
 }
 
 describe('a row read again after its id has left the cursor', () => {
-  test('the proof of a send is not given twice', () => {
+  test('the proof of a send is the log’s to deduplicate: the translator proves a record it writes again, the same record under the same id', () => {
     const first = translate([user('u0', 1)]);
     expect(first.proofs).toHaveLength(1);
     const out = flooded(user('u0', 1), 1);
-    expect(decodeCursor(out.cursor)?.done.some(([id]) => id === 'u0')).toBe(false);
+    expect(decodeCursor(out.cursor)?.done).toHaveLength(MAX_DONE);
+    expect(decodeCursor(out.cursor)?.done).not.toContain(digestOf('u0'));
+    // The id is written again and the log answers `duplicate`: the runtime tells a proof only for an appended record.
     const again = translate([user('u0', 1)], out.cursor);
-    expect(again.proofs).toEqual([]);
-    expect(decodeCursor(again.cursor)?.floor).toBeGreaterThanOrEqual(T + 1);
+    expect(again.records.map(record => record.recordId)).toEqual(['u0']);
+    expect(again.proofs).toEqual([{ key: 'u0', recordId: 'u0', via: 'transcript' }]);
   });
 
   test('a send that is new still has its proof once, after the flood', () => {
@@ -82,10 +84,12 @@ describe('a row read again after its id has left the cursor', () => {
 });
 
 describe('the cursor’s extra fields', () => {
-  test('a cursor without them (floor, usage time, session time) reads as zero, and the new ones are written', () => {
-    const old = JSON.stringify({ v: 1, m: 5, s: [], o: [], d: [], k: 0 });
-    const out = translate([user('u', 6)], old);
+  test('a cursor without the usage and session times reads as zero, and they are written; a cursor of the earlier shape starts afresh', () => {
+    const short = JSON.stringify({ v: 2, m: 5, s: [], o: [], d: [], x: [], k: 0 });
+    const out = translate([user('u', 6)], short);
     expect(out.proofs).toHaveLength(1);
-    expect(decodeCursor(out.cursor)).toMatchObject({ floor: 0, usageAt: 0, sessionAt: 0 });
+    expect(decodeCursor(out.cursor)).toMatchObject({ usageAt: 0, sessionAt: 0, lost: [] });
+    // No back-compat: a v1 cursor (ids and times, a floor) is not read.
+    expect(decodeCursor(JSON.stringify({ v: 1, m: 5, s: [], o: [], d: [], f: 0, k: 0 }))).toBeUndefined();
   });
 });

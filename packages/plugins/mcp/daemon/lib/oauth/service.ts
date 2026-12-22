@@ -59,6 +59,7 @@ import {
   protectedResourceMetadataUrls,
   requestedScope,
 } from './discovery.ts';
+import type { SignInNeed } from '../sign-in-asks/service.ts';
 import type { McpDiscoveryRecorder } from '../reach.ts';
 import { flowIdentifier, flowState, pkcePair } from './pkce.ts';
 import {
@@ -163,6 +164,9 @@ export interface McpOAuthServiceDeps {
   readonly reach?: McpDiscoveryRecorder;
   /** Told after a refresh filed a new access token, so a running wrapper is handed it before a 401 costs it a call. */
   readonly onRefreshed?: (component: string) => void;
+  /** Told when the provider REFUSED a renewal (`invalid_grant`), so only a new sign-in helps. Never for a transient failure (no answer, a 5xx). */
+  readonly onNeedsSignIn?: (component: string) => void | Promise<void>;
+  readonly onSignedIn?: (component: string) => void | Promise<void>;
 }
 
 /** What discovery found for one server. */
@@ -788,6 +792,7 @@ export class McpOAuthService {
       resource: flow.resource,
       ...((answer.scope ?? flow.scope) === undefined ? {} : { scope: answer.scope ?? flow.scope }),
       signedInAt: iso(now),
+      generation: flow.flowId,
       ...(answer.expiresInSeconds === undefined ? {} : { expiresAt: iso(now + answer.expiresInSeconds * 1000) }),
       renewable: answer.refreshToken !== undefined,
     };
@@ -804,6 +809,7 @@ export class McpOAuthService {
       if (answer.refreshToken === undefined) await this.deps.internal.remove(names.refresh);
       else await this.deps.internal.put(names.refresh, answer.refreshToken);
       await this.deps.state.write({ ...document, connections: { ...document.connections, [flow.component]: record } });
+      this.triggerSignIn(this.deps.onSignedIn, flow.component);
     });
     const held = new Set(
       [...(await this.deps.secrets.list()), ...(await this.deps.internal.list())].map(summary => summary.name),
@@ -885,7 +891,8 @@ export class McpOAuthService {
    * carried to a new home brings its record and refresh token but never the access token (the clean-slate runbook's
    * step 2c), and its first launch is what renews it.
    */
-  async refreshForLaunch(names: readonly SecretName[]): Promise<void> {
+  async refreshForLaunch(names: readonly SecretName[]): Promise<ReadonlySet<SecretName>> {
+    const retryable = new Set<SecretName>();
     try {
       const wanted = new Set(names);
       const document = await this.deps.state.read();
@@ -896,10 +903,20 @@ export class McpOAuthService {
           this.due(record, !held.has(mcpOAuthSecretNames(component, record.serverUrl).access)),
         )
         .map(([component]) => component);
-      await Promise.all(due.map(component => this.refreshOnce(component)));
+      await Promise.all(
+        due.map(async component => {
+          if ((await this.refreshOnce(component)) === 'failed') {
+            const current = (await this.deps.state.read()).connections[component];
+            if (current !== undefined && current.needsSignIn !== true)
+              retryable.add(mcpOAuthSecretNames(component, current.serverUrl).access);
+          }
+        }),
+      );
     } catch {
       // A launch is never refused for this; see above.
+      for (const name of names) retryable.add(name);
     }
+    return retryable;
   }
 
   /**
@@ -988,9 +1005,9 @@ export class McpOAuthService {
     if (!(force ? record.renewable && record.needsSignIn !== true : this.due(record, missing))) return 'skipped';
     // Defence in depth: the endpoint on disk is re-checked before a refresh token is sent to it.
     if (!endpointAllowed(record.tokenEndpoint, record.serverUrl))
-      return await this.failedRenewal(component, 'endpoint changed', true);
+      return await this.failedRenewal(component, record, 'endpoint changed', false);
     const refreshToken = await this.deps.internal.value(names.refresh);
-    if (refreshToken === undefined) return await this.failedRenewal(component, 'no refresh token', true);
+    if (refreshToken === undefined) return await this.failedRenewal(component, record, 'no refresh token', false);
     const form = new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
@@ -999,7 +1016,7 @@ export class McpOAuthService {
     });
     const answer = await this.tokenRequest(component, record, record.tokenEndpoint, form);
     if (answer.kind === 'error')
-      return await this.failedRenewal(component, renewReason(answer.error), answer.error === 'invalid_grant');
+      return await this.failedRenewal(component, record, renewReason(answer.error), answer.error === 'invalid_grant');
     const now = this.deps.clock.now();
     const filed = await this.exclusive(async () => {
       // The answer arrived up to a request timeout after the record was read. A sign-out — or a new
@@ -1009,8 +1026,7 @@ export class McpOAuthService {
       // still this sign-in.
       const document = await this.deps.state.read();
       const current = document.connections[component];
-      if (current === undefined || mcpServerAddress(current.serverUrl) !== mcpServerAddress(record.serverUrl))
-        return false;
+      if (current === undefined || !this.sameSignIn(current, record)) return false;
       await this.deps.secrets.put(names.access, answer.accessToken);
       // RFC 6749 §6: a provider may rotate the refresh token; one that does not keeps the old one valid.
       if (answer.refreshToken !== undefined) await this.deps.internal.put(names.refresh, answer.refreshToken);
@@ -1040,28 +1056,96 @@ export class McpOAuthService {
     return filed ? 'renewed' : 'skipped';
   }
 
-  private async failedRenewal(component: string, reason: string, needsSignIn: boolean): Promise<'failed'> {
-    await this.noteRenewFailure(component, reason, needsSignIn);
+  private async failedRenewal(
+    component: string,
+    record: McpOAuthRecord,
+    reason: string,
+    needsSignIn: boolean,
+  ): Promise<'failed'> {
+    await this.noteRenewFailure(component, record, reason, needsSignIn);
     return 'failed';
   }
 
   /** Keep why a renewal failed beside the sign-in; one the provider rejected can only be replaced by a new sign-in. */
-  private async noteRenewFailure(component: string, reason: string, needsSignIn: boolean): Promise<void> {
+  private async noteRenewFailure(
+    component: string,
+    record: McpOAuthRecord,
+    reason: string,
+    needsSignIn: boolean,
+  ): Promise<void> {
     await this.exclusive(async () => {
       const document = await this.deps.state.read();
       const current = document.connections[component];
-      if (current === undefined) return;
+      if (current === undefined || !this.sameSignIn(current, record)) return;
+      const next = {
+        ...current,
+        lastRenewError: reason,
+        ...(needsSignIn ? { renewable: false, needsSignIn: true } : {}),
+      };
       await this.deps.state.write({
         ...document,
         connections: {
           ...document.connections,
-          [component]: {
-            ...current,
-            lastRenewError: reason,
-            ...(needsSignIn ? { renewable: false, needsSignIn: true } : {}),
-          },
+          [component]: next,
         },
       });
+      if (needsSignIn) this.triggerSignIn(this.deps.onNeedsSignIn, component);
+    });
+  }
+
+  private sameSignIn(left: McpOAuthRecord, right: McpOAuthRecord): boolean {
+    return (
+      left.generation === right.generation &&
+      left.signedInAt === right.signedInAt &&
+      mcpServerAddress(left.serverUrl) === mcpServerAddress(right.serverUrl)
+    );
+  }
+
+  /** Signals carry no state and never hold the write lane or launch open. */
+  private triggerSignIn(callback: McpOAuthServiceDeps['onSignedIn'], component: string): void {
+    try {
+      void Promise.resolve(callback?.(component)).catch(() => undefined);
+    } catch {
+      // The next boot or periodic reconciliation reads the durable sign-in state again.
+    }
+  }
+
+  /** The current needs of servers a profile binds. A recoverable missing access token is never a sign-in request. */
+  async signInNeeds(
+    bound: ReadonlySet<string>,
+    unproven?: (component: string) => boolean,
+  ): Promise<readonly SignInNeed[]> {
+    const [servers, document, stored, internal] = await Promise.all([
+      this.deps.servers.list(),
+      this.deps.state.read(),
+      this.deps.secrets.list(),
+      this.deps.internal.list(),
+    ]);
+    const held = new Set([...stored, ...internal].map(secret => secret.name));
+    return servers.flatMap(server => {
+      const proven = bound.has(server.component);
+      if (!(proven || unproven?.(server.component) === true) || server.auth !== 'oauth' || server.url === undefined)
+        return [];
+      const names = mcpOAuthSecretNames(server.component, server.url);
+      const saved = document.connections[server.component];
+      const record =
+        saved !== undefined && mcpServerAddress(saved.serverUrl) === mcpServerAddress(server.url) ? saved : undefined;
+      // Repository addresses are optional sign-in targets: their mere declaration is no evidence they require OAuth.
+      if (server.optional === true && record === undefined) return [];
+      const refused = record?.needsSignIn === true;
+      const renewable = record?.renewable === true && held.has(names.refresh);
+      if (!refused && (held.has(names.access) || renewable)) return [];
+      return [
+        {
+          server: server.component,
+          generation: JSON.stringify([
+            mcpServerAddress(server.url),
+            record?.generation ?? record?.signedInAt ?? document.generations?.[server.component] ?? 'unsigned',
+          ]),
+          reason: refused ? ('refused' as const) : ('no-token' as const),
+          ...(proven ? {} : { unproven: true as const }),
+        },
+      ];
     });
   }
 
@@ -1118,7 +1202,13 @@ export class McpOAuthService {
       const removed = (await Promise.all(removals)).some(Boolean);
       const { [component]: _connection, ...connections } = current.connections;
       const { [component]: _registrations, ...registrations } = current.registrations;
-      await this.deps.state.write({ ...current, connections, registrations });
+      const generation = signedIn?.generation ?? signedIn?.signedInAt;
+      await this.deps.state.write({
+        ...current,
+        connections,
+        registrations,
+        ...(generation === undefined ? {} : { generations: { ...current.generations, [component]: generation } }),
+      });
       return { component, removed: removed || record !== undefined, revoked };
     });
   }

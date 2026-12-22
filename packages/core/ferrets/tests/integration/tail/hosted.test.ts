@@ -71,6 +71,7 @@ describe('the Tail host program', () => {
         'tails.read',
         'tails.record',
         'tails.resume',
+        'tails.search',
         'tails.send',
       ].sort(),
     );
