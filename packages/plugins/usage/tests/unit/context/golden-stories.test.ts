@@ -298,7 +298,11 @@ async function story(seed: number, digest: (line: string) => void, moves = 15): 
         const after = before;
         digest(before);
         // A tag rides only a whole answer (the route attaches none to a partial one), so only a whole one is held to it.
-        if (tag !== undefined && (JSON.parse(after) as { partial?: unknown }).partial === null) {
+        if (
+          tag !== undefined &&
+          !after.startsWith('refused') &&
+          (JSON.parse(after) as { partial?: unknown }).partial === null
+        ) {
           const key = `ctx|${scope}|${tag}`;
           const said = strip(JSON.parse(after));
           holds(log, tags, key, said);
