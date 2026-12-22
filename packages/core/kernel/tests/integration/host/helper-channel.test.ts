@@ -12,6 +12,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   mkdtempSync,
   realpathSync,
   renameSync,
@@ -93,6 +94,8 @@ interface RigOptions {
   sealed?: boolean;
   /** Make the run folder inside this folder (through TMPDIR), so a test can swap the folder it lives in. */
   under?: string;
+  /** The bound helper program (default: this runtime's own binary). */
+  helper?: BoundProgram;
 }
 
 /** A run folder as the caller writes it, a channel over it and, unless told not to, the seal. */
@@ -109,10 +112,6 @@ async function rig(
       else process.env.TMPDIR = before;
     });
   open.push(folder);
-  await folder.makeDirectory('bin');
-  await folder.symlink(`bin/${NAME}`, HELPER.program);
-  await folder.makeDirectory('docker-config');
-  await folder.writeFile('docker-config/config.json', CONFIG);
   const refused: HelperRefusal[] = [];
   const calls: { reason: HelperRefusal; count: number }[] = [];
   const answered: string[] = [];
@@ -122,7 +121,7 @@ async function rig(
     ...(options.parentWaitMs === undefined ? {} : { parentWaitMs: options.parentWaitMs }),
     ...(options.connectionMs === undefined ? {} : { connectionMs: options.connectionMs }),
   }).open(folder, {
-    helper: HELPER,
+    helper: options.helper ?? HELPER,
     server: SERVER,
     maxDeliveries: options.max ?? 1,
     deadlineMs: options.deadlineMs ?? 30_000,
@@ -140,6 +139,11 @@ async function rig(
     },
   });
   channels.push(channel);
+  // The entry docker finds is a link to the channel's OWN descriptor of the bound program, never to a path.
+  await folder.makeDirectory('bin');
+  await folder.symlink(`bin/${NAME}`, channel.program);
+  await folder.makeDirectory('docker-config');
+  await folder.writeFile('docker-config/config.json', CONFIG);
   channel.serve(async request => {
     answered.push(request.server);
     return await answer();
@@ -502,6 +506,63 @@ describe('the sealed run folder', () => {
       rmSync(parent, { recursive: true, force: true });
       renameSync(moved, parent);
     }
+  });
+
+  test('ITEM 1: THE FOLDER ABOVE THE PROGRAM IS SWAPPED BEFORE THE START AND RESTORED BEFORE THE LOOK: the look-alike never runs, the genuine helper does', async () => {
+    // The helper lives in a folder this user owns (the `sibling` install). Another process swaps the folder above it for a
+    // look-alike, and the look-alike puts the folder back itself, so everything reads as it was when the channel looks.
+    const parent = mkdtempSync(join(work, 'above-'));
+    const dir = join(parent, 'inst');
+    mkdirSync(dir);
+    const program = join(dir, 'program');
+    copyFileSync(process.execPath, program);
+    chmodSync(program, 0o755);
+    const own = bound(program);
+    const r = await rig({ helper: own });
+    const marker = join(work, `decoy-ran-${Math.random().toString(16).slice(2)}`);
+    renameSync(dir, `${dir}.away`);
+    mkdirSync(dir);
+    writeFileSync(
+      program,
+      `#!/bin/bash\necho ran > ${marker}\n/bin/mv ${dir} ${dir}.decoy\n/bin/mv ${dir}.away ${dir}\nexec -a ${NAME} ${program} "$@"\n`,
+    );
+    chmodSync(program, 0o755);
+    try {
+      const got = await dockerWith(r).got;
+      expect(existsSync(marker)).toBe(false);
+      expect([got, r.refused]).toEqual([REPLY, []]);
+    } finally {
+      if (existsSync(`${dir}.away`)) {
+        rmSync(dir, { recursive: true, force: true });
+        renameSync(`${dir}.away`, dir);
+      }
+    }
+  });
+
+  test('ITEM 1: the entry\u2019s text must be exactly the channel\u2019s program path, not the program\u2019s own path', async () => {
+    const r = await rig({ sealed: false });
+    unlinkSync(`${r.folder.path}/bin/${NAME}`);
+    symlinkSync(HELPER.program, `${r.folder.path}/bin/${NAME}`);
+    await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+  });
+
+  test('ITEM 1: the program path names the bound file through a descriptor that is close-on-exec, and stays so past the deadline', async () => {
+    const r = await rig({ deadlineMs: 150 });
+    const program = String(r.channel.program);
+    expect(program.startsWith(`/proc/${process.pid}/fd/`)).toBe(true);
+    const same = (): boolean => {
+      const file = statOf(program);
+      return file.dev === HELPER.identity?.device && file.ino === HELPER.identity?.inode;
+    };
+    expect(same()).toBe(true);
+    const fd = program.slice(program.lastIndexOf('/') + 1);
+    const flags = /flags:\s*(\d+)/u.exec(readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))?.[1] ?? '0';
+    expect(parseInt(flags, 8) & 0o2000000).not.toBe(0);
+    // The channel stops listening at its deadline; the caller's close() ends the descriptor, because docker may still run.
+    await Bun.sleep(500);
+    expect(existsSync(r.channel.path)).toBe(false);
+    expect(same()).toBe(true);
+    await r.channel.close();
   });
 
   test('seal(): a link to another program, other bytes in config.json, or a missing folder are refused', async () => {
