@@ -548,6 +548,11 @@ describe('session schemas', () => {
 
     // Act + Assert
     for (const value of controls) should(session.RuntimeControlRequestSchema.parse(value)).deepEqual(value);
+    for (const value of [...controls, { action: 'fast', fast: true }]) {
+      const pinned = { ...value, expectedHandle: 'pane-1' };
+      should(session.RuntimeControlRequestSchema.parse(pinned)).deepEqual(pinned);
+      should(session.RuntimeControlRequestSchema.safeParse({ ...pinned, expectedHandle: '' }).success).equal(false);
+    }
     assertRejects(
       removedControls.map(value => ({
         name: 'removed runtime control',

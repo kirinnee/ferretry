@@ -69,6 +69,7 @@ export interface FerretSettingsPorts {
     target: FerretId,
     request: RuntimeControlRequest,
     requestId: string,
+    expectedHandle?: string,
   ) => Promise<unknown>;
   /** The same decision as `control`, without touching the pane: refuses what the harness cannot express. */
   readonly check: (caller: FerretId | undefined, target: FerretId, request: RuntimeControlRequest) => Promise<void>;
@@ -284,7 +285,7 @@ export class FerretSettingsService {
       if (this.ports.stateOf(ferret) !== 'idle') {
         await this.#queued(run, at);
         if (this.#stopped(run)) return await this.#end(run, 'stopped', at);
-        await req.wake.park(BACKSTOP_MS, this.ports.sleep);
+        if (await req.wake.park(BACKSTOP_MS, this.ports.sleep)) backoff = BACKOFF_START_MS;
         continue;
       }
       const control = run.controls[at] as PlannedControl;
@@ -311,7 +312,7 @@ export class FerretSettingsService {
   async #type(run: Run, control: PlannedControl): Promise<Step> {
     const { ferret } = run;
     try {
-      await this.ports.control(control.caller, ferret, control.request, control.requestId);
+      await this.ports.control(control.caller, ferret, control.request, control.requestId, run.incarnation);
       // A no-op spends no runtime ledger id. A delivered toggle (including a replay) does: use the runtime's own fact.
       if (run.codex && control.request.action === 'fast' && !this.#stopped(run))
         run.fastUnchanged = !(await this.ports.used(control.caller, ferret, control.requestId));

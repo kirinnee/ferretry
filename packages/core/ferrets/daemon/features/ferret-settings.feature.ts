@@ -33,7 +33,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     // The registry's state is read as a LEVEL by the worker (idle? stopped? gone?), never inferred from an event.
     stateOf: ferret => f.registry.get(ferret)?.state,
     incarnationOf: ferret => f.registry.get(ferret)?.handle,
-    control: async (caller, target, request, requestId) => await runtime().control(caller, target, request, requestId),
+    control: async (caller, target, request, requestId, expectedHandle) =>
+      await runtime().control(caller, target, { ...request, expectedHandle }, requestId),
     check: async (caller, target, request) => await runtime().check(caller, target, request),
     used: async (caller, ferret, requestId) => await runtime().requestUsed(caller, ferret, requestId),
     combinesEffort: async ferret => await runtime().takesEffortWithModel(ferret),

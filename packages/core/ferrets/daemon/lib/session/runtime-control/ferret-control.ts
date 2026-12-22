@@ -7,7 +7,7 @@
  * what must be: the per-session serial queue (two drives into one modal is the failure it prevents), the durable effect
  * ledger and the plugin's own held catalog. A harness with no `runtimeSwitch` answers `unsupported`.
  *
- * NO PANE HANDLE AND NO TMUX ADDRESS appears below. The service was written against a tmux session name; here the name
+ * A pinned pane handle is compared only for admission; no tmux address is used below. The service was written against a tmux session name; here the name
  * is the ferret's own id and means nothing but "this ferret", and every act on the pane is the ferret's runner acting
  * through the harness seam (so Vault's input holds apply and a hold types nothing).
  *
@@ -55,6 +55,8 @@ export interface FerretRuntimeControlDeps {
   readonly resolve: (reference: string) => Promise<FerretId | undefined>;
   /** The harness seam of one ferret, `mayTouch` applied for a `caller` (a 403 `forbidden` otherwise); none for an unknown ferret. */
   readonly seam: (ferret: FerretId, caller: FerretId | undefined) => Promise<FerretHarness | undefined>;
+  /** The current runner handle; absent for a stopped or missing ferret. Read only under its lifecycle lock. */
+  readonly currentHandleOf: (ferret: FerretId) => string | undefined;
   /** The ferret's harness's own part of the switch, built for its pane; none when that harness offers none. */
   readonly runtimeSwitchOf: (ferret: FerretId) => ((pane: RuntimeSwitchPane) => HarnessRuntimeSwitch) | undefined;
   /** The ferret as every other surface reads it. */
@@ -230,6 +232,13 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     const { ferret, service } = await this.#open(caller, target);
     await this.#checkFastOwner(caller, ferret, request);
     if (caller !== undefined && request.action === 'fast' && request.fast) {
+      if (request.expectedHandle !== undefined)
+        return await this.deps.serial.run(ferret, async () => {
+          if (this.deps.currentHandleOf(ferret) !== request.expectedHandle)
+            throw new RuntimeControlError('refused', 'the ferret stopped before this change was applied');
+          await this.deps.holdFastOn(ferret, caller);
+          throw new RuntimeControlError('refused', fastOnHeld(ferret, this.deps.clientName));
+        });
       await this.deps.holdFastOn(ferret, caller);
       throw new RuntimeControlError('refused', fastOnHeld(ferret, this.deps.clientName));
     }
@@ -354,6 +363,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
       },
       catalog: harness.liveCatalog ?? NO_LIVE_CATALOG,
       serial: deps.serial,
+      currentHandle: () => deps.currentHandleOf(ferret),
       sleeper: deps.sleeper,
       clock: deps.clock,
       clientName: deps.clientName,
