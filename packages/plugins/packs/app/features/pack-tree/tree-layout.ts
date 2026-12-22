@@ -341,8 +341,9 @@ const MARGIN = 16;
 /**
  * The view a tree OPENS at (and "Back to You are here" returns to): the whole tree when it fits at life size, else life size on
  * the asked ferret (`hereId`), in the middle of the window's height, and sideways so that it AND the ferret that started it are in
- * view (the starter's left edge at the window's left edge) — or, when both do not fit, the asked ferret's right edge at the
- * window's right edge.
+ * view: "you are here" AND its first child, whole; and as many of the ferrets above as then fit (the topmost one's left edge at the
+ * window's left edge when everything fits, else the first child's right edge at the window's right edge, so the ferrets above slide out
+ * at the LEFT and never the children at the right). "You are here" itself is never pushed out at the left.
  */
 export function openView(
   layout: TreeLayout,
@@ -375,11 +376,17 @@ export function openView(
 function openX(layout: TreeLayout, width: number, lead: LaidNode | undefined, scale: number): number {
   if (layout.width * scale <= width) return Math.max(0, (width - layout.width * scale) / 2);
   if (lead === undefined) return 0;
-  const from = layout.links.find(link => link.to === lead.id)?.from;
-  const starter = layout.nodes.find(node => node.id === from);
-  const left = (starter ?? lead).x;
-  const right = lead.x + lead.w;
-  return (right - left) * scale + 2 * MARGIN <= width ? MARGIN - left * scale : width - MARGIN - right * scale;
+  let top = lead;
+  for (;;) {
+    const up = layout.nodes.find(node => node.id === layout.links.find(link => link.to === top.id)?.from);
+    if (up === undefined) break;
+    top = up;
+  }
+  const firstChild = layout.nodes.find(node => node.id === layout.links.find(link => link.from === lead.id)?.to);
+  const right = (firstChild ?? lead).x + (firstChild ?? lead).w;
+  const everything = MARGIN - top.x * scale;
+  const slid = width - MARGIN - right * scale;
+  return Math.max((right - top.x) * scale + 2 * MARGIN <= width ? everything : slid, MARGIN - lead.x * scale);
 }
 
 /** Zooms by `factor` keeping the layout point under `anchor` (viewport coordinates) where it is. */

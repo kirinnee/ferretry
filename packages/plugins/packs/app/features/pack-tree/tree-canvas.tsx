@@ -107,6 +107,7 @@ export function TreeCanvas({
   const frame = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(420);
+  const [width, setWidth] = useState(0);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -134,6 +135,7 @@ export function TreeCanvas({
         setDirection(next);
       }
       setTouch(touch);
+      setWidth(Math.round(width));
       setHeight(
         Math.round(
           phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, Math.max(420, window_ - top - 56)),
@@ -173,8 +175,8 @@ export function TreeCanvas({
   useEffect(() => {
     if (!opened.current || userMoved.current || measuredDirection.current !== direction) return;
     // The new height is the state, not yet the DOM: the view is made for it.
-    setView(openView(layoutRef.current, { width: size().width, height }, here, direction));
-  }, [height, size, here, direction]);
+    setView(openView(layoutRef.current, { width: width > 0 ? width : size().width, height }, here, direction));
+  }, [height, width, size, here, direction]);
   const back = useCallback(() => {
     userMoved.current = true;
     setView(openView(layoutRef.current, size(), here, direction));

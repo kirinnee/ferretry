@@ -145,21 +145,56 @@ describe('opening on "You are here" with ferrets above', () => {
     return {
       layout: layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), undefined, 'f-mara'),
       here: 'f-mara',
-      starter: `f-up${count - 1}`,
     };
   };
   for (const above of [1, 2, 3])
     for (const width of [560, 604, 720]) {
-      it(`opens with the asked ferret and its starter fully in view (${above} above, ${width} px)`, () => {
-        const { layout, here, starter } = chainOf(above);
+      it(`opens with the asked ferret and its first child whole (${above} above, ${width} px)`, () => {
+        const { layout, here } = chainOf(above);
         const opened = openView(layout, { width, height: 340 }, here);
         const card = (id: string) => layout.nodes.find(node => node.id === id) as { x: number; y: number };
         const left = (id: string) => opened.x + card(id).x * opened.scale;
         expect(left(here)).toBeGreaterThanOrEqual(0);
         expect(left(here) + CARD_W * opened.scale).toBeLessThanOrEqual(width);
-        expect(left(starter)).toBeGreaterThanOrEqual(0);
+        // The first child is whole too; the ferrets above give way at the left, never the child at the right.
+        const child = layout.links.find(link => link.from === here)?.to as string;
+        expect(left(child) + CARD_W * opened.scale).toBeLessThanOrEqual(width);
         expect(opened.scale).toBeGreaterThanOrEqual(READ_SCALE);
         expect(READ_SCALE).toBe(1);
+      });
+    }
+  const wideTree = (helpers: number, above: number) => {
+    const table = mockupPack();
+    const kids = Array.from({ length: helpers }, (_, index) => ({
+      ...table.rows[0],
+      id: `f-h${index}`,
+      name: `h${index}`,
+      parent: 'f-mara',
+    })) as typeof table.rows;
+    const chain = Array.from({ length: above }, (_, index) => ({
+      ...table.rows[0],
+      id: `f-up${index}`,
+      name: `up${index}`,
+      depth: 0,
+      parent: index === 0 ? undefined : `f-up${index - 1}`,
+    })) as ReturnType<typeof ancestorsOf>;
+    const tree = treeWithAbove(chain, membersOf({ ...table, rows: kids }));
+    return layoutTree(tree.root, tree.nodes, new Set(['f-mara']), undefined, tree.here);
+  };
+  for (const helpers of [1, 4, 7, 20])
+    for (const above of [0, 1, 2]) {
+      it(`on a 884 px canvas, ${helpers} helpers and ${above} above: "you are here" and its first child both whole`, () => {
+        const laid = wideTree(helpers, above);
+        const opened = openView(laid, { width: 884, height: 600 }, 'f-mara');
+        const card = (id: string) => laid.nodes.find(node => node.id === id) as { x: number; w: number };
+        const first = laid.links.find(link => link.from === 'f-mara')?.to as string;
+        for (const id of ['f-mara', first]) {
+          expect(opened.x + card(id).x * opened.scale).toBeGreaterThanOrEqual(0);
+          expect(opened.x + (card(id).x + card(id).w) * opened.scale).toBeLessThanOrEqual(884);
+        }
+        // Nothing but the ferrets above is ever cut at the left: no empty canvas there while something is cut at the right.
+        const right = Math.max(...laid.nodes.map(node => opened.x + (node.x + node.w) * opened.scale));
+        if (right > 884) expect(opened.x + card('f-mara').x * opened.scale).toBeLessThan(884);
       });
     }
   it('puts the asked ferret first when it and its starter cannot both fit', () => {

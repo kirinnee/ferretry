@@ -825,3 +825,29 @@ describe('the "+6 waiting" node once it is open', () => {
     expect(calls.toggled).toEqual(['more:f-mara']);
   });
 });
+
+describe('a canvas whose width settles after the first drawing', () => {
+  it('opens again for the width it ends up with, until the reader moves', async () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    let width = 1_248;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('fy-pk-surface')
+        ? ({ width, height: 500, left: 0, top: 0, right: width, bottom: 500, x: 0, y: 0 } as DOMRect)
+        : originalRect.call(this);
+    };
+    try {
+      const wide = treeOf(membersOf(bigPack(30, 0)));
+      view = await mount(
+        canvas({ nodes: wide.nodes, root: wide.root, here: wide.root, open: new Set([wide.root as string]) }),
+      );
+      const first = parts(view).transform();
+      width = 700;
+      await act(async () => {
+        window.dispatchEvent(new window.Event('resize'));
+      });
+      expect(parts(view).transform()).not.toBe(first);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+    }
+  });
+});
