@@ -1,14 +1,16 @@
 import { turnsOver } from './turns.ts';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { decodedOnce } from './decoded.ts';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import type { TailEvent, TailFeed, TailRecord, TailSubscribeOptions } from '@ferretry/core-ferrets/contract';
 import { decodeDownlinkUnit, encodeHushFrame, type StreamSnapshot } from '../../../contract/index.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';
+import { nextTurn } from '../turns.ts';
 
 /** A chat stream following a fake `TailFeed` (V-3): shared by the unit and perf tests of the machine speaking from the tail. */
 export const settle = async (): Promise<void> => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 10; round += 1) await nextTurn();
 };
 
 /** 0.1 s of sound per character, at level 0.5. */
@@ -137,11 +139,10 @@ export async function rig(options: RigOptions = {}) {
   await stream.open();
   stream.fromClient(JSON.stringify(options.start ?? CHAT));
   let echo: string | undefined;
-  const units = (): { snapshot: StreamSnapshot; samples: number }[] =>
-    frames.map(frame => {
-      const { snapshot } = decodeDownlinkUnit('clean', frame);
-      return { snapshot, samples: (snapshot.audio?.samples ?? 0) + (snapshot.audio?.next?.samples ?? 0) };
-    });
+  const units = decodedOnce(frames, frame => {
+    const { snapshot } = decodeDownlinkUnit('clean', frame);
+    return { snapshot, samples: (snapshot.audio?.samples ?? 0) + (snapshot.audio?.next?.samples ?? 0) };
+  });
   const r = {
     clock,
     closes,
