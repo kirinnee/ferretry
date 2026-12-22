@@ -107,11 +107,10 @@ that is not there). Three rules, in order:
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
    one field never puts that held edit into effect; a WHOLE text is the caller's whole text). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
-   a held edit by its etag — at the machine with `fy config confirm <file>`, in the app with a passkey
-   proved for that act (`loosen-config`), or by answering **Allow** on the agenda item a ferret raised with
-   `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
-   confirmation can never put into effect an edit nobody saw. The same item's **Discard change** drops a held
-   edit: the file goes back to the version in effect, or is removed when it never was in effect.
+   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app (Settings › Files) with a
+   passkey proved for that act (`loosen-config`) — so a confirmation can never put into effect an edit nobody saw.
+   No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)), and the daemon
+   does not yet tell the owner that an edit is held: a declared GAP there.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
@@ -342,9 +341,8 @@ loosens (a budget, a rule) is held with the file still in effect unless somebody
 device's passkey proof is never spent on a removal, so its loosening removal is held. `PUT /v1/config/file` is a person's route (`caller: 'person'`): a ferret's
 credential, or the admin token naming a ferret's session, is refused with `403 owner_only` before the body is read,
 so `fy config write` from inside a ferret is refused too. A ferret's one write door is `config.write`
-(`POST /v1/agent/config`), where every loosening is held. An agent never confirms. The agenda's Allow
-([agenda.md](agenda.md#confirming-a-configuration-change)) is a third door to the same act and asks exactly
-what `POST /v1/config/confirm` asks: one rule, `heldEditRefusal` in `runtime/mounts/config-files.ts`.
+(`POST /v1/agent/config`), where every loosening is held. An agent never confirms, and no agenda answer
+confirms for it ([agenda.md](agenda.md#confirming-a-configuration-change)): `POST /v1/config/confirm` is the one door.
 
 ## Default accounts
 
@@ -735,6 +733,14 @@ ended, gets that browser closed — the browser only, never the ferret, and the 
 of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLeftovers` (default **on**);
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
+
+**Old worktrees are cleaned up by rule, and only when you say so.** `mayActAlone.cleanUpWorktrees` (default **off**, its own
+switch, separate from `closeLeftovers`; switching it on is a loosening, held for the owner) lets the Warden, once an hour
+and with Tidy, Projects and Pulls live, ask Tidy to move the checkout of a merged, clean, long-ended ferret into a
+seven-day trash, and delete trash older than seven days. Core is handed the Warden's own "may this still happen?" and asks
+it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
+off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
+(or a provider missing) trash that already exists is simply kept, never purged.
 
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses

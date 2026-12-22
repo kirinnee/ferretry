@@ -63,6 +63,7 @@ import {
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
 import { buildContext } from './routes/context.ts';
+import { buildTime } from './routes/time.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
@@ -158,6 +159,21 @@ export default implementDaemon(manifest, {
       candidates: {
         listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
         evidence: async ferret => await needs.ferrets.ingestEvidence?.(ferret as FerretId),
+        // The ferrets the archive took out of the live list (their rows stay: docs/session-archive.md). A Ferrets that names none
+        // has no archive; one that names `undefined` has not read it yet, and Insights then deletes nothing.
+        archived: () => (needs.ferrets.archivedFerrets === undefined ? [] : needs.ferrets.archivedFerrets()),
+        // Which of the ids Insights is about to forget have a folder that is really gone (purged, or never held here).
+        ...(needs.ferrets.foldersGone === undefined
+          ? {}
+          : {
+              gone: async (ferrets: readonly string[]) =>
+                await needs.ferrets.foldersGone?.(ferrets as readonly FerretId[]),
+            }),
+        // Read by id from the ferret's own documents (a read never brings it back); a purged ferret has none.
+        candidate: async ferret => {
+          const summary = await needs.ferrets.get(ferret as FerretId).catch(() => undefined);
+          return summary === undefined ? undefined : candidateFrom(summary);
+        },
       },
       folds: {
         foldFor: async (ferret, aliasGroups) =>
@@ -470,6 +486,14 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
 
+    const time = buildTime({
+      kernel,
+      ferrets: needs.ferrets,
+      conversation: needs.conversation,
+      rates: effectiveRates,
+      costs: context.reads,
+    });
+
     const publicFeed = (): boolean => kernel.config.file(USAGE_CONFIG)?.publicFeed === true;
     const unrouted = (method: string, path: string): ApiResponse =>
       errorResponse(404, `There is no ${method} ${path}.`, 'not_found');
@@ -477,6 +501,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         'GET /v1/ferrets/:ferretId/context': context.handler,
+        'GET /v1/ferrets/:ferretId/time': time,
         'GET /v1/usage/cost': context.cost,
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>

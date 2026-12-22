@@ -85,14 +85,23 @@ export class ContextFeed {
   }
 }
 
+/**
+ * Rows asked for to find the last {@link CONTEXT_MAX_MESSAGES} said ones: a conversation also holds instructions, summaries and what
+ * Codex's sub-agents told each other, and a run of those must not push the real words out.
+ */
+const CONTEXT_ROWS = 40;
+
 /** How the daemon reads a ferret's last messages: the Conversation port's transcript tail, what the owner and the ferret said. */
 export const recentMessages =
   (conversation: Pick<ConversationApi, 'transcript'> | undefined) =>
   async (ferretId: string): Promise<readonly string[] | undefined> => {
     if (conversation === undefined) return undefined;
     const page = await conversation.transcript(ferretId as Parameters<typeof conversation.transcript>[0], {
-      limit: CONTEXT_MAX_MESSAGES,
+      limit: CONTEXT_ROWS,
     });
     if (!page.ok) return undefined;
-    return page.value.messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => m.text);
+    return page.value.messages
+      .filter(m => m.role === 'user' || m.role === 'assistant')
+      .slice(-CONTEXT_MAX_MESSAGES)
+      .map(m => m.text);
   };

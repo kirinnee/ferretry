@@ -92,3 +92,56 @@ export const GeneratedPasswordSchema = z.strictObject({
   keptOld: z.boolean(),
 });
 export type GeneratedPassword = z.infer<typeof GeneratedPasswordSchema>;
+
+// ── Change password (W4-1b) ───────────────────────────────────────────────────────────────────
+
+/**
+ * The page where a site lets its owner change a password, as the owner recorded it: an https address with no credentials
+ * and no fragment. It is only ever opened on the account's own site (the machine refuses any other host), so this is a
+ * hint of WHERE on that site, never of which site.
+ */
+const CHANGE_URL_MAX_LENGTH = 512;
+export const ChangeUrlSchema = z
+  .string()
+  .max(CHANGE_URL_MAX_LENGTH)
+  .superRefine((value, context) => {
+    let url: URL | undefined;
+    try {
+      url = new URL(value);
+    } catch {
+      url = undefined;
+    }
+    if (
+      url === undefined ||
+      url.protocol !== 'https:' ||
+      url.username !== '' ||
+      url.password !== '' ||
+      url.hash !== '' ||
+      url.href !== value
+    )
+      context.addIssue({
+        code: 'custom',
+        message:
+          'a change page is a plain https address (no sign-in details, no # part), written the way a browser writes it',
+      });
+  });
+
+/**
+ * A NEW PASSWORD THAT IS NOT YET THE ACCOUNT'S (W4-1b): sealed beside the current one, named here so a sweep keeps it. It becomes
+ * the current password only after a fresh sign-in with it works; until then the old one is the one every sign-in types.
+ */
+export const PendingPasswordRecordSchema = z.strictObject({
+  seal: SealedNameSchema,
+  startedAt: InstantSchema,
+  /** The site the change was started on: the one host the machine typed it at. */
+  host: oneLine(253),
+});
+export type PendingPasswordRecord = z.infer<typeof PendingPasswordRecordSchema>;
+
+/** What the owner is told of a pending password: when the change began and on which site, never a value. */
+export const PendingChangeSummarySchema = z.strictObject({ startedAt: InstantSchema, host: oneLine(253) });
+export type PendingChangeSummary = z.infer<typeof PendingChangeSummarySchema>;
+
+/** The pending change an account record holds, as the owner reads it. */
+export const pendingChangeOf = (pending: PendingPasswordRecord | undefined): PendingChangeSummary | undefined =>
+  pending === undefined ? undefined : { startedAt: pending.startedAt, host: pending.host };

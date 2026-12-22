@@ -7,6 +7,7 @@ import {
   type FerretFold,
   type FoldSnapshot,
   hasIncompleteUsage,
+  INCOMPLETE_USAGE_NOTE,
   type LoginTimeline,
   snapshotFold,
 } from './fold-state.ts';
@@ -301,7 +302,7 @@ export class FoldReads {
             fold.launchesWhy !== undefined
               ? fold.launchesWhy
               : incompleteUsage
-                ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
+                ? INCOMPLETE_USAGE_NOTE
                 : fold.carriedCalls === 0
                   ? undefined
                   : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,

@@ -3,7 +3,7 @@ import type { SessionStatus } from '../protocol/session-base.ts';
 import type { SessionTurnState } from '../protocol/session.ts';
 import type { HarnessFacts } from '../../../contract/index.ts';
 import type { MoveRefusal } from '../../../contract/move.ts';
-import { type AgentJob, blockingAgentJobs } from './agent-jobs.ts';
+import { type AgentJob, blockingAgentJobs, visibleAgentJobs } from './agent-jobs.ts';
 import { backgroundTerminalCount } from './background-terminals.ts';
 import { describeInflight } from './inflight-describe.ts';
 import {
@@ -174,6 +174,11 @@ export class MovePreflight {
   /** The agent's own background jobs this report blocks on, which the agent can be asked to stop. */
   agentJobs(report: InflightReport): readonly AgentJob[] {
     return blockingAgentJobs(report);
+  }
+
+  /** What the Warden may NAME of the agent's background jobs: positively identified ones only (advisory). */
+  visibleJobs(report: InflightReport): readonly AgentJob[] {
+    return visibleAgentJobs(report);
   }
 
   /** The compact table printed to a terminal on refusal. */

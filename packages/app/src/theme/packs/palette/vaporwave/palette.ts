@@ -142,7 +142,7 @@ export default {
     'syn-function': '#7ea8f1',
     'syn-type': '#7ef1ed',
     'syn-number': '#f1ae7e',
-    'syn-property': '#b47ef1',
+    'syn-property': '#c08cf4',
     'syn-meta': '#f1da7e',
     'syn-punct': '#aca1bb',
     'syn-addition': '#05ffa1',

@@ -9,6 +9,7 @@ export * from './events.ts';
 export * from './hooks.ts';
 export * from './launch-record.ts';
 export * from './lines.ts';
+export * from './send-words.ts';
 export * from './ids.ts';
 export * from './policy.ts';
 export * from './pending-tool-use.ts';

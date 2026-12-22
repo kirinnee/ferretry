@@ -52,6 +52,11 @@ class FakeSessionMove implements SessionMoveSubsystem {
   /** Every session the agent was asked to stop its jobs in, in order. */
   readonly jobAsks: string[] = [];
 
+  /** The Warden's own read, which no route serves: this fake names no jobs. */
+  async blockingJobs(): ReturnType<SessionMoveSubsystem['blockingJobs']> {
+    return [];
+  }
+
   constructor(
     /** Sessions that exist, so a move has something to move. */
     private readonly known: readonly string[] = ['s1'],
@@ -691,6 +696,9 @@ describe('the session move mount, replayed', () => {
     }
     async askToStopJobs(sessionId: string) {
       return await this.#views.askToStopJobs(sessionId);
+    }
+    async blockingJobs() {
+      return await this.#views.blockingJobs();
     }
   }
 

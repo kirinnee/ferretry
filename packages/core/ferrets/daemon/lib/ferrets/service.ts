@@ -73,6 +73,7 @@ import type {
   FerretPrompt,
   MoveFailure,
   MoveOptions,
+  AgentJob,
   ResumeOptions,
   FerretStartedPayload,
   FerretId,
@@ -367,6 +368,10 @@ export interface FerretsPorts {
    * with `replaceLiveTerminal`. Unbound, a move answers `plugin_unavailable`.
    */
   move?(ferret: FerretId, runtime: string, options: MoveOptions): Promise<unknown>;
+  /** The moves module's read of the agent's own background jobs (the Warden's, through its port). Unbound: none. */
+  agentJobs?: {
+    blocking(ferret: FerretId): Promise<readonly AgentJob[]>;
+  };
   /**
    * The ferret's private session folder on the internal `sessions` root and its spawn stamp (U2). Unbound, neither
    * is done and a launch goes on as before.
