@@ -341,13 +341,18 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
   const call = fold.calls.find(open => open.id === event.callId);
   if (call === undefined) return;
   settle(fold, at, 'none', false);
-  const failed = event.isError || event.ended?.failed === true || event.exitFailed === true;
+  // A failure is marked exactly once. A failed result marks its own main span (the call, or the poll that heard it), UNLESS the
+  // command's failure was put on a row beside, which then carries it. A call that errored itself always marks its own span.
+  const commandFailed = event.ended?.failed === true || event.exitFailed === true;
+  let placed = false;
+  const failRow = (row: BesideRow): void => {
+    // One result is one failure, even when it names several commands: the first row it reaches carries it.
+    if (placed) return;
+    row.failed = true;
+    placed = true;
+  };
   const live = [...(event.running === undefined ? [] : [event.running]), ...(event.alsoRunning ?? [])];
   fold.calls.splice(fold.calls.indexOf(call), 1);
-  // One failure is counted once: a poll is not failed because its command is (the command's row says so), and a call that handed
-  // its command back says it on the row, not on its own span.
-  const handedBack = event.background === undefined && call.polls === undefined && live.length > 0;
-  if (call.polls !== undefined || handedBack ? event.isError : failed) markFailed(fold, call.id);
   if (event.background !== undefined) {
     // Claude: the command goes on beside.
     placeBeside(fold, [event.background], rowOf(call, at));
@@ -363,8 +368,11 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
     const fresh = live.filter(handle => fold.openBeside[handle] === undefined);
     if (fresh.length > 0) {
       const row = { ...rowOf(call, at), lost: true as const };
-      if (failed) row.failed = true;
+      if (commandFailed) failRow(row);
       placeBeside(fold, fresh, row);
+    } else {
+      const held = live.map(handle => fold.openBeside[handle]).find(row => row !== undefined);
+      if (commandFailed && held !== undefined) failRow(held);
     }
   } else {
     // A poll of one or more handles (a script can poll several): each is judged by the same rule, what the result says deciding
@@ -387,31 +395,32 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
             if (free.length > 0) followRow(fold, row, polled, free, at);
             else endHandle(fold, row, polled, at);
           } else if (event.ended !== undefined) {
-            if (event.ended.failed) row.failed = true;
+            if (event.ended.failed) failRow(row);
             endHandle(fold, row, polled, at);
           }
-          if (event.exitFailed === true) row.failed = true;
+          if (event.exitFailed === true) failRow(row);
         } else if (live.includes(polled)) {
           // The row goes on; what else is running is the poll's own new run. A failed exit is then the new run's: a choice, since
           // a result with one exit code cannot say which command it was.
           if (fresh.length > 0) {
             const run = { ...rowOf(call, at, ownOf(call)), lost: true as const };
-            if (event.exitFailed === true) run.failed = true;
+            if (event.exitFailed === true) failRow(run);
             placeBeside(fold, fresh, run);
-          } else if (event.exitFailed === true) row.failed = true;
+          } else if (event.exitFailed === true) failRow(row);
         } else {
           // The polled command ended (a failed exit is its); everything running now is the poll's own new run.
-          if (event.exitFailed === true || event.ended?.failed === true) row.failed = true;
+          if (event.exitFailed === true || event.ended?.failed === true) failRow(row);
           endHandle(fold, row, polled, at);
           if (fresh.length > 0) placeBeside(fold, fresh, { ...rowOf(call, at, ownOf(call)), lost: true });
         }
       } else if (call.starts === true && fresh.length > 0) {
         const run = { ...rowOf(call, at, ownOf(call)), lost: true as const };
-        if (event.exitFailed === true) run.failed = true;
+        if (event.exitFailed === true) failRow(run);
         placeBeside(fold, fresh, run);
       }
     }
   }
+  if (event.isError || (commandFailed && !placed)) markFailed(fold, call.id);
   if (fold.calls.length === 0) trigger(fold, at);
 }
 
