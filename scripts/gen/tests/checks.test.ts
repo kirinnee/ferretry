@@ -950,17 +950,15 @@ describe('source scans', () => {
     expect(messages(found)).not.toContain('byteCompatible');
   });
 
-  test('no-compat allowlist: only the CARRY_OVER_PROMPT text in the kernel home contract is exempt', () => {
+  test('no-compat allowlist: only the named constant in its own file is exempt', () => {
+    const at = 'packages/plugins/accounts/contract/routes/two-factor.ts';
     f.write(
-      'packages/core/kernel/contract/home.ts',
-      "export const CARRY_OVER_PROMPT = 'follow docs/migration/clean-slate-prompt.md';\nexport const OTHER = 'docs/migration';\n",
+      at,
+      "export const AUTHENTICATOR_EXPORT_SCHEME = 'otpauth-migration://';\nexport const OTHER = 'otpauth-migration';\n",
     );
-    const found = compatIn(
-      join(f.root, 'packages/core/kernel/contract/home.ts'),
-      'packages/core/kernel/contract/home.ts',
-    );
+    const found = compatIn(join(f.root, at), at);
     expect(found.length).toBe(1);
-    expect(found[0]?.where).toBe('packages/core/kernel/contract/home.ts:2');
+    expect(found[0]?.where).toBe(`${at}:2`);
   });
 
   test('catalog retirement wording stays scoped and does not allow format converters', () => {
