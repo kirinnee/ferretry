@@ -163,7 +163,6 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
           if (closed) return;
           closed = true;
           // Every read still running ends first (it may be looking through the held number); only then does that number go.
-          await Promise.allSettled([...reading]);
           await held.close();
           await rm(path, { recursive: true, force: true });
         },
