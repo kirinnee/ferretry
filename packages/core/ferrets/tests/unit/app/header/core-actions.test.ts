@@ -41,7 +41,6 @@ describe('FERRET_ACTION_IDS', () => {
       'copy-id',
       'pin',
       'move-login',
-      'move-harness',
       'restart',
       'earlier-conversation',
       'resume',

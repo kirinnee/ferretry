@@ -59,7 +59,7 @@ describe('board manifest', () => {
     const tools = new Map(manifest.actions.agentTools.map(tool => [tool.name, tool] as const));
     expect(tools.get('task_progress')?.summary).toBe('Rewrite one task’s progress (now, doneSoFar, next).');
     expect([...tools.keys()]).toEqual(['task_progress']);
-    expect(tools.get('task_progress')?.audit).toEqual({ record: 'task.acted' });
+    expect(tools.get('task_progress')?.audit as unknown).toEqual({ record: 'task.acted' });
   });
   test('the app has the task screen, and the card screen stays for the links made before the rename', () => {
     expect(manifest.ui.screens.map(screen => [screen.id, screen.path])).toEqual([
