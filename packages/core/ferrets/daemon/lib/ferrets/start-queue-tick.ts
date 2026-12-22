@@ -12,15 +12,27 @@ export interface Released {
 /** The job that looks at the line: the first look rebuilds it after a restart, every look after that may start one. */
 export const START_QUEUE_JOB = 'ferrets.start-queue';
 
+/**
+ * Where a waiting ferret's lead stands, from the ferret list:
+ * - `alive`: running, or on its way up (a start, a resume, a revive writes `starting`);
+ * - `ended`: ended on somebody's decision (a stop, a `signal done`, a clean exit) or no longer known at all;
+ * - `down`: ended the way a crash ends (its terminal vanished, a signal, a failed start): a restart or a revive may bring it back.
+ */
+export type LeadState = 'alive' | 'ended' | 'down';
+
+/** How long a lead must stay ended before its waiting helpers are cancelled (a restart's stop-then-start takes a few looks). */
+export const LEAD_ENDED_GRACE_MS = 15_000;
+/** How long a lead that went down may be gone before its waiting helpers are cancelled (a reboot's auto-resume is minutes). */
+export const LEAD_DOWN_GRACE_MS = 10 * 60_000;
+
 /** What the tick stands on, each through its one owner. */
 export interface StartQueueTickPorts {
   readonly line: StartLine;
-  /** The ferrets that may be waiting after a restart (recorded `starting`, no pane); a queue file decides which are. */
+  /** The ferrets that may be waiting after a restart (recorded `starting`); a queue file decides which are. */
   readonly candidates: () => readonly FerretId[];
   /** The machine's own opinion (the load guard), read each look; `undefined`: no opinion, nothing is released. */
   readonly hold: () => MachineHold | undefined;
-  /** Whether the ferret still exists and is not stopped (a lead that is not alive left its helpers nobody to report to). */
-  readonly alive: (ferret: FerretId) => boolean;
+  readonly leadState: (lead: FerretId) => LeadState;
   readonly release: (ferret: FerretId) => Promise<Released | undefined>;
   readonly stop: (ferret: FerretId, reason: string) => Promise<void>;
   /** One message to the asker (never throws: a refusal is a message not delivered, and the start stands). */
@@ -30,55 +42,89 @@ export interface StartQueueTickPorts {
   readonly log: Pick<Log, 'warn'>;
 }
 
+/** `6 min`, or `under a minute`. Pure. */
+export function waitedWords(left: LeftLine, nowMs: number): string {
+  const minutes = Math.max(0, Math.round((nowMs - Date.parse(left.since)) / 60_000));
+  return minutes < 1 ? 'under a minute' : `${String(minutes)} min`;
+}
+
 /** `nova started after waiting 6 min for memory.` Pure. */
 export function startedNotice(name: string, left: LeftLine, nowMs: number): string {
-  const minutes = Math.max(0, Math.round((nowMs - Date.parse(left.since)) / 60_000));
-  const what = waitingForWords(left.waitingFor);
-  return `${name} started after waiting ${minutes < 1 ? 'under a minute' : `${String(minutes)} min`} for ${what}.`;
+  return `${name} started after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}.`;
+}
+
+/** `nova could not start after waiting 6 min for memory: <why>. Do it yourself, or ask again.` Pure. */
+export function failedNotice(name: string, left: LeftLine, nowMs: number, reason: string): string {
+  return `${name} could not start after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}: ${reason}. Do it yourself, or ask again.`;
+}
+
+/** `nova never started: it was cancelled after waiting 6 min for memory.` Pure. */
+export function cancelledNotice(name: string, left: LeftLine, nowMs: number): string {
+  return `${name} never started: it was cancelled after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}. Do it yourself, or ask again.`;
 }
 
 /**
  * One look at the line. It never measures: it reads the machine's own hold, and
  * - the FIRST look rebuilds the line from the queue files and releases NOTHING that look (a restart must not start a burst);
- * - a ferret whose lead is gone is stopped, never started (that is a cancel, so it does not need the machine's room);
+ * - helpers whose lead ended on somebody's decision (and stayed ended for a short grace) are cancelled; a lead that went down
+ *   like a crash is waited for (minutes), because a reboot's auto-resume or a revive brings it back; never started meanwhile;
  * - when the machine holds starts, or gives no reading, nothing is released;
- * - otherwise the OLDEST ferret starts, one per look, so the load guard has re-sampled before the next one.
+ * - otherwise the OLDEST helper whose lead is up starts, one per look, so the load guard has re-sampled before the next one.
  * A look that is still running when the next fires is the kernel's to coalesce (one job, never two copies).
  */
 export class StartQueueTick {
   private rebuilt = false;
+  /** When each lead was first seen not up (a lead that is up again is forgotten). */
+  private readonly notUpSince = new Map<FerretId, number>();
 
   constructor(private readonly ports: StartQueueTickPorts) {}
 
   async run(signal: AbortSignal): Promise<void> {
     if (!this.rebuilt) {
-      await this.ports.line.rebuild(this.ports.candidates());
+      const { unreadable } = await this.ports.line.rebuild(this.ports.candidates());
       this.rebuilt = true;
+      for (const id of unreadable)
+        await this.ports.stop(id, 'its waiting request could not be read').catch(() => undefined);
       return;
     }
     await this.stopOrphans(signal);
     if (signal.aborted) return;
     const hold = this.ports.hold();
     if (hold === undefined || hold.holdStarts) return;
-    const next = this.ports.line.next();
+    const next = this.ports.line
+      .entries()
+      .find(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
     if (next === undefined) return;
-    const done = await this.ports.release(next).catch((): undefined => {
-      this.ports.log.warn('a waiting start could not be released', { ferret: next });
+    const done = await this.ports.release(next.id).catch((): undefined => {
+      this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
       return undefined;
     });
-    if (done === undefined || !done.result.ok) return;
-    const lead = done.left.parent;
-    if (lead === undefined || !this.ports.alive(lead)) return;
-    const name = this.ports.nameOf(next) ?? next;
-    await this.ports.tell(lead, next, startedNotice(name, done.left, this.ports.nowMs())).catch(() => undefined);
+    const lead = done?.left.parent;
+    if (done === undefined || lead === undefined || this.ports.leadState(lead) !== 'alive') return;
+    const name = this.ports.nameOf(next.id) ?? next.id;
+    const text = done.result.ok
+      ? startedNotice(name, done.left, this.ports.nowMs())
+      : failedNotice(name, done.left, this.ports.nowMs(), done.result.error.reason);
+    await this.ports.tell(lead, next.id, text).catch(() => undefined);
   }
 
-  /** A waiting ferret whose lead has ended is stopped ("lead is gone"): its result would report to nobody. */
+  /** The waiting helpers of a lead that is not up are cancelled once its end has stood long enough for what it was. */
   private async stopOrphans(signal: AbortSignal): Promise<void> {
-    for (const { id, parent } of this.ports.line.led()) {
+    const now = this.ports.nowMs();
+    const leads = new Set(this.ports.line.led().map(each => each.parent));
+    for (const lead of this.notUpSince.keys()) if (!leads.has(lead)) this.notUpSince.delete(lead);
+    for (const lead of leads) {
       if (signal.aborted) return;
-      if (this.ports.alive(parent)) continue;
-      await this.ports.stop(id, 'its lead is gone').catch(() => undefined);
+      const state = this.ports.leadState(lead);
+      if (state === 'alive') {
+        this.notUpSince.delete(lead);
+        continue;
+      }
+      const since = this.notUpSince.get(lead) ?? now;
+      this.notUpSince.set(lead, since);
+      if (now - since < (state === 'ended' ? LEAD_ENDED_GRACE_MS : LEAD_DOWN_GRACE_MS)) continue;
+      for (const id of this.ports.line.ofLead(lead))
+        await this.ports.stop(id, 'its lead is gone').catch(() => undefined);
     }
   }
 }

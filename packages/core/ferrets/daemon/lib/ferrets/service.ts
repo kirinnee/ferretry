@@ -1021,14 +1021,11 @@ export class FerretsService
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
-    const busy = machineStartRefusal(
-      origin,
-      admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined,
-      this.ports.machineHold,
-    );
+    const replay = admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined;
+    const busy = machineStartRefusal(origin, replay, this.ports.machineHold);
     // A helper an agent asked for waits in the line instead of being refused; everything else keeps today's refusal.
-    const waitsFor =
-      busy === undefined ? undefined : queueableFor(request, origin, admission, this.line, this.ports.machineHold);
+    // While anyone is already waiting the new start waits behind them even with room (first come, first served).
+    const waitsFor = queueableFor(request, origin, admission, replay, this.line, this.ports.machineHold);
     if (busy !== undefined && waitsFor === undefined) return err(busy);
     // Secure browsing is decided HERE, for every caller of `FerretsApi.start`: a helper inherits it from its parent and a project's
     // default applies, whatever the request carries; the effective value is what the record persists.
@@ -1467,7 +1464,7 @@ export class FerretsService
     const record = this.registry.get(ferret);
     if (record === undefined) return;
     // A ferret still waiting in the start line leaves it first: nothing was launched, and its request is not kept.
-    if (this.line?.leave(ferret) !== undefined) await this.line.finish(ferret);
+    if (this.line?.cancel(ferret) !== undefined) await this.line.finish(ferret);
     // The cause is on disk BEFORE anything is stopped; a stop always happens (no cause kept: the journal says so).
     const said = reason?.trim() || DEFAULT_STOP_REASON;
     if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)

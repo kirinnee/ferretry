@@ -72,6 +72,26 @@ describe('a start the machine cannot take yet waits in line', () => {
     expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: you are next');
   });
 
+  test('first come, first served holds when the machine opens: a NEW agent start waits behind the one already waiting, and launches nothing', async () => {
+    const { f, line, machine } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    machine.now = OPEN;
+    const second = await f.service.start(ASK, AGENT_ORIGIN);
+    expect(second).toMatchObject({ ok: true, value: 'kid2' });
+    expect(f.runner.starts).toBe(0);
+    expect(line.entries().map(each => each.id)).toEqual([ferretId('kid1'), ferretId('kid2')]);
+    // it says what the line waits for (the head's reason), and its place
+    expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: 1 ahead of you');
+    // a person's own start still goes at once, past the line
+    expect((await f.service.start({ ...ASK, by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);
+    expect(f.runner.starts).toBe(1);
+    // once the line is empty, an open machine starts at once again
+    line.leave(ferretId('kid1'));
+    line.leave(ferretId('kid2'));
+    expect((await f.service.start(ASK, AGENT_ORIGIN)).ok).toBe(true);
+    expect(f.runner.starts).toBe(2);
+  });
+
   test("a person, the Warden, a loop and the board are never put in line: they keep today's answers", async () => {
     const { f, line } = lineFixture();
     expect((await f.service.start({ ...ASK, by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);

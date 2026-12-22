@@ -5,7 +5,15 @@ import { AGENT_ORIGIN } from '../../../../contract/index.ts';
 import type { QueuedStart } from '../../../../contract/state/start-queue.state.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
-import { StartQueueTick, startedNotice } from '../../../../daemon/lib/ferrets/start-queue-tick.ts';
+import {
+  cancelledNotice,
+  failedNotice,
+  type LeadState,
+  LEAD_DOWN_GRACE_MS,
+  LEAD_ENDED_GRACE_MS,
+  StartQueueTick,
+  startedNotice,
+} from '../../../../daemon/lib/ferrets/start-queue-tick.ts';
 
 const OPEN: MachineHold = { reason: 'healthy', holdStarts: false, shedOptional: false };
 const HELD: MachineHold = { reason: 'memory', holdStarts: true, shedOptional: true };
@@ -22,7 +30,11 @@ function doc(since: string, parent?: string): QueuedStart {
 }
 
 function fixture(files: Map<string, QueuedStart>) {
-  const state = { hold: HELD as MachineHold | undefined, alive: new Set<string>(['lead']) };
+  const state = {
+    hold: HELD as MachineHold | undefined,
+    leads: new Map<string, LeadState>([['lead', 'alive']]),
+    now: Date.parse('2026-12-22T10:06:00.000Z'),
+  };
   const released: string[] = [];
   const stopped: { ferret: string; reason: string }[] = [];
   const told: { lead: string; ferret: string; text: string }[] = [];
@@ -41,7 +53,7 @@ function fixture(files: Map<string, QueuedStart>) {
     line,
     candidates: () => [...files.keys()].map(id => ferretId(id)),
     hold: () => state.hold,
-    alive: ferret => state.alive.has(ferret),
+    leadState: ferret => state.leads.get(ferret) ?? 'ended',
     release: async ferret => {
       released.push(ferret);
       const left = line.leave(ferret);
@@ -55,7 +67,7 @@ function fixture(files: Map<string, QueuedStart>) {
       told.push({ lead, ferret, text });
     },
     nameOf: () => 'nova',
-    nowMs: () => Date.parse('2026-12-22T10:06:00.000Z'),
+    nowMs: () => state.now,
     log: { warn: () => {} },
   });
   return { state, tick, line, released, stopped, told };
@@ -100,15 +112,121 @@ describe('one look at the line', () => {
     expect(f.released).toEqual(['a', 'b']);
   });
 
-  test('a lead that is gone: its waiting helpers are stopped, never started, and that holds while the machine holds starts', async () => {
+  test('a lead that ended on a decision stays away past the grace: its waiting helpers are stopped, never started, even while the machine holds starts', async () => {
     const f = fixture(FILES());
     await f.tick.run(signal);
-    f.state.alive.clear();
+    f.state.leads.set('lead', 'ended');
+    await f.tick.run(signal);
+    expect(f.stopped).toEqual([]);
+    f.state.now += LEAD_ENDED_GRACE_MS;
     await f.tick.run(signal);
     expect(f.stopped.map(each => each.ferret)).toEqual(['a', 'b']);
     expect(f.stopped[0]?.reason).toBe('its lead is gone');
     expect(f.released).toEqual([]);
     expect(f.told).toEqual([]);
+  });
+
+  test('a lead that went down like a crash is waited for (minutes), and a helper is never released while its lead is down', async () => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.leads.set('lead', 'down');
+    f.state.hold = OPEN;
+    f.state.now += LEAD_ENDED_GRACE_MS * 4;
+    await f.tick.run(signal);
+    expect(f.stopped).toEqual([]);
+    expect(f.released).toEqual([]);
+    f.state.now += LEAD_DOWN_GRACE_MS;
+    await f.tick.run(signal);
+    expect(f.stopped.map(each => each.ferret)).toEqual(['a', 'b']);
+  });
+
+  test('a lead that was down one look and is up again keeps its helpers, and they start', async () => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.leads.set('lead', 'ended');
+    await f.tick.run(signal);
+    f.state.leads.set('lead', 'alive');
+    f.state.now += LEAD_DOWN_GRACE_MS * 2;
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    expect(f.stopped).toEqual([]);
+    expect(f.released).toEqual(['a']);
+  });
+
+  test('the oldest whose lead is up goes first; one whose lead is down is passed over, not released', async () => {
+    const files = new Map<string, QueuedStart>([
+      ['a', doc('2026-12-22T10:00:00.000Z', 'away')],
+      ['b', doc('2026-12-22T10:01:00.000Z', 'lead')],
+    ]);
+    const f = fixture(files);
+    f.state.leads.set('away', 'down');
+    await f.tick.run(signal);
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['b']);
+  });
+
+  test('a waiting request that cannot be read at the first look is stopped, not left starting', async () => {
+    const f = fixture(FILES());
+    const broken = new StartQueueTick({
+      line: new StartLine({
+        save: async () => {},
+        read: async () => {
+          throw new Error('damaged');
+        },
+        remove: async () => {},
+        show: () => {},
+        now: () => T0,
+      }),
+      candidates: () => [ferretId('a')],
+      hold: () => OPEN,
+      leadState: () => 'alive',
+      release: async () => undefined,
+      stop: async (ferret, reason) => {
+        f.stopped.push({ ferret, reason });
+      },
+      tell: async () => {},
+      nameOf: () => 'nova',
+      nowMs: () => 0,
+      log: { warn: () => {} },
+    });
+    await broken.run(signal);
+    expect(f.stopped).toEqual([{ ferret: 'a', reason: 'its waiting request could not be read' }]);
+  });
+
+  test('a release that FAILS tells the asker once, with the reason', async () => {
+    const f = fixture(FILES());
+    const failing = new StartQueueTick({
+      line: f.line,
+      candidates: () => [ferretId('a'), ferretId('b')],
+      hold: () => OPEN,
+      leadState: () => 'alive',
+      release: async ferret => {
+        const left = f.line.leave(ferret);
+        return left === undefined
+          ? undefined
+          : {
+              left,
+              result: { ok: false as const, error: { code: 'failed' as const, reason: 'the harness is missing' } },
+            };
+      },
+      stop: async () => {},
+      tell: async (lead, ferret, text) => {
+        f.told.push({ lead, ferret, text });
+      },
+      nameOf: () => 'nova',
+      nowMs: () => Date.parse('2026-12-22T10:06:00.000Z'),
+      log: { warn: () => {} },
+    });
+    await failing.run(signal);
+    await failing.run(signal);
+    expect(f.told).toEqual([
+      {
+        lead: 'lead',
+        ferret: 'a',
+        text: 'nova could not start after waiting 6 min for memory: the harness is missing. Do it yourself, or ask again.',
+      },
+    ]);
   });
 
   test('a release that throws tells nobody it started', async () => {
@@ -120,7 +238,7 @@ describe('one look at the line', () => {
       line: f.line,
       candidates: () => [],
       hold: () => OPEN,
-      alive: () => true,
+      leadState: () => 'alive',
       release: async () => {
         throw new Error('boom');
       },
@@ -140,7 +258,8 @@ describe('one look at the line', () => {
   test('an aborted look does nothing more', async () => {
     const f = fixture(FILES());
     await f.tick.run(signal);
-    f.state.alive.clear();
+    f.state.leads.set('lead', 'ended');
+    f.state.now += LEAD_ENDED_GRACE_MS * 2;
     const stop = new AbortController();
     stop.abort();
     await f.tick.run(stop.signal);
@@ -149,6 +268,24 @@ describe('one look at the line', () => {
 });
 
 describe('the notice to the asker', () => {
+  test('a cancelled start says it never started', () => {
+    expect(
+      cancelledNotice(
+        'nova',
+        { since: '2026-12-22T10:00:00.000Z', waitingFor: 'memory' },
+        Date.parse('2026-12-22T10:06:00.000Z'),
+      ),
+    ).toBe('nova never started: it was cancelled after waiting 6 min for memory. Do it yourself, or ask again.');
+    expect(
+      failedNotice(
+        'nova',
+        { since: '2026-12-22T10:00:00.000Z', waitingFor: 'disk' },
+        Date.parse('2026-12-22T10:00:10.000Z'),
+        'no pane',
+      ),
+    ).toBe('nova could not start after waiting under a minute for disk space: no pane. Do it yourself, or ask again.');
+  });
+
   test.each([
     ['load', 'the machine to be less busy'],
     ['daemon', 'Ferretry to free its memory'],

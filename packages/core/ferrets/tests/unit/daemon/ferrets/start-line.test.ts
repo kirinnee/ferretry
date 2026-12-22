@@ -80,11 +80,15 @@ describe('the words a waiting ferret shows', () => {
 });
 
 describe('who may wait', () => {
-  const room = { admits: () => true };
+  const room = { admits: () => true, summary: () => ({ count: 0 }) };
+  const waiting = (waitingFor?: 'memory' | 'disk') => ({
+    admits: () => true,
+    summary: () => ({ count: 1, ...(waitingFor === undefined ? {} : { waitingFor }) }),
+  });
   const read = () => hold('memory');
   test("an agent helper held by the machine waits; the word is the hold's", () => {
-    expect(queueableFor(ASK, AGENT_ORIGIN, {}, room, read)).toBe('memory');
-    expect(queueableFor({ ...ASK, by: 'pack' }, AGENT_ORIGIN, {}, room, () => hold('disk'))).toBe('disk');
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, room, read)).toBe('memory');
+    expect(queueableFor({ ...ASK, by: 'pack' }, AGENT_ORIGIN, {}, false, room, () => hold('disk'))).toBe('disk');
   });
   test.each([
     ['a person', ASK, PERSON_ORIGIN],
@@ -94,21 +98,32 @@ describe('who may wait', () => {
     ['the board', { ...ASK, by: 'board' as const }, AGENT_ORIGIN],
     ['an owner-by start', { ...ASK, by: 'owner' as const }, AGENT_ORIGIN],
   ])("%s keeps today's refusal", (_who, request, origin) => {
-    expect(queueableFor(request, origin, {}, room, read)).toBeUndefined();
+    expect(queueableFor(request, origin, {}, false, room, read)).toBeUndefined();
   });
   test('a start with a staged conversation, on a linked machine or with a linked authority does not wait', () => {
     const packed = { bytes: new Uint8Array(), relPath: 'x.jsonl' };
-    expect(queueableFor({ ...ASK, relocated: packed }, AGENT_ORIGIN, {}, room, read)).toBeUndefined();
-    expect(queueableFor({ ...ASK, machine: 'other' }, AGENT_ORIGIN, {}, room, read)).toBeUndefined();
-    expect(queueableFor(ASK, AGENT_ORIGIN, { linked: {} as never }, room, read)).toBeUndefined();
+    expect(queueableFor({ ...ASK, relocated: packed }, AGENT_ORIGIN, {}, false, room, read)).toBeUndefined();
+    expect(queueableFor({ ...ASK, machine: 'other' }, AGENT_ORIGIN, {}, false, room, read)).toBeUndefined();
+    expect(queueableFor(ASK, AGENT_ORIGIN, { linked: {} as never }, false, room, read)).toBeUndefined();
+  });
+  test('first come, first served: while anyone waits, a new start waits too even with room, saying what the head of the line waits for', () => {
+    const open = () => hold('healthy', false);
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, waiting('disk'), open)).toBe('disk');
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, waiting('disk'), undefined)).toBe('disk');
+    // a hold that is on names its own reason; an empty line with room does not wait
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, waiting('disk'), read)).toBe('memory');
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, room, open)).toBeUndefined();
+  });
+  test('a replayed start (a retry of the same request) never waits', () => {
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, true, room, read)).toBeUndefined();
   });
   test('no line, a full line, a hold that is off and a hold that cannot be read all mean no waiting', () => {
-    expect(queueableFor(ASK, AGENT_ORIGIN, {}, undefined, read)).toBeUndefined();
-    expect(queueableFor(ASK, AGENT_ORIGIN, {}, { admits: () => false }, read)).toBeUndefined();
-    expect(queueableFor(ASK, AGENT_ORIGIN, {}, room, () => hold('healthy', false))).toBeUndefined();
-    expect(queueableFor(ASK, AGENT_ORIGIN, {}, room, undefined)).toBeUndefined();
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, undefined, read)).toBeUndefined();
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, { ...room, admits: () => false }, read)).toBeUndefined();
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, room, () => hold('healthy', false))).toBeUndefined();
+    expect(queueableFor(ASK, AGENT_ORIGIN, {}, false, room, undefined)).toBeUndefined();
     expect(
-      queueableFor(ASK, AGENT_ORIGIN, {}, room, () => {
+      queueableFor(ASK, AGENT_ORIGIN, {}, false, room, () => {
         throw new Error('unreadable');
       }),
     ).toBeUndefined();
@@ -169,6 +184,59 @@ describe('the line itself', () => {
     expect(line.leave(ferretId('a'))).toBeUndefined();
   });
 
+  test('the whole line stays in order of when each began waiting: a start that queued before the first look sits among the restored ones, and no id is added twice', async () => {
+    const files = new Map<string, QueuedStart>([
+      ['old', queued('2026-12-22T10:00:00.000Z')],
+      ['new', queued('2026-12-22T10:09:00.000Z')],
+    ]);
+    const { line } = lineOver(files);
+    await line.hold(ferretId('mid'), queued('2026-12-22T10:05:00.000Z'));
+    const { took } = await line.rebuild([ferretId('mid'), ferretId('new'), ferretId('old'), ferretId('old')]);
+    expect(took).toEqual([ferretId('new'), ferretId('old')]);
+    expect(line.entries().map(each => each.id)).toEqual([ferretId('old'), ferretId('mid'), ferretId('new')]);
+    expect(line.size()).toBe(3);
+  });
+
+  test('a request file that cannot be read is reported, never put in the line', async () => {
+    const line = new StartLine({
+      save: async () => {},
+      read: async () => {
+        throw new Error('damaged');
+      },
+      remove: async () => {},
+      show: () => {},
+      now: () => T0,
+    });
+    expect(await line.rebuild([ferretId('bad')])).toEqual({ took: [], unreadable: [ferretId('bad')] });
+    expect(line.size()).toBe(0);
+  });
+
+  test('a cancel takes it out of the line and tells who was waiting; a leave does not', async () => {
+    const cancelled: string[] = [];
+    const line = new StartLine({
+      save: async () => {},
+      read: async () => undefined,
+      remove: async () => {},
+      show: () => {},
+      now: () => T0,
+      cancelled: (ferret, left) => void cancelled.push(`${ferret}:${left.waitingFor}`),
+    });
+    await line.hold(ferretId('a'), queued('2026-12-22T10:00:00.000Z', 'lead1'));
+    await line.hold(ferretId('b'), queued('2026-12-22T10:01:00.000Z'));
+    expect(line.cancel(ferretId('a'))).toMatchObject({ waitingFor: 'memory' });
+    expect(line.leave(ferretId('b'))).toBeDefined();
+    expect(line.cancel(ferretId('a'))).toBeUndefined();
+    expect(cancelled).toEqual(['a:memory']);
+    expect(line.entries()).toEqual([]);
+  });
+
+  test('entries name every waiting ferret with its lead when it has one', async () => {
+    const { line } = lineOver();
+    await line.hold(ferretId('a'), queued('2026-12-22T10:00:00.000Z', 'lead1'));
+    await line.hold(ferretId('b'), queued('2026-12-22T10:01:00.000Z'));
+    expect(line.entries()).toEqual([{ id: ferretId('a'), parent: ferretId('lead1') }, { id: ferretId('b') }]);
+  });
+
   test('a start whose request cannot be written is not in the line', async () => {
     const line = new StartLine({
       save: async () => {
@@ -209,8 +277,9 @@ describe('the line itself', () => {
       ['early', queued('2026-12-22T10:01:00.000Z')],
     ]);
     const { line, shown } = lineOver(files);
-    const took = await line.rebuild([ferretId('late'), ferretId('nofile'), ferretId('early')]);
+    const { took, unreadable } = await line.rebuild([ferretId('late'), ferretId('nofile'), ferretId('early')]);
     expect(took).toEqual([ferretId('early'), ferretId('late')]);
+    expect(unreadable).toEqual([]);
     expect(line.next()).toBe(ferretId('early'));
     expect(shown.get(ferretId('late'))?.condition).toBe('waiting for memory: 1 ahead of you');
     // a second rebuild never doubles anyone
