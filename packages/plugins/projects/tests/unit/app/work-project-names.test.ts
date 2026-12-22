@@ -3,6 +3,8 @@ import type { ProjectsClient } from '../../../app/lib/client.ts';
 import {
   BOARD_PROJECTS_ROUTE,
   readWorkProjectNames,
+  workProjectHandles,
+  workProjectHandlesList,
   workProjectNames,
   workProjectNamesList,
 } from '../../../app/lib/work-project-names.ts';
@@ -201,5 +203,43 @@ describe('workProjectNamesList', () => {
     // Assert
     expect(heard).toBe(0);
     expect(list.settled()).toBe(true);
+  });
+});
+
+describe('workProjectHandles', () => {
+  test('should map each current handle, then each old one, to the project id, never letting an old handle shadow a current one', () => {
+    const map = workProjectHandles([
+      { id: 'p1', handle: 'new', aliases: ['old', 'taken'] },
+      { id: 'p2', handle: 'taken' },
+      { id: 'p3' },
+    ]);
+    expect([...map]).toEqual([
+      ['new', 'p1'],
+      ['taken', 'p2'],
+      ['old', 'p1'],
+    ]);
+  });
+
+  test('should be read once from the project list, kept, and tell a listener when it lands', async () => {
+    const { fake, routes } = client(() => [
+      {
+        id: 'p1',
+        name: 'x',
+        handle: 'x',
+        path: '/x',
+        source: 'existing-folder',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+    ]);
+    const list = workProjectHandlesList(fake);
+    let heard = 0;
+    list.subscribe(() => {
+      heard += 1;
+    });
+    expect([...list.names()]).toEqual([]);
+    for (let turn = 0; turn < 6; turn += 1) await Promise.resolve();
+    expect([...list.names()]).toEqual([['x', 'p1']]);
+    expect(routes).toEqual(['GET /v1/projects']);
+    expect(heard).toBe(1);
   });
 });

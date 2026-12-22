@@ -13,6 +13,7 @@ import type { PluginCommandContext } from '@ferretry/app';
 import { formatReference } from '@ferretry/app';
 import {
   CONVERSATION_ASK_OWNERS_HOOK,
+  CONVERSATION_WORK_PROJECT_HANDLES_HOOK,
   CONVERSATION_WORK_PROJECT_NAMES_HOOK,
   type ConversationNameList,
   isConversationNameList,
@@ -29,6 +30,7 @@ import {
   workProjectLabel,
   workSearchPort,
 } from './work-search.ts';
+import { takeProjectWord } from './project-word.ts';
 
 /** How many hits one search asks for (today's palette asked the same). */
 export const WORK_SEARCH_LIMIT = 20;
@@ -224,7 +226,15 @@ export function workSearchCommandSource(
     }
   };
 
-  const ask = (query: string, kind: WorkKind | undefined, open: boolean, key: string, attempt = 0): void => {
+  const ask = (
+    query: string,
+    kind: WorkKind | undefined,
+    open: boolean,
+    key: string,
+    project: string | undefined,
+    typed: string,
+    attempt = 0,
+  ): void => {
     cancel?.();
     const controller = new AbortController();
     const unschedule = schedule(
@@ -232,7 +242,14 @@ export function workSearchCommandSource(
         // "Everything" also lifts the daemon's 30-day window; "Open" has no closed work to window (today's palette).
         port
           .search(
-            { q: query, ...(kind === undefined ? {} : { kind }), open, all: !open, limit: WORK_SEARCH_LIMIT },
+            {
+              q: query,
+              ...(kind === undefined ? {} : { kind }),
+              ...(project === undefined ? {} : { project }),
+              open,
+              all: !open,
+              limit: WORK_SEARCH_LIMIT,
+            },
             controller.signal,
           )
           .then(
@@ -244,12 +261,13 @@ export function workSearchCommandSource(
               const retrying = notWhole && attempt < WORK_SEARCH_RETRIES;
               answer = {
                 key,
-                query,
+                // What was TYPED, not what was searched: the rows carry it as a keyword so the bar's own ranking keeps them (`+ferretry`).
+                query: typed,
                 response,
                 completeness: !notWhole ? 'whole' : retrying ? 'retrying' : 'incomplete',
               };
               context.changed();
-              if (retrying) ask(query, kind, open, key, attempt + 1);
+              if (retrying) ask(query, kind, open, key, project, typed, attempt + 1);
             },
             () => {
               // A failed search keeps the last good answer on screen; the bar's own entries stand regardless. It is no
@@ -283,11 +301,21 @@ export function workSearchCommandSource(
       }
       const chosenKind = chosen.kind === 'card' || chosen.kind === 'ask' ? chosen.kind : undefined;
       const kind = kinds.length === 1 ? kinds[0] : chosenKind;
+      // ONE known `+handle` among the words narrows the search to that project's cards and is not searched for as a word.
+      const taken = takeProjectWord(trimmed, namesOf(CONVERSATION_WORK_PROJECT_HANDLES_HOOK));
+      // `+ferretry` ALONE is not a search (the daemon's index is asked for words; browsing a project's cards is its own change):
+      // the Projects source lists the project, and this says what to add.
+      if (taken.project !== undefined && taken.words === '') {
+        cancel?.();
+        cancel = undefined;
+        asked = null;
+        return { entries: [], notice: `Add a word to search the tasks of +${taken.handle ?? ''}.` };
+      }
       const open = chosen.state === 'open';
-      const key = `${trimmed}\u0000${kind ?? ''}\u0000${open}`;
+      const key = `${trimmed}\u0000${kind ?? ''}\u0000${open}\u0000${taken.project ?? ''}`;
       if (key !== asked) {
         asked = key;
-        ask(trimmed, kind, open, key);
+        ask(taken.words, kind, open, key, taken.project, trimmed);
       }
       // Still out for these words and chips: say so; the rows of the last answer stay meanwhile. An answer that is not whole says so
       // BESIDE its rows (and an empty one is never a finished search): retrying says it is indexing, otherwise it says it is incomplete.
@@ -297,6 +325,11 @@ export function workSearchCommandSource(
         here === undefined || here.completeness === 'whole'
           ? {}
           : { notice: here.completeness === 'retrying' ? WORK_INDEXING_LINE : WORK_INCOMPLETE_LINE };
+      // The filter is on cards only; an agenda item is in no project, so it passes. Said beside the rows, never hidden.
+      const narrowed =
+        taken.handle === undefined || notice.notice !== undefined
+          ? {}
+          : { notice: `Tasks narrowed to +${taken.handle}; agenda items are not filtered by project.` };
       if (answer === null) return { entries: [], ...pending };
       const shown = answer;
       const listed = { card: 0, ask: 0 };
@@ -320,7 +353,7 @@ export function workSearchCommandSource(
         listed[hit.kind] += 1;
         return [entry];
       });
-      return { entries, ...pending, ...notice };
+      return { entries, ...pending, ...notice, ...narrowed };
     },
   };
 }

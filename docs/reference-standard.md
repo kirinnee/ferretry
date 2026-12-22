@@ -429,6 +429,10 @@ Rules:
 
 A project is the one thing the others already sit in, and it needed a mark that composers never use: `+` has no meaning in a Markdown line beyond a list marker (which needs a space after it), carries no shell quoting (unlike `#`, `*`, `$`, `!`, `&`), and reads as "add" the way todo.txt writes `+project`. `#` was rejected (the old task mark and a Markdown heading), `=` and `*` (Markdown emphasis and setext, and `*` globs). The handle is owned by the daemon (Projects): the app never derives one, a rename keeps up to ten old handles as aliases that are never given to another project (a deleted project's stay taken while its record is kept), and a record written before handles existed is given one at its next read or write. A project keeps its last ten old handles: **after ten more renames the oldest one is free again**, so a very old message may then point at another project that took the name, or stay plain text.
 
+### `+handle` in the work search
+
+In the command bar's work search, ONE known `+handle` among the words narrows the search to that project's cards and is taken out of the words (`handshake +relay`). An unknown handle, a second one and an escaped one (`\\+relay`) stay ordinary words. The filter narrows **cards only**: an agenda item is in no project, so it passes, and the bar says so beside the rows. `+handle` alone is not a search (typing `+` already lists the projects); browsing one project's cards from the bar, and the same for `fy search`, are not built.
+
 ### Who proves what, per machine
 
 A proof that needs a live read (a project list) is a **per-kind app hook** — `conversation.reference-proof.<kind>` — provided by the plugin that owns the data and built **per daemon**, so one machine's list can never prove another's token. Its shape is the one in `packages/app/src/references/reference-proof.ts`; `prove(key)` takes the key as typed and answers the canonical one. Only `project` has a provider so far; each other kind is added with its own provider. In the chat, a project is proved by Projects; the agenda and the board read the same hook.

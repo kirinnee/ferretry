@@ -157,6 +157,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 /** Project id to project name, for labelling the cards a search finds. Provided by Projects. */
 export const CONVERSATION_WORK_PROJECT_NAMES_HOOK = 'conversation.work-project-names' as const;
+/**
+ * Project handle (the current one, or an old one it kept) to project id, so a `+handle` typed in the work search narrows it to that
+ * project's cards without Conversation knowing Projects. Same shape as the name lists: read once, kept. Provided by Projects.
+ */
+export const CONVERSATION_WORK_PROJECT_HANDLES_HOOK = 'conversation.work-project-handles' as const;
 /** Ferret id to the ferret's callsign, for naming whose ask a search found. Provided by Ferrets. */
 export const CONVERSATION_ASK_OWNERS_HOOK = 'conversation.ask-owners' as const;
 
@@ -224,6 +229,7 @@ export const isConversationReadingMark = (value: unknown): value is Conversation
  */
 export const CONVERSATION_APP_HOOKS = {
   [CONVERSATION_WORK_PROJECT_NAMES_HOOK]: isConversationNameList,
+  [CONVERSATION_WORK_PROJECT_HANDLES_HOOK]: isConversationNameList,
   [CONVERSATION_ASK_OWNERS_HOOK]: isConversationNameList,
   [CONVERSATION_READING_MARK_HOOK]: isConversationReadingMark,
   // One name per reference kind (`reference-proof.ts`): the proof of a `+project`, `&task`, … token, given by its owner.
