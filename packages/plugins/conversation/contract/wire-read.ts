@@ -139,30 +139,6 @@ export interface OwnerWordsOptions {
   readonly strict?: boolean;
 }
 
-export const LogSearchMatchSchema = z.strictObject({
-  offset: z.number().int().nonnegative(),
-  role: z.string().min(1),
-  kind: z.string().min(1),
-  snippet: z.string(),
-  at: z.string().optional(),
-});
-
-export const LogSearchSchema = z.strictObject({
-  v: z.literal(1),
-  ferret: FerretIdSchema,
-  query: z.string().min(1),
-  file: z.string().min(1),
-  matches: z.array(LogSearchMatchSchema).readonly(),
-  truncated: z.boolean(),
-});
-export type LogSearch = z.infer<typeof LogSearchSchema>;
-
-export interface LogSearchOptions {
-  readonly who?: 'all' | 'me' | 'agent';
-  readonly tools?: boolean;
-  readonly limit?: number;
-}
-
 export interface MessagesTailOptions {
   readonly through?: string;
   readonly limit?: number;
