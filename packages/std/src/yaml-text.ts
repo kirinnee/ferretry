@@ -27,6 +27,7 @@ import {
   type Node,
   Parser,
   stringify,
+  visit,
   type YAMLMap,
   YAMLParseError,
   type YAMLSeq,
@@ -641,6 +642,45 @@ function editValue(document: Document, path: readonly (string | number)[], targe
   document.setIn(path, document.createNode(target));
 }
 
+/**
+ * One edit of a document that may hold aliases, as the text it leaves.
+ *
+ * An alias (`*name`) is the SAME node as its anchor (`&name`), so an edit of an anchored value also changes every key that
+ * aliases it, and one that replaces the anchor leaves the alias naming nothing, or an earlier anchor of the same name. A
+ * person who turned one switch off would turn another off with it and be told of one. So the edit is also made to the
+ * document with every alias written out in full, where a key is only itself: when both texts mean the same, the one that
+ * keeps the owner's aliases is the answer; otherwise the written-out one is. Without an alias it is one edit, as ever.
+ */
+function editedText(document: Document, characters: number, edit: (document: Document) => string): string {
+  const aliases = resolveAliases(document, characters);
+  // Aliases that cannot be read out have no meaning to keep: the text does not read, before the edit or after it.
+  if (!aliases.ok || aliases.targets.size === 0) return edit(document);
+  const plain = document.clone();
+  const own = resolveAliases(plain, characters);
+  // In document order, so an anchor's own aliases are written out by the time an alias to it is.
+  if (own.ok)
+    visit(plain, {
+      Alias: (_key, alias) => {
+        const copy = own.targets.get(alias)?.clone() as Node | undefined;
+        if (copy === undefined) return undefined;
+        copy.comment = alias.comment;
+        copy.commentBefore = alias.commentBefore;
+        return copy;
+      },
+    });
+  visit(plain, { Value: (_key, node) => void delete node.anchor });
+  const written = edit(plain);
+  try {
+    const kept = edit(document);
+    // The written-out text may pass the file cap that the kept one is under; it is only compared here.
+    const [left, right] = [readConfigText(kept), readConfigText(written, Number.POSITIVE_INFINITY)];
+    if (left.ok && right.ok && sameConfigValue(left.read.value, right.read.value)) return kept;
+  } catch {
+    // The edit replaced an anchor something still names: the library refuses to write that document.
+  }
+  return written;
+}
+
 /** The modeline every file starts with, and how to tell one is already there. */
 const MODELINE_MARK = 'yaml-language-server:';
 /** A modeline of the exact shape the kernel writes: a schema under `.schema/` reached by `../` steps. */
@@ -673,7 +713,14 @@ export function editConfigText(
   let document: Document = 'document' in parsed ? parsed.document : emptyDocument();
   if (document.errors.length > 0 || duplicateKeys(document).length > 0) document = emptyDocument();
   if (!isMap(document.contents)) document.contents = document.createNode({});
-  editValue(document, [], target, current);
+  return editedText(document, existing?.length ?? 0, each => {
+    editValue(each, [], target, current);
+    return withModeline(each, modeline);
+  });
+}
+
+/** The document as text, its modeline added or refreshed as {@link editConfigText} says. */
+function withModeline(document: Document, modeline: string | undefined): string {
   // The parser attaches a comment directly above the first key to that key, not to the document, so
   // the text itself is what says whether the file starts with a modeline — the EDITED text, because
   // an edit that removes that first key removes the comment with it.
@@ -712,9 +759,11 @@ export function setConfigKey(text: string, key: string, value: unknown): string 
   if (duplicateKeys(document).length > 0) throw new Error(`the file does not parse: ${SYNTAX_SENTENCES.DUPLICATE_KEY}`);
   if (document.contents === null) document.contents = document.createNode({});
   if (!isMap(document.contents)) throw new Error('the file is not a mapping of keys');
-  if (value === undefined) document.delete(key);
-  else document.set(key, document.createNode(value));
-  return document.toString({ lineWidth: 0 });
+  return editedText(document, text.length, each => {
+    if (value === undefined) each.delete(key);
+    else each.set(key, each.createNode(value));
+    return each.toString({ lineWidth: 0 });
+  });
 }
 
 /**

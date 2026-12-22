@@ -255,6 +255,27 @@ describe('a new file that is broken before it was ever in effect', () => {
   });
 });
 
+describe('a YAML alias ties two keys together, and a patch of one never changes the other', () => {
+  test('in a file in effect: only the key the patch names moves', async () => {
+    const h = harness();
+    h.fs.seed(PATH, 'capA: &a 5\ncapB: *a\n');
+    await h.files.reload();
+    expect(h.caps()).toMatchObject({ capA: 5, capB: 5 });
+    expect(await h.port.write(capsDef, undefined, { patch: { capA: 9 } })).toMatchObject({
+      kind: 'written',
+      loosened: ['raises capA from 5 to 9'],
+    });
+    expect(h.caps()).toMatchObject({ capA: 9, capB: 5 });
+  });
+
+  test('in a broken text whose anchor the patch replaces: the tightening is in effect, and nothing throws', async () => {
+    const h = harness();
+    await h.over('capA: 50\ncapB: &g [1]\nwindow: *g\n');
+    expect((await h.port.write(capsDef, undefined, { patch: { capB: 1 } })).kind).toBe('written');
+    expect(h.caps()).toMatchObject({ capA: 5, capB: 1 });
+  });
+});
+
 describe('a set over a file that does not check', () => {
   test('what still loosens may be the broken text’s own line: the set is refused, nobody is asked, nothing is written', async () => {
     const h = harness();
@@ -276,6 +297,15 @@ describe('a set over a file that does not check', () => {
       confirmedLoosening: true,
     });
     expect(outcome.kind).toBe('refused');
+  });
+
+  test('a patch in a set over a text that is not YAML is refused: it would replace everything the file says', async () => {
+    const h = harness();
+    const text = 'capA: 5\nwindow: "my long text\n';
+    await h.over(text);
+    const outcome = await h.port.writeAll([{ def: capsDef, edit: { patch: { capA: 1 } } }]);
+    expect(outcome).toMatchObject({ kind: 'refused', reason: 'yaml' });
+    expect(h.disk()).toBe(text);
   });
 
   test('a set that loosens nothing repairs the file', async () => {

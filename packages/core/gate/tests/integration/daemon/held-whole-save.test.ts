@@ -775,6 +775,23 @@ describe('a grant narrowed over a gate.yaml that does not check on disk', () => 
     expect(m.disk()).toBe(broken);
   });
 
+  /** Every value is its default, so nothing loosens and the file is in effect at once; `unlockOnOpen` IS the grant's node. */
+  const TIED =
+    'grants:\n  terminal:\n    use: &a true\nsecurity:\n  unlockOnOpen: *a\n  unlockValidityHours: 8\n  stepUpOnActions: false\n' +
+    '  stepUpWindowMinutes: 15\n  idleExpiryDays: 30\n  deviceKeyRotationDays: 30\n';
+  for (const [label, text] of [
+    ['a valid file', TIED],
+    ['a file with a problem', `${TIED}nope: 1\n`],
+  ] as const)
+    test(`${label} that ties the passkey unlock to the grant with a YAML alias: the narrowing leaves the unlock ON`, async () => {
+      const m = await gateMachine(text, TIED);
+      expect(m.files.held()).toEqual([]);
+      await m.unlock();
+      expect((await m.fromPhone('PATCH /v1/grants', NARROW)).status).toBe(200);
+      expect(m.inEffect()?.grants.terminal.use).toBe(false);
+      expect(m.inEffect()?.security.unlockOnOpen).toBe(true);
+    });
+
   test('a restart after the narrowing changes nothing', async () => {
     const m = await gateMachine(REPAIRED_BY_THE_PATCH);
     await m.atMachine('PATCH /v1/grants', NARROW);

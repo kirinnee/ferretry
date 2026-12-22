@@ -547,6 +547,47 @@ list:
   });
 });
 
+describe('an edit through a YAML alias changes the named key alone', () => {
+  const edited = (text: string, change: Record<string, unknown>) => {
+    const now = meaningOf(text) as Record<string, unknown>;
+    return editConfigText(text, { ...now, ...change }, now, undefined);
+  };
+
+  it('should keep the value of a key that aliases the edited one, and the comments of both', () => {
+    const actual = edited('# top\na: &x true # first\nb: *x # second\n', { a: false });
+    should(actual).equal('# top\na: false # first\nb: true # second\n');
+  });
+
+  it('should write out only what the edit needs: an edit that touches no anchor keeps every alias', () => {
+    const actual = edited('a: &x [1, 2]\nb: *x\nc: 1\n', { c: 2 });
+    should(actual).equal('a: &x [ 1, 2 ]\nb: *x\nc: 2\n');
+  });
+
+  it('should survive an anchor the edit replaces or removes, one nested in another, and one name set twice', () => {
+    should(meaningOf(edited('a: &x [1]\nb: *x\n', { a: 5 }))).deepEqual({ a: 5, b: [1] });
+    should(meaningOf(edited('a: &x [1]\nb: *x\n', { a: undefined }))).deepEqual({ b: [1] });
+    should(meaningOf(edited('a: &x 1\nb: &y { k: *x }\nc: *y\n', { b: { k: 2 } }))).deepEqual({
+      a: 1,
+      b: { k: 2 },
+      c: { k: 1 },
+    });
+    should(meaningOf(edited('a: &x 1\nb: &x 2\nc: *x\n', { b: [3] }))).deepEqual({ a: 1, b: [3], c: 2 });
+  });
+
+  it('should hold for setConfigKey too, set and removed', () => {
+    const text = 'a: &x 1\nb: &x 2\nc: *x\n';
+    should(meaningOf(setConfigKey(text, 'b', 3))).deepEqual({ a: 1, b: 3, c: 2 });
+    should(meaningOf(setConfigKey(text, 'b', undefined))).deepEqual({ a: 1, c: 2 });
+    should(setConfigKey(text, 'a', 9)).equal('a: 9\nb: &x 2\nc: *x\n');
+  });
+
+  it('should keep the aliases of a file whose written-out text would pass the cap', () => {
+    const long = 'x'.repeat(135_000);
+    const actual = edited(`a: &x ${long}\nb: *x\nd: 1\n`, { d: 2 });
+    should(actual).equal(`a: &x ${long}\nb: *x\nd: 2\n`);
+  });
+});
+
 describe('editConfigText — sequences are edited item by item', () => {
   const TEXT = 'list:\n  - one # c1\n  - two # c2\n  - three # c3\n';
   const CURRENT = { list: ['one', 'two', 'three'] };

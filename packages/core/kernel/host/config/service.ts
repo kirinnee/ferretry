@@ -1398,8 +1398,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const found = prior === undefined ? ABSENT_CONFIG_ETAG : digest(prior);
     if (conflictOf(slot, found, document.ifMatch) !== undefined) return { verdict: { kind: 'conflict', ...ref } };
     // The intent record copies the file as it is; a file holding a raw secret is never copied into the kernel's state.
-    if (prior !== undefined) {
-      const was = check(def, slot.path, prior);
+    const was = prior === undefined ? undefined : check(def, slot.path, prior);
+    if (was !== undefined) {
       if (!was.ok && was.reason === 'raw_secret')
         return { verdict: refusedDocument('raw_secret', ref, writeIssues(was.issues)) };
     }
@@ -1414,6 +1414,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         planned: { slot, text: undefined, checked: undefined, prior, stored },
       };
     }
+    // A patch of a text that does not read has nothing to keep it in: it would replace the whole file with itself.
+    if (typeof edit !== 'string' && was?.ok === false && was.reason === 'yaml')
+      return { verdict: refusedDocument('yaml', ref, writeIssues(was.issues)) };
     const text = typeof edit === 'string' ? edit : patched(slot, prior, edit.patch);
     if (text === undefined) return { verdict: refusedDocument('not_a_mapping', ref) };
     const checked = judgeWrite(def, slot.path, text, prior);

@@ -144,7 +144,12 @@ that is not there). Three rules, in order:
      mapping at all (not YAML) is left byte for byte.
    - A patch that would itself have to wait cannot wait in such a file: it is refused with the file's own problem.
    - A new file that was never in effect: a patch that repairs it is no yes to what it loosens, whoever makes it.
-   - A set (`writeAll`) that still loosens over such a file is refused (`already_held`): fix the file first.
+   - A set (`writeAll`) that still loosens over such a file is refused (`already_held`), and so is a patch in a set over a
+     text that is not YAML (`yaml`): fix the file first.
+
+   **An edit changes the key it names and no other, YAML aliases included.** `&a` and `*a` make two keys one value, so
+   turning one off would turn the other off with it. Where that would happen the edit writes the aliases out in full;
+   otherwise the file keeps them.
 
    **A WHOLE text saved over a file with a change waiting in it is held whole, whoever saves.**
    Waiting means one of three things: an edit held for the owner, a held removal,
@@ -175,7 +180,7 @@ that is not there). Three rules, in order:
 
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.
-   - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` may still say "already" when the file's text says so.
+   - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
    - The held answer does not yet name the key paths that differ (`pending.keys`), and `fy config confirm <file>` still confirms before it shows what it confirms.
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
