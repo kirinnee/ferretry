@@ -118,7 +118,21 @@ export const MEMBER_UNLOCK_DAYS_DEFAULT = 30;
  * The `security` block of `gate.yaml`: the machine's security settings (served by `/v1/security`, field for field
  * today's) and the member unlock, which `/v1/security` does not carry (today it was a config-file value only).
  */
-export const GateSecuritySchema = SecuritySettingsSchema.extend({
+export const GateSecuritySchema = z.strictObject({
+  // In the FILE a field left out reads as the product's own value (as a capability's axis does); the wire's
+  // `SecuritySettingsSchema` stays strict. A field that is there but wrong is a parse failure, never a default.
+  unlockOnOpen: SecuritySettingsSchema.shape.unlockOnOpen.default(DEFAULT_SECURITY_SETTINGS.unlockOnOpen),
+  unlockValidityHours: SecuritySettingsSchema.shape.unlockValidityHours.default(
+    DEFAULT_SECURITY_SETTINGS.unlockValidityHours,
+  ),
+  stepUpOnActions: SecuritySettingsSchema.shape.stepUpOnActions.default(DEFAULT_SECURITY_SETTINGS.stepUpOnActions),
+  stepUpWindowMinutes: SecuritySettingsSchema.shape.stepUpWindowMinutes.default(
+    DEFAULT_SECURITY_SETTINGS.stepUpWindowMinutes,
+  ),
+  deviceKeyRotationDays: SecuritySettingsSchema.shape.deviceKeyRotationDays.default(
+    DEFAULT_SECURITY_SETTINGS.deviceKeyRotationDays,
+  ),
+  idleExpiryDays: SecuritySettingsSchema.shape.idleExpiryDays.default(DEFAULT_SECURITY_SETTINGS.idleExpiryDays),
   memberUnlockDays: z
     .number()
     .int()
@@ -195,12 +209,19 @@ export const DEFAULT_GATE_CONFIG: GateConfig = Object.freeze({
   warden: { remote: false },
 });
 
+/** The sentence a held or judged edit says for one axis turned on; the one place its words are made. */
+export const grantWidenedSentence = (capability: CapabilityName, axis: 'use' | 'configure'): string =>
+  `grants ${capability}.${axis} turned on`;
+
+/** What every sentence about one security field that loosened starts with. */
+export const securityLoosenedPrefix = (field: SecuritySettingField): string => `security ${field} loosened`;
+
 /** Each axis that turned on, as a sentence. */
 export function widenedGrants(before: CapabilityGrants, after: CapabilityGrants): readonly string[] {
   const widened: string[] = [];
   for (const name of CAPABILITY_NAMES) {
-    if (!before[name].use && after[name].use) widened.push(`grants ${name}.use turned on`);
-    if (!before[name].configure && after[name].configure) widened.push(`grants ${name}.configure turned on`);
+    if (!before[name].use && after[name].use) widened.push(grantWidenedSentence(name, 'use'));
+    if (!before[name].configure && after[name].configure) widened.push(grantWidenedSentence(name, 'configure'));
   }
   return widened;
 }
@@ -212,7 +233,7 @@ export function gateConfigLoosens(before: GateConfig | undefined, after: GateCon
   for (const field of SECURITY_SETTING_FIELDS)
     if (widensSecurity(field, from.security[field], after.security[field]))
       loosened.push(
-        `security ${field} loosened from ${String(from.security[field])} to ${String(after.security[field])}`,
+        `${securityLoosenedPrefix(field)} from ${String(from.security[field])} to ${String(after.security[field])}`,
       );
   if (after.security.memberUnlockDays > from.security.memberUnlockDays)
     loosened.push(
@@ -222,7 +243,7 @@ export function gateConfigLoosens(before: GateConfig | undefined, after: GateCon
   return loosened;
 }
 
-/** The answer code and the sentence for a permission or security save that was refused because the setting moved on the machine meanwhile. */
+/** The answer code and the sentence for a permission or security save that was not written because the setting changed. */
 export const SETTING_MOVED_CODE = 'setting_moved' as const;
 export const SETTING_MOVED_SENTENCE =
   'Not saved: this setting changed on the machine meanwhile. Look at it and save again.';

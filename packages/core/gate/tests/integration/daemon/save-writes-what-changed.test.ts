@@ -19,7 +19,7 @@ import {
 import { GateConfigWriter, GateSettingMovedMeanwhile } from '../../../daemon/adapters/config/gate-config-writer.ts';
 import { policyInEffect } from '../../../daemon/lib/policy/in-effect.ts';
 import { GrantError, GrantService } from '../../../daemon/lib/grants/service.ts';
-import { SecuritySettingsService } from '../../../daemon/lib/security/service.ts';
+import { DAMAGED_SECURITY_SETTINGS, SecuritySettingsService } from '../../../daemon/lib/security/service.ts';
 
 const HOME = '/home/fy';
 const PATH = `${HOME}/config/gate.yaml`;
@@ -69,9 +69,9 @@ async function machine(text?: string) {
           ? { kind: 'damaged' }
           : { kind: 'document', settings: securitySettingsOf(current.security) };
       },
-      write: async (changed, confirmed) => {
+      write: async (changed, widening) => {
         await beforeSecurityWrite?.();
-        await writer.writeSecurityChanges(changed, confirmed, () => policy()?.security);
+        await writer.writeSecurityChanges(changed, widening);
       },
     },
     history: historyPort,
@@ -82,7 +82,7 @@ async function machine(text?: string) {
     document: {
       read: () => policy()?.grants,
       written: () => [],
-      write: async (changes, confirmed) => await writer.writeGrantChanges(changes, confirmed),
+      write: async (changes, widening) => await writer.writeGrantChanges(changes, widening),
     },
     history: historyPort,
     clock: { now: () => NOW },
@@ -199,7 +199,7 @@ describe('a permission save writes only the axes that changed', () => {
   });
 });
 
-describe('a save and a confirmation of a waiting edit, started a few ticks apart', () => {
+describe('a save and a confirmation of a waiting edit, one after the other', () => {
   const ticks = async (n: number) => {
     for (let i = 0; i < n; i += 1) await Promise.resolve();
   };
@@ -260,9 +260,9 @@ describe('a security save writes only the fields that changed', () => {
     expect(m.disk()).toContain('use: true # careful');
   });
 
-  test('the unlock hours lowered meanwhile: a phone saving a value that was narrower when judged is refused, and nothing is touched', async () => {
+  test('a save that no longer fits what is in effect is refused, and nothing is touched', async () => {
     const m = await machine();
-    // The owner lowers the unlock to 2 hours between the phone's judging and its write.
+    // The setting changes before the save is written.
     m.onSecurityWrite(async () => {
       m.onSecurityWrite(async () => {});
       await m.files
@@ -292,7 +292,7 @@ describe('a security save writes only the fields that changed', () => {
     await m.security.patch({ idleExpiryDays: 20 }, remote());
     expect(m.policy()?.security.idleExpiryDays).toBe(20);
     expect(m.files.writer().held()).toHaveLength(1);
-    // now the unlock is lowered under the save's feet: refused, the file is exactly what it was
+    // the setting changes before the save is written: refused, the file is exactly what it was
     const atRefusal = () => m.disk();
     let seen = '';
     m.onSecurityWrite(async () => {
@@ -313,6 +313,29 @@ describe('a security save writes only the fields that changed', () => {
     expect(waiting).toContain('remote: true');
   });
 
+  test('one request naming two settings: the yes covers only the setting Gate allowed', async () => {
+    const m = await machine(
+      `security:\n  unlockOnOpen: true\n  unlockValidityHours: 8\n  stepUpOnActions: false\n  stepUpWindowMinutes: ${DEFAULT_SECURITY_SETTINGS.stepUpWindowMinutes}\n  deviceKeyRotationDays: 30\n  idleExpiryDays: 30\n`,
+    );
+    // Another setting changes before the save is written.
+    m.onSecurityWrite(async () => {
+      m.onSecurityWrite(async () => {});
+      await m.files
+        .writer()
+        .write(
+          { plugin: 'gate', def: GateConfigFile },
+          { patch: { security: { idleExpiryDays: 10 } }, within: ['security'] },
+          { confirmedLoosening: true },
+        );
+    });
+    const failure = await m.security
+      .patch({ unlockValidityHours: 12, idleExpiryDays: 20 }, remote(true))
+      .catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(GateSettingMovedMeanwhile);
+    expect(m.policy()?.security.idleExpiryDays).toBe(10);
+    expect(m.policy()?.security.unlockValidityHours).toBe(DEFAULT_SECURITY_SETTINGS.unlockValidityHours);
+  });
+
   test('the machine itself, and a fresh passkey for the unlock hours, may widen as before', async () => {
     const m = await machine();
     await m.security.patch({ unlockValidityHours: 4 }, atMachine);
@@ -320,5 +343,180 @@ describe('a security save writes only the fields that changed', () => {
     await m.security.patch({ unlockValidityHours: 12 }, remote(true));
     expect(m.policy()?.security.unlockValidityHours).toBe(12);
     expect(m.files.writer().held()).toHaveLength(0);
+  });
+});
+
+describe('a security save when the file in effect and the file waiting do not both hold the block', () => {
+  const block = (hours: number) =>
+    `security:\n  unlockOnOpen: true\n  unlockValidityHours: ${hours}\n  stepUpOnActions: false\n  stepUpWindowMinutes: ${DEFAULT_SECURITY_SETTINGS.stepUpWindowMinutes}\n  deviceKeyRotationDays: 30\n  idleExpiryDays: 30\n`;
+  const NO_BLOCK = 'grants:\n  fleet:\n    use: true\n';
+
+  test('no block in effect, a whole block waiting that lowers the unlock: a waiting edit confirmed during a save keeps its value', async () => {
+    const m = await machine(NO_BLOCK);
+    m.fs.seed(PATH, `${NO_BLOCK}${WAITING_WARDEN}${block(2)}`);
+    await m.files.reload();
+    const [waiting] = m.files.writer().held();
+    let confirming: Promise<boolean> | undefined;
+    m.onSecurityWrite(async () => {
+      confirming = m.files.writer().confirm((waiting as { id: string }).id);
+    });
+    await m.security.patch({ idleExpiryDays: 60 }, atMachine);
+    await confirming;
+    expect(m.policy()?.security.unlockValidityHours).toBe(2);
+    expect(m.policy()?.security.idleExpiryDays).toBe(60);
+  });
+
+  test('no block in effect, a whole block waiting: a narrowing save leaves the waiting block and the waiting edit as they were', async () => {
+    const m = await machine(NO_BLOCK);
+    m.fs.seed(PATH, `${NO_BLOCK}${WAITING_WARDEN}${block(2)}`);
+    await m.files.reload();
+    await m.security.patch({ idleExpiryDays: 20 }, remote());
+    expect(m.policy()?.security.idleExpiryDays).toBe(20);
+    expect(m.files.writer().held()).toHaveLength(1);
+    expect(m.disk()).toContain('unlockValidityHours: 2');
+    expect(m.disk()).toContain('remote: true');
+  });
+
+  test('a block in effect, what waits has no block (deleted: it reads as the product value, wider): a narrowing save still goes through', async () => {
+    const m = await machine(block(2));
+    m.fs.seed(PATH, NO_BLOCK);
+    await m.files.reload();
+    expect(m.files.writer().held()).toHaveLength(1);
+    await m.security.patch({ idleExpiryDays: 20 }, remote());
+    expect(m.policy()?.security.idleExpiryDays).toBe(20);
+    expect(m.policy()?.security.unlockValidityHours).toBe(2);
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+});
+
+describe('a security block in gate.yaml: a field left out reads as the product value, damage stays damage', () => {
+  const block = (lines: Record<string, string | number | boolean>) =>
+    `security:\n${Object.entries(lines)
+      .map(([key, value]) => `  ${key}: ${String(value)}\n`)
+      .join('')}`;
+  const FULL = {
+    unlockOnOpen: true,
+    unlockValidityHours: 2,
+    stepUpOnActions: false,
+    stepUpWindowMinutes: 15,
+    deviceKeyRotationDays: 30,
+    idleExpiryDays: 30,
+  };
+
+  /** The same disk, started again (the daemon was off while the file was edited). */
+  async function restarted(m: Awaited<ReturnType<typeof machine>>, text: string) {
+    m.fs.seed(PATH, text);
+    const files = config.createConfigFiles({
+      home: HOME,
+      fs: m.fs,
+      clock: fixedClock(NOW),
+      log: scopedLog(() => {}, 'test'),
+      binary: 'fy',
+      defs: [{ plugin: 'gate', def: GateConfigFile }],
+    });
+    await files.reload();
+    const port = files.port('gate');
+    return {
+      files,
+      port,
+      policy: () =>
+        policyInEffect({ file: () => port.file(GateConfigFile), fileState: () => port.fileState(GateConfigFile) }),
+    };
+  }
+
+  test.each([
+    ['a misspelled field', `security:\n  unlockValidty: 8\n`],
+    ['a wrong type', block({ unlockOnOpen: '"yes"' })],
+    ['a number out of bounds', block({ unlockValidityHours: 1000 })],
+    ['a number below its bounds', block({ idleExpiryDays: 0 })],
+    ['a null block', 'security: null\n'],
+    ['a list', 'security:\n  - 1\n'],
+  ])('%s: refused, the last good version stays in effect', async (_kind, text) => {
+    const m = await machine(block(FULL));
+    m.fs.seed(PATH, text);
+    await m.files.reload();
+    expect(m.port.fileState(GateConfigFile).state).toBe('invalid');
+    expect(m.policy()?.security.unlockValidityHours).toBe(2);
+  });
+
+  test.each([
+    ['a misspelled field', `security:\n  unlockValidty: 8\n`],
+    ['a wrong type', block({ unlockOnOpen: '"yes"' })],
+    ['a number out of bounds', block({ unlockValidityHours: 1000 })],
+    ['a null block', 'security: null\n'],
+    ['a list', 'security:\n  - 1\n'],
+  ])(
+    '%s with no last good version: undetermined, and the settings are the strict damaged ones',
+    async (_kind, text) => {
+      const m = await machine(text);
+      expect(m.policy()).toBeUndefined();
+      expect(m.security.view({ hostLocal: true, actor: 'x' }).source).toBe('damaged');
+      expect(m.security.current().unlockValidityHours).toBe(DAMAGED_SECURITY_SETTINGS.unlockValidityHours);
+      expect(m.security.current().unlockOnOpen).toBe(true);
+    },
+  );
+
+  test('a line deleted that made something stricter is held, on a running daemon, naming the field', async () => {
+    const m = await machine(block(FULL));
+    m.fs.seed(
+      PATH,
+      block({ ...FULL, unlockValidityHours: undefined as never }).replace('  unlockValidityHours: undefined\n', ''),
+    );
+    await m.files.reload();
+    expect(m.policy()?.security.unlockValidityHours).toBe(2);
+    const [held] = m.files.writer().held();
+    expect(held?.sentences.join(' ')).toContain('security unlockValidityHours loosened');
+  });
+
+  test('and when it was deleted while the daemon was off; and the whole block deleted', async () => {
+    for (const text of [
+      block({ ...FULL }).replace('  unlockValidityHours: 2\n', ''),
+      'grants:\n  fleet:\n    use: true\n',
+    ]) {
+      const m = await machine(block(FULL));
+      const again = await restarted(m, text);
+      expect(again.policy()?.security.unlockValidityHours).toBe(2);
+      expect(
+        again.files
+          .writer()
+          .held()
+          .map(edit => edit.sentences.join(' '))
+          .join(' '),
+      ).toContain('security unlockValidityHours loosened');
+    }
+  });
+
+  test('a half block that is stricter than the default takes effect at once; one whose silence is wider is held', async () => {
+    const m = await machine(block({ ...FULL, unlockValidityHours: 4 }));
+    m.fs.seed(PATH, block({ unlockValidityHours: 2 }));
+    await m.files.reload();
+    expect(m.policy()?.security).toMatchObject({ unlockValidityHours: 2, idleExpiryDays: 30, unlockOnOpen: true });
+    expect(m.files.writer().held()).toHaveLength(0);
+    const wider = await machine(block(FULL));
+    wider.fs.seed(PATH, block({ idleExpiryDays: 10 }));
+    await wider.files.reload();
+    expect(wider.policy()?.security.unlockValidityHours).toBe(2);
+    const [held] = wider.files.writer().held();
+    expect(held?.sentences.join(' ')).toContain('security unlockValidityHours loosened');
+  });
+
+  test('a security save that does not name the member unlock leaves it alone, in the file and in what waits', async () => {
+    const m = await machine(`${block(FULL)}  memberUnlockDays: 20\n`);
+    m.fs.seed(PATH, `${block(FULL)}  memberUnlockDays: 25\n`);
+    await m.files.reload();
+    await m.security.patch({ idleExpiryDays: 20 }, remote());
+    expect(m.policy()?.security.memberUnlockDays).toBe(20);
+    expect(m.policy()?.security.idleExpiryDays).toBe(20);
+    expect(m.disk()).toContain('memberUnlockDays: 25');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('a half block in the file, and the file without a block: a save changes only what it names', async () => {
+    for (const text of [block({ unlockValidityHours: 2 }), 'grants:\n  fleet:\n    use: true\n', '']) {
+      const m = await machine(text);
+      const before = m.policy()?.security;
+      await m.security.patch({ idleExpiryDays: 20 }, remote());
+      expect(m.policy()?.security).toEqual({ ...before, idleExpiryDays: 20 } as never);
+    }
   });
 });

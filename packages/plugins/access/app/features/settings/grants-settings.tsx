@@ -423,7 +423,7 @@ export function GrantsSurface({
         const updated = await changeGrants(client, grantPatch(capability, axis, next));
         setLoaded({ daemonId: connection.daemonId, view: updated });
       } catch (cause) {
-        // The machine moved under the save: say so in the one sentence, and read it again so the page shows what holds.
+        // The setting changed: say so in the one sentence, and read it again so the page shows what holds.
         if (cause instanceof FyHttpError && cause.code === SETTING_MOVED_CODE) {
           setChangeFailure(SETTING_MOVED_SENTENCE);
           await readGrants(client).then(

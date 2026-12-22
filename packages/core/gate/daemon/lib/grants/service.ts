@@ -81,7 +81,7 @@ interface GrantDocumentPort {
   /** Which capabilities `gate.yaml` actually names (the provenance column, per capability, G155). */
   written(): readonly CapabilityName[];
   /** Saves ONLY these axes (each differs from what is in effect); the adapter puts nothing else into the file. */
-  write(changes: readonly GrantAxisChange[], confirmed: boolean): Promise<void>;
+  write(changes: readonly GrantAxisChange[], widening: readonly GrantAxisChange[]): Promise<void>;
 }
 
 export interface GrantHistoryPort {
@@ -197,15 +197,15 @@ export class GrantService {
     }
     const changes = axisChanges(current, next);
     // THE RULE, right before the write: a caller that is not at the machine writes nothing that turns an axis on.
-    const turnsOn = changes.filter(change => change.on).map(wordOf);
+    const turnsOn = changes.filter(change => change.on);
     if (turnsOn.length > 0 && !evaluation.hostLocal)
       throw new GrantError(
         'forbidden',
-        `${turnsOn.join(', ')} can only be turned on from the machine itself — no remote caller may.`,
+        `${turnsOn.map(wordOf).join(', ')} can only be turned on from the machine itself — no remote caller may.`,
       );
     if (changes.length > 0) {
-      // Confirmed ONLY when this save turns an axis on, which only the machine itself reaches (the rule above).
-      await this.deps.document.write(changes, turnsOn.length > 0);
+      // The yes covers ONLY the axes this save turns on, which only the machine itself reaches (the rule above).
+      await this.deps.document.write(changes, turnsOn);
       // AFTER the write, so a record can never claim a change that did not reach the document; it names what was really written.
       await this.deps.history.record({
         at: this.deps.clock.now() as GrantAuditEntryView['at'],

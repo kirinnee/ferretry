@@ -204,8 +204,7 @@ export default implementDaemon(manifest, {
             : { kind: 'document', settings: securitySettingsOf(current.security) };
         },
         // The member unlock is not a `/v1/security` setting: the block is written back with it unchanged.
-        write: async (changed, confirmed) =>
-          await writer.writeSecurityChanges(changed, confirmed, () => policy()?.security),
+        write: async (changed, widening) => await writer.writeSecurityChanges(changed, widening),
       },
       history: grantHistory,
       clock: { now: () => kernel.clock.now() },
@@ -216,7 +215,7 @@ export default implementDaemon(manifest, {
       document: {
         read: () => policy()?.grants,
         written: () => namedGrants,
-        write: async (changes, confirmed) => await writer.writeGrantChanges(changes, confirmed),
+        write: async (changes, widening) => await writer.writeGrantChanges(changes, widening),
       },
       history: grantHistory,
       clock: { now: () => kernel.clock.now() },

@@ -355,7 +355,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       const sentence = securityFailureSentence(reason, view.widenCommand, { field, value: asked ?? '' });
       if (from === 'form') setFormFailure(sentence);
       else setSwitchStatus({ field: field as SecuritySwitchField, tone: 'err', text: sentence });
-      // The machine moved under the save: read it again, so the page shows the value that holds before Save is pressed.
+      // The setting changed: read it again, so the page shows what holds before Save is pressed.
       if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE)
         await fetchSecuritySettings(client).then(
           fresh => {

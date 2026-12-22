@@ -46,7 +46,7 @@ export type SecurityDocument =
 interface SecurityDocumentPort {
   read(): SecurityDocument;
   /** Saves ONLY these fields (each differs from what is in effect); the adapter puts nothing else into the file. */
-  write(changed: Partial<SecuritySettings>, confirmed: boolean): Promise<void>;
+  write(changed: Partial<SecuritySettings>, widening: readonly SecuritySettingField[]): Promise<void>;
 }
 
 export interface SecurityCaller {
@@ -161,8 +161,8 @@ export class SecuritySettingsService {
     const changed = Object.fromEntries(
       SECURITY_SETTING_FIELDS.filter(field => current[field] !== next[field]).map(field => [field, next[field]]),
     ) as Partial<SecuritySettings>;
-    // Confirmed ONLY when this save widens and Gate allowed it: the machine itself, or a claimed fresh passkey.
-    if (changes.length > 0) await this.deps.document.write(changed, widened.length > 0);
+    // The yes covers ONLY the fields this save widens, which Gate allowed above: the machine itself, or a claimed fresh passkey.
+    if (changes.length > 0) await this.deps.document.write(changed, widened);
     // Recorded even when nothing moved, as the grant journal records an empty patch: an attempt is part of the history.
     await this.deps.history.record({
       at: this.deps.clock.now() as GrantAuditEntryView['at'],
