@@ -32,6 +32,10 @@ import {
   MCP_READ_MODELS,
   MCP_WRAPPER_CONFIG,
   MCP_WORDS,
+  MCP_SIGN_IN_ASKS_STATE,
+  MCP_TOKEN_BINDINGS_STATE,
+  MCP_WRAPPER_GRANTS_STATE,
+  McpFerretsBehind,
   McpHarnessTrust,
   McpPort,
   McpServerAdded,
@@ -479,6 +483,10 @@ export default definePlugin({
     private: ['oauth-secrets.json'],
     public: [
       {
+        path: 'token-bindings.json',
+        reason: 'Committed launch receipts and secret names only; no token, grant credential or secret value.',
+      },
+      {
         path: 'oauth.json',
         reason:
           'Sign-in facts that are not secret: issuer, endpoints, client id and expiry, never a token; the refresh tokens are sealed in oauth-secrets.json.',
@@ -493,10 +501,13 @@ export default definePlugin({
       MCP_OAUTH_SECRETS.state,
       MCP_PAYLOADS_STATE,
       MCP_EVENING_STATE,
+      MCP_WRAPPER_GRANTS_STATE,
+      MCP_SIGN_IN_ASKS_STATE,
+      MCP_TOKEN_BINDINGS_STATE,
     ],
     config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
-    publishes: [McpSignInChanged, McpServerAdded, McpScreensChanged],
+    publishes: [McpSignInChanged, McpServerAdded, McpScreensChanged, McpFerretsBehind],
     // A ferret that ended no longer holds a wrapper credential.
     subscribes: [FerretsChanged],
   },

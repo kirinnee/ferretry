@@ -368,6 +368,23 @@ describe('typed text not sent never reaches the owner (design: Case 6)', () => {
     should((subject.state().actions ?? []).filter(action => action.anomalyKind === 'input_stuck')).be.empty();
   });
 
+  it('should NOT fall back to the owner list when the lead send was refused at the call because the internet went (4132 r5)', async () => {
+    const stuckInput = new FakeStuckInput();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss')],
+      stuckInput,
+      remedyRefusedOffline: 'nudge',
+    });
+
+    await subject.service.run({ force: false });
+
+    should(stuckInput.notices.has('annabeth')).be.false();
+    should(subject.state().stuckInput?.annabeth?.noticedAt).be.undefined();
+    should(journalTypes(subject)).not.containEql('fleet.warden_lead_unreached');
+    should(journalTypes(subject)).not.containEql('fleet.warden_input_noticed');
+  });
+
   it('should fall back to the quiet owner list, saying so, when the lead cannot be typed to', async () => {
     const stuckInput = new FakeStuckInput();
     const subject = harness({
