@@ -390,15 +390,19 @@ describe('a random walk of presses that do not wait for the one before (slow rea
           const move = (
             ['phone', 'machine', 'eleven', 'yes', 'no', 'release', 'confirm', 'adminEleven', 'adminKokoro'] as const
           )[Math.floor(next() * 9)] as string;
+          // A choice that is switched off (a save is out) takes no click: that is no press, and the walk must not count it as one.
+          const press = async (label: string, kind: string) => {
+            const input = radio(label);
+            if (input === undefined || input.disabled) return;
+            last = kind;
+            await interact(() => input.click());
+          };
           if (move === 'phone') {
-            await interact(() => (radio("Phone's own voice") as HTMLInputElement | undefined)?.click());
-            last = 'phone';
+            await press("Phone's own voice", 'phone');
           } else if (move === 'machine') {
-            await interact(() => (radio('On this machine') as HTMLInputElement | undefined)?.click());
-            last = 'machine';
+            await press('On this machine', 'machine');
           } else if (move === 'eleven') {
-            await interact(() => (radio('ElevenLabs') as HTMLInputElement | undefined)?.click());
-            last = 'eleven';
+            await press('ElevenLabs', 'eleven');
           } else if (move === 'yes') {
             const yes = mounted.container.querySelector('[data-voice-eleven-yes]');
             if (yes !== null) {
