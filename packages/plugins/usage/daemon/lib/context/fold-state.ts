@@ -1,4 +1,5 @@
 import type { AddedItem, CacheMissReason } from '../../../contract/index.ts';
+import { type CommandState, type CommandSummary, emptyCommands, summarizeCommands } from './command-cost.ts';
 
 /**
  * What the context fold keeps of ONE ferret, in memory: everything it needs to read on from the byte it stopped at,
@@ -209,6 +210,10 @@ export interface PendingCall {
   /** Set when running it again is a repeated read: a URL fetch or a command that only reads. */
   readonly access?: 'url' | 'command';
   readonly turn: number;
+  /** What command cost needs of a call the ferret made itself: its group (an index), when it started, and the command it polls. */
+  readonly group?: number;
+  readonly at?: number | null;
+  readonly polls?: string;
 }
 
 /** One read repeated within one stretch of context (between compactions): how often, and the size of what each returned. */
@@ -312,6 +317,8 @@ export interface FerretFold {
   peak: { tokens: number; window: number | null; turn: number } | null;
   tools: Record<string, ToolTotals>;
   pending: Record<string, PendingCall>;
+  /** What each kind of command ran, took and cost: see command-cost.ts. */
+  commands: CommandState;
   buckets: Buckets;
   /** The estimated billed-input attribution summed over every call: fixed load, file reads, other tool results, messages. */
   sources: { fixed: number; fileReads: number; toolResults: number; messages: number };
@@ -327,7 +334,9 @@ export interface FerretFold {
 }
 
 /** A bounded answer owns its figures, never the mutable continuation or request index. */
-export type FoldSnapshot = Pick<
+export type FoldSnapshot = {
+  readonly commands: CommandSummary;
+} & Pick<
   FerretFold,
   | 'offset'
   | 'size'
@@ -390,6 +399,7 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     servers: fold.servers,
     skills: fold.skills,
     usesFull: fold.usesFull,
+    commands: summarizeCommands(fold.commands),
   });
 
 export const emptyFold = (): FerretFold => ({
@@ -449,6 +459,7 @@ export const emptyFold = (): FerretFold => ({
   peak: null,
   tools: {},
   pending: {},
+  commands: emptyCommands(),
   buckets: { fileReads: 0, toolResults: 0, messages: 0 },
   sources: { fixed: 0, fileReads: 0, toolResults: 0, messages: 0 },
   growth: [],

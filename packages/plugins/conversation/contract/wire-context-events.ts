@@ -27,6 +27,7 @@ export const CONTEXT_COMMAND_KINDS = [
   'sleep',
   'ferret',
   'search',
+  'read',
 ] as const;
 export type ContextCommandKind = (typeof CONTEXT_COMMAND_KINDS)[number];
 

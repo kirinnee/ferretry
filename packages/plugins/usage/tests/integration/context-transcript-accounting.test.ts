@@ -13,7 +13,7 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
+import { CommandCostSchema, type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 import { MemoryFoldCache } from '../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../daemon/lib/context/fold-reads.ts';
@@ -817,4 +817,99 @@ test('a validation-only read that saw an append keeps it, so a later same-size e
     await fd.close();
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+describe('what each kind of command cost, through the real reader', () => {
+  const explained = (view: ContextAnalysis): number =>
+    view.commands.otherInputUsdMicros +
+    view.commands.rows.reduce((sum, row) => sum + (row.usdFirst ?? 0) + (row.usdCarried ?? 0), 0);
+
+  test('Claude: a test run and a file read are counted, priced and timed, and say nothing of what they were', async () => {
+    const first = reply(1, 'r1', 100, 0, 900, 10);
+    const result = (n: number, id: string, text: string) => ({
+      type: 'user',
+      uuid: `result-${n}`,
+      sessionId: 'invented-claude',
+      timestamp: stamp(n),
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] },
+    });
+    const { h, id } = await boot(
+      [
+        human(0),
+        {
+          ...first,
+          message: {
+            ...first.message,
+            content: [
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Bash',
+                input: { command: 'cd /invented/dir && bun test invented-secret.test.ts' },
+              },
+              { type: 'tool_use', id: 't2', name: 'Read', input: { file_path: '/invented/dir/private.ts' } },
+            ],
+          },
+        },
+        result(4, 't1', 'x'.repeat(4_000)),
+        result(5, 't2', 'y'.repeat(2_000)),
+        reply(6, 'r2', 50, 1_000, 0, 10),
+      ],
+      'claude',
+    );
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      expect(CommandCostSchema.parse(view.commands)).toEqual(view.commands);
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.totalMs])).toEqual([
+        ['test', 1, 3_000],
+        ['read', 1, 4_000],
+      ]);
+      expect(view.commands.rows.every(row => row.outputTokens.tokens > 0 && (row.usdFirst ?? 0) > 0)).toBe(true);
+      expect(view.commands.inputUsdMicros).toBeGreaterThan(0);
+      expect(view.commands.inputUsdMicros).toBeLessThanOrEqual(view.kpis.cost.usdMicros);
+      expect(explained(view)).toBe(view.commands.inputUsdMicros);
+      const said = JSON.stringify(view.commands);
+      for (const text of ['invented', 'private.ts', 'bun', 'Bash', '/invented']) expect(said).not.toContain(text);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('Codex: a command run through exec_command is a run of its group, from its call to its output', async () => {
+    const { h, id } = await boot([
+      record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),
+      record(1, 'turn_context', { model: 'gpt-6.2-sol', effort: 'high' }),
+      record(2, 'event_msg', { type: 'task_started', turn_id: 'turn-one' }),
+      tokens(3, 0, 1_020),
+      record(4, 'response_item', {
+        type: 'function_call',
+        call_id: 'c1',
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: 'bun test invented-secret.test.ts', workdir: '/invented/dir' }),
+      }),
+      record(9, 'response_item', {
+        type: 'function_call_output',
+        call_id: 'c1',
+        output: `Process exited with code 1\nOutput:\n${'z'.repeat(3_000)}`,
+      }),
+      tokens(10, 900, 2_040),
+      record(11, 'event_msg', { type: 'task_complete', turn_id: 'turn-one' }),
+    ]);
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.failed, row.totalMs])).toEqual([
+        ['test', 1, 1, 5_000],
+      ]);
+      expect(explained(view)).toBe(view.commands.inputUsdMicros);
+      expect(view.commands.inputUsdMicros).toBeGreaterThan(0);
+      const said = JSON.stringify(view.commands);
+      for (const text of ['invented', 'bun', 'exec_command', '/invented']) expect(said).not.toContain(text);
+    } finally {
+      await h.stop();
+    }
+  });
 });
