@@ -84,7 +84,7 @@ export const optionsOf = (harnesses: readonly PermissionHarness[]): readonly Cho
 ];
 
 /** What one tool's file comes to: its mode in effect and whether that can be trusted (`invalid` is never read as in effect). */
-export type ToolState = 'ok' | 'pending' | 'invalid' | 'unknown';
+type ToolState = 'ok' | 'pending' | 'invalid' | 'unknown';
 export interface Standing {
   readonly state: ToolState;
   /** The mode in effect; only for `ok`. */
