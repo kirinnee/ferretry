@@ -70,3 +70,36 @@ describe('walking many sessions through the filler’s reader', () => {
     for (let index = 0; index < 50; index += 1) expect(await shared.read(`s${index}`)).toBeUndefined();
   });
 });
+
+describe('a slow moment through the real reader', () => {
+  test('is read again and then whole, not stored as an answer: the time ran out before the first page, twice', async () => {
+    const asked: number[] = [];
+    let slow = true;
+    const reader = new FoldReads({
+      events: async (_ferret, options) => {
+        asked.push(options.from ?? 0);
+        return ok(
+          options.from === undefined || options.from === 0 ? PAGE : { ...PAGE, from: options.from, events: [] },
+        );
+      },
+      store: new FillFoldStore(),
+      // The first bite finds its deadline gone before it begins, as on a machine that slept.
+      nowMs: () => (slow ? 5_000 : 0),
+      yieldToLoop: async () => {},
+      pageBytes: 1_000_000,
+    });
+    const source = foldCommandSource(
+      reader,
+      async () => [],
+      () => 0,
+    );
+
+    const first = await source.read('lead');
+    const second = await source.read('lead');
+    slow = false;
+    const third = await source.read('lead');
+
+    expect([first.kind, second.kind, third.kind]).toEqual(['cut', 'cut', 'whole']);
+    expect(asked.filter(from => from === 0).length).toBeGreaterThan(0);
+  });
+});

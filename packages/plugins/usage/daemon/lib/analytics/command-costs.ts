@@ -68,19 +68,25 @@ export interface CommandCostStore {
 /**
  * One read of a session by the Context reader.
  *  - `whole`: read to the end; stored (the cost may itself say it is a floor).
- *  - `cut`: stopped at a read limit with progress made; NOT stored, continued on a later pass from where the cache left it.
+ *  - `cut`: stopped at a LIMIT (bytes or time: never a reason to store an answer); NOT stored, continued on a later pass.
+ *    `stalled` says no progress was made at all (the time ran out before the first page); `cost` is what was read so far.
  *  - `stuck`: stopped and cannot go on (a record too large, the memory share); stored as a floor that says so.
  *  - `unreadable`: no transcript this daemon can read; remembered as not counted.
  */
 export type CommandCostRead =
   | { readonly kind: 'whole'; readonly cost: CommandCost }
-  | { readonly kind: 'cut' }
+  | { readonly kind: 'cut'; readonly stalled: boolean; readonly cost: CommandCost }
   | { readonly kind: 'stuck'; readonly cost: CommandCost }
   | { readonly kind: 'unreadable' };
 
 export interface CommandCostSource {
   read(session: string): Promise<CommandCostRead>;
 }
+
+/** Reads without progress after which a session is given up for now (remembered as not counted, tried again later). */
+export const COMMAND_STALLED_TRIES = 5;
+/** Bites after which a session that keeps making progress is stored as the floor of what was read (about 6 GB of transcript). */
+export const COMMAND_MAX_BITES = 200;
 
 /** Said of a session that could not be read to its end and cannot be: every figure of it is a floor. */
 export const STUCK_SENTENCE = 'Figures are a floor: a transcript could not be read to its end.';
@@ -139,6 +145,9 @@ export interface CommandCostFillSummary {
  * next pass continues. A transcript that cannot be read is stored as `unread` and left alone for {@link COMMAND_UNREAD_RETRY_MS}.
  */
 export class CommandCostFiller {
+  /** Per session still being read: bites so far, and bites in a row that moved nothing. Dropped when the session is stored. */
+  readonly #tries = new Map<string, { bites: number; stalled: number }>();
+
   constructor(private readonly parts: CommandCostFillParts) {}
 
   async pass(options: { readonly idle: boolean }): Promise<CommandCostFillSummary> {
@@ -181,8 +190,23 @@ export class CommandCostFiller {
         readAt: new Date(clock.nowMs()).toISOString(),
         rulesVersion,
       };
-      if (read.kind === 'cut') cut += 1;
-      else if (read.kind === 'unreadable') entries.push({ ...base, cost: undefined });
+      if (read.kind === 'cut') {
+        // Time and bytes are limits, never an answer: read on next pass. But not for ever.
+        const tries = this.#tries.get(session.id) ?? { bites: 0, stalled: 0 };
+        tries.bites += 1;
+        tries.stalled = read.stalled ? tries.stalled + 1 : 0;
+        if (tries.stalled >= COMMAND_STALLED_TRIES) entries.push({ ...base, cost: undefined });
+        else if (tries.bites >= COMMAND_MAX_BITES) entries.push({ ...base, cost: withFloor(read.cost) });
+        else {
+          this.#tries.set(session.id, tries);
+          cut += 1;
+          continue;
+        }
+        this.#tries.delete(session.id);
+        continue;
+      }
+      this.#tries.delete(session.id);
+      if (read.kind === 'unreadable') entries.push({ ...base, cost: undefined });
       else entries.push({ ...base, cost: read.kind === 'stuck' ? withFloor(read.cost) : read.cost });
     }
     if (entries.length > 0) store.writeCommandCosts(entries);
