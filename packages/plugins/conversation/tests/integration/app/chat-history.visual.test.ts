@@ -13,10 +13,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import type { TranscriptHistoryControl } from '../../../app/chat/transcript-history-row.tsx';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-
-type TranscriptHistoryStatus = TranscriptHistoryControl['status'];
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
 const packageRoot = import.meta.dir;

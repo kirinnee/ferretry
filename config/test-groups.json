@@ -81,8 +81,6 @@
         "packages/app/tests/integration/h",
         "packages/app/tests/integration/z",
         "packages/app/tests/integration/sw",
-        "packages/plugins/onboarding/tests/integration/app/living-background",
-        "packages/plugins/onboarding/tests/integration/app/end-page",
         "packages/app/tests/integration/b",
         "packages/plugins/streaming/",
         "packages/core/ferrets/"
@@ -120,8 +118,6 @@
       "job": "b",
       "prefixes": [
         "packages/core/gate/",
-        "packages/plugins/onboarding/tests/integration/app/stepper",
-        "packages/plugins/onboarding/tests/integration/app/appearance-step",
         "packages/app/tests/integration/f",
         "packages/app/tests/integration/re",
         "packages/core/kernel/",
@@ -177,7 +173,6 @@
         "packages/plugins/relocate/",
         "packages/plugins/ferretry-harness/",
         "packages/plugins/access/",
-        "packages/plugins/onboarding/tests/integration/app/agents-step",
         "packages/plugins/connector/",
         "packages/plugins/agenda/",
         "packages/app/tests/integration/e",
