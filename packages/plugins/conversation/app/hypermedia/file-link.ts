@@ -106,7 +106,7 @@ function inlineTargets(text: string): string[] {
 }
 
 /** A definition line `[label]: target` (also inside a quote or a list's indent): one bounded match per line, never across lines. */
-const DEFINITION = /^[ \t>]{0,12}\[[^\]\n]{1,999}\]:[ \t]*(?:<([^>\n]{1,2048})>|(\S{1,2048}))/u;
+const DEFINITION = /^[ \t>*+.\d-]{0,12}\[[^\]\n]{1,999}\]:[ \t]*(?:<([^>\n]{1,2048})>|(\S{1,2048}))/u;
 function definitionTargets(text: string): string[] {
   const found: string[] = [];
   for (const line of text.split('\n')) {

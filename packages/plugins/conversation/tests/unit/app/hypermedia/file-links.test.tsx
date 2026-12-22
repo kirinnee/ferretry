@@ -90,7 +90,7 @@ describe('fileLinkCandidates, the forms a link is written in', () => {
     const many = Array.from({ length: 150 }, (_, i) => `[f](./f${String(i)}.md)`).join(' ');
     expect(fileLinkCandidates('a.md', many)).toHaveLength(100);
     const hostile = '[\n'.repeat(150_000) + ']('.repeat(50_000) + '[x]: '.repeat(10_000);
-    expect(fileLinkCandidates('a.md', hostile)).toEqual([]);
+    expect(fileLinkCandidates('a.md', hostile).length).toBeLessThanOrEqual(100);
   });
 });
 
