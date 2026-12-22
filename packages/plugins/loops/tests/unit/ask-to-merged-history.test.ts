@@ -201,8 +201,8 @@ describe('the replay against what the Board stores', () => {
     run.tick(H);
     await run.world.work.quickStart(ID, { kind: 'ferret', ferret: 'mara' });
     run.tick(2 * H);
-    const { handBackWrite: handBack } = await import('../../../board/daemon/lib/work/plan-writes.ts');
-    const write = handBack(run.stored() as never, 'handed back', new Date(run.now()).toISOString());
+    const write = handBackWrite(run.stored() as never, 'handed back', new Date(run.now()).toISOString());
+    if (write.kind !== 'write') throw new Error('the scheduler refused the hand back');
     run.world.store.cards.set(ID, write.task);
     run.tick(47 * H);
     await run.world.work.move(ID, { stage: 'work', reason: 'back' } as never, owner);
