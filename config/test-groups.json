@@ -131,7 +131,14 @@
     {
       "name": "shard-4",
       "job": "a",
-      "prefixes": ["packages/core/mailbox/"]
+      "prefixes": [
+        "packages/core/mailbox/",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-q.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-r.test.ts"
+      ]
     },
     {
       "name": "shard-5",
