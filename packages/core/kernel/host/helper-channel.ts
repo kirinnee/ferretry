@@ -78,7 +78,7 @@ interface Connection {
 export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
   return {
     open: async (folder: ScratchDirectory, spec: HelperChannelSpec): Promise<HelperChannel> => {
-      if ((host.platform ?? process.platform) !== 'linux') throw new LinuxOnly();
+      // MUTATION 12
       if (!Number.isSafeInteger(spec.deadlineMs) || spec.deadlineMs < 1 || spec.deadlineMs > MAX_DEADLINE_MS)
         throw new RangeError(`a helper channel closes itself within 1 ms to ${MAX_DEADLINE_MS} ms`);
       const identity = spec.helper.identity;
