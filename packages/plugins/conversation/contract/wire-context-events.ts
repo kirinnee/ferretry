@@ -87,8 +87,12 @@ interface ContextToolCallEvent extends ContextEventPlace {
   readonly access?: 'url' | 'command';
   /** What a shell call is for, worked out from its masked command; absent for any other call and for an unknown command. */
   readonly command?: ContextCommandKind;
+  /** Codex: a call that polls a command also starts new ones (its script runs `exec_command` too): it is a run as well. */
+  readonly starts?: true;
   /** The opaque handle of the background command this call polls (Codex `wait` / `write_stdin`, Claude `TaskOutput`). */
   readonly polls?: string;
+  /** The other commands the same call polls, in the order it names them (a script can poll several); `polls` is the first. */
+  readonly alsoPolls?: readonly string[];
 }
 
 interface ContextToolResultEvent extends ContextEventPlace {
@@ -101,6 +105,15 @@ interface ContextToolResultEvent extends ContextEventPlace {
   readonly background?: string;
   /** Codex: the command is still running and a later poll of the same handle will say how it ended. */
   readonly running?: string;
+  /**
+   * Codex: the OTHER commands of the same result that are still running (`running` is the first): one script can start several.
+   * Absent for a result with one or none.
+   */
+  readonly alsoRunning?: readonly string[];
+  /** Codex: a command of this result ended with a non-zero exit code (`ended` says it only once none is left running). */
+  readonly exitFailed?: true;
+  /** Codex: the output of this result's script was cut short, so whether its commands ended is not recorded (never guessed). */
+  readonly endUnrecorded?: true;
   /** This result is a poll's answer: the command it polled has ended, and did or did not fail. */
   readonly ended?: { readonly failed: boolean };
 }

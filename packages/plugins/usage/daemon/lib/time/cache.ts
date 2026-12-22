@@ -22,7 +22,6 @@ export const estimatedTimeBytes = (fold: TimeFold): number =>
       fold.longest.length +
       fold.calls.length +
       Object.keys(fold.openBeside).length +
-      Object.keys(fold.running).length +
       fold.recentCalls.length +
       fold.recentRequests.length);
 
