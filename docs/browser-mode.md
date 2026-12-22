@@ -427,10 +427,12 @@ issues no request; Chrome fetches an implicit `/favicon.ico` in the browser proc
 
 **What Chrome itself keeps, the worker reads.** Chrome keeps every icon it fetched in the profile's `Default/Favicons` and then does not
 fetch it again, so a site the profile had seen before (a revisit, or any visit after a restart) made no request to watch. The worker
-reads that file (a private copy, owner-only and unlinked as soon as it is open, because Chrome holds the file locked; refused above
+reads that file (a copy named `Favicons-fy-copy` beside it in the profile, owner-only from its creation and unlinked as soon as it is open,
+because Chrome holds the file locked; a worker killed in between leaves that one file and the next read removes it; refused above
 16 MiB or while Chrome is writing it) for the icon address the page's own document named, and the picture, which Chrome already
 scaled to 16 and 32 px, goes through the same byte checks as a fetched one. It sends nothing, runs nothing in a page, serves one
-identity's Chrome only, and has no source at all for an incognito or secure page. Chrome writes a new icon to that file about 10 s
+identity's Chrome only, and gives it to the profile's own pages only: an incognito or secure page is watched like any other but reads no store, because
+the store tells which sites the shared profile has visited. Chrome writes a new icon to that file about 10 s
 after it fetched it; until then the first visit is the watcher's and the memory below. Measured on a real Chrome 154: 0 requests and
 nothing seen on every revisit that was not a reload, in the same run and after a restart; with the file read, the icon shows.
 

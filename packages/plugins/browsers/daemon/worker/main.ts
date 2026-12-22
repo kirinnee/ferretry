@@ -96,7 +96,7 @@ import { type PointerPage, performPointerAct, pointerActParam } from '../pages/p
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { readFaviconVia } from './adapters/favicon-read.ts';
 import type { SeenIcons } from './adapters/favicon-seen.ts';
-import { ChromeIconStore, withChromeStore } from './adapters/favicon-store.ts';
+import { ChromeIconStore, iconSourceFor } from './adapters/favicon-store.ts';
 import { openIconWatch } from './adapters/favicon-watch.ts';
 import { FaviconCache, type FaviconReading, iconOfPage } from './favicon.ts';
 import { PageChangeAnnouncer } from './page-change.ts';
@@ -688,8 +688,8 @@ function faviconOf(page: Page): FaviconReading {
       await readFaviconVia(
         await cdpOf(page),
         within,
-        // Only a page that has an icon watcher (never a private page's) reaches this, so a private page reads no store.
-        withChromeStore(seen, chromeIcons),
+        // Incognito and a secure ferret's pages are watched too, but only a page of the profile's own context may read the profile's icon store.
+        iconSourceFor(page.context() === context, seen, chromeIcons),
         loaderId,
         page.context().browser()?.version(),
       ),

@@ -163,18 +163,43 @@ async function iconOfAUsedProfile(): Promise<void> {
   const before = iconRequests;
   await open('/icon-used');
   try {
-    let favicon: string | undefined;
-    for (let waited = 0; favicon === undefined && waited < 4_000; waited += 200) {
-      await Bun.sleep(200);
-      favicon = (await client.location()).pages.find(each => each.id === pageId)?.favicon;
-    }
-    expect(favicon).toStartWith('data:image/png;base64,');
+    expect(await iconWithin(pageId, 4_000)).toStartWith('data:image/png;base64,');
     // Chrome asked the site for nothing in this run: the picture came from its own profile.
     expect(iconRequests).toBe(before);
   } finally {
     await client.closePage(pageId);
     pageId = '';
   }
+  // The same icon address named by a page Chrome cannot fetch it for (its policy allows no image): an ordinary page of the profile shows
+  // the picture the profile keeps; an incognito page and a secure ferret's page, which are watched like any other, must not learn from the
+  // shared profile that it has seen the site (red without the choice: they would show it).
+  await open('/icon-named');
+  try {
+    expect(await iconWithin(pageId, 4_000)).toStartWith('data:image/png;base64,');
+  } finally {
+    await client.closePage(pageId);
+    pageId = '';
+  }
+  for (const options of [{ incognito: true }, { secureContext: 'icon-check' }]) {
+    const private_ = (await client.newPage({ url: `http://127.0.0.1:${String(site.port)}/icon-named`, ...options }))
+      .actedPageId;
+    try {
+      expect(await iconWithin(private_, 2_500)).toBeUndefined();
+    } finally {
+      await client.closePage(private_);
+    }
+  }
+  expect(iconRequests).toBe(before);
+}
+
+/** The page's icon, as soon as the status has one, or nothing once `within` ms have passed. */
+async function iconWithin(id: string, within: number): Promise<string | undefined> {
+  for (let waited = 0; waited < within; waited += 200) {
+    await Bun.sleep(200);
+    const favicon = (await client.location()).pages.find(each => each.id === id)?.favicon;
+    if (favicon !== undefined) return favicon;
+  }
+  return undefined;
 }
 
 describe('the live view’s first frame', () => {
@@ -193,6 +218,11 @@ describe('the live view’s first frame', () => {
             headers: { 'content-type': 'image/png', 'cache-control': 'no-store' },
           });
         }
+        // Names the icon the profile kept, with a policy that lets Chrome fetch no image: Chrome asks for nothing, the page shows none of its own.
+        if (path === '/icon-named')
+          return new Response('<!doctype html><title>named</title><link rel="icon" href="/icon-used.png">', {
+            headers: { 'content-type': 'text/html', 'content-security-policy': "img-src 'none'" },
+          });
         if (path === '/icon-used')
           return new Response('<!doctype html><title>used</title><link rel="icon" href="/icon-used.png">', {
             headers: { 'content-type': 'text/html' },
@@ -273,7 +303,7 @@ describe('the live view’s first frame', () => {
     }
     await titleFollowsAScript();
     await iconOfAUsedProfile();
-  }, 30_000);
+  }, 45_000);
 
   it('keeps a filled password field painted over in the first frame and in the one after a resize', async () => {
     await open('/secret');

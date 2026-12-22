@@ -1,5 +1,4 @@
-import { chmod, copyFile, mkdtemp, stat, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, copyFile, open as openFile, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FAVICON_SVG_MAX_BYTES, type SeenIcon } from '../favicon.ts';
 import type { IconSource } from './favicon-read.ts';
@@ -13,16 +12,19 @@ import type { IconSource } from './favicon-read.ts';
  * not a reload, in the same run and after a restart). This reads the picture from Chrome's own file instead of waiting to see a fetch:
  *
  * - **No request, nothing the page can notice.** It reads one local file; nothing is sent anywhere and nothing is run in a page.
- * - **Read from a private copy, never opened in place.** Chrome holds the file locked ("database is locked" for any other opener, measured), so
- *   it is copied (owner-only, in a folder only this user can enter) and the copy is opened read-only and unlinked at once: no copy outlives its opening. Chrome commits a new icon about 10 s after it fetched it; until then the first
+ * - **Read from a copy, never opened in place.** Chrome holds the file locked ("database is locked" for any other opener, measured), so
+ *   it is copied to one fixed name beside it in the profile (`Favicons-fy-copy`, owner-only from the moment it exists, so it has the profile's own
+ *   protection and goes with the profile), opened read-only and unlinked at once. A worker killed in between leaves that one file, and the next
+ *   read removes it before it makes a new one. Chrome commits a new icon about 10 s after it fetched it; until then the first
  *   visit is `SeenIcons`' and the daemon's icon memory's. A file Chrome is in the middle of writing (a journal beside it) or one that is
  *   larger than {@link STORE_MAX_BYTES} is not read; a read that fails is nothing (the globe), never an error and never a wait.
- * - **Only the page's own icon addresses.** The caller asks for an address the page's document named (or its `/favicon.ico`), by that exact
- *   address; this worker serves one identity's Chrome, so one identity's icon is never shown for another's page, and a private (incognito or
- *   secure) page has no icon source at all (`../main.ts` makes none for it), so it neither reads nor writes any store.
+ * - **Only the page's own icon addresses, and only for a page of the profile.** The caller asks for an address the page's document named (or its
+ *   `/favicon.ico`), by that exact address; this worker serves one identity's Chrome, so one identity's icon is never shown for another's page.
+ *   A page of the profile's own context gets this source; an incognito or a secure ferret's page is watched like any other but gets only what it
+ *   fetched ({@link iconSourceFor}), because the store tells which sites the shared profile has visited. Nothing is ever written to the store.
  * - **Every byte is still checked.** What comes out is a {@link SeenIcon} and goes through the same checks as a fetched one (`../favicon.ts`).
  * - **A changed icon replaces the old one:** Chrome rewrites its own rows; this reads them again once the file changes (at most every
- *   {@link STORE_RELOAD_MS}).
+ *   {@link STORE_RELOAD_MS}; that gap also holds when no store could be opened, so a damaged file is copied once per gap, not once per question).
  */
 
 /** The file is not read above this size (a profile's icon store is far smaller). */
@@ -34,7 +36,7 @@ export const STORE_RELOAD_MS = 2_000;
 export interface StoreFiles {
   /** Size and change time of a file, or nothing when there is none. */
   stat(path: string): Promise<{ readonly size: number; readonly changed: number } | undefined>;
-  /** Copies the file to a private place and gives the copy's path; the caller removes it with {@link StoreFiles.remove}. */
+  /** Copies the file to its one fixed copy name (a leftover removed first) and gives the copy's path; the caller removes it with {@link StoreFiles.remove}. */
   copy(path: string): Promise<string>;
   remove(path: string): Promise<void>;
 }
@@ -64,14 +66,26 @@ export interface NodeSqlite {
 /** Opens `path` read-only with Bun's SQLite. */
 export function rowsOfBun(sqlite: BunSqlite, path: string): Rows {
   const db = new sqlite.Database(path, { readonly: true });
-  const query = db.query(SQL);
+  let query: ReturnType<typeof db.query>;
+  try {
+    query = db.query(SQL);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return { largest: address => bytesOf(query.get(address)?.data), close: () => db.close() };
 }
 
 /** Opens `path` read-only with Node's SQLite. */
 export function rowsOfNode(sqlite: NodeSqlite, path: string): Rows {
   const db = new sqlite.DatabaseSync(path, { readOnly: true });
-  const statement = db.prepare(SQL);
+  let statement: ReturnType<typeof db.prepare>;
+  try {
+    statement = db.prepare(SQL);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return { largest: address => bytesOf(statement.get(address)?.data), close: () => db.close() };
 }
 
@@ -84,7 +98,9 @@ const openRows: OpenRows = async path => {
 
 const bytesOf = (value: unknown): Uint8Array | undefined => (value instanceof Uint8Array ? value : undefined);
 
-let privateFolder: Promise<string> | undefined;
+/** The one name the copy has, beside Chrome's file. */
+export const COPY_SUFFIX = '-fy-copy';
+
 const realFiles: StoreFiles = {
   stat: async path => {
     try {
@@ -95,10 +111,17 @@ const realFiles: StoreFiles = {
     }
   },
   copy: async path => {
-    privateFolder ??= mkdtemp(join(tmpdir(), 'fy-icons-'));
-    const copy = join(await privateFolder, `${process.pid}-${Date.now()}`);
-    await copyFile(path, copy);
-    await chmod(copy, 0o600);
+    const copy = `${path}${COPY_SUFFIX}`;
+    // A leftover of a worker that was killed between the copy and its removal goes first; the new file is owner-only from its creation.
+    await unlink(copy).catch(() => undefined);
+    await (await openFile(copy, 'wx', 0o600)).close();
+    try {
+      await copyFile(path, copy);
+      await chmod(copy, 0o600);
+    } catch (error) {
+      await unlink(copy).catch(() => undefined);
+      throw error;
+    }
     return copy;
   },
   remove: async path => await unlink(path).catch(() => undefined),
@@ -149,7 +172,7 @@ export class ChromeIconStore {
 
   async #refresh(file: string): Promise<void> {
     if (this.#loading !== undefined) return await this.#loading;
-    if (this.#db !== undefined && this.now() - this.#loadedAt < STORE_RELOAD_MS) return;
+    if (this.now() - this.#loadedAt < STORE_RELOAD_MS) return;
     this.#loading = this.#load(file).finally(() => {
       this.#loading = undefined;
     });
@@ -183,6 +206,14 @@ export class ChromeIconStore {
     this.#db = undefined;
     this.#signature = '';
   }
+}
+
+/**
+ * The icon source of one page: the page of the profile's own context (`own`) also reads what Chrome keeps of icons it has seen before; any other
+ * page (incognito, a secure ferret's) gets only what it fetched, because the store tells which sites the shared profile has visited.
+ */
+export function iconSourceFor(own: boolean, seen: IconSource, store: ChromeIconStore): IconSource {
+  return own ? withChromeStore(seen, store) : seen;
 }
 
 /**

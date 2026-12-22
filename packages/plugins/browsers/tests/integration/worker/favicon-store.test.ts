@@ -1,10 +1,22 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   ChromeIconStore,
+  COPY_SUFFIX,
+  iconSourceFor,
   rowsOfBun,
   rowsOfNode,
   STORE_MAX_BYTES,
@@ -172,6 +184,79 @@ describe('the icon Chrome keeps in its own profile, on a real folder', () => {
     expect((await pickIcon([ADDRESS], async href => await source.read(href, 'L1'))).favicon).toStartWith(
       'data:image/png;base64,',
     );
+  });
+
+  it('gives the profile’s own page the store and any other page (incognito, secure) only what it fetched', async () => {
+    const { folder } = profileWith([{ url: ADDRESS, bitmaps: [SMALL, BIG] }]);
+    const store = new ChromeIconStore(folder);
+    const nothingFetched = { read: async () => undefined };
+    expect((await iconSourceFor(true, nothingFetched, store).read(ADDRESS, 'L1'))?.bytes).toEqual(Uint8Array.from(BIG));
+    expect(await iconSourceFor(false, nothingFetched, store).read(ADDRESS, 'L1')).toBeUndefined();
+  });
+
+  it('copies to one fixed name beside the file, owner-only, removes it once open, and clears a leftover of a killed worker', async () => {
+    const { folder, file } = profileWith([{ url: ADDRESS, bitmaps: [BIG] }]);
+    const copy = `${file}${COPY_SUFFIX}`;
+    expect(copy).toBe(join(folder, 'Default', 'Favicons-fy-copy'));
+    writeFileSync(copy, 'left by a worker that was killed', { mode: 0o644 });
+    expect((await new ChromeIconStore(folder).read(ADDRESS))?.bytes).toEqual(Uint8Array.from(BIG));
+    expect(existsSync(copy)).toBe(false);
+    expect(readdirSync(join(folder, 'Default')).sort()).toEqual(['Favicons']);
+    // The copy is owner-only from its creation: the one a store makes while it is open (a pause inside the opener) has no group or other bits.
+    let modeWhileOpen = -1;
+    const store = new ChromeIconStore(folder, Date.now, undefined, async path => {
+      modeWhileOpen = statSync(path).mode & 0o777;
+      throw new Error('stop here');
+    });
+    expect(await store.read(ADDRESS)).toBeUndefined();
+    expect(modeWhileOpen).toBe(0o600);
+    expect(existsSync(copy)).toBe(false);
+  });
+
+  it('is nothing, and leaves no copy, when the file cannot be copied (a folder where Chrome’s file should be)', async () => {
+    const { folder, file } = profileWith([]);
+    rmSync(file);
+    mkdirSync(file);
+    expect(await new ChromeIconStore(folder).read(ADDRESS)).toBeUndefined();
+    expect(readdirSync(join(folder, 'Default'))).toEqual(['Favicons']);
+  });
+
+  it('does not copy again within the gap when no store could be opened, and tries again after it', async () => {
+    const { folder } = profileWith([{ url: ADDRESS, bitmaps: [BIG] }]);
+    let now = 1_000_000;
+    let tries = 0;
+    const store = new ChromeIconStore(
+      folder,
+      () => now,
+      undefined,
+      async () => {
+        tries += 1;
+        throw new Error('another table layout');
+      },
+    );
+    for (let question = 0; question < 50; question += 1) expect(await store.read(ADDRESS)).toBeUndefined();
+    expect(tries).toBe(1);
+    now += STORE_RELOAD_MS;
+    expect(await store.read(ADDRESS)).toBeUndefined();
+    expect(tries).toBe(2);
+  });
+
+  it('closes the database when preparing the question throws, in both runtimes’ shapes', () => {
+    let closed = 0;
+    class Broken {
+      query(): never {
+        throw new Error('no such table');
+      }
+      prepare(): never {
+        throw new Error('no such table');
+      }
+      close(): void {
+        closed += 1;
+      }
+    }
+    expect(() => rowsOfBun({ Database: Broken as never }, '/x')).toThrow('no such table');
+    expect(() => rowsOfNode({ DatabaseSync: Broken as never }, '/x')).toThrow('no such table');
+    expect(closed).toBe(2);
   });
 
   it('opens with Node’s SQLite shape too (the source worker runs under Node), through the same question', () => {
