@@ -357,9 +357,14 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
 - **Every Yes and refusal** is in Warden Activity (`approve_command` / `refuse_command` actions) and the journal.
 - **Proof limit**: a key press cannot prove the command. Yes approves what the prompt showed, not what then runs (a repository whose
   own config names an external diff or fsmonitor, or a symlink out of the folder, is outside what the text shows).
-- **Codex is refuse-only.** Its shell prompt is read off the pane (tool `Shell`) and only ever DECLINED (Escape and the hint): its rollout names no
-  message, so Conversation cannot prove a call, and a pane command is never approved. A Yes waits for Conversation to prove a Codex tool call and is bound
-  then to that call's own command.
+- **Codex gets the same Yes, on its own proofs.** Its prompt (tool `Shell`) is read like Claude's: the command is the `cmd` of the one open
+  `exec_command` call Conversation proves from the rollout by turn and by this launch's position, then judged by the SAME fixed rules (a model never says
+  Yes). The Yes is pressed only on a frame that is exactly one `Would you like to run the following command?`, an optional `Environment:` line, ONE
+  `$ ` line equal to that command, and the cursor alone on `1. Yes, proceed (y)` (a Reason line, a wrapped command or any other line is declined), through the
+  launch-bound conditional key, with nobody holding the screen. **One key per prompt**: a durable receipt is written before the key, a key that did not take
+  is never repeated, and a prompt that still stands is handed back. A call Conversation cannot prove stays `pane` and is only ever declined (Escape and
+  the hint). **GAP**: no owner overrule is offered on a Codex refusal (the owner's Yes is Claude's alone), and a Codex prompt with a `Reason:` line is
+  always declined (the rules never approve a prompt with a second line).
 - **GAP**: the few milliseconds between the last read and the key remain: closing them needs a conditional key in `core/ferrets`
   `harness-facade.ts` bound to the live request. A command
   that was clipped (500 characters, or a trailing `…`) is read as no command and refused. A countdown Claude prints INSIDE the

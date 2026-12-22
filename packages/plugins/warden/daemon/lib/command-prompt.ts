@@ -42,9 +42,12 @@
  *
  * A key press cannot prove the command. Yes approves what the prompt SHOWED when it was judged, not what then runs.
  *
- * CODEX is read the same way with one difference, on purpose: its shell prompt is read off the pane only (its rollout carries no
- * message id, so Conversation cannot prove a call), and a pane command is never approved. So a Codex shell prompt is only ever
- * DECLINED (Escape, then the hint): refuse is the default and no Yes is pressed on one until a trusted source exists.
+ * CODEX is read the same way, over the same fixed rules, with its own proofs: its command is the `cmd` of the one open
+ * `exec_command` call Conversation read from its rollout BY TURN (provenance `transcript`), the prompt is the one Codex draws
+ * (`Would you like to run the following command?`, one `$ ` line that IS the command, cursor on `1. Yes, proceed (y)`), the Yes
+ * goes through the launch-bound conditional key only, and it is ONE key per prompt: a durable receipt first, no second try, and a
+ * prompt that still stands is handed back. Anything unproven is declined as before (Escape, then the hint). A Codex refusal is
+ * not offered to the owner as an overrule (a declared gap: the owner's Yes is Claude's alone).
  *
  * Every Yes and every refusal is journalled and handed to {@link CommandPromptPorts.acted} (Warden Activity). A later
  * decider (the decision API) plugs in through {@link CommandPromptPorts.later}, asked only where the rules have no opinion
@@ -82,6 +85,12 @@ export const COMMAND_PROMPT_REF = 'warden:command-prompt';
 /** The second member of an episode that is the owner's to answer: kept so a look never re-judges it or waits it out again. */
 const OWNERS = 'owners';
 
+/**
+ * The second member of a Codex prompt a Yes was about to be typed for: written (durably) BEFORE the key, so a look that finds it
+ * again, whatever happened to the key, never types a second one: it hands the prompt back instead.
+ */
+const SENT = 'sent';
+
 /** The second member of an owner's-ferret prompt the owner was TOLD of (its state could not be read): kept told while it is held or typing, so the notice is not closed and raised again. */
 const TOLD = 'told';
 
@@ -109,8 +118,8 @@ const ABSENT_LOOKS_TO_FORGET = 2;
 /** How many looks a prompt of an autonomous ferret may be held by a hold that lasts before it is handed to the watch (which tells the lead). Nothing is pressed meanwhile. */
 const HELD_HANDBACK = 3;
 
-/** A ferret the owner drives gets ONE try: a key typed again into a person's session is never retried. */
-const maxTries = (driven: boolean): number => (driven ? 1 : MAX_KEY_TRIES);
+/** A ferret the owner drives gets ONE try: a key typed again into a person's session is never retried. A Codex prompt gets one too. */
+const maxTries = (single: boolean): number => (single ? 1 : MAX_KEY_TRIES);
 
 /** How long the pane gets to redraw after our key before it is read again. */
 const SETTLE_MS = 300;
@@ -230,9 +239,15 @@ const shellToolOf = (family: string | undefined): string | undefined =>
 /** The prompt's own harness (Claude when the record says none): each reads its own frame and has its own source. */
 const harnessOf = (read: CommandPromptRead): RecordedFamily => read.harness ?? 'claude';
 
-/** Whether a command read off the pane may be waited on for its transcript: only Claude's transcript can prove a call. */
+/**
+ * Whether a command read off the pane may be waited on for its transcript: Claude's transcript and a Codex PANE ferret's rollout
+ * (read by turn, for an `exec_command` call, by Conversation) can both prove a call.
+ */
 export const hasTranscriptSource = (read: CommandPromptRead): boolean =>
-  byRecordedHarness(harnessOf(read), { claude: () => true, codex: () => false });
+  byRecordedHarness(harnessOf(read), { claude: () => true, codex: () => true });
+
+/** A ferret's prompt is answered once only (no second key, ever) when a person drives it or it is Codex's. */
+const once = (driven: boolean, read: CommandPromptRead): boolean => driven || harnessOf(read) === 'codex';
 
 /** The full-width rule Claude draws above a dialog, and how far above its question a dialog's header may sit. */
 const RULE = /^[─━]{20,}$/u;
@@ -324,7 +339,7 @@ function locate(frame: ClearFrame, read: CommandPromptRead) {
 export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve = false): boolean {
   return byRecordedHarness(harnessOf(read), {
     claude: () => showsClaudePrompt(frame, read, approve),
-    codex: () => !approve && showsCodexPrompt(frame, read),
+    codex: () => (approve ? codexYesPrompt(frame, read) : showsCodexPrompt(frame, read)),
   });
 }
 
@@ -348,8 +363,8 @@ const CODEX_ROW = /^[›>]?\s*\d+[.)]\s/u;
 
 /**
  * Whether the frame is the Codex shell prompt the command was read for: its question is on it, and the `$ ` line under it is
- * the command (whitespace collapsed, never deleted); a `Reason:` line is the description. Codex is only ever DECLINED, so
- * this proves no more than "that prompt is up" (a decline needs no command); it is never asked for a Yes.
+ * the command (whitespace collapsed, never deleted); a `Reason:` line is the description. This proves no more than "that prompt
+ * is up" (a decline needs no command); a Yes is asked of {@link codexYesPrompt}, which proves the exact layout.
  */
 function showsCodexPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
   if (frame.blocking !== 'permission') return false;
@@ -370,6 +385,32 @@ function showsCodexPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
   return read.detail === undefined || body.some(line => squash(line) === squash(`Reason:${read.detail}`));
 }
 
+const CODEX_ENVIRONMENT = /^Environment: \S.*$/u;
+const CODEX_CURSOR_ROW = /^[›>]\s*\d+[.)]\s/u;
+const CODEX_YES_ROW = /^›\s*1[.)]\s+Yes, proceed \(y\)$/u;
+
+/**
+ * Whether the frame is exactly the Codex shell prompt a Yes may be typed on, for the transcript's own command: ONE question on the
+ * whole frame, then (optionally one `Environment:` line and) exactly ONE `$ ` line that is the command byte for byte (a command
+ * that wrapped, a `Reason:` line or any other line is more than that: nothing is pressed), then option rows with exactly one
+ * cursor row, the first, reading `1. Yes, proceed (y)`. Never on a command read off the pane, or on one with a description.
+ */
+function codexYesPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
+  if (frame.blocking !== 'permission' || read.provenance !== 'transcript') return false;
+  if (read.command === undefined || read.detail !== undefined) return false;
+  const shown = lines(frame.visible);
+  if (shown.filter(line => line.toLowerCase() === CODEX_QUESTION).length !== 1) return false;
+  const below = shown.slice(shown.findIndex(line => line.toLowerCase() === CODEX_QUESTION) + 1);
+  const rowsAt = below.findIndex(line => CODEX_ROW.test(line));
+  if (rowsAt < 1) return false;
+  const body = below.slice(0, rowsAt);
+  const typed = CODEX_ENVIRONMENT.test(body[0] ?? '') ? body.slice(1) : body;
+  if (typed.length !== 1 || typed[0] !== `$ ${read.command}`) return false;
+  const rows = below.slice(rowsAt);
+  const cursors = rows.filter(line => CODEX_CURSOR_ROW.test(line));
+  return cursors.length === 1 && cursors[0] === rows[0] && CODEX_YES_ROW.test(rows[0] as string);
+}
+
 /**
  * Whether Enter alone would pick a plain "Yes": among the option rows AFTER the question line there is exactly one cursor
  * row, it is the row right under the question, and it is exactly `1. Yes` (not "Yes, and don't ask again"). Text above the
@@ -377,6 +418,7 @@ function showsCodexPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
  */
 export function yesIsSelected(frame: ClearFrame, read: CommandPromptRead): boolean {
   if (!hasTranscriptSource(read)) return false;
+  if (harnessOf(read) === 'codex') return codexYesPrompt(frame, read);
   const at = locate(frame, read);
   if (at === undefined) return false;
   const below = at.shown.slice(at.questionAt + 1);
@@ -429,12 +471,15 @@ type Pressed = 'sent' | 'failed' | 'stale' | 'unproven' | 'held' | 'unconfirmed'
 
 export class WardenCommandPrompts {
   private readonly queue = new SerialQueue();
+  /** A receipt was written this look, so the look's own picture of the memory is written over it whatever it holds. */
+  private receipted = false;
 
   constructor(private readonly ports: CommandPromptPorts) {}
 
   /** Answer every Claude Bash prompt the rules judge; hand back what is still the notice's. */
   handle(dialogs: readonly WatchedDialog[], unreadable: readonly string[] = []): Promise<CommandPromptResult> {
     return this.queue.run(async () => {
+      this.receipted = false;
       const memory = await this.ports.memory.read();
       const next: Record<string, readonly string[]> = {};
       const toTell: WatchedDialog[] = [];
@@ -459,7 +504,7 @@ export class WardenCommandPrompts {
             next[sessionId] = failedEntry(entry[0], Number(entry[2] ?? '1'), Number(entry[3] ?? '0'), absent);
         }
       }
-      if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
+      if (this.receipted || JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return { toTell, pressed };
     });
   }
@@ -512,7 +557,10 @@ export class WardenCommandPrompts {
       return { ...mine, tell: true };
     }
     const owner =
-      read.launch !== undefined && read.provenance === 'transcript' && read.command !== undefined
+      harnessOf(read) === 'claude' &&
+      read.launch !== undefined &&
+      read.provenance === 'transcript' &&
+      read.command !== undefined
         ? await this.ports.overrule?.matching(sessionId, read).catch(() => undefined)
         : undefined;
     if (owner !== undefined && !ownerCommandPrompt(frame, read)) return mine;
@@ -520,7 +568,7 @@ export class WardenCommandPrompts {
       owner === undefined &&
       kept !== undefined &&
       kept[0] === episode &&
-      ((kept[1] === 'failed' && tries >= maxTries(driven)) || kept[1] === OWNERS)
+      ((kept[1] === 'failed' && tries >= maxTries(once(driven, read))) || kept[1] === OWNERS || kept[1] === SENT)
     ) {
       // Our key did not land MAX_KEY_TRIES times and the prompt is still up, or it is the owner's to answer: handed back (the watch
       // tells the lead once for an autonomous ferret), pressed no more. Kept, so the next look reads the same episode.
@@ -667,7 +715,7 @@ export class WardenCommandPrompts {
         judged.by,
       );
       this.ports.record('fleet.warden_command_prompt_failed', { sessionId, action, kind });
-      return { tell: tried >= maxTries(driven), pressed: 0 };
+      return { tell: tried >= maxTries(once(driven, read)), pressed: 0 };
     }
     delete next[sessionId];
     if (!judged.safe) {
@@ -697,6 +745,17 @@ export class WardenCommandPrompts {
       kind,
     });
     return { tell: false, pressed: 1 };
+  }
+
+  /** Writes the receipt of a Yes about to be typed; `false` when it could not be kept. */
+  private async receipt(sessionId: string, episode: string): Promise<boolean> {
+    try {
+      await this.ports.memory.write({ ...(await this.ports.memory.read()), [sessionId]: [episode, SENT] });
+      this.receipted = true;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -746,15 +805,16 @@ export class WardenCommandPrompts {
       last.detail !== read.detail
     )
       return 'stale';
-    // The fy rm Yes goes only through the launch-bound conditional key, never the plain one.
+    // The fy rm Yes and a Codex Yes go only through the launch-bound conditional key, never the plain one.
     const fyRm = approve && read.command !== undefined && fyRmPaths(read.command) !== undefined;
-    if (fyRm && last.launch === undefined) return 'stale';
+    const codexYes = approve && harnessOf(read) === 'codex';
+    if ((fyRm || codexYes) && last.launch === undefined) return 'stale';
     const only: GuardedKey | undefined =
       last.launch === undefined
         ? undefined
         : {
             launch: last.launch,
-            ...(overrule === undefined && !fyRm ? {} : { required: true as const }),
+            ...(overrule === undefined && !fyRm && !codexYes ? {} : { required: true as const }),
             confirm: async () => {
               // The prompt and the hold are read again; for an owner Yes, once more after the allowance is durably spent.
               const checked = async (): Promise<CommandPromptRead | undefined> => {
@@ -781,6 +841,9 @@ export class WardenCommandPrompts {
             },
           };
     if (overrule !== undefined && only === undefined) return 'stale';
+    // One key per Codex prompt: the receipt is durable BEFORE the key, so nothing that follows (a failed write, a crash, a pane
+    // that cannot be read) can type a second one. A receipt that cannot be written is no Yes.
+    if (codexYes && !(await this.receipt(sessionId, await episodeOf(read, this.ports.fingerprint)))) return 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', guard, only)))
       return guarded ? 'stale' : 'failed';
     if (overrule !== undefined) await this.ports.overrule?.pressed(overrule).catch(() => undefined);
