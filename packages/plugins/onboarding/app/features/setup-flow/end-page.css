@@ -87,7 +87,7 @@
   font-size: var(--text-xs, 0.8125rem);
 }
 /* The finish-later link is quiet: small text, a 44px target, no box. */
-.fy-end__row a {
+.fy-end__row:not([data-defaults-row]) a {
   color: var(--fg);
   flex: 0 0 auto;
   font-size: var(--text-xs, 0.8125rem);
@@ -168,4 +168,31 @@
 }
 .fy-end__summary {
   order: 2;
+}
+/* "Set for you": the whole row is the link, so the tap target is the row (never smaller than 44px) and the focus ring goes round the row. */
+.fy-end__row[data-defaults-row] {
+  padding-block: 0;
+}
+.fy-end__rowlink {
+  align-items: center;
+  border-radius: var(--radius-control);
+  color: inherit;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-block-size: 52px;
+  min-width: 0;
+  padding-block: 4px;
+  text-decoration: none;
+}
+.fy-end__rowlink:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+.fy-end__go {
+  color: var(--fg);
+  flex: 0 0 auto;
+  font-size: var(--text-xs, 0.8125rem);
+  padding-inline: 4px;
+  text-decoration: underline;
 }

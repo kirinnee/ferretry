@@ -61,13 +61,6 @@
 .ob-fade {
   animation: ob-fade 240ms ease-out 1200ms both;
 }
-.ob-ask {
-  animation: ob-fade 240ms ease-out 200ms both;
-  color: var(--warn, var(--fg));
-}
-.ob-run {
-  animation: ob-fade 240ms ease-out 900ms both;
-}
 @keyframes ob-type {
   from {
     width: 0;
@@ -86,9 +79,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ob-type,
-  .ob-fade,
-  .ob-ask,
-  .ob-run {
+  .ob-fade {
     animation: none;
   }
 }

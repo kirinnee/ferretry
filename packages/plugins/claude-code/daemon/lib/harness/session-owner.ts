@@ -6,6 +6,7 @@
  * account". A moved ferret is resumed on a COPY whose owner records name the target login, so that screen never opens;
  * the source file is never edited. Only ids are read or written here: never a token or any other secret.
  */
+import { namesScratch } from './scratch-folder.ts';
 
 export type Json = Record<string, unknown>;
 
@@ -42,7 +43,11 @@ export function ownerState(records: readonly Json[], account: OwnerAccount | und
  * new one; every other byte of the record is kept. A copy each time: the argument is untouched.
  */
 export function ownedAs(record: Json, account: OwnerAccount, oldId: string, newId: string): Json {
-  const renamed = record.sessionId === oldId ? { ...record, sessionId: newId } : { ...record };
+  // A copied environment line still names the OLD conversation's scratch folder: it is marked as copied, so nobody reads it as the new one's.
+  const renamed =
+    record.sessionId === oldId
+      ? { ...record, sessionId: newId, ...(namesScratch(record) ? { forkedFrom: { sessionId: oldId } } : {}) }
+      : { ...record };
   return isOwner(record)
     ? { ...renamed, accountUuid: account.accountUuid, organizationUuid: account.organizationUuid }
     : renamed;

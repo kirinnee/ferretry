@@ -10,7 +10,7 @@ import {
 } from '../../../contract/index.ts';
 import type { IFyApiClient } from '../../shell-voice.ts';
 
-export type VoiceEngineClient = Pick<IFyApiClient, 'request'>;
+export type VoiceEngineClient = Pick<IFyApiClient, 'request' | 'onFileChanged'>;
 
 const ENGINE_PATH = '/v1/voice/engine';
 

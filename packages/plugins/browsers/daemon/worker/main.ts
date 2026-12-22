@@ -98,6 +98,8 @@ import { readFaviconVia } from './adapters/favicon-read.ts';
 import type { SeenIcons } from './adapters/favicon-seen.ts';
 import { openIconWatch } from './adapters/favicon-watch.ts';
 import { FaviconCache, type FaviconReading, iconOfPage } from './favicon.ts';
+import { PageChangeAnnouncer } from './page-change.ts';
+import { TARGET_POLL_MS, TargetWatch } from './target-watch.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
@@ -278,6 +280,18 @@ function send(record: unknown): void {
   process.stdout.write(`${JSON.stringify(record)}\n`);
 }
 
+/** Tells the daemon a page's title, address or icon may have moved (page-change.ts): a wake-up, at most about twice a second per page. */
+const pageChanges = new PageChangeAnnouncer(pageId => send({ type: 'page-changed', pageId }), {
+  // A clock that never goes back: a wall clock set back an hour would hold a waiting page's record for an hour.
+  now: () => performance.now(),
+  after: (delayMs, action) => {
+    const timer = setTimeout(action, delayMs);
+    return () => clearTimeout(timer);
+  },
+});
+/** The pages by their DevTools target id, so a title or address change seen in Chrome reaches the page it belongs to. */
+const pagesByTarget = new Map<string, Page>();
+
 function safeError(error: unknown, page?: Page): string {
   const message = error instanceof Error ? error.message : String(error);
   try {
@@ -373,7 +387,11 @@ function watch(page: Page, key: string): void {
   );
   // What Chrome fetched for the page's own tab icon is read from its own DevTools record (favicon-seen.ts) on a session of its own
   // (favicon-watch.ts: network emulation's bare Network.enable must not lift its buffer cap); the worker asks the network for nothing.
-  void openIconWatch(page.context(), page)
+  void openIconWatch(page.context(), page, () => {
+    // Chrome has just finished fetching an icon for this document: look again at once, and say so.
+    faviconCaches.get(page)?.expire();
+    pageChanges.note(key);
+  })
     .then(seen => void seenIcons.set(page, seen))
     .catch(() => undefined);
   page.on(
@@ -471,8 +489,17 @@ function registerPage(page: Page): void {
   // to an agent page (the worker reads in a context of its own, clipboard-read.ts).
   page.on('framenavigated', frame => {
     casts.documentChanged(key);
-    if (frame === page.mainFrame()) void allowClipboardWrite(page);
+    if (frame === page.mainFrame()) {
+      void allowClipboardWrite(page);
+      pageChanges.note(key);
+    }
   });
+  // The page's DevTools target id, so what Chrome says of a tab's title or address finds this page (`Target.targetInfoChanged`, and the target watch below).
+  void targetId(page)
+    .then(id => {
+      if (id !== '') pagesByTarget.set(id, page);
+    })
+    .catch(() => undefined);
   // The WebSockets the page holds open: the dummy probe will not type where a socket may carry each keystroke.
   const sockets = new Set<WebSocket>();
   openSockets.set(page, sockets);
@@ -526,9 +553,11 @@ function registerPage(page: Page): void {
   });
   page.on('domcontentloaded', () => {
     if (pageStates.get(page)?.state !== 'error') setPageState(page, 'ready');
+    pageChanges.note(key);
   });
   page.on('load', () => {
     if (pageStates.get(page)?.state !== 'error') setPageState(page, 'ready');
+    pageChanges.note(key);
   });
   page.on('crash', () => setPageState(page, 'error', 'the page crashed'));
   // Every page, popups included, refuses the known sign-out addresses: the profile is shared, so no ferret may sign out.
@@ -554,6 +583,8 @@ function registerPage(page: Page): void {
   page.on('close', () => {
     const id = pageId(page);
     send({ type: 'page-closed', pageId: id });
+    pageChanges.forget(id);
+    for (const [target, known] of pagesByTarget) if (known === page) pagesByTarget.delete(target);
     viewports.delete(id);
     void casts.stop(id);
     pointers.delete(id);
@@ -640,7 +671,11 @@ function faviconOf(page: Page): FaviconReading {
   if (seen === undefined || loaderId === undefined) return {};
   let cache = faviconCaches.get(page);
   if (cache === undefined) {
-    cache = new FaviconCache(Date.now);
+    // A look that ends with another icon (or another reason) than the one shown is told, so the tab row need not wait to be asked.
+    cache = new FaviconCache(Date.now, () => {
+      // A look that ends after its page closed has nobody to tell (and noting it would keep the id).
+      if (!page.isClosed()) pageChanges.note(pageId(page));
+    });
     faviconCaches.set(page, cache);
   }
   // The reading belongs to one committed document at one address: a navigation makes a new key, so it is never shown for another.
@@ -1448,6 +1483,23 @@ export async function startBrowserWorker(): Promise<void> {
     context = browser.contexts()[0];
     if (!context) throw new Error('Chrome exposed no persistent browser context');
     browserSession = await browser.newBrowserCDPSession();
+    // Chrome's report of a tab's new title or address. It fires for a navigation and a `pushState`, NOT for a script setting
+    // `document.title`: that one is found by the target watch below.
+    browserSession.on('Target.targetInfoChanged', ({ targetInfo }) => {
+      const page = targetInfo.type === 'page' ? pagesByTarget.get(targetInfo.targetId) : undefined;
+      if (page !== undefined) pageChanges.note(pageId(page));
+    });
+    await browserSession.send('Target.setDiscoverTargets', { discover: true });
+    const session = browserSession;
+    const tabs = new TargetWatch(
+      async () => (await session.send('Target.getTargets')).targetInfos,
+      targetId => {
+        const page = pagesByTarget.get(targetId);
+        if (page !== undefined) pageChanges.note(pageId(page), true);
+      },
+      () => pagesByTarget.size > 0,
+    );
+    setInterval(() => void tabs.poll(), TARGET_POLL_MS).unref();
     context.on('page', page => registerPage(page));
     livePages();
     send({ type: 'ready' });

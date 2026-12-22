@@ -10,7 +10,7 @@
  * save rewrites a file on the machine.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { type KeptDraft, useKeptDraft } from '../../hooks/use-kept-draft.ts';
 import {
   ChoiceCards,
@@ -217,6 +217,12 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
   const [busy, setBusy] = useState(false);
   // What the last save said, kept with the place that made it: a failure shows on THAT bar, not at the foot of the page.
   const [outcomes, setOutcomes] = useState<Readonly<Partial<Record<SavePlace, VoiceCleanupSave>>>>({});
+  // A held outcome is about the change that waited: when the file stops waiting it is dropped, so it cannot come back for somebody else's.
+  const waitingNow = state.waiting !== null;
+  useEffect(() => {
+    if (!waitingNow)
+      setOutcomes(known => (Object.values(known).some(outcome => outcome?.kind === 'pending') ? {} : known));
+  }, [waitingNow]);
   const commitFrom =
     (place: SavePlace) =>
     async (patch: VoiceCleanupPatch): Promise<VoiceCleanupSave> => {
@@ -240,9 +246,10 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
     const outcome = outcomeOf(place);
     return outcome?.kind === 'refused' ? outcome.message : null;
   };
+  // A held outcome counts only while the file still waits: read again after a confirm or a discard made elsewhere, its words go.
   const held = (place: SavePlace): string | null => {
     const outcome = outcomeOf(place);
-    return outcome?.kind === 'pending' ? outcome.message : null;
+    return outcome?.kind === 'pending' && state.waiting !== null ? outcome.message : null;
   };
   // The choice is STAGED: the cards' arrow keys move AND select, so a write per selection would let a stray key
   // press turn hosted clean-up on for every device. Only an explicit Apply writes.
@@ -259,6 +266,17 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
       <p className="fy-vs-note" data-voice-cleanup-shared="">
         Shared by every device.
       </p>
+      {/* While voice.yaml holds a change for the owner, what is shown below is what is SAVED, not what is in effect. */}
+      {state.waiting === null ? null : (
+        <p role="status" className="fy-vs-note text-warn" data-voice-cleanup-waiting="">
+          {state.waiting}
+        </p>
+      )}
+      {state.readProblem === null ? null : (
+        <p role="status" className="fy-vs-note text-warn" data-voice-cleanup-read-problem="">
+          {state.readProblem}
+        </p>
+      )}
       <SettingGroup
         label="Clean-up style"
         saves="on-save"

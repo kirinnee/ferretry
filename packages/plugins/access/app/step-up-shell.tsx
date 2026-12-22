@@ -40,7 +40,7 @@ import {
   TwoFactorStageIdSchema,
   UNLOCK_REQUIRED_CODE,
 } from '@ferretry/core-gate/contract';
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { StepUpDialog, UNLOCK_COPY } from './features/step-up/step-up-dialog.tsx';
 import { stepUpAct } from './lib/grants.ts';
@@ -64,6 +64,7 @@ import {
   unlockCeremony,
 } from './lib/step-up-ceremony.ts';
 import type { StepUpClient } from './lib/step-up-client.ts';
+import { machineNamedLine } from './lib/name-machines.ts';
 import { type PromptOrigin as GateOrigin, StepUpGate } from './lib/step-up-gate.ts';
 import { type DaemonConnection, type DaemonId, daemonConnection } from './shell-pairing.ts';
 
@@ -251,10 +252,19 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       },
       [snapshot],
     );
+    // The sheet of an accounts copy says where they came from as "Name (full id)": the record is found by the exact id in
+    // THIS device's paired list, the name is what that machine calls itself, so the id always stands beside it.
+    const describeLine = useMemo(
+      () =>
+        machineNamedLine(
+          new Map(snapshot.daemons.map(record => [record.daemon, distinctDaemonName(record, snapshot.daemons)])),
+        ),
+      [snapshot],
+    );
     return (
       <>
         {/* One passkey prompt for the whole app: any daemon request refused for want of a step-up raises it. */}
-        <StepUpDialog gate={stepUp} machineName={machineName} />
+        <StepUpDialog describeLine={describeLine} gate={stepUp} machineName={machineName} />
         {/* The same prompt, for a machine that asks for a passkey on opening (`unlock_required`). */}
         <StepUpDialog gate={unlockGate} copy={UNLOCK_COPY} machineName={machineName} />
         {/* "Pair a phone" from the command bar opens its sheet here, over whatever page the person is on. */}

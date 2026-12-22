@@ -427,8 +427,18 @@ export class FaviconCache {
   #at = 0;
   #reading: FaviconReading = {};
   #running = false;
+  #stale = false;
 
-  constructor(private readonly clock: () => number) {}
+  /** `changed` is told when a look ends with another reading than the one shown before it (an icon found, or the reason it is missing). */
+  constructor(
+    private readonly clock: () => number,
+    private readonly changed?: () => void,
+  ) {}
+
+  /** Chrome has just finished fetching an icon: the next ask looks again, whatever the retry gap says. */
+  expire(): void {
+    this.#stale = true;
+  }
 
   /**
    * What is known now for the page at `key` (its committed document and address together, so a reading made for one document
@@ -437,22 +447,35 @@ export class FaviconCache {
   of(key: string, read: () => Promise<FaviconReading>): FaviconReading {
     const now = this.clock();
     const wait = now - this.#first < FAVICON_EARLY_WINDOW_MS ? FAVICON_EARLY_RETRY_MS : FAVICON_RETRY_MS;
-    const fresh = this.#key === key && (this.#reading.favicon !== undefined || now - this.#at < wait);
+    const fresh = this.#key === key && !this.#stale && (this.#reading.favicon !== undefined || now - this.#at < wait);
     if (!fresh && !this.#running) this.#look(key, read);
     return this.#key === key ? this.#reading : {};
   }
 
+  #tell(): void {
+    try {
+      this.changed?.();
+    } catch {
+      // A wake-up only.
+    }
+  }
+
   #look(key: string, read: () => Promise<FaviconReading>): void {
     this.#running = true;
+    this.#stale = false;
     if (this.#key !== key) this.#first = this.clock();
     this.#at = this.clock();
     read()
       .catch((): FaviconReading => ({ faviconWhy: 'unavailable' }))
       .then(reading => {
+        const shown = this.#key === key ? this.#reading : {};
+        const moved = shown.favicon !== reading.favicon || shown.faviconWhy !== reading.faviconWhy;
         this.#key = key;
         this.#reading = reading;
         this.#at = this.clock();
         this.#running = false;
+        // An icon that finished while this look ran has asked for another: tell, even when this look found nothing new.
+        if (moved || this.#stale) this.#tell();
       });
   }
 }

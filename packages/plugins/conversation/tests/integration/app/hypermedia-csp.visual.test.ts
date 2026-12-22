@@ -316,10 +316,10 @@ describe('Durian’s fixtures inside a transcript, under the real policy', () =>
     expect(FIXTURES.filter(f => f.name.startsWith('hostile/')).length).toBe(18);
   });
 
-  // The 91 fixtures are split into 4 tests (every 4th fixture each); a fixture has its own context and page. The runner overlaps
-  // the four tests, so none takes long and a failure names its fixtures. No fixture is dropped.
+  // The 91 fixtures are split into 4 tests (every 4th fixture each); a fixture has its own context and page. The four tests are
+  // `it.concurrent`, so they overlap and the file takes the time of one quarter, and a failure names its fixtures. No fixture is dropped.
   for (const part of [0, 1, 2, 3])
-    it(`draws its quarter ${part + 1} of 4 of the fixtures with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
+    it.concurrent(`draws its quarter ${part + 1} of 4 of the fixtures with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
       const failures: string[] = [];
       const plain: string[] = [];
       for (const { name } of FIXTURES.filter((_, index) => index % 4 === part)) {

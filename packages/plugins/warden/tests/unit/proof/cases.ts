@@ -267,8 +267,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'Refresher missed one',
     test: 'a tool login expires with no declared expiry. Renewed or one request; the ferret carries on.',
-    status: 'pending',
-    slice: 'the Secrets site refresher (not started)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-1',

@@ -109,7 +109,12 @@ export const heldKeyOf = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string =
   `${HELD_KEY_PREFIX}${createHash('sha256').update(`${edit.path}@${edit.etag}`).digest('hex').slice(0, 24)}`;
 
 const MAX_SENTENCES = 12;
-const MAX_SENTENCE = 240;
+/**
+ * The longest held sentence one line carries. READABLE WORDS, NOT SAFETY: the owner's Allow acts only where `pending.changes` is drawn
+ * whole, so a sentence cut short must never hide the end of what it says. 320 holds the longest sentence a plugin writes today (the
+ * ElevenLabs cost sentence, 286 characters); the safety rules of the line (control characters, credential-looking text) are separate.
+ */
+const MAX_SENTENCE = 320;
 const MAX_PAGES = 25;
 /** How long after a failed raise, end or sweep the next try is made (Asks may still be opening at boot). */
 export const RETRY_MS = 30_000;

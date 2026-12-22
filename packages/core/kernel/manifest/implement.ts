@@ -589,6 +589,8 @@ export interface TerminalIo {
   readonly isTty: boolean;
   /** stdin alone is a terminal (stdout may be redirected): a verb that would otherwise read a piped message must not wait on it. Absent: `isTty` decides. */
   readonly stdinIsTty?: boolean;
+  /** stdout alone is a terminal (stdin may be a pipe): what a verb prints is only made safe for a person's eyes when this is true. Absent: `isTty` decides (a world that cannot say which is a terminal is judged safe-side). */
+  readonly stdoutIsTty?: boolean;
   /**
    * Asks one question and returns the typed line. Present ONLY when stdin and stdout are both a terminal, so a script
    * is never asked anything. The answer is echoed as it is typed: NEVER use it for a password or any secret.
