@@ -22,7 +22,7 @@
 import { afterAll, beforeAll } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 import { sharedChromium } from './chromium.ts';
 import { waitFor } from './wait-for.ts';
@@ -119,14 +119,16 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
     httpServer = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: request => {
+      fetch: async request => {
         const path = new URL(request.url).pathname;
         if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
         // The scene is the page for every route a scene opens (`/d/ws/settings/…`); a path with a file extension is an asset, and a
         // missing one stays a 404 so it shows.
-        if (!(path.split('/').at(-1) ?? '').includes('.'))
-          return new Response(page, { headers: { 'content-type': 'text/html' } });
-        return new Response('not here', { status: 404 });
+        const name = path.split('/').at(-1) ?? '';
+        if (!name.includes('.')) return new Response(page, { headers: { 'content-type': 'text/html' } });
+        // A file the stylesheets name (a font) was written beside the bundle: answered by its name, wherever the route that asked is.
+        const file = Bun.file(join(directory, basename(name)));
+        return (await file.exists()) ? new Response(file) : new Response('not here', { status: 404 });
       },
     });
     origin = httpServer.url.origin;

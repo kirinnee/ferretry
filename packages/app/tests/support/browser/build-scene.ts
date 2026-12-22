@@ -177,7 +177,14 @@ const privateThemePacks: readonly Bun.BunPlugin[] =
       ];
 
 /** What a Bun build made: the script and, when the entry's graph imports stylesheets, their CSS (in import order). */
-const bundleOf = async (entry: string, label: string): Promise<{ readonly js: string; readonly css: string }> => {
+const bundleOf = async (
+  entry: string,
+  label: string,
+): Promise<{
+  readonly js: string;
+  readonly css: string;
+  readonly assets: readonly { name: string; base64: string }[];
+}> => {
   const workerCode = await durianWorkerSource();
   const result = await Bun.build({
     entrypoints: [entry],
@@ -190,8 +197,20 @@ const bundleOf = async (entry: string, label: string): Promise<{ readonly js: st
   const sheets = result.outputs.filter(output => output.path.endsWith('.css'));
   const script = result.outputs.find(output => output.path.endsWith('.js'));
   if (script === undefined) throw new Error(`❌ ${label} made no script`);
-  return { js: await script.text(), css: (await Promise.all(sheets.map(sheet => sheet.text()))).join('\n') };
+  // The files the scene's own stylesheets name (a font a component imports) come out of the same build.
+  const assets = await Promise.all(
+    result.outputs
+      .filter(output => output.kind === 'asset')
+      .map(async output => ({
+        name: basename(output.path),
+        base64: Buffer.from(await output.arrayBuffer()).toString('base64'),
+      })),
+  );
+  return { js: await script.text(), css: (await Promise.all(sheets.map(sheet => sheet.text()))).join('\n'), assets };
 };
+
+/** The files a stylesheet points at (`url(...)`: the fonts), by the file name Bun gave them: the page's server answers them wherever the page's route is. */
+const assetFiles = new Map<string, Uint8Array>();
 
 /** A stylesheet entry with its `@import` graph inlined. */
 const stylesheet = async (entry: string, label: string): Promise<string> => {
@@ -204,6 +223,8 @@ const stylesheet = async (entry: string, label: string): Promise<string> => {
   const [artifact] = result.outputs;
   if (!result.success || artifact === undefined)
     throw new Error(`❌ ${label} did not build:\n${result.logs.join('\n')}`);
+  for (const output of result.outputs)
+    if (output.kind === 'asset') assetFiles.set(basename(output.path), new Uint8Array(await output.arrayBuffer()));
   return await artifact.text();
 };
 
@@ -238,7 +259,7 @@ const cached = async (name: string, make: () => Promise<string>): Promise<string
 // (`scene-tailwind.ts`): this runs in the asking plugin's folder, where they would match nothing.
 // `styles/index.css` carries every plugin's `app/styles.css`; none of the plugin sheets or `design-system.css` has a Tailwind directive, so they follow the
 // processed index in the order `main.tsx` loads them.
-const css = await cached('app.css', async () => {
+const cssAndAssets = await cached('app.css.json', async () => {
   const index = resolve(packageRoot, 'src/styles/index.css');
   const imported = await stylesheet(index, 'the app stylesheet');
   const processed = (await postcss([tailwindcss(sceneTailwindConfig)]).process(imported, { from: index })).css;
@@ -246,13 +267,26 @@ const css = await cached('app.css', async () => {
     resolve(packageRoot, 'src/ui/design-system.css'),
     'the design system stylesheet',
   );
-  return `${processed}\n${designSystem}`;
+  return JSON.stringify({
+    css: `${processed}\n${designSystem}`,
+    assets: [...assetFiles].map(([name, bytes]) => ({ name, base64: Buffer.from(bytes).toString('base64') })),
+  });
 });
+const { css, assets } = JSON.parse(cssAndAssets) as {
+  css: string;
+  assets: { name: string; base64: string }[];
+};
+// The fonts the stylesheets name are written beside the page's two files; the scene's server answers a file request from here.
+for (const asset of assets) await writeFile(resolve(out, asset.name), Buffer.from(asset.base64, 'base64'));
 const sceneName = relative(workspace, entry).replace(/[^A-Za-z0-9.-]/gu, '_');
 let built: ReturnType<typeof bundleOf> | undefined;
 const scene = (): ReturnType<typeof bundleOf> => (built ??= bundleOf(entry, `the scene ${entry}`));
 const js = await cached(`${sceneName}.js`, async () => (await scene()).js);
 const sceneCss = await cached(`${sceneName}.css`, async () => (await scene()).css);
+const sceneAssets = JSON.parse(
+  await cached(`${sceneName}.assets.json`, async () => JSON.stringify((await scene()).assets)),
+) as { name: string; base64: string }[];
+for (const asset of sceneAssets) await writeFile(resolve(out, asset.name), Buffer.from(asset.base64, 'base64'));
 const manifest = { css: resolve(out, 'app.css'), js: resolve(out, 'app.js') };
 // The app's Vite build runs the text-scale rule over EVERY sheet (`vite.config.ts`): so does the scene, or a Text size pick would not move a plugin's own type.
 const scaledCss = (await postcss([textScalePostcss()]).process(`${css}\n${sceneCss}`, { from: undefined })).css;
