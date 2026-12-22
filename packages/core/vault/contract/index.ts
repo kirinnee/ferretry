@@ -72,4 +72,4 @@ export * from './code-box.ts';
 export * from './targets.ts';
 
 export * from './owner-reveal.ts';
-export * from './copy-accounts-hook.ts';
+export * from './app-hooks.ts';

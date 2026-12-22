@@ -2020,7 +2020,7 @@ attribute of the page, and leaving the panel drops them. A program error never s
 failed to read.
 
 **Accounts through a hook.** The Vault never imports Accounts. It offers the app hook `vault.copy-accounts` (name, row shape and
-narrowing in `contract/copy-accounts-hook.ts`) and Accounts provides it over its own client: a handle, a title, whether a 2FA
+narrowing in `contract/app-hooks.ts`) and Accounts provides it over its own client: a handle, a title, whether a 2FA
 seed exists, and why an account is not copyable. With no provider (Accounts off) the Accounts part is not drawn and secrets
 still copy; rows that do not have the shape are not drawn either, and the panel says the accounts could not be listed.
 
