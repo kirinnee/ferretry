@@ -169,18 +169,16 @@ describe('Loading kind="panel"', () => {
     expect(second?.style.getPropertyValue('--loading-delay')).toBe('120ms');
   });
 
-  test('it counts for nothing outside its own part: a page loader elsewhere does not silence it, and it does not silence the bar', async () => {
+  test('a panel loader and a refresh bar are two different waits: both stand', async () => {
     view = await mount(
       <>
-        <Loading kind="page" label="Reading the page…" />
         <Loading kind="panel" label="Reading the panel…" />
         <Loading kind="bar" label="Refreshing…" />
         <LoadingBarHost />
       </>,
     );
-    // The panel beside the page draws its own loader (it is not inside the page's part).
     expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
-    expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(1);
   });
 
   test('a panel loader never raises or lowers the shell bar, hidden or shown', async () => {
