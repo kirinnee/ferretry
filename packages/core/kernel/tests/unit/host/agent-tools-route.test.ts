@@ -10,6 +10,7 @@ import { definePlugin, implementDaemon, tool } from '../../../manifest/index.ts'
 import kernelPlugin from '../../../plugin.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission, request } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -86,6 +87,7 @@ async function boot(admission: Admission = recordingAdmission()) {
     version: '5.0.0',
     adapters: {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
+      workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
     },
