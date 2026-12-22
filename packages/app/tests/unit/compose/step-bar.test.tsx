@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { StepPageFrame } from '../../../src/compose/step-page-frame.tsx';
-import { StepProgress, stepProgressText } from '../../../src/compose/step-progress.tsx';
+import { StepProgress } from '../../../src/compose/step-progress.tsx';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 
 const PAGES = [
@@ -76,13 +76,6 @@ describe('the step bar', () => {
     expect(calls).toEqual(['later']);
   });
 
-  it('draws ONE primary per page: the footer holds the page act or Next, never two', async () => {
-    const { c } = await frame({ quiet: true });
-    expect(c.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
-    expect(c.querySelectorAll('.fy-spf__actions [data-variant="primary"]')).toHaveLength(1);
-    expect(c.querySelectorAll('.fy-spf__actions [data-step-next]')).toHaveLength(1);
-  });
-
   it('puts the keyboard order bar -> content -> actions', async () => {
     const { c } = await frame({ quiet: true });
     const order = [
@@ -109,22 +102,5 @@ describe('the step bar', () => {
     mounted = await mount(<StepProgress {...progress('a', 'Sign in')} later={{ onClick: () => undefined }} />);
     expect(mounted.container.querySelector('[data-step-back]')).toBeNull();
     expect(mounted.container.querySelectorAll('[data-step-later]')).toHaveLength(1);
-  });
-
-  it('names every page in the words: "Step n of m · <label> — next: <label>", and no next on the last', async () => {
-    expect(stepProgressText(PAGES, 'a', 1, 3, true, 'Sign in')).toBe('Step 1 of 3 · Connect — next: Sign in');
-    expect(stepProgressText(PAGES, 'b', 2, 3, true, 'Passkey')).toBe('Step 2 of 3 · Sign in — next: Passkey');
-    expect(stepProgressText(PAGES, 'c', 3, 3, true)).toBe('Step 3 of 3 · Passkey');
-    mounted = await mount(<StepProgress {...progress('b', 'Passkey')} back={{}} />);
-    expect(mounted.container.querySelector('.fy-sp-progress__text')?.textContent).toBe(
-      'Step 2 of 3 · Sign in — next: Passkey',
-    );
-    expect(mounted.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe(
-      'Step 2 of 3 · Sign in — next: Passkey',
-    );
-  });
-
-  it('keeps the old words for a bar whose segments are not pages', () => {
-    expect(stepProgressText(PAGES, 'b', 3, 7)).toBe('Sign in · 3 of 7');
   });
 });

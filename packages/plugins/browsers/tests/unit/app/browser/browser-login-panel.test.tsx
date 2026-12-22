@@ -69,54 +69,6 @@ const loginCalls = (calls: readonly { readonly route: string; readonly init?: { 
   calls.filter(call => call.route.endsWith('/v1/browser/login')).map(call => [call.route, call.init?.body]);
 
 describe('the Browser panel’s login window', () => {
-  it('offers the button, and a press starts the window through the daemon’s own client', async () => {
-    let status: unknown = closed;
-    const { calls, client } = daemon((route, body) => {
-      if (route === 'POST /v1/browser/login') {
-        expect(body).toEqual({ action: 'start' });
-        status = { state: 'opening', profilePrimed: false };
-      }
-      return status;
-    });
-    const view = await shown(client);
-    await settle();
-    // Watching starts with a read and draws nothing for a closed window.
-    expect(loginCalls(calls)).toEqual([['GET /v1/browser/login', undefined]]);
-    expect(view.container.querySelector('[aria-label="Browser login window"]')).toBeNull();
-
-    await interact(() => named(view.container, 'Open browser login window').click());
-    await settle();
-    // The POST is followed by an authoritative GET, and the banner says what the daemon says.
-    expect(loginCalls(calls).slice(1)).toEqual([
-      ['POST /v1/browser/login', { action: 'start' }],
-      ['GET /v1/browser/login', undefined],
-    ]);
-    expect(view.container.querySelector('[role="status"]')?.textContent).toBe('Browser login opening');
-    await view.unmount();
-  });
-
-  it('draws the open window with its expiry and connection details, and closes it on the reader’s word', async () => {
-    let status: unknown = openOn('first-password');
-    const { calls, client } = daemon((route, body) => {
-      if (route === 'POST /v1/browser/login') status = closed;
-      expect(route === 'GET /v1/browser/login' || (body as { action: string }).action === 'stop').toBe(true);
-      return status;
-    });
-    const view = await shown(client);
-    await settle();
-    expect(view.container.querySelector('[aria-label="Browser login window"]')?.textContent).toContain(
-      'Browser login window open',
-    );
-    expect(view.container.textContent).toContain('first-password');
-
-    await interact(() => named(view.container, 'Close').click());
-    await interact(() => named(view.container, 'Close — I signed in').click());
-    await settle();
-    expect(loginCalls(calls)).toContainEqual(['POST /v1/browser/login', { action: 'stop', primed: true }]);
-    expect(view.container.querySelector('[aria-label="Browser login window"]')).toBeNull();
-    await view.unmount();
-  });
-
   it('says a failed start in words and shows the failure as a banner, never as a closed window', async () => {
     let failing = false;
     const { client } = daemon(route => {

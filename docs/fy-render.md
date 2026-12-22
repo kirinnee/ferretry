@@ -408,8 +408,7 @@ series without writing any. A palette whose own hues collide under that default 
 were one colour) restates the slots it needs in its own file. Their order is measured, not chosen: across all
 24 palette-and-mode looks the first five stay at least 60 apart in RGB (of 441) and all eight at least 30, two
 series drawn edge to edge in a stacked chart (n and n+1) stay at least 20 apart in CIELAB (ΔE76: RGB distance alone
-passes two fills that read as one band), and every series reads 3:1 on the page, which `packages/app/tests/integration/theme-viz-series.visual.test.ts`
-re-checks against the real sheet. The accent is deliberately not a slot — in several families it _is_ one of those hues — so a
+passes two fills that read as one band), and every series reads 3:1 on the page. The accent is deliberately not a slot — in several families it _is_ one of those hues — so a
 chart that wants the brand colour says `tone: accent`. Grid, ticks, tooltip, font and corner radius
 (`--radius-xs`, so a Neo bar is square) come from tokens too. `packages/plugins/conversation/app/render/fy-render-chart-config.ts` is the one
 place a spec meets Chart.js, and a unit test walks every kind's configuration and finds no colour the theme
