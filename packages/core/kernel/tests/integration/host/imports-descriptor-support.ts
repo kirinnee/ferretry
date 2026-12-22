@@ -225,13 +225,17 @@ export async function sweep(
   host: keyof typeof disks,
   verb: Verb,
   which: 'a' | 'b' | 'c',
+  /** `sameTree`: the link goes to the folder's OWN moved tree (same inodes, same text). `anchored: false`: no `within`. */
+  { sameTree = false, anchored = true }: { readonly sameTree?: boolean; readonly anchored?: boolean } = {},
 ): Promise<{ readonly dry: Seen; readonly seen: readonly Seen[] }> {
   const run = async (swapAfter: number | undefined): Promise<{ seen: Seen; steps: number }> => {
     const w = await world(disks[host]());
     const counter = { steps: 0 };
-    const racing = counting(disks[host](), swapAfter, () => w.swap(which), counter);
-    if (swapAfter === 0) w.swap(which);
-    const seen = await observe(w.rootFor(racing), w.scoped, verb);
+    const swap = (): void => w.swap(which, sameTree ? `${w.folders[which]}-moved` : undefined);
+    const racing = counting(disks[host](), swapAfter, swap, counter);
+    if (swapAfter === 0) swap();
+    const scope = anchored ? undefined : { subfolder: w.scoped };
+    const seen = await observe(w.rootFor(racing, scope), w.scoped, verb);
     return { seen, steps: counter.steps };
   };
   const dry = await run(undefined);
