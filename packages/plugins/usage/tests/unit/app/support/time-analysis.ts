@@ -1,6 +1,11 @@
 /** An invented ferret's time answer, shaped like the daemon's: a plan, a wait for the person, tests (one failed), a CI watch. */
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type TimeAnalysis, TimeAnalysisSchema, type TimeSpan } from '../../../../contract/index.ts';
+import {
+  type TimeAnalysis,
+  TimeAnalysisSchema,
+  type TimeBreakdownRow,
+  type TimeSpan,
+} from '../../../../contract/index.ts';
 
 export const FERRET = FerretIdSchema.parse('f-mara');
 const START = Date.UTC(2026, 11, 20, 9, 0, 0);
@@ -37,7 +42,7 @@ const mainSpans = (): readonly TimeSpan[] => {
 
 /** The exact sum the daemon keeps, from the same spans: one cell per (kind, waiting, command, tool, target). */
 const breakdownOf = (spans: readonly TimeSpan[]): TimeAnalysis['breakdown'] => {
-  const cells = new Map<string, TimeAnalysis['breakdown'][number]>();
+  const cells = new Map<string, TimeBreakdownRow>();
   for (const span of spans) {
     const key = [span.kind, span.waiting, span.command, span.tool, span.target].join('|');
     const cell = cells.get(key) ?? {
