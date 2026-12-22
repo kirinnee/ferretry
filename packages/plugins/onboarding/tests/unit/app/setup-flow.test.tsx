@@ -3095,6 +3095,8 @@ describe('Permissions: a random walk keeps four rules', () => {
     };
     readTicked();
     let recorded = 0;
+    /** Next was pressed on the Permissions page and the page has not been left since (Back puts it down). */
+    let nextPressed = false;
     let wasOn = true;
 
     for (let n = 0; n < steps; n += 1) {
@@ -3113,12 +3115,18 @@ describe('Permissions: a random walk keeps four rules', () => {
       } else if (action === 'next') {
         const button = q<HTMLButtonElement>('[data-step-next]');
         if (enabled(button)) {
-          if (pageKey() === 'onboarding.permissions') press.pick = checkedPick();
+          if (pageKey() === 'onboarding.permissions') {
+            press.pick = checkedPick();
+            nextPressed = true;
+          }
           await press_(button as HTMLButtonElement);
         }
       } else if (action === 'back') {
         const button = q<HTMLButtonElement>('[data-step-back]');
-        if (enabled(button)) await press_(button as HTMLButtonElement);
+        if (enabled(button)) {
+          if (pageKey() === 'onboarding.permissions') nextPressed = false;
+          await press_(button as HTMLButtonElement);
+        }
       } else if (action === 'retry') {
         const button = q<HTMLButtonElement>('[data-permissions-retry]');
         if (button !== null) await press_(button);
@@ -3154,10 +3162,14 @@ describe('Permissions: a random walk keeps four rules', () => {
       const now = states();
       const left = wasOn && pageKey() !== 'onboarding.permissions';
       wasOn = pageKey() === 'onboarding.permissions';
+      const leftByNext = left && nextPressed;
+      if (left) nextPressed = false;
       if ((now.length > recorded || left) && now.at(-1) === 'done') {
-        // (a second done is not written again, so a page left on a success is what says the record now stands for this pick)
-        doneFor = press.pick;
-        doneTools = new Set(ticked);
+        // (a second done is not written again, so a page left forward on a success says the record now stands for this pick)
+        if (now.length > recorded || leftByNext) {
+          doneFor = press.pick;
+          doneTools = new Set(ticked);
+        }
         for (const key of KEYS.filter(each => ticked.has(each))) {
           const file = fileAt(PATH[key]);
           // (a file changed outside after its last read is not judged: nothing here could have seen it)

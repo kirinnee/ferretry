@@ -61,6 +61,7 @@ import {
   isOffer,
   doneNoLongerHeld,
   mayRecord,
+  mergedMemory,
   markNotNeeded,
   passedOver,
   passesOffer,
@@ -562,7 +563,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     memoryOf: plugin => memory.current.get(plugin) ?? {},
     remember: (plugin, patch) => {
       const before = memory.current.get(plugin) ?? {};
-      memory.current.set(plugin, { ...before, ...patch });
+      memory.current.set(plugin, mergedMemory(before, patch));
       // An answer that CHANGED may change what its plugin's other pages need, so they are asked again.
       if (Object.entries(patch).some(([key, value]) => before[key] !== value)) {
         setRun(state => clearNotNeeded(state, pages, plugin));

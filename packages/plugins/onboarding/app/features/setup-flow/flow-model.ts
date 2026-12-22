@@ -353,6 +353,15 @@ export const lastAnswerWins = (key: string): boolean => key === AUTHORITY_FIRST;
 /** A done whose answer the page no longer holds (a pick did not take, a tool was added): Back records later, so the record follows the machine. */
 export const doneNoLongerHeld = (key: string, how: string | undefined, held: unknown): boolean =>
   lastAnswerWins(key) && how === 'done' && held === undefined;
+/** A page's memory after it remembers a patch: a new pick of which AI tools are in use drops the permission answer (it was about other tools). */
+export const mergedMemory = <M extends Readonly<Record<string, string | number | boolean | undefined>>>(
+  before: M,
+  patch: M,
+): M => ({
+  ...before,
+  ...patch,
+  ...(patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn ? { permissionAnswer: undefined } : {}),
+});
 /** Whether an answer may be written over the one before it: a repeat never, a later one by a final one, a final one only where the last answer wins. */
 export const mayRecord = (key: string, before: string | undefined, how: string): boolean =>
   before !== how && (before === undefined || before === 'later' || lastAnswerWins(key));
