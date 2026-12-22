@@ -3,6 +3,9 @@ import { targetWorld } from '../support/target.ts';
 import { world } from '../support/world.ts';
 import { RelocateRefused } from '../../daemon/lib/relocation.ts';
 import { ImportOutcomes } from '../../daemon/lib/import-outcomes.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 test('a full receipt book refuses before work, never evicts a pending import, and frees finished receipts at expiry', async () => {
   let now = 0;

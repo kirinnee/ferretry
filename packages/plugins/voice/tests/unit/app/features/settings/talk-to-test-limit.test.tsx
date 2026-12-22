@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { TalkToTest } from '../../../../../app/features/settings/talk-to-test.tsx';
 import type { MicSource } from '../../../../../app/lib/stream/voice-stream.ts';
 import { interact, type Mounted, mount } from '../../../../support/app/dom.ts';
+import { pageClock } from '../../../../support/app/page-clock.ts';
 
 /** Talk to test with a time limit (first-run's is 10 s): it ends the stream by itself, tells the machine, and says so. */
 
@@ -22,7 +23,7 @@ const harness = () => {
   };
   const client = {
     socket: (_route: string, _params: unknown, listeners: { onOpen?: () => void }) => {
-      setTimeout(() => listeners.onOpen?.(), 0);
+      setImmediate(() => listeners.onOpen?.());
       return {
         send: (frame: string | Uint8Array) => {
           if (typeof frame === 'string') log.starts++;
@@ -33,7 +34,7 @@ const harness = () => {
   };
   return { log, mic, client };
 };
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const { wait } = pageClock();
 const stopButton = (view: Mounted): HTMLElement =>
   view.container.querySelector('[data-voice-talk-stop]') as HTMLElement;
 const start = (view: Mounted): HTMLElement => view.container.querySelector('[data-voice-talk-start]') as HTMLElement;

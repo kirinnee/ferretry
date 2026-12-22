@@ -50,6 +50,8 @@ one. `fy config write <file> [--if-match <etag>]` reads the text from stdin and 
 every located problem said, and `fy config confirm <file>` names the etag it reviewed; `fy config discard <file>` drops the waiting change by the same etag, and the file goes back to the version in effect. A bare `fy config` is
 `check`. (Declared GAP: `check` and the schema list need the daemon; v4 ran them with it stopped.)
 
+`fy config confirm <file>` SHOWS what waits (the sentences name only what LOOSENS, so it says that ALL of the file goes into effect and where to read it: `fy config show <file>`; a removed file is said as that), asks `[y/N]` (No is the default) and confirms exactly what it showed: after the answer it reads the waiting change AGAIN and confirms only if the etag, the sentences and the key paths are the ones shown (every held removal has the same etag, `absent`). With no terminal it refuses, unless `--etag <full etag>` is the one waiting now (a shortened or old etag is refused; a removal has no etag of its own and is confirmed at a terminal or in Settings › Files); there is no `--yes`. **Declared GAP:** a change can still arrive between that second read and the confirm (a real etag for removals is a daemon change). `fy config confirm` with no file lists what waits, each with its full etag.
+
 One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
 `fy harness claude-code|codex settings|hooks ls|show|add|edit|rm <name>`. An item is a file, so an `add` or `edit`
 writes against the etag it read (`--file <path>`, or `--command`, `--arg`, `--url`, `--env` for an MCP server, which
@@ -107,13 +109,20 @@ that is not there). Three rules, in order:
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
    one field never puts that held edit into effect; a WHOLE text saved over a held edit that still loosens is held whole, see below). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
-   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app (Settings › Files) with a
-   passkey proved for that act (`loosen-config`) — so a confirmation can never put into effect an edit nobody saw.
-   No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)), and the daemon
-   does not yet tell the owner that an edit is held: a declared GAP there. The owner DISCARDS a held edit (the file goes
-   back to the version in effect, or is removed when it never was in effect) with `fy config discard <file>`, the
-   **Discard** button beside Confirm in Settings › Files, or `POST /v1/config/discard`: a person's only (an agent
-   credential is refused), and it asks no passkey of its own, because it only tightens.
+   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app with a passkey
+   proved for that act (`loosen-config`), from Settings › Files or the Requests screen — so a confirmation can never
+   put into effect an edit nobody saw. No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+   The owner DISCARDS a held edit (the file goes back to the version in effect, or is removed when it never was in
+   effect) with `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, or
+   `POST /v1/config/discard`: a person's only (an agent credential is refused), and it asks no passkey of its own,
+   because it only tightens. A discard drops the whole waiting version, so it **also drops everything else saved in
+   the file since then** (the person's own save that waits with it, a hand edit), and every surface says so before:
+   the button and the Request's Refuse ask once more, and `fy config discard` shows what it drops (and says it again
+   after) and discards exactly that etag — asked y/N at a terminal, and without one only with `--etag <etag>`.
+   **The daemon also asks the owner itself:** it raises one Request per held edit, names who made it from the session
+   credential, and ends it when the edit is confirmed, discarded or changed ([agenda.md](agenda.md#the-daemon-asks-the-owner-itself)).
+   Answering that Request confirms nothing: **Allow** is `POST /v1/config/confirm` and **Refuse** is `POST /v1/config/discard`,
+   both a person's, from the Requests screen or Settings › Files.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
@@ -133,9 +142,25 @@ that is not there). Three rules, in order:
    patch replaces a key. The schema, the loosening hold and the judge see the merged versions. The two versions
    are two writes (the version in effect is recorded as accepted, then the held text is written), so a crash
    between them keeps the held edit held and never puts it into effect.
-   Every PATCH of a file with an edit held for the owner — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
+   Every PATCH of a file something waits in — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
    effect alone, and the held edit, changed, stays held.
+
+   **A patch of a file that does NOT CHECK on disk is made to both versions too.**
+   Something may have written a loosening straight onto the disk with a mistake beside it. Nothing is listed as held then,
+   and a patch that replaces the mistake would put that loosening into effect.
+   - The patch is in effect at once. A narrowed grant never waits for somebody else's typo.
+   - If the patch repairs the file, what else loosens in it is held from then on, and named.
+   - If the file still does not check, its text carries the patch too, so a later repair does not undo it. A text that is no
+     mapping at all (not YAML) is left byte for byte.
+   - A patch that would itself have to wait cannot wait in such a file: it is refused with the file's own problem.
+   - A new file that was never in effect: a patch that repairs it is no yes to what it loosens, whoever makes it.
+   - A set (`writeAll`) that still loosens over such a file is refused (`already_held`), and so is a patch in a set over a
+     text that is not YAML (`yaml`): fix the file first.
+
+   **An edit changes the key it names and no other, YAML aliases included.** `&a` and `*a` make two keys one value, so
+   turning one off would turn the other off with it. Where that would happen the edit writes those aliases out in full;
+   every other alias stays. A key written as an alias that repeats a key is refused, like any key written twice.
 
    **A WHOLE text saved over a file with a change waiting in it is held whole, whoever saves.**
    Waiting means one of three things: an edit held for the owner, a held removal,
@@ -151,6 +176,8 @@ that is not there). Three rules, in order:
    - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
    - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
    - A removal never puts a waiting edit into effect (the file goes back to its defaults).
+   - A held REMOVAL is confirmed or discarded by an etag of its own, made of the text it would end and the sentences shown.
+     So a yes to one removal never confirms a later one that ends more. The disk etag, for `ifMatch`, stays `absent`.
    - The raw editor and `fy config write` follow the same rule: saving the held text again no longer confirms it.
    - A person who repairs their own broken file and loosens in it confirms once more.
 
@@ -163,8 +190,9 @@ that is not there). Three rules, in order:
    and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
 
    **Declared gaps of this rule** (named, not fixed here; the next change):
-   - A PATCH over a file that does not check yet, and a set (`writeAll`) over one, can still put a waiting line into effect.
-   - The held answer does not yet name the key paths that differ (`pending.keys`), and `fy config confirm <file>` still confirms before it shows what it confirms.
+   - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.
+   - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
+   - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
    - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.

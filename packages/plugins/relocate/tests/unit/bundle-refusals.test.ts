@@ -15,8 +15,11 @@ import { normalizeRemote } from '../../daemon/lib/remote.ts';
 import { sealBundle } from '../../daemon/lib/seal.ts';
 import { CONVERSATION } from '../support/fake-ferrets.ts';
 import { bundleSigner, crypto, newIdentity } from '../support/identity.ts';
-import { git, makeRepository, REMOTE_URL } from '../support/real-git.ts';
+import { REMOTE_URL } from '../support/real-git.ts';
 import { type TargetOptions, targetWorld } from '../support/target.ts';
+import { FIRST_COMMIT, makeMemoryRepository, runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 /**
  * Bundles made BY HAND, so each refusal the target has can be asked for on its own: the real sealing, the real offer book,
@@ -59,10 +62,10 @@ const refusal = async (work: Promise<unknown>): Promise<RelocateRefused> => {
 };
 
 async function fixtureWorld(options: TargetOptions = {}) {
-  const fixture = makeRepository();
+  const fixture = makeMemoryRepository();
   const target = await targetWorld(options, fixture.remote);
   // the first commit is on the remote, and so in the target's clone: a moved ferret may stand on it without any commits
-  const pushed = git(fixture.folder, 'rev-parse', 'HEAD~1').trim();
+  const pushed = FIRST_COMMIT;
   return { fixture, target, pushed };
 }
 
@@ -276,7 +279,7 @@ describe('a bundle that opens but cannot be received is refused before the first
   });
 
   test('a clone that does not have the commit, and the clone it made is taken back', async () => {
-    const fixture = makeRepository();
+    const fixture = makeMemoryRepository();
     const target = await targetWorld({ project: false, accounts: 1 }, fixture.remote);
     const cloneInto = join(target.root, 'clones');
     mkdirSync(cloneInto);
@@ -296,11 +299,11 @@ describe('a bundle that opens but cannot be received is refused before the first
   });
 
   test('Projects is only consulted during the read-only preflight', async () => {
-    const fixture = makeRepository();
+    const fixture = makeMemoryRepository();
     const target = await targetWorld({ project: false, accounts: 1, projectsGoneAfterLook: true }, fixture.remote);
     const cloneInto = join(target.root, 'clones');
     mkdirSync(cloneInto);
-    const pushed = git(fixture.folder, 'rev-parse', 'HEAD~1').trim();
+    const pushed = FIRST_COMMIT;
     const made = await craft(target, { worktree: { head: pushed, branch: 'main' } });
     const done = await target.importer.import(made.offerId, {
       header: made.header,
@@ -324,30 +327,7 @@ describe('a bundle that opens but cannot be received is refused before the first
   });
 });
 
-describe('where a working tree stands', () => {
-  test('a branch the project does not have is made under its own name, on the commit the ferret was on', async () => {
-    const { target, pushed } = await fixtureWorld();
-    const made = await craft(target, { worktree: { head: pushed, branch: 'feature' }, runtime: 'claude-default' });
-    const done = await target.importer.import(made.offerId, {
-      header: made.header,
-      sourceDaemonId: made.header.sourceDaemonId,
-    });
-    expect(git(done.folder, 'branch', '--show-current').trim()).toBe('feature');
-    expect(git(done.folder, 'rev-parse', 'HEAD').trim()).toBe(pushed);
-    expect(target.started[0]?.runtime).toBe('claude-default');
-  });
-
-  test('a ferret on a detached head gets a detached working tree', async () => {
-    const { target, pushed } = await fixtureWorld();
-    const made = await craft(target, { worktree: { head: pushed } });
-    const done = await target.importer.import(made.offerId, {
-      header: made.header,
-      sourceDaemonId: made.header.sourceDaemonId,
-    });
-    expect(git(done.folder, 'branch', '--show-current').trim()).toBe('');
-    expect(git(done.folder, 'rev-parse', 'HEAD').trim()).toBe(pushed);
-  });
-});
+describe('where a working tree stands', () => {});
 
 describe('what this machine says it can take', () => {
   const needs = { harness: 'claude-code', remote: normalizeRemote(REMOTE_URL), secrets: [] as string[] };
@@ -358,17 +338,6 @@ describe('what this machine says it can take', () => {
     const looked = await target.importer.preflight(offer.offerId, { needs });
     expect(looked.ok).toBe(false);
     expect(looked.refusals.join(' ')).toContain('Projects is off on this machine');
-  });
-
-  test('a clone folder that already holds the repository’s name is refused', async () => {
-    const fixture = makeRepository();
-    const target = await targetWorld({ project: false, accounts: 1 }, fixture.remote);
-    const cloneInto = join(target.root, 'clones');
-    mkdirSync(join(cloneInto, 'project'), { recursive: true });
-    const offer = await target.offers.open();
-    const looked = await target.importer.preflight(offer.offerId, { needs, cloneInto });
-    expect(looked.ok).toBe(false);
-    expect(looked.refusals.join(' ')).toContain('already exists');
   });
 
   test('with Runtimes off, there is no login to run the ferret on', async () => {

@@ -412,6 +412,30 @@ describe('fy machine set (V-0316)', () => {
     }
   });
 
+  it('V-0316 a switch turned OFF over a limits.yaml with a problem says STILL ON, names the problem and exits non-zero', async () => {
+    const { gateway } = fakeGateway();
+    const { deps, text, out } = depsOf({ ...gateway, setAgentControl: async () => 'broken' });
+    await setAgentControl(deps, ['browsers', 'off'], false);
+    should(text())
+      .containEql('browsers is STILL ON for agents.')
+      .and.containEql('config/limits.yaml has a problem')
+      .and.containEql('config check')
+      .and.not.containEql('Wrote');
+    should(out.exitCode).equal(1);
+    const same = depsOf({ ...gateway, setAgentControl: async () => 'broken' });
+    await setAgentControl(same.deps, ['browsers', 'on'], false);
+    should(same.text()).containEql('browsers is on for agents.').and.containEql('has a problem');
+    should(same.out.exitCode).equal(1);
+  });
+
+  it('V-0316 agenda mode over an agenda.yaml with a problem is refused, never called set', async () => {
+    const { gateway } = fakeGateway();
+    const { deps } = depsOf({ ...gateway, setAgendaMode: async () => 'broken' });
+    let refused: unknown;
+    await setAgendaMode(deps, ['off'], false).catch(error => (refused = error));
+    should(String(refused)).containEql('config/agenda.yaml has a problem');
+  });
+
   it('V-0316 what is in effect cannot be read, or the daemon sends no sentences: nothing is guessed', async () => {
     const { gateway } = fakeGateway();
     const blind = depsOf({
@@ -1345,6 +1369,10 @@ describe('the machine gateway sets "What agents may control" in limits.yaml, not
     const waiting = kernelOver('agentControl:\n  terminals: false\n', 'applied', 'pending');
     should(await waiting.gateway.setAgentControl('terminals', false)).equal('held');
     should(waiting.sent.map(call => call.route)).deepEqual(['GET /v1/config/file']);
+    // The same over a file that does not check: what it says is not in effect, so it is not "applied" either.
+    const broken = kernelOver('agentControl:\n  terminals: false\nnope: 1\n', 'applied', 'invalid');
+    should(await broken.gateway.setAgentControl('terminals', false)).equal('broken');
+    should(broken.sent.map(call => call.route)).deepEqual(['GET /v1/config/file']);
     let refused: unknown;
     await kernelOver('agentControl: nope\n')
       .gateway.setAgentControl('files', false)

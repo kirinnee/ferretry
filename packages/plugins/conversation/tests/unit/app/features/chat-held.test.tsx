@@ -1,7 +1,8 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError, type DeviceSync, type ObjectView } from '@ferretry/app';
 import { JsonValueSchema } from '@ferretry/std';
-import { ensureDom, mount, type Mounted, runAsync, WithAppHooks } from '@ferretry/app/testing';
+import { ensureDom, mount, type Mounted, WithAppHooks } from '@ferretry/app/testing';
 import { type HeldStore, memoryHeldStore, type PluginClient } from '@ferretry/kernel/manifest';
 import conversation from '../../../../app/index.ts';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
@@ -118,7 +119,7 @@ const waitFor = async (
 ): Promise<void> => {
   for (let waited = 0; !(await ready()); waited += 10) {
     if (waited >= 2_000) throw new Error(`waited 2s for ${what}; the screen said: ${seen()}`);
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 10)));
+    await clock.wait(10);
   }
 };
 
@@ -143,6 +144,8 @@ const open = async (client: FakeClient, ferret: string) => {
 const text = (view: Mounted): string => view.container.textContent ?? '';
 const unavailable = () => new DaemonCallError(503, 'unavailable', 'The machine is busy.');
 const noSignal = () => new DaemonCallError(0, 'carrier_outage', 'no signal', undefined, true);
+
+const clock = pageClock();
 
 describe('the chat opens from what the device held', () => {
   test('with no signal the held tail is drawn with "As of", until a live read replaces it', async () => {
@@ -215,7 +218,7 @@ describe('a refused device (4403)', () => {
       held,
     );
     await open(client, 'shared');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 100)));
+    await clock.wait(100);
     expect(outbox.snapshot().map(entry => entry.message)).toEqual(['typed, not yet sent']);
   });
 });
@@ -233,7 +236,7 @@ describe('a grant refusal (403 grant_not_granted)', () => {
       'the refusal to be said',
       () => text(view),
     );
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 100)));
+    await clock.wait(100);
     expect(text(view)).not.toContain('Held words.');
     expect(view.container.querySelector('[data-stale-mark]')).toBeNull();
   });

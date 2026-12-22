@@ -30,7 +30,7 @@ function register({
   | 'boundedHold'
   | 'currentConfig'
   | 'launchKey'
-> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service'> }) {
+> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service' | 'outage'> }) {
   // ── the liveness monitor: what the Warden SEES of each working ferret between sweeps (today's) ────────────────────
   // Each tick takes Terminals' look at the ferret's own pane (masked screen, process tree) and Conversation's digest of
   // its transcript tail; the monitor folds them into the ledger the sus classifiers read and says which ferrets it is
@@ -80,6 +80,8 @@ function register({
         }
         return asked.verdict;
       },
+      // No ferret's silence, and no countdown after an Escape, starts before the last outage ended.
+      silenceFloor: async () => await late.outage.silenceFloor(),
       nowMs,
     },
     WARDEN_LIVENESS_TICK_SECONDS,
@@ -109,11 +111,19 @@ function register({
         looking = true;
         try {
           if (!syncLiveness()) return;
+          // While the internet is down the tick looks at nothing and settles nothing; what is pending runs on the first tick after.
+          if (await late.outage.offlineNow()) {
+            liveness.rest();
+            return;
+          }
           const config = await currentConfig();
           // Not allowed to nudge: a frozen verdict does not wait for a nudge that will never come (`reflexAssess`).
           const nudgeAllowed = config.enabled && config.mayActAlone.nudge;
           const events = await liveness.tick({ nudgeAllowed, interrupted: await late.service.interrupted() });
-          const result = await late.loop.exclusive(async () => await late.service.reflex(events));
+          // Asked again INSIDE the serialized section, right before anything is typed, pressed or stopped.
+          const result = await late.loop.exclusive(async () =>
+            (await late.outage.offlineNow()) ? { nudges: [], frozen: false } : await late.service.reflex(events),
+          );
           // What Mailbox said of each nudge: step 3 may follow only one that was delivered to this launch.
           for (const nudge of result.nudges) liveness.nudgeSent(nudge.sessionId, nudge.sendId, nudge.delivered);
           if (result.frozen) late.loop.trigger();

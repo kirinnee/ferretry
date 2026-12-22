@@ -224,7 +224,9 @@ describe('a plugin one machine serves', () => {
     await interact(async () =>
       app.machine(a.daemonId).transport.emit({ name: 'plugin-host.list-changed', payload: { generation: 2 } }),
     );
-    await settle();
+    // The new half is hashed on the crypto threads: as many settles as that takes, and the assertion says what must be there.
+    for (let round = 0; round < 50 && app.runtime.loading.plugins(a.daemonId)[0]?.entry.version !== '1.1.0'; round += 1)
+      await settle();
     expect(
       app.runtime.loading.plugins(a.daemonId).map(p => [p.entry.version, (p.resolution as { hash: string }).hash]),
     ).toEqual([['1.1.0', second]]);

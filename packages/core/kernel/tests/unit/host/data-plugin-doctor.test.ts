@@ -8,6 +8,7 @@ import { implementDaemon, definePlugin } from '../../../manifest/index.ts';
 import { AdmissionPort } from '../../../contract/bound.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission, request } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const gate = definePlugin({
   id: 'gate',
@@ -44,6 +45,7 @@ async function doctorWith(
       version: '5.0.0',
       adapters: {
         ...realAdapters(home, () => {}, { binary: 'fy' }),
+        workers: noWorkers,
         clock: fixedClock(),
         homeLock: async () => ({ release: async () => {} }),
         logSink: record => logged.push(JSON.stringify(record)),

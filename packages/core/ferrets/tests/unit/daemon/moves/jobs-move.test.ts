@@ -27,11 +27,13 @@ const finished: KeptJob = {
   startedAt: running.startedAt,
   unreported: true,
 };
+/** The bound passes after one turn of the event loop: a keeper that answers in microtasks always wins it, a hung one never does. */
+const turn = async (): Promise<void> => await new Promise<void>(done => setImmediate(done));
 const hang = async (): Promise<never> => await new Promise<never>(() => undefined);
 
 const ports = (keeper: Partial<JobKeeperSource> | undefined, warnings: string[] = []) => ({
   keeper: () => keeper as JobKeeperSource | undefined,
-  sleep: async (ms: number) => await new Promise<void>(done => setTimeout(done, ms)),
+  sleep: async (_ms: number) => await turn(),
   nowMs: () => Date.parse('2026-11-16T01:00:00.000Z'),
   keeperTimeoutMs: 20,
   log: { warn: (message: string) => void warnings.push(message) },
@@ -87,7 +89,7 @@ describe('the jobs half of a pane-killing move', () => {
 
 describe('a question to the keeper on the move path', () => {
   it('should answer what the keeper answers when it is quick, and refuse with a sentence when it is not', async () => {
-    const wait = async (ms: number) => await new Promise<void>(done => setTimeout(done, ms));
+    const wait = async (_ms: number) => await turn();
     should(await bounded(Promise.resolve(7), 50, 'the keeper', wait)).equal(7);
     await should(bounded(hang(), 10, 'the keeper', wait)).be.rejectedWith(/the keeper did not answer within 10 ms/u);
   });

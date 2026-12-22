@@ -6,6 +6,7 @@
  * `Daemon` below is a machine that keeps one draft per slot and relays each edit to every other stream open on
  * the same slot, like the real service: two mounted composers on one slot are two of the owner's devices.
  */
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
@@ -58,13 +59,13 @@ class MemoryStorage implements DraftStorage {
 
 const settle = async (): Promise<void> =>
   await runAsync(async () => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await nextTurn();
   });
 
 /** Past the composer's 400 ms wait before it saves a draft on this device. */
 const saved = async (): Promise<void> => {
   await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await clock.wait(600);
   });
 };
 
@@ -225,6 +226,8 @@ const box = async (
 const store = () => new DaemonDraftStore(new MemoryStorage());
 const chatScope = daemonFerretScope(daemon, 's1');
 const cardScope = (item: AgendaId) => daemonFerretScope(daemon, 's1', item);
+
+const clock = pageClock();
 
 describe('a draft slot (B142)', () => {
   test('the chat is the two-part key it always was, and a card adds its item', () => {

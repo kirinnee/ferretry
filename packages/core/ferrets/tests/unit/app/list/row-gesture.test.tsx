@@ -8,10 +8,15 @@ import {
   suppressesRowClick,
   useRowContextGesture,
 } from '../../../../app/features/list/row-context-gesture.ts';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 
 let mounted: Mounted | undefined;
+// The long-press timer is the page's own: it runs on a clock the test moves, never on a real wait.
+let clock: ManualClock | undefined;
 afterEach(async () => {
+  clock?.restore();
+  clock = undefined;
   await mounted?.unmount();
   mounted = undefined;
 });
@@ -41,6 +46,7 @@ function Row({ opened, offered }: { readonly opened: Opened[]; readonly offered:
 const mountRow = async (offered = true): Promise<{ opened: Opened[]; row: HTMLElement }> => {
   const opened: Opened[] = [];
   mounted = await mount(<Row offered={offered} opened={opened} />);
+  clock = installManualClock();
   return { opened, row: must(mounted.container.querySelector<HTMLElement>('[data-row]'), 'the row') };
 };
 
@@ -50,7 +56,7 @@ const fire = (target: EventTarget, type: string, fields: Record<string, unknown>
   target.dispatchEvent(event);
   return event;
 };
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = (ms: number): void => clock?.advance(ms);
 
 describe('the row context gesture, as pure rules', () => {
   it('the Menu key and Shift+F10 open it; F10 alone and any other key do not', () => {

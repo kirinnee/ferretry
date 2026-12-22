@@ -8,6 +8,11 @@ import { AVATAR_JOBS, isHeygenCdn, priceAvatarVideo, SPEND_LEDGER } from '../../
 import daemon from '../../daemon/index.ts';
 import { dayOf } from '../../daemon/lib/spend.ts';
 
+/** Turns of the event loop: queued work runs, nothing waits on a clock. */
+const turns = async (count = 100): Promise<void> => {
+  for (let at = 0; at < count; at += 1) await new Promise<void>(resolve => setImmediate(resolve));
+};
+
 const HEYGEN_KEY = 'heygen-test-key-0123456789';
 const MP4 = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 1, 2, 3, 4]);
 const CDN = 'https://resource2.heygen.ai/video/transcode/abc/output.mp4';
@@ -684,7 +689,7 @@ describe('the reservation is an upper bound, so the spend gates cannot be underc
     let open!: () => void;
     w.fake.cdnGate = new Promise<void>(resolve => (open = resolve));
     const checking = status(w, job);
-    await Bun.sleep(200);
+    await turns();
     // the fetch is in flight (held), yet the $2.415 the poll already knew is in the ledger
     expect(w.fake.to('resource2.heygen.ai')).toHaveLength(1);
     expect(net(w)).toBe(30 * PER_SECOND);
@@ -812,7 +817,7 @@ describe('avatar_video_status: the edges of the shared queue and the job file', 
     let open!: () => void;
     w.fake.cdnGate = new Promise<void>(resolve => (open = resolve));
     const asked = jobs.map(job => status(w, job));
-    await Bun.sleep(200);
+    await turns();
     // Two are coming down; two more wait for a place; two were turned away at once.
     expect(w.fake.to('resource2.heygen.ai')).toHaveLength(2);
     // Asking for one that is coming down is told so and starts no second fetch.

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { interact, mount } from '@ferretry/app/testing';
+import { mount } from '@ferretry/app/testing';
 import { ProxyTab } from '../../../app/features/proxy-tab.tsx';
 import { editedProxiesText, routeWords, secretNamesFor } from '../../../app/lib/proxies-config.ts';
+import { pageClock } from '../support/page-clock.ts';
 import { click, recordingClient, settle, typeInto } from './support.tsx';
 
 /** A secret reference as a file spells it. */
@@ -272,8 +273,10 @@ describe('Settings › Proxy', () => {
 
   const signIns = (calls: readonly { route: string }[]) =>
     calls.filter(call => call.route === 'POST /v1/proxies/:name/sign-in').length;
+  // The page's timers run on a hand-moved clock: the held add's wait costs no real time.
+  const clock = pageClock();
   const wait = async (ms: number): Promise<void> => {
-    await interact(async () => void (await new Promise(resolve => setTimeout(resolve, ms))));
+    await clock.wait(ms);
     await settle();
   };
 
