@@ -94,6 +94,34 @@ async function open(path: string): Promise<void> {
   await raw?.bringToFront();
 }
 
+/**
+ * A script changes the page's title with no navigation (Chrome sends no target event for it): the daemon's client must hear a record
+ * and the list then holds the new title, within a few seconds. An assertion of the first test, not a test of its own: a real Chrome
+ * test is the slowest kind, and this file already starts one.
+ */
+async function titleFollowsAScript(): Promise<void> {
+  const told: string[] = [];
+  client.onPageChanged(id => told.push(id));
+  await open('/retitle');
+  try {
+    // Each record the daemon hears is a reason to read the list: the title is right on one of them, or it never is.
+    const deadline = Date.now() + 2_900;
+    let heard = 0;
+    let title = '';
+    while (title !== 'second name' && Date.now() < deadline) {
+      await Bun.sleep(100);
+      // The list is read only when a record arrived since the last read, as the app does: the test never polls the title itself.
+      if (told.length === heard) continue;
+      heard = told.length;
+      title = (await client.location()).pages.find(each => each.id === pageId)?.title ?? '';
+    }
+    expect(title).toBe('second name');
+  } finally {
+    await client.closePage(pageId);
+    pageId = '';
+  }
+}
+
 describe('the live view’s first frame', () => {
   beforeAll(async () => {
     const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
@@ -104,6 +132,12 @@ describe('the live view’s first frame', () => {
       port: 0,
       fetch: request => {
         const path = new URL(request.url).pathname;
+        // A title a script sets with no navigation (Chrome sends no target event for it): "first name", then "second name".
+        if (path === '/retitle')
+          return new Response(
+            '<!doctype html><title>first name</title><script>setTimeout(() => { document.title = "second name"; }, 700)</script>',
+            { headers: { 'content-type': 'text/html' } },
+          );
         const field =
           path === '/secret'
             ? `<input id="secret" type="password"><script>document.querySelector('#secret').value=${JSON.stringify(SECRET)}</script>`
@@ -142,7 +176,7 @@ describe('the live view’s first frame', () => {
     if (root) await rm(root, { recursive: true, force: true });
   });
 
-  it('shows a still page at once, again after the screen is resized, and again after it navigates', async () => {
+  it('shows a still page at once, again after the screen is resized, and again after it navigates; and a script’s new title reaches the daemon', async () => {
     await open('/plain');
     const seen = viewer();
     await client.startScreencast(pageId, { width: 800, height: 600 }, seen.listener);
@@ -159,6 +193,7 @@ describe('the live view’s first frame', () => {
       await client.closePage(pageId);
       pageId = '';
     }
+    await titleFollowsAScript();
   }, 30_000);
 
   it('keeps a filled password field painted over in the first frame and in the one after a resize', async () => {
