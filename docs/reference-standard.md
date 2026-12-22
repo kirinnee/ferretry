@@ -367,7 +367,8 @@ that is not a listing proves nothing rather than promoting a path.
 **Surfaces have a third answer, and it is visible.** For every other family "we cannot prove it" and
 "it is not there" are the same answer, so both render as prose. For a surface they are not: the
 daemon's terminal listing for a session is a COMPLETE enumeration, so an id missing from it is proved
-gone — and so is the session's browser status (`GET /v1/ferrets/:ferretId/browser`) for pages, while the
+gone — but only by a read that STARTED AFTER a text named it (a list read before a shell opened does not know it, an event nobody
+heard is not proof, and a failed read proves nothing: all three stay prose) — and so is the session's browser status (`GET /v1/ferrets/:ferretId/browser`) for pages, while the
 browser is `running`, `stopping` or `stopped` (a stopped browser holds no pages: they end with it).
 While it is `starting` or in `error` its list proves nothing either way. A proved-closed surface renders as an inert tombstone (struck through, never a link) rather than
 as prose, because silently reprinting the token would leave the reader and the agent believing they
@@ -377,12 +378,20 @@ still share a shell. No listing at all still proves nothing, and stays prose.
 name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.skill` (Skills), `.terminal`
 (Terminals), `.browser` (Browsers) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 and for a proof that reads one thing per key, want) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
-proofs a machine provides in `useReferenceProofs` and spreads them into its one surface, so both readers, and code spans, prove
+proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
+through the same layer as the other five) and spreads them into its one surface, so both readers, and code spans, prove
 alike. A kind nobody provides stays prose. Two cost rules hold, and each has a test that counts:
 
 - **A read starts only for a text that holds its kind.** A reader asks for the reads its text needs (`useReferenceAnswers`), the
-  kinds in it are watched once however many texts hold them, and the last to leave gives the read back. A chat with no `&F12`,
-  `^A3`, `/skill`, `%terminal:` or `%browser:` in it asks its daemon nothing for them.
+  kinds in it are watched once however many texts hold them, and the last to leave gives the read back **after 30 seconds**, so a
+  reply being written (a new text every 150 ms) holds one read and its link never blinks to prose. A chat with no `&F12`, `^A3`,
+  `/skill`, `+project`, `%terminal:` or `%browser:` in it asks its daemon nothing for them. A read that only SHOWS a kind is quiet (no
+  passkey prompt); a click is not.
+- **Naming a thing the held list lacks costs one read, never one per message.** Every key the texts of one moment name shares ONE
+  read of that ferret's list (`want`); a key that read did not find is not asked for again until the owner reports a change or the
+  connection comes back (the bus has no memory: a feed that went live again reads every held list again), and until then it is
+  prose, never a tombstone. One change to one ask reads that ask and no other. Terminals sends `opened` from the one place a terminal is
+  made, so a shell a ferret just opened is a link before its first mention is read.
 - **A message draws again only when an answer it uses changed.** The surface keeps one identity, and each reader subscribes to the
   answers of its own tokens (a key made of them), so one task moving draws the messages that name it and no other.
 

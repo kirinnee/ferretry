@@ -4,13 +4,21 @@
  * reads), and a way to open the Skills tab.
  *
  * Per ferret, never per machine: another ferret's catalog says nothing about this one. The catalog is read while a text holding
- * a skill token is on screen (`watch`) and given back with the last such text. It has no change event, so a skill added or
- * removed after the read is not seen until the next read, which `open` makes first: a click asks the machine again and opens the
- * tab only if the skill is still listed there. A refused read proves nothing, and the token stays text.
+ * a skill token is on screen (`watch`, quietly: no passkey prompt for a read nobody asked for) and given back, a while after the
+ * last such text (`createReferenceAnswers` lingers). It has no change event, so a skill named that the held catalog lacks starts ONE
+ * new read (`want`, shared by every text of that moment), and a name that read did not find is not asked for again until the
+ * connection comes back. A skill is never "closed": a name no catalog holds is simply text. A click asks again first and opens
+ * the tab only if the skill is still listed there. A refused or failed read proves nothing.
  */
 
-import { requestSidePanel } from '@ferretry/app';
-import type { AppHookContext, AppHookProviders, ReferenceProof, ReferenceProofScope } from '@ferretry/app';
+import {
+  type AppHookContext,
+  type AppHookProviders,
+  createListedProof,
+  type ReferenceProof,
+  requestSidePanel,
+  whenFeedReturns,
+} from '@ferretry/app';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { SkillsEndpoints } from '../contract/index.ts';
 
@@ -24,54 +32,30 @@ export const skillProof = (
   showPanel: typeof requestSidePanel = requestSidePanel,
 ): ReferenceProof => {
   const api = endpointsClient(SkillsEndpoints, client);
-  const catalogs = new Map<string, ReadonlySet<string>>();
-  const watching = new Map<string, number>();
-  const listeners = new Set<() => void>();
-  const notify = (): void => {
-    for (const listener of [...listeners]) listener();
-  };
-  /** Reads one ferret's catalog; a refusal leaves what was known (nothing, the first time) untouched. */
-  const read = async (ferret: string): Promise<ReadonlySet<string> | undefined> => {
-    try {
-      const names = new Set((await api.forComposer({ params: { ferretId: ferret } })).skills.map(skill => skill.name));
-      catalogs.set(ferret, names);
-      notify();
-      return names;
-    } catch {
-      return undefined;
-    }
-  };
+  const listed = createListedProof<ReadonlySet<string>>({
+    read: async (ferret, quiet) =>
+      new Set(
+        (await api.forComposer({ params: { ferretId: ferret }, ...(quiet ? { quiet: true } : {}) })).skills.map(
+          skill => skill.name,
+        ),
+      ),
+    judge: (names, _ferret, key) => (names.has(key) ? 'open' : 'unknown'),
+    live: whenFeedReturns(client.feed),
+  });
   return {
     scope: 'ferret',
-    subscribe: listener => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+    subscribe: listed.subscribe,
+    watch: listed.watch,
+    want: listed.want,
+    prove: (key, scope) => {
+      const state = listed.state(key, scope);
+      return state === undefined ? undefined : { key, state };
     },
-    watch: (scope: ReferenceProofScope) => {
-      const ferret = scope.ferret;
-      if (ferret === undefined) return () => undefined;
-      const count = watching.get(ferret) ?? 0;
-      watching.set(ferret, count + 1);
-      if (count === 0) void read(ferret);
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        const left = (watching.get(ferret) ?? 1) - 1;
-        if (left > 0) return void watching.set(ferret, left);
-        watching.delete(ferret);
-        catalogs.delete(ferret);
-      };
-    },
-    prove: (key, scope) =>
-      scope.ferret !== undefined && catalogs.get(scope.ferret)?.has(key) === true
-        ? { key, state: 'open' as const }
-        : undefined,
     open: (key, scope) => {
       const ferret = scope.ferret;
       if (ferret === undefined) return;
       // The catalog moves without telling anyone: ask again, and open nothing for a skill that is gone.
-      void read(ferret).then(names => {
+      void listed.reread(scope).then(names => {
         if (names?.has(key) === true) showPanel({ daemon, ferret, panelId: SKILLS_PANEL });
       });
     },

@@ -13,8 +13,8 @@
  *   - `@file` .......... proved by Ferrets' file proof (`resolveFilePaths`: a folder listing through the daemon's file
  *     route, which the `filesystem` grant and the agent fence decide) AND only where Ferrets' `ferrets.file-open` hook
  *     gives an opener. A refused listing, a denied, ignored or escaping entry, or no hook leaves the path as prose.
- *   - `+project` ...... proved by Projects through the `conversation.reference-proof.project` hook (`@ferretry/app`'s
- *     `useProjectReferences`), on THIS daemon only; with no provider the token stays prose.
+ *   - `+project` ...... proved by Projects through the `conversation.reference-proof.project` hook, through the same shared layer as the
+ *     five kinds below (`useReferenceProofs`): a read starts only while a text holding `+x` is on screen.
  *   - `&task`, `^ask`, `/skill` and `$skill`, `%terminal:` and `%browser:` ... proved by THEIR OWNERS through the
  *     `conversation.reference-proof.<kind>` hooks on this daemon (`useReferenceProofs`, `proofs` below): Board, Agenda, Skills, Terminals
  *     and Browsers. A kind nobody provides stays prose, a read starts only while a text holding its kind is on screen, and a message
@@ -27,12 +27,7 @@
  * with. Every destination is in this daemon, so a reference cannot open another daemon's anything.
  */
 
-import {
-  createSurfaceReferenceResolver,
-  type ProjectReferenceProps,
-  type ReferenceProofs,
-  type ReferenceSurface,
-} from '@ferretry/app';
+import { createSurfaceReferenceResolver, type ReferenceProofs, type ReferenceSurface } from '@ferretry/app';
 import { type FerretsFileOpen, provedAgentReference, resolveFilePaths } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { fyRenderFences } from '../render/fences.tsx';
@@ -64,12 +59,6 @@ export interface ChatReferenceSurfaceOptions {
    * re-run their folder listings for a fleet change that left this ferret's folder alone.
    */
   readonly files?: ChatFileProof | undefined;
-  /**
-   * `+project`, proved by the owner of the project list through the `conversation.reference-proof.project` hook on THIS daemon
-   * ({@link useProjectReferences}). Absent: the token stays prose. The other kinds that hook family carries (task, agenda
-   * item, skill, terminal and page) are added here the same way, one spread each, as their providers land.
-   */
-  readonly projects?: ProjectReferenceProps | undefined;
 }
 
 /** The two props that prove and open an `@file`; a reader re-lists a folder whenever their identity changes. */
@@ -120,7 +109,6 @@ export function chatReferenceSurface(options: ChatReferenceSurfaceOptions): Refe
           },
         }),
     ...files,
-    ...options.projects,
     ...(options.proofs === undefined ? {} : { ...options.proofs.props, referenceAnswers: options.proofs.answers }),
     ...(onNavigate === undefined ? {} : { onNavigate }),
   };

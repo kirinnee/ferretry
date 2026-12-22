@@ -200,6 +200,8 @@ export interface MarkdownProps {
    * plain click is still taken by `onTaskOpen` after the task is proved again. Absent: the reference envelope.
    */
   readonly taskHref?: (id: string) => string | undefined;
+  /** Where a proved `^ask` points as an ordinary address (the item's own page), so a new tab or a middle click opens the item and not the chat again. */
+  readonly agendaHref?: (id: string) => string | undefined;
   /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
   readonly projectHref?: (handle: string) => string | undefined;
   /** Opens a proved project; the handle is the project's CURRENT one, proved again before this is called. */
@@ -429,6 +431,7 @@ export const Markdown = memo(function Markdown({
   resolveFilePaths,
   onTaskOpen,
   taskHref,
+  agendaHref,
   projectHref,
   onProjectOpen,
   onCodeReferenceOpen,
@@ -558,9 +561,11 @@ export const Markdown = memo(function Markdown({
       ? (agentPath(target) ?? referenceHref(target))
       : target.kind === 'task'
         ? (taskHref?.(target.id) ?? referenceHref(target))
-        : target.kind === 'project'
-          ? (projectHref?.(target.handle) ?? referenceHref(target))
-          : referenceHref(target);
+        : target.kind === 'attention'
+          ? (agendaHref?.(target.id) ?? referenceHref(target))
+          : target.kind === 'project'
+            ? (projectHref?.(target.handle) ?? referenceHref(target))
+            : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A

@@ -163,7 +163,7 @@ describe('a chat message and the owners’ proofs', () => {
     expect(world.task.events).toEqual(['watch']);
     expect(world.terminal.events).toEqual([]);
     await view.unmount();
-    expect(world.task.events).toEqual(['watch', 'release']);
+    expect(world.task.events).toEqual(['watch']);
   });
 
   it('200 messages: one ask moves and only the messages that name it are drawn again', async () => {

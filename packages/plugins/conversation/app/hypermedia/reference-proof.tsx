@@ -169,9 +169,11 @@ export function ReferenceProofProvider({ text, children }: { readonly text: stri
           ? (agentPath(target) ?? referenceHref(target))
           : target.kind === 'task'
             ? (surface.taskHref?.(target.id) ?? referenceHref(target))
-            : target.kind === 'project'
-              ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
-              : referenceHref(target),
+            : target.kind === 'attention'
+              ? (surface.agendaHref?.(target.id) ?? referenceHref(target))
+              : target.kind === 'project'
+                ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
+                : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
   }, [paths, screenHref, surface, answersKey]);

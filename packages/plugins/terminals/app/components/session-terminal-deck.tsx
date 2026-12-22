@@ -140,6 +140,15 @@ export interface TerminalDeckDependencies {
     scope: DaemonSessionScope,
     listener: (terminalId: string) => void,
   ): () => void;
+  /**
+   * "A shell of this session opened" (the daemon's `TerminalChanged` event, change `opened`); returns how to stop. The deck lists it at
+   * once instead of on its next 5 s poll, so a tab a chat link or a ferret reveals is there when asked for. Absent: the poll.
+   */
+  onTerminalOpened?(
+    daemon: DaemonConnection,
+    scope: DaemonSessionScope,
+    listener: (terminalId: string) => void,
+  ): () => void;
 }
 
 /** The parts of a deck's dependencies that are this browser's, not the daemon's: emulator, theme, dialogs, clipboard. */
@@ -753,6 +762,12 @@ export function SessionTerminalDeck({
       setLink(current => (current[terminalId] === 'ended' ? current : { ...current, [terminalId]: 'ended' }));
     });
   }, [connection, onTerminalEnded, scope]);
+
+  const onTerminalOpened = dependencies.onTerminalOpened;
+  useEffect(() => {
+    if (onTerminalOpened === undefined) return;
+    return onTerminalOpened(connection, scope, () => void refresh());
+  }, [connection, onTerminalOpened, scope, refresh]);
 
   const live = list?.terminals ?? [];
   const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];

@@ -12,7 +12,13 @@
  */
 
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import type { AppHookContext, AppHookProviders, ReferenceProof, ReferenceProofScope } from '@ferretry/app';
+import {
+  type AppHookContext,
+  type AppHookProviders,
+  type ReferenceProof,
+  type ReferenceProofScope,
+  whenFeedReturns,
+} from '@ferretry/app';
 import type { AgendaCall } from './lib/agenda-call.ts';
 import { askTargetPath } from './lib/agenda-link.ts';
 import { readAsk } from './lib/ask-find.ts';
@@ -24,7 +30,11 @@ const MOST_IDS = 500;
 type Held = { readonly there: true; readonly from: string | undefined } | { readonly there: false };
 
 interface ProofClient extends AgendaCall {
-  readonly subscribe?: (event: typeof AsksChangedV2, listener: () => void) => () => void;
+  readonly subscribe?: (
+    event: typeof AsksChangedV2,
+    listener: (change: { readonly ask?: string }) => void,
+  ) => () => void;
+  readonly feed?: Parameters<typeof whenFeedReturns>[0];
 }
 
 const ferretOf = (ask: {
@@ -37,33 +47,49 @@ const attentionProof = (client: ProofClient, daemon: string): ReferenceProof => 
   const held = new Map<string, Held>();
   const wanted = new Set<string>();
   const inFlight = new Set<string>();
+  /** An ask whose change arrived while it was being read: read once more when that read ends, never dropped. */
+  const dirty = new Set<string>();
   let watchers = 0;
   let off: (() => void) | undefined;
+  let offLive: (() => void) | undefined;
   const notify = (): void => {
     for (const listener of [...listeners]) listener();
   };
   const read = (id: string): void => {
-    if (inFlight.has(id)) return;
+    if (inFlight.has(id)) {
+      dirty.add(id);
+      return;
+    }
     inFlight.add(id);
+    const done = (): void => {
+      inFlight.delete(id);
+      if (dirty.delete(id) && wanted.has(id)) read(id);
+    };
     readAsk(client, id).then(
       ask => {
-        inFlight.delete(id);
-        const from = ferretOf(ask);
-        held.set(id, { there: true, from });
+        held.set(id, { there: true, from: ferretOf(ask) });
         notify();
+        done();
       },
-      () => {
-        inFlight.delete(id);
-        // A refusal and a missing ask say the same thing to a reader: nothing.
-        if (held.get(id)?.there !== false) {
+      (error: unknown) => {
+        // Only a missing ask (404) or a refusal (403) says "not there": a lost connection or a failing daemon keeps what was known.
+        const status = (error as { readonly status?: number } | undefined)?.status;
+        if ((status === 403 || status === 404) && held.get(id)?.there !== false) {
           held.set(id, { there: false });
           notify();
         }
+        done();
       },
     );
   };
-  const readAgain = (): void => {
+  const readAll = (): void => {
     for (const id of wanted) read(id);
+  };
+  /** One ask changed: read that ask when a text holds it. A change that names none is machine-wide: read what is held. */
+  const changed = (change: { readonly ask?: string } | undefined): void => {
+    const ask = change?.ask;
+    if (ask === undefined) readAll();
+    else if (wanted.has(ask)) read(ask);
   };
   return {
     scope: 'machine',
@@ -73,7 +99,11 @@ const attentionProof = (client: ProofClient, daemon: string): ReferenceProof => 
     },
     watch: () => {
       watchers += 1;
-      if (watchers === 1) off = client.subscribe?.(AsksChangedV2, readAgain);
+      if (watchers === 1) {
+        off = client.subscribe?.(AsksChangedV2, changed);
+        // The bus has no memory: when the feed comes live after being away, what it said meanwhile is read again.
+        offLive = whenFeedReturns(client.feed)(readAll);
+      }
       let released = false;
       return () => {
         if (released) return;
@@ -82,7 +112,10 @@ const attentionProof = (client: ProofClient, daemon: string): ReferenceProof => 
         if (watchers === 0) {
           off?.();
           off = undefined;
+          offLive?.();
+          offLive = undefined;
           wanted.clear();
+          dirty.clear();
         }
       };
     },

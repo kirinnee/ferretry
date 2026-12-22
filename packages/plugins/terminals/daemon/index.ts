@@ -549,8 +549,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     holders: async () => await service.holders().catch(translate),
     closeFinished: async trigger => await service.closeFinished(trigger).catch(translate),
     list: async ferret => await service.list(ferret).catch(translate),
-    create: async (ferret, input, openedBy) =>
-      await service
+    create: async (ferret, input, openedBy) => {
+      const created = await service
         .create(ferret, {
           title: input.title,
           cols: input.cols,
@@ -559,7 +559,12 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
           ...(input.folder === undefined ? {} : { folder: input.folder }),
           ...(openedBy === undefined ? {} : { openedBy }),
         })
-        .catch(translate),
+        .catch(translate);
+      // The ONE place a terminal is made (the route for a person or the CLI, the agent tool for a ferret): a chat that names this
+      // shell learns of it from here, never by guessing from a list it read before. A wake-up; the list is the truth.
+      kernel.events.publish(TerminalChanged, { ferret, terminal: created.id, change: 'opened' });
+      return created;
+    },
     get: async (ferret, terminalId) => await service.get(ferret, terminalId).catch(translate),
     rename: async (ferret, terminalId, title) => await service.rename(ferret, terminalId, title).catch(translate),
     close: async (ferret, terminalId, closedBy) =>

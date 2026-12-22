@@ -56,10 +56,14 @@ interface ProofToken {
   readonly key: string;
 }
 
-const TOKEN_CACHE_LIMIT = 1000;
+/** What the token cache may hold, in CHARACTERS of text (a growing draft is a new text at every piece, so a count would let it push the transcript out). */
+const TOKEN_CACHE_CHARS = 200_000;
+/** A text longer than this is read each time rather than remembered: it is still arriving, or too long to be worth a place. */
+const TOKEN_CACHE_LONGEST = 8_000;
 
 /** The proof tokens of a text, remembered: `keyFor` runs once per reader per change, and a transcript is hundreds of texts. */
 const tokenCache = new Map<string, readonly ProofToken[]>();
+let tokenCacheChars = 0;
 
 const tokensOf = (text: string): readonly ProofToken[] => {
   const known = tokenCache.get(text);
@@ -68,17 +72,41 @@ const tokensOf = (text: string): readonly ProofToken[] => {
     const token = proofTokenOf(match.reference);
     return token === undefined ? [] : [token];
   });
-  if (tokenCache.size >= TOKEN_CACHE_LIMIT) tokenCache.delete(tokenCache.keys().next().value as string);
+  if (text.length > TOKEN_CACHE_LONGEST) return tokens;
+  while (tokenCacheChars + text.length > TOKEN_CACHE_CHARS && tokenCache.size > 0) {
+    const oldest = tokenCache.keys().next().value as string;
+    tokenCache.delete(oldest);
+    tokenCacheChars -= oldest.length;
+  }
   tokenCache.set(text, tokens);
+  tokenCacheChars += text.length;
   return tokens;
 };
 
+/** How long a kind stays watched after the last text holding it left: a reply being written replaces its text at every piece. */
+export const REFERENCE_LINGER_MS = 30_000;
+
+/** The timers a linger runs on; a test hands its own so nothing waits. */
+export interface ReferenceTimers {
+  readonly set: (run: () => void, ms: number) => unknown;
+  readonly clear: (handle: unknown) => void;
+}
+
+const REAL_TIMERS: ReferenceTimers = {
+  set: (run, ms) => setTimeout(run, ms),
+  clear: handle => clearTimeout(handle as never),
+};
+
 /** The answers of `proofs` for one ferret on one machine. Build once per proof set; the object is stable. */
-export function createReferenceAnswers(proofs: ReferenceProofSet, ferret: string | undefined): ReferenceAnswers {
+export function createReferenceAnswers(
+  proofs: ReferenceProofSet,
+  ferret: string | undefined,
+  timers: ReferenceTimers = REAL_TIMERS,
+): ReferenceAnswers {
   const scope: ReferenceProofScope = { ferret };
   const listeners = new Set<() => void>();
   let stop: (() => void) | undefined;
-  const watching = new Map<ReferenceProofKind, { count: number; release: () => void }>();
+  const watching = new Map<ReferenceProofKind, { count: number; release: () => void; timer?: unknown }>();
 
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener);
@@ -125,7 +153,11 @@ export function createReferenceAnswers(proofs: ReferenceProofSet, ferret: string
       if (proof === undefined) continue;
       const open = watching.get(kind);
       if (open === undefined) watching.set(kind, { count: 1, release: proof.watch(scope) });
-      else open.count += 1;
+      else {
+        if (open.timer !== undefined) timers.clear(open.timer);
+        delete open.timer;
+        open.count += 1;
+      }
       held.push(kind);
       proof.want?.([...keys], scope);
     }
@@ -137,10 +169,13 @@ export function createReferenceAnswers(proofs: ReferenceProofSet, ferret: string
         const open = watching.get(kind);
         if (open === undefined) continue;
         open.count -= 1;
-        if (open.count <= 0) {
+        if (open.count > 0) continue;
+        // The last text left: keep the read a while, so the next piece of a reply being written finds it still there.
+        open.timer = timers.set(() => {
+          if (watching.get(kind) !== open) return;
           watching.delete(kind);
           open.release();
-        }
+        }, REFERENCE_LINGER_MS);
       }
     };
   };

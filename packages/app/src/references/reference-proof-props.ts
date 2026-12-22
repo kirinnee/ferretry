@@ -11,6 +11,8 @@
  *   - `task` ....... machine-wide; opens the task's board page (an address, so a middle click works too).
  *   - `attention` .. machine-wide (an ask's id is unique on its machine); opens the item's own page, under this ferret's chat.
  *   - `skill` ...... per ferret; no address, the provider opens the Skills tab.
+ *   - `project` ... machine-wide; opens the project's page; an old alias as typed answers the CURRENT handle, and an archived one still links.
+
  *   - `terminal` and `browser` .. per ferret, two proofs combined into the one surface answer: open, proved closed (a
  *     tombstone), or no evidence (plain text). The provider opens that tab.
  */
@@ -33,7 +35,11 @@ export type ReferenceProofProps = Pick<
   | 'taskHref'
   | 'onTaskOpen'
   | 'agendaReferenceResolver'
+  | 'agendaHref'
   | 'onAgendaOpen'
+  | 'projectReferenceResolver'
+  | 'projectHref'
+  | 'onProjectOpen'
   | 'skillReferenceResolver'
   | 'onSkillOpen'
   | 'surfaceReferenceResolver'
@@ -84,7 +90,26 @@ export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceP
   }
   if (proofs.attention !== undefined) {
     props.agendaReferenceResolver = id => provedBy('attention', id) !== undefined;
+    props.agendaHref = id => {
+      const proved = provedBy('attention', id);
+      return proved?.proof.href?.(proved.key, scope);
+    };
     props.onAgendaOpen = (id, opener) => open('attention', id, opener);
+  }
+  if (proofs.project !== undefined) {
+    // The project's CURRENT handle answers an old alias as typed, and an archived project is still a link (it says so).
+    props.projectReferenceResolver = handle => {
+      const proved = provedBy('project', handle);
+      const answer = proofs.project?.prove(handle, scope);
+      return proved === undefined || answer === undefined
+        ? null
+        : { handle: proved.key, archived: answer.state === 'archived' };
+    };
+    props.projectHref = handle => {
+      const proved = provedBy('project', handle);
+      return proved?.proof.href?.(proved.key, scope);
+    };
+    props.onProjectOpen = (handle, opener) => open('project', handle, opener);
   }
   if (proofs.skill !== undefined) {
     props.skillReferenceResolver = name => provedBy('skill', name) !== undefined;
@@ -117,7 +142,7 @@ export interface ReferenceProofs {
 const providedProof = (value: unknown): ReferenceProof | undefined => (isReferenceProof(value) ? value : undefined);
 
 /**
- * The proofs `daemon` provides for task, ask, skill, terminal and page tokens, as one stable surface fragment for `ferret`.
+ * The proofs `daemon` provides for task, ask, skill, project, terminal and page tokens, as one stable surface fragment for `ferret`.
  * Nothing is read here: a provider's read starts when a text holding its kind is on screen (`useReferenceAnswers`). A kind nobody
  * provides on that machine (not installed, paused, two providers) has no props, so its tokens stay text.
  */
@@ -129,6 +154,7 @@ export function useReferenceProofs(
   const task = providedProof(useAppHook(daemon, referenceProofHookName('task')));
   const attention = providedProof(useAppHook(daemon, referenceProofHookName('attention')));
   const skill = providedProof(useAppHook(daemon, referenceProofHookName('skill')));
+  const project = providedProof(useAppHook(daemon, referenceProofHookName('project')));
   const terminal = providedProof(useAppHook(daemon, referenceProofHookName('terminal')));
   const browser = providedProof(useAppHook(daemon, referenceProofHookName('browser')));
   return useMemo(() => {
@@ -136,6 +162,7 @@ export function useReferenceProofs(
       ...(task === undefined ? {} : { task }),
       ...(attention === undefined ? {} : { attention }),
       ...(skill === undefined ? {} : { skill }),
+      ...(project === undefined ? {} : { project }),
       ...(terminal === undefined ? {} : { terminal }),
       ...(browser === undefined ? {} : { browser }),
     };
@@ -143,5 +170,5 @@ export function useReferenceProofs(
       props: referenceProofProps({ daemonId: daemon ?? '', ferret, proofs, onNavigate }),
       answers: createReferenceAnswers(proofs, ferret),
     };
-  }, [daemon, ferret, onNavigate, task, attention, skill, terminal, browser]);
+  }, [daemon, ferret, onNavigate, task, attention, skill, project, terminal, browser]);
 }

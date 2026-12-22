@@ -48,7 +48,8 @@ describe('useReferenceProofs', () => {
     const release = got?.answers.demand('see &F12');
     expect(events).toEqual(['watch']);
     release?.();
-    expect(events).toEqual(['watch', 'release']);
+    // The read lingers after the last text goes (reference-linger.test.ts): a reply being written replaces its text at each piece.
+    expect(events).toEqual(['watch']);
   });
 
   test('with no provider at all the props are empty and a text asks nothing', async () => {

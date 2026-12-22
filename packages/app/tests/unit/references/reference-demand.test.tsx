@@ -55,10 +55,20 @@ const fakeProof = (initial: Record<string, ReferenceProofAnswer['state']>, href?
   };
 };
 
+/** A timer that runs at once: the linger has its own tests. */
+const immediate = (run: () => void): number => {
+  run();
+  return 0;
+};
+
 describe('createReferenceAnswers: a read starts only for a text that holds its kind', () => {
   test('a text with no token of the kind starts nothing; the first that has one starts one read; the last to leave gives it back', () => {
     const board = fakeProof({ F1: 'open' });
-    const answers = createReferenceAnswers({ task: board.proof }, 'f1');
+    // The linger has its own tests (reference-linger.test.ts): here the last text gives the read back at once.
+    const answers = createReferenceAnswers({ task: board.proof }, 'f1', {
+      set: immediate,
+      clear: () => undefined,
+    });
     const none = answers.demand('hello there, nothing to link');
     expect(board.events).toEqual([]);
     const first = answers.demand('see &F1');
