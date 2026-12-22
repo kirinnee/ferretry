@@ -8,7 +8,6 @@ import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 
 const ROUTE = 'GET /v1/ferrets/:ferretId/time';
-const HOUR = 3_600_000;
 const clock = pageClock();
 startClosed();
 

@@ -168,11 +168,12 @@ contract for each page:
   are counted, and says nothing of the model when the model is left out. Choosing a row dims the other bars only while its row can be
   seen and undone: leaving the kind out or hiding the list clears it.
 - **Colours and form.** No kind of time uses `--accent`. Idle is `--fg-soft` and "Nothing recorded" is `--border-strong`, and both
-  are drawn HOLLOW (an outline, never filled) in every theme, so the difference is a form and not only a colour.
+  are drawn HOLLOW (an outline, never filled; idle solid, nothing recorded dashed) in every theme, so the difference is a form and not only a colour.
   `tests/unit/app/time-kind-colours.test.ts` resolves every kind in every palette and both schemes (the colours of the palette; one
   style is read, because a style changes shapes and type, not the colours of the palette) and fails when two kinds are closer than
-  0.04 in OKLab distance, or when a hollow kind is closer than 0.08 to a kind of work. Measured: the nearest hollow-against-work
-  pair is 0.084 and the nearest pair of work colours is 0.059.
+  0.04 in OKLab distance, or when a hollow kind is closer than 0.08 to a kind of work (the two hollow kinds, idle and "Nothing recorded",
+  may be as close as 0.02 because one outline is solid and the other dashed). Measured over every palette and mode: the nearest hollow-against-work
+  pair is 0.082, the nearest pair of work colours is 0.059 and the two hollow kinds are at least 0.028 apart.
 - **A failed command** is told at the end of the plain closed line ("…, 1 failed"): it is a normal part of a ferret's day, so it
   does not shout. `summaryTone: 'problem'` of the fold part (the closed line in the problem colour, with a mark) is kept for real
   problems.
