@@ -242,9 +242,49 @@ offered); **one plugin reads the lane** (Devices today).
   **A ferret is not admitted yet**: a ferret credential holds no grants, so a route open to it would drive a phone with no `device` grant at all.
   The agent door is the agent tools of the design's build order, behind the owner's "what agents may control" switch; the take-over rule for an
   agent is built and tested for them.
-- **Declared gaps.** A picture cannot be masked: test accounts only, until hiding is designed (the design page says so). Nothing yet draws the
-  stream (the app tab is its own piece) or answers the worker's side (the Android and Apple drivers are theirs): the contract and a fake worker
-  over a real link are what is proved.
+- **Declared gaps.** A picture cannot be masked: test accounts only, until hiding is designed (the design page says so). The worker answers this side for Android ([The phones lane on the worker](#the-phones-lane-on-the-worker)); Apple is not served yet.
+
+## The phones lane on the worker
+
+`packages/plugins/remotes/agent/phones/` is what `fyw run` does with the `phones` lane. `phoneLane` (the one composition `main.ts` and the
+integration proof both call) serves it for the drivers the hello **offered** on that link (a worker that offered no `android` never
+touches `adb` for the daemon). **The worker keeps its own rules and does not trust the daemon.**
+
+- **What is listed.** Only phones that are **running and ready** (for Android: `adb devices -l` says `device` and `wm size` answers). A
+  stopped emulator is not listed; starting one from the app is a declared gap, and the empty panel says what to start on the worker. The
+  list is looked at again every 10 s and sent **only when it changed**. A phone's name is cleaned (control, format and line-separator
+  characters become a space; cut to 64) before it is encoded, because the channel's reader fails closed on a bad label.
+- **Only what this link opened.** Capture, touch, keys, text and the tree are done only for a phone the worker listed **and** this link
+  opened. A phone never opened is never captured, touched or read, whatever the daemon sends. `open` answers inside the daemon's 10 s
+  (the worker's own limit is 8 s) with yes or the driver's one sentence. When the link or the lane ends, every capture stops, every waiting
+  act is dropped and every open phone is forgotten: nothing survives into the next link.
+- **Everything is bounded.** One capture at a time per phone; a new picture only after the last one has left the lane (newest wins, never
+  a queue of pictures); an unchanged screen is not sent again; input runs in order, one act at a time per phone, in a queue of 8 (typed
+  characters waiting together are one `text`), and when it is full the **newest** act is dropped and one line says so. No typed text and no
+  position is ever logged. A phone whose screenshots fail three times in a row is `ended` for that phone only; the other phones and the
+  browsers on the same link go on. A frame the daemon sends that the channel cannot read, or a lane that ends while the link is up,
+  is a link fault (the loop dials again), exactly as for the `processes` lane.
+- **Pictures.** A driver returns a PNG (at most 16 MiB). The worker reads the PNG's own header first (signature, then width and height) and
+  refuses anything that is not a PNG, has a side over 8192 or holds more than 8 megapixels, **before any decoder sees a byte**; then
+  `Bun.Image` (statically linked into the pinned Bun, so the compiled `fyw` needs nothing installed beside it) makes the JPEG the channel
+  carries (quality 70, stepping down to fit 1 MiB, halved as a last resort), one decode at a time. A broken, cut-off or giant PNG is one
+  sentence for that picture; the link and the worker live on. **Phone bytes are decoded inside the process that holds the device key**
+  (the security review judges that). A 1440 x 3120 screen of photographs (a 12 MB PNG) becomes about 0.4 MB in 60 ms.
+- **Touch.** Pointer 0 only. A `down` and `up` close together with little movement (24 px) is a **tap** at the down point; held 0.5 s or
+  more it is a **long press** for the time it was held; otherwise a **swipe** from the down point to the lift point over the real time,
+  held to what the drivers accept (10 ms to 5 s). Other pointers are ignored. **Pinch is a declared gap.**
+- **Buttons are named once.** `contract/abilities.ts` says, per kind of phone, which keys a driver presses, whether it can type, read the
+  tree and what touch it takes; a driver's key table is **typed** over it, so a key named there that a driver cannot press does not compile,
+  and `KEY_REASONS` gives every key a kind cannot press the sentence a person reads. The app draws such a button **greyed with that
+  reason**. Android presses Back, Home, Recents, Enter and Backspace (Android's `delete`); Rotate, Shake, Crown and Side are not offered
+  (no `adb` command that is safe to press for Rotate; the others do not exist on Android).
+- **The text tree.** Rows are `ref, role, label, bounds, actions`; **`bounds` is `[x, y, width, height]` in the picture's own pixels**
+  (a corner and a size, never two corners; Android's `[l,t][r,b]` is converted). Labels are cleaned and cut like names, at most 500 rows,
+  and the whole message is cut to fit 64 KiB (a tree is read from the top).
+- **Proof.** Unit tests of the worker's parts and a **real-daemon integration test** (`packages/plugins/devices/tests/integration/worker-phones.test.ts`:
+  the real Remotes and Devices plugins, the real phones lane of the worker, `androidSystem` running real programs, only `adb` a small shell
+  script that records its argv). **Not proved on a real emulator or phone** until the proof run on GitHub's runner (below); **Apple is
+  not proved on a Mac**.
 
 ## Key rotation
 
@@ -286,9 +326,7 @@ emulator (a size-capped file the daemon sent, written to a private temporary fil
   the hello also offered, and is listed by `GET /v1/remotes`.
 - **Where the tools are:** `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) when set, otherwise `adb` and `emulator` on PATH.
 
-Not yet: nothing asks the Android driver to do anything (see the gaps). The phone-screen surface that
-calls it, and the VM runbook, are their own pieces. **Not exercised against a real adb**: the unit tests use a fake that records argv;
-a check on the EC2 Android VM is still to do.
+The phones lane asks it to do all of the above for the phone tab ([next section](#the-phones-lane-on-the-worker)); a phone is listed only while it is running and ready. **Not exercised against a real adb** by the unit tests (a fake that records argv); the integration test runs real programs standing in for `adb`; a real emulator is the proof run below.
 
 ## The Apple driver (the worker's half)
 
@@ -308,14 +346,15 @@ a check on the EC2 Android VM is still to do.
   worker) offers none of the three. `idb` is needed only to tap and read the tree: without it those calls are a sentence naming what to
   install, while pictures and boot still work.
 
-Not yet: nothing asks the driver to do anything over the bus. **No hardware check — the Mac mini is not here yet**: the unit tests use
+Not yet: **the phones lane does not serve Apple simulators** (Android first); the driver is not asked to do anything over the bus. **No hardware check — the Mac mini is not here yet**: the unit tests use
 fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all` shape are still to be confirmed on a Mac.
 
 ## Declared gaps
 
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
-- **`fyw run` reads the `processes` lane only.** The worker's browser driver serves the `processes` lane; the `phones` lane's bytes are dropped by the worker until its android and Apple drivers read them (a lane nobody listens on drops its bytes, which is not a fault). When FT-4 puts the bus on the link, a lane becomes one of its methods rather than a second reader of the same bytes.
+- **`fyw run` serves Android phones on the `phones` lane; Apple simulators are not served yet.** The `phones` lane of a worker that offers `ios`, `ipados` or `watchos` is still unread (a lane nobody listens on drops its bytes, which is not a fault).
+- **Phones: what is not done.** Pinch and any second finger; Rotate, Shake and Crown (greyed with a reason); starting an emulator or simulator from the app (a phone is listed only while it is running); typing anything but plain keyboard characters on Android; a phone whose size changes by rotation keeps its listed size until its next picture.
 - **The browser program must be installed on the worker.** `fyw` runs `fyd-browser-worker --host` (found by `FYW_BROWSER_PROGRAM`, beside
   `fyw`, or on the PATH); a machine without it does not offer `browser` and says why in the log. The release channels that ship `fyw` do not
   yet put the browser program beside it. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).

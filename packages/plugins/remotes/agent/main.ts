@@ -137,7 +137,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
           },
           say: line => console.log(line),
         }),
-      servePhones: phoneLane({ android, timer, now: Date.now, say: line => console.log(line) }),
+      servePhones: phoneLane({ environment: env, timer, now: Date.now, say: line => console.log(line) }),
       serve: pipe =>
         serveBrowserChannels(
           {

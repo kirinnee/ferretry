@@ -1,11 +1,13 @@
 import type { ByteLink, RemoteCapability } from '../../contract/index.ts';
-import type { createAndroidDriver } from '../drivers/android/driver.ts';
+import { createAndroidDriver } from '../drivers/android/driver.ts';
+import { androidSystem } from '../drivers/android/system.ts';
 import { androidBackend } from './android.ts';
 import type { PhoneBackend } from './backend.ts';
 import { servePhones } from './serve.ts';
 
 export interface PhoneLanePorts {
-  readonly android: ReturnType<typeof createAndroidDriver>;
+  /** Where the Android SDK is (`ANDROID_HOME`), as `fyw run` read it. */
+  readonly environment: Readonly<Record<string, string | undefined>>;
   readonly timer: (delayMs: number, run: () => void) => () => void;
   readonly now: () => number;
   readonly say: (line: string) => void;
@@ -18,7 +20,8 @@ export interface PhoneLanePorts {
 export function phoneLane(ports: PhoneLanePorts): (lane: ByteLink, offers: readonly RemoteCapability[]) => () => void {
   return (lane, offers) => {
     const backends: PhoneBackend[] = [];
-    if (offers.includes('android')) backends.push(androidBackend(ports.android));
+    if (offers.includes('android'))
+      backends.push(androidBackend(createAndroidDriver(androidSystem(ports.environment))));
     return servePhones({ backends, offers, timer: ports.timer, now: ports.now, say: ports.say }, lane);
   };
 }
