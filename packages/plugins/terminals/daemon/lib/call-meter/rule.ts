@@ -152,9 +152,10 @@ function judgeClaude(call: Heard, end: number, shells: readonly Heard[], all: re
   if (mine.length === 0) return unseen(end - call.start);
   if (mine.length > 1) return shared('2');
   const leader = mine[0] as Leader;
-  // A call heard beside this one that has not said when it began yet may own the same leader: wait for it.
+  // A call written before this one's command began (however long before: it may have waited in a queue) that has not said when
+  // it began yet may own the same leader: wait for it.
   const beside = shells.filter(
-    o => o.id !== call.id && o.mode === 'stamped' && Math.abs(o.start - call.start) <= AFTER_MS + BEFORE_MS,
+    o => o.id !== call.id && o.mode === 'stamped' && o.start <= at + START_W_MS + START_BEFORE_MS,
   );
   if (beside.some(o => o.startedAt === undefined && o.end === undefined)) return { wait: true };
   if (beside.some(o => o.startedAt !== undefined && inW(leader, o.startedAt))) return shared('3');
