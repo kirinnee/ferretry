@@ -11,7 +11,11 @@
     },
     {
       "name": "conversation-voice",
-      "prefixes": ["packages/plugins/conversation/", "packages/plugins/voice/"]
+      "prefixes": [
+        "packages/plugins/conversation/",
+        "packages/plugins/voice/",
+        "packages/core/mailbox/tests/unit/attempts/tracker-proof-gate.test.ts"
+      ]
     },
     {
       "name": "kernel",
