@@ -47,10 +47,10 @@ describe('stall-watch: one file may not run forever', () => {
     const command = [
       'bash',
       '-c',
-      'for f in a b c d e; do echo "packages/$f.test.ts:"; echo \'(pass) one\'; sleep 0.5; done',
+      'for f in a b c d e f g; do echo "packages/$f.test.ts:"; echo \'(pass) one\'; sleep 0.5; done',
     ];
-    // Five files of half a second each run 2.5 s in all: past the 1 s cap, so only a clock restarted per file lets it end 0.
-    const result = await run({ FY_TEST_FILE_SECONDS: '1' }, command);
+    // Seven files of half a second each run 3.5 s in all: past the 2 s cap by more than a 1 s tick, so only a clock restarted per file lets it end 0.
+    const result = await run({ FY_TEST_FILE_SECONDS: '2' }, command);
     expect(result.code).toBe(0);
   });
 
