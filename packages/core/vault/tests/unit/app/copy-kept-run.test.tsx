@@ -13,7 +13,9 @@ import {
   scripted,
   stepUp,
 } from '../../support/app/copy-fixtures.ts';
-import { buttonByText, click, openPanel, q, settle } from '../../support/app/copy-world.tsx';
+import { buttonByText, click, openPanel, q, settle, onFixtureClock } from '../../support/app/copy-world.tsx';
+
+onFixtureClock();
 
 /** A copy closed while it was being saved, then opened again: what it says must not depend on a new read of this machine's accounts. */
 
