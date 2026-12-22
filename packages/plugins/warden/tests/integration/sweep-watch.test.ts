@@ -66,7 +66,9 @@ describe('a hung sweep, through the wiring', () => {
       await w.settle();
     }
     const notices = await daemonNotices(w.asks);
-    should(notices.map(each => each.key)).eql([SWEEP_STUCK_REF]);
+    // ONE notice for the hang, keyed by its episode under the ref (Asks' raise-once): the ref, the run's start, the sweeps completed.
+    should(notices).have.length(1);
+    should(notices[0]?.key).match(new RegExp(`^${SWEEP_STUCK_REF}:\\d+\\.0$`, 'u'));
     w.disarm();
   });
 
