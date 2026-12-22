@@ -25,7 +25,7 @@ export const MAX_NODES = 8;
 /** A node under this share of all the time is too thin to carry a label: it joins "N more" (a lone one stays, it is not worth a "1 more"). */
 export const MIN_SHARE = 0.03;
 
-export const COLUMN_WORDS = ['Ferrets', 'Kind of work', 'Command or tool', 'Program'] as const;
+export const COLUMN_WORDS = ['Ferrets', 'Kind of work', 'Type of command', 'Program or tool'] as const;
 
 export interface SankeyNode {
   readonly id: string;
@@ -41,11 +41,19 @@ export interface SankeyNode {
   readonly waiting: boolean;
   /** Over a pack: the time of each ferret that went through it, largest first. Absent over one ferret and on a "N more" node. */
   readonly byFerret?: readonly { readonly name: string; readonly ms: number }[];
+  /** An invisible place in the third column for a flow with no type to say: it keeps the room free, so no flow lies on another node. */
+  readonly through?: true;
 }
 
 export interface SankeyLink {
   readonly from: string;
   readonly to: string;
+  readonly ms: number;
+}
+
+/** One kind of cell: the nodes it passes through (as drawn) and its time. What a followed node or flow lights is added up from these. */
+export interface SankeyCell {
+  readonly path: readonly string[];
   readonly ms: number;
 }
 
@@ -55,6 +63,7 @@ export interface SankeyGraph {
   /** The heading of each drawn column. */
   readonly words: readonly string[];
   readonly links: readonly SankeyLink[];
+  readonly cells: readonly SankeyCell[];
   readonly total: number;
   /** What the filters left out, by name, largest first: only what has time, never a "0 s". */
   readonly leftOut: readonly { readonly name: string; readonly ms: number }[];
@@ -71,41 +80,60 @@ export interface SankeyInput {
   readonly rows: readonly TimeBreakdownRow[];
 }
 
-/** The shell tool's name says nothing the program does not; a non-shell tool is its own second-level word. */
+/** The shell tool's name says nothing the program does not; a non-shell tool is its own last-column word. */
 const SHELL_TOOL = /^(bash|shell|exec_command|local_shell|exec)$/i;
 
-function pathOf(
-  row: TimeBreakdownRow,
-  ferret: { id: string; name: string },
-): readonly { id: string; name: string; kind?: TimeKind }[] {
-  const kindNode = { id: `k:${row.kind}`, name: KIND_WORD[row.kind], kind: row.kind };
-  if (row.other === true) return [ferret, kindNode, { id: `w:${row.kind}:other`, name: 'Other names', kind: row.kind }];
-  const what =
-    row.command !== undefined
-      ? { id: `w:${row.kind}:c:${row.command}`, name: commandWord(row.command), kind: row.kind }
-      : row.tool === undefined
-        ? undefined
-        : {
-            id: `w:${row.kind}:${SHELL_TOOL.test(row.tool) ? 'shell' : `t:${row.tool}`}`,
-            name: SHELL_TOOL.test(row.tool) ? 'Commands' : row.tool,
-            kind: row.kind,
-          };
-  if (what === undefined) return [ferret, kindNode];
-  // a file name under Edit or Read is not a program, and a program that says what its command already says is drawn once
-  const target = programOf(row, what.name);
-  const program = target === undefined ? undefined : { id: `p:${what.id}:${target}`, name: target, kind: row.kind };
-  // a word that is the kind's own word is not said twice ("Waiting for CI" > "Waiting for CI" > gh): the program takes its place
-  if (what.name === KIND_WORD[row.kind])
-    return program === undefined ? [ferret, kindNode] : [ferret, kindNode, program];
-  return program === undefined ? [ferret, kindNode, what] : [ferret, kindNode, what, program];
+/** Commands whose word is no type of command: it is a program's name (`git`) or only repeats what its kind says (`ci`, `sleep`). */
+const NO_TYPE: ReadonlySet<string> = new Set(['git', 'ci', 'sleep', 'ferret']);
+
+/** Whether `words` already says `name` (a whole word of it, in any case): "Waiting in a sleep" says `sleep`. */
+const says = (words: string, name: string): boolean =>
+  words
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .includes(name.toLowerCase());
+
+interface Step {
+  readonly id: string;
+  readonly name: string;
+  readonly kind?: TimeKind;
+  /** The invisible place a flow with no type passes in the third column. */
+  readonly through?: true;
+}
+
+/**
+ * The path of a row, in columns: the ferret, the kind of work, a TYPE of command (Tests, Type check) and, last, the PROGRAM or tool
+ * (bun, gh, Edit). A flow with no type to say (gh under Waiting for CI, git, Edit) passes the third column in a place of its own
+ * that is not drawn; a type that only repeats its kind ends the flow at the kind. Programs and tools are always the last column.
+ */
+function pathOf(row: TimeBreakdownRow, ferret: { id: string; name: string }): readonly Step[] {
+  const kindNode: Step = { id: `k:${row.kind}`, name: KIND_WORD[row.kind], kind: row.kind };
+  const last = (name: string): Step => ({ id: `p:${row.kind}:${name}`, name, kind: row.kind });
+  const straight = (name: string): readonly Step[] => {
+    const to = last(name);
+    return [ferret, kindNode, { id: `t:${to.id}`, name: '', kind: row.kind, through: true }, to];
+  };
+  const typed = (typeId: string, typeName: string, program: string | undefined): readonly Step[] => {
+    const type: Step = { id: `w:${row.kind}:${typeId}`, name: typeName, kind: row.kind };
+    return program === undefined ? [ferret, kindNode, type] : [ferret, kindNode, type, last(program)];
+  };
+  if (row.other === true) return straight('Other names');
+  if (row.command !== undefined) {
+    if (NO_TYPE.has(row.command)) {
+      const name = row.target ?? (row.command === 'git' ? 'git' : undefined);
+      return name === undefined || says(KIND_WORD[row.kind], name) ? [ferret, kindNode] : straight(name);
+    }
+    const word = commandWord(row.command);
+    return typed(`c:${row.command}`, word, programOf(row, word));
+  }
+  if (row.tool === undefined) return [ferret, kindNode];
+  if (SHELL_TOOL.test(row.tool)) return typed('shell', 'Commands', programOf(row, 'Commands'));
+  return straight(row.tool);
 }
 
 /** The path of a row as drawn: over one ferret the first step (the ferret) is not drawn. */
-const stepsOf = (
-  row: TimeBreakdownRow,
-  ferret: { id: string; name: string },
-  single: boolean,
-): readonly { id: string; name: string; kind?: TimeKind }[] => pathOf(row, ferret).slice(single ? 1 : 0);
+const stepsOf = (row: TimeBreakdownRow, ferret: { id: string; name: string }, single: boolean): readonly Step[] =>
+  pathOf(row, ferret).slice(single ? 1 : 0);
 
 /** What the filters left out, by name: a kind by its words, a command (of a kind that is shown) by its word. Only what has time. */
 function leftOutOf(rows: ReadonlyMap<string, number>): SankeyGraph['leftOut'] {
@@ -114,6 +142,9 @@ function leftOutOf(rows: ReadonlyMap<string, number>): SankeyGraph['leftOut'] {
     .map(([name, ms]) => ({ name, ms }))
     .sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
 }
+
+const byTime = <T extends { ms: number; name: string; id: string }>(a: T, b: T): number =>
+  b.ms - a.ms || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 
 /** The graph of the cells, the filters applied, at most {@link MAX_NODES} a column unless `open` says a column is open. */
 export function buildSankey(
@@ -130,11 +161,15 @@ export function buildSankey(
     out: number;
     waitingMs: number;
     ferrets: Map<string, number>;
+    through: boolean;
+    /** On a through node: the last-column node its flow goes on to. */
+    onto: string | undefined;
   };
   const single = inputs.length === 1;
   const shift = single ? 1 : 0;
   const nodes = new Map<string, Draft>();
   const links = new Map<string, { from: string; to: string; ms: number }>();
+  const raw = new Map<string, { path: string[]; ms: number }>();
   const names = new Map<string, string>();
   const out = new Map<string, number>();
   let total = 0;
@@ -152,6 +187,10 @@ export function buildSankey(
       if (row.ms <= 0) continue;
       total += row.ms;
       const path = stepsOf(row, ferret, single);
+      const key = path.map(step => step.id).join('>');
+      const cell = raw.get(key) ?? { path: path.map(step => step.id), ms: 0 };
+      cell.ms += row.ms;
+      raw.set(key, cell);
       path.forEach((step, index) => {
         const column = (index + shift) as 0 | 1 | 2 | 3;
         const draft = nodes.get(step.id) ?? {
@@ -163,6 +202,8 @@ export function buildSankey(
           out: 0,
           waitingMs: 0,
           ferrets: new Map<string, number>(),
+          through: step.through === true,
+          onto: step.through === true ? path[index + 1]?.id : undefined,
         };
         draft.ms += row.ms;
         if (row.waiting) draft.waitingMs += row.ms;
@@ -171,10 +212,10 @@ export function buildSankey(
         nodes.set(step.id, draft);
         const next = path[index + 1];
         if (next !== undefined) {
-          const key = `${step.id}>${next.id}`;
-          const link = links.get(key) ?? { from: step.id, to: next.id, ms: 0 };
+          const linkKey = `${step.id}>${next.id}`;
+          const link = links.get(linkKey) ?? { from: step.id, to: next.id, ms: 0 };
           link.ms += row.ms;
-          links.set(key, link);
+          links.set(linkKey, link);
         }
       });
     }
@@ -183,8 +224,11 @@ export function buildSankey(
   for (const draft of nodes.values()) byColumn[draft.column]?.push(draft);
   const folded = new Map<string, string>();
   const closable: number[] = [];
-  const columns = byColumn.map((list, column) => {
-    list.sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const built: SankeyNode[][] = [[], [], [], []];
+  // the last column first: what it folds into "N more" decides what the invisible places before it fold into
+  for (const column of [3, 2, 1, 0] as const) {
+    const all = (byColumn[column] ?? []).sort(byTime);
+    const list = all.filter(draft => !draft.through);
     const roomy = list.filter(draft => draft.ms >= total * MIN_SHARE);
     let keep = roomy.length > MAX_NODES ? roomy.slice(0, MAX_NODES - 1) : roomy;
     if (list.length - keep.length === 1 && keep.length < MAX_NODES) keep = list;
@@ -212,7 +256,7 @@ export function buildSankey(
       for (const draft of rest) folded.set(draft.id, moreId);
       drawn.push({
         id: moreId,
-        column: column as 0 | 1 | 2 | 3,
+        column,
         name: `${String(rest.length)} more`,
         kind: undefined,
         ms: rest.reduce((sum, draft) => sum + draft.ms, 0),
@@ -221,21 +265,69 @@ export function buildSankey(
         waiting: false,
       });
     }
-    return drawn;
-  });
-  const merged = new Map<string, SankeyLink>();
-  for (const link of links.values()) {
-    const from = folded.get(link.from) ?? link.from;
-    const to = folded.get(link.to) ?? link.to;
-    const key = `${from}>${to}`;
-    const held = merged.get(key);
-    merged.set(key, { from, to, ms: (held?.ms ?? 0) + link.ms });
+    // an invisible place keeps its flow's room; those whose program folded into "N more" share one
+    const places = all.filter(draft => draft.through);
+    const folding = places.filter(draft => folded.has(draft.onto as string));
+    for (const draft of places.filter(each => !folding.includes(each)))
+      drawn.push({
+        id: draft.id,
+        column,
+        name: '',
+        kind: draft.kind,
+        ms: draft.ms,
+        out: draft.out,
+        waiting: false,
+        through: true,
+      });
+    if (folding.length > 0) {
+      for (const draft of folding) folded.set(draft.id, 't:more');
+      drawn.push({
+        id: 't:more',
+        column,
+        name: '',
+        kind: undefined,
+        ms: folding.reduce((sum, draft) => sum + draft.ms, 0),
+        out: folding.reduce((sum, draft) => sum + draft.out, 0),
+        waiting: false,
+        through: true,
+      });
+    }
+    built[column] = drawn.sort(
+      (a, b) =>
+        Number(a.more !== undefined) - Number(b.more !== undefined) ||
+        b.ms - a.ms ||
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id),
+    );
   }
-  const drawnColumns = columns.map((column, index) => ({ column, index })).filter(entry => entry.column.length > 0);
+  // where the third column holds nothing but invisible places, it is not drawn, and each flow runs straight on
+  const bare = (built[2] ?? []).length > 0 && (built[2] ?? []).every(node => node.through === true);
+  const dropped = new Set<string>(bare ? (built[2] ?? []).map(node => node.id) : []);
+  if (bare) built[2] = [];
+  const idOf = (id: string): string => folded.get(id) ?? id;
+  const through = new Map<string, string>();
+  const merged = new Map<string, SankeyLink>();
+  for (const link of links.values()) if (dropped.has(idOf(link.from))) through.set(idOf(link.from), idOf(link.to));
+  for (const link of links.values()) {
+    const from = idOf(link.from);
+    if (dropped.has(from)) continue;
+    const to = idOf(link.to);
+    const at = dropped.has(to) ? (through.get(to) as string) : to;
+    const key = `${from}>${at}`;
+    merged.set(key, { from, to: at, ms: (merged.get(key)?.ms ?? 0) + link.ms });
+  }
+  const cells = new Map<string, SankeyCell>();
+  for (const cell of raw.values()) {
+    const path = cell.path.map(idOf).filter(id => !dropped.has(id));
+    const key = path.join('>');
+    cells.set(key, { path, ms: (cells.get(key)?.ms ?? 0) + cell.ms });
+  }
+  const drawnColumns = built.map((column, index) => ({ column, index })).filter(entry => entry.column.length > 0);
   return {
     columns: drawnColumns.map(entry => entry.column),
     words: drawnColumns.map(entry => COLUMN_WORDS[entry.index] as string),
     links: [...merged.values()].sort((a, b) => b.ms - a.ms || a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
+    cells: [...cells.values()],
     total,
     leftOut: leftOutOf(out),
     closable,
@@ -290,22 +382,24 @@ export function buildSankeyTree(
       if (isLeftOut(left, row) || row.ms <= 0) continue;
       let level = roots;
       let trail = '';
-      stepsOf(row, ferret, single).forEach((step, index) => {
-        trail = `${trail}/${step.id}`;
-        const draft = level.get(trail) ?? {
-          id: trail,
-          depth: index as 0 | 1 | 2 | 3,
-          name: step.name,
-          kind: step.kind,
-          ms: 0,
-          waitingMs: 0,
-          children: new Map<string, Draft>(),
-        };
-        draft.ms += row.ms;
-        if (row.waiting) draft.waitingMs += row.ms;
-        level.set(trail, draft);
-        level = draft.children;
-      });
+      stepsOf(row, ferret, single)
+        .filter(step => step.through !== true)
+        .forEach((step, index) => {
+          trail = `${trail}/${step.id}`;
+          const draft = level.get(trail) ?? {
+            id: trail,
+            depth: index as 0 | 1 | 2 | 3,
+            name: step.name,
+            kind: step.kind,
+            ms: 0,
+            waitingMs: 0,
+            children: new Map<string, Draft>(),
+          };
+          draft.ms += row.ms;
+          if (row.waiting) draft.waitingMs += row.ms;
+          level.set(trail, draft);
+          level = draft.children;
+        });
     }
   }
   // A long list folds: the biggest ferret starts open one level (its kinds), every other row starts closed, and a tap opens the next
@@ -396,6 +490,8 @@ export interface SankeyLayout {
   readonly byId: ReadonlyMap<string, PlacedNode>;
   /** The distance between two columns along the flow. */
   readonly step: number;
+  /** Pixels a millisecond is thick: a part of a flow is drawn with it. */
+  readonly scale: number;
 }
 
 /** The thinnest a node is drawn and the gap between two: a node never vanishes, however little time it holds. */
@@ -456,7 +552,7 @@ export function layoutSankey(graph: SankeyGraph, flow: number, across: number, t
     inAt.set(entry.link.to, into + entry.thickness);
     (entry as { b1: number }).b1 = to.b + into;
   }
-  return { nodes: placed, links, byId, step };
+  return { nodes: placed, links, byId, step, scale };
 }
 
 /** The path of one flow as an SVG `d` between two columns: a smooth S from the right edge of a node to the left edge of the next. */
@@ -529,90 +625,90 @@ export type Picked = { readonly node: string } | { readonly link: string };
 
 export const linkKey = (link: Pick<SankeyLink, 'from' | 'to'>): string => `${link.from}>${link.to}`;
 
+/**
+ * What a picked node or flow lights: ONLY the picked share. Every cell of the sum knows its ferret and its way, so the cells that pass
+ * through the pick are added up, node by node and flow by flow, instead of following whole bands. Time that ends early is lit up to
+ * where it ends, so what is lit in a column never adds up to more than the picked time.
+ */
 export interface Trace {
-  readonly nodes: ReadonlySet<string>;
-  readonly links: ReadonlySet<string>;
+  /** The time lit in each node that has any. */
+  readonly nodes: ReadonlyMap<string, number>;
+  /** The time lit in each flow that has any. */
+  readonly links: ReadonlyMap<string, number>;
+  /** All the time that passes through the pick. */
+  readonly ms: number;
 }
 
-/** Everything that flows on from `seeds` (or, going back, everything that flows into them), the seeds included. */
-function reach(
-  links: readonly SankeyLink[],
-  seeds: readonly string[],
-  forward: boolean,
-  into: Set<string>,
-  via: Set<string>,
-) {
-  const queue = [...seeds];
-  for (const seed of seeds) into.add(seed);
-  while (queue.length > 0) {
-    const at = queue.pop() as string;
-    for (const link of links) {
-      const [here, there] = forward ? [link.from, link.to] : [link.to, link.from];
-      if (here !== at) continue;
-      via.add(linkKey(link));
-      if (!into.has(there)) {
-        into.add(there);
-        queue.push(there);
-      }
-    }
-  }
-}
-
-/** The whole path through a node or a flow: all that leads to it and all that comes of it. The rest is what fades. */
 export function traceOf(graph: SankeyGraph, pick: Picked): Trace {
-  const nodes = new Set<string>();
-  const links = new Set<string>();
-  const found = 'node' in pick ? undefined : graph.links.find(link => linkKey(link) === pick.link);
-  if ('node' in pick) {
-    reach(graph.links, [pick.node], true, nodes, links);
-    reach(graph.links, [pick.node], false, nodes, links);
-  } else if (found !== undefined) {
-    reach(graph.links, [found.from], false, nodes, links);
-    reach(graph.links, [found.to], true, nodes, links);
-    links.add(pick.link);
+  const nodes = new Map<string, number>();
+  const links = new Map<string, number>();
+  let ms = 0;
+  for (const cell of graph.cells) {
+    const pairs = cell.path.slice(1).map((to, at) => `${cell.path[at] as string}>${to}`);
+    const through = 'node' in pick ? cell.path.includes(pick.node) : pairs.includes(pick.link);
+    if (!through) continue;
+    ms += cell.ms;
+    for (const id of cell.path) nodes.set(id, (nodes.get(id) ?? 0) + cell.ms);
+    for (const key of pairs) links.set(key, (links.get(key) ?? 0) + cell.ms);
   }
-  return { nodes, links };
+  return { nodes, links, ms };
 }
 
-const VERB: Readonly<Record<number, string>> = { 1: 'Spent on', 2: 'Went to', 3: 'Ran' };
-const ALL_OF_IT: Readonly<Record<number, string>> = { 1: 'All of it was', 2: 'All of it went to', 3: 'All of it ran' };
-
-/** "milo 40 min, tess 9 min": the first three and how many more. */
+/** "milo 40 min, tess 9 min": the first three and, when there are more, how many and how long they took together. */
 const listOf = (items: readonly { readonly name: string; readonly ms: number }[]): string => {
   const shown = items.slice(0, 3).map(item => `${item.name} ${formatDuration(item.ms)}`);
-  return items.length > 3 ? `${shown.join(', ')}, ${String(items.length - 3)} more` : shown.join(', ');
+  const rest = items.slice(3);
+  return rest.length > 0
+    ? `${shown.join(', ')}, ${String(rest.length)} more ${formatDuration(rest.reduce((sum, item) => sum + item.ms, 0))}`
+    : shown.join(', ');
 };
 
-const scopeWord = (graph: SankeyGraph): string => (graph.ferrets > 1 ? 'the ferret time' : 'the time');
+/** The node a flow really goes to: an invisible place is passed, and the program after it is meant. */
+const onwardOf = (graph: SankeyGraph, id: string): string[] => {
+  const nodes = new Map(graph.columns.flat().map(each => [each.id, each]));
+  return graph.links
+    .filter(link => link.from === id)
+    .flatMap(link => (nodes.get(link.to)?.through === true ? onwardOf(graph, link.to) : [link.to]));
+};
 
 /**
- * One node in words: "Tests: 49 min, 10% of the time. milo 40 min, tess 9 min. All of it ran bun." Its name, its time and share, who
- * spent it (over a pack), where it went on to, and what ends here.
+ * One node in words: "milo: 4 h 42 min, 49%. Waiting for CI 1 h 32 min, Model thinking 1 h 6 min, Builds and tests 55 min, 4 more
+ * 1 h 9 min. Most used program: gh." Its name, time and share, who spent it (over a pack), where it went on to, the program that ran
+ * most, and what ends here.
  */
 export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
-  const parts = [
-    `${node.name}: ${formatDuration(node.ms)}, ${String(percentOf(node.ms, graph.total))}% of ${scopeWord(graph)}.`,
-  ];
+  const parts = [`${node.name}: ${formatDuration(node.ms)}, ${String(percentOf(node.ms, graph.total))}%.`];
   if (node.more !== undefined) return `${parts[0] as string} Tap to open each one.`;
   if (node.byFerret !== undefined && node.column > 0)
     parts.push(
       node.byFerret.length === 1 ? `Only ${(node.byFerret[0] as { name: string }).name}.` : `${listOf(node.byFerret)}.`,
     );
-  const byId = new Map(graph.columns.flat().map(each => [each.id, each]));
+  const nodes = new Map(graph.columns.flat().map(each => [each.id, each]));
   const onward = graph.links
     .filter(link => link.from === node.id)
     .flatMap(link => {
-      const to = byId.get(link.to);
-      return to === undefined ? [] : [{ name: to.name, ms: link.ms, column: to.column }];
+      const through = nodes.get(link.to)?.through === true;
+      const to = nodes.get(through ? (onwardOf(graph, link.to)[0] as string) : link.to);
+      return to === undefined ? [] : [{ name: to.name, ms: link.ms }];
     })
     .sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
-  const first = onward[0];
-  if (first !== undefined)
-    parts.push(
-      onward.length === 1 && first.ms >= node.ms
-        ? `${ALL_OF_IT[first.column] as string} ${first.name}.`
-        : `${VERB[first.column] as string} ${listOf(onward)}.`,
-    );
+  // a ferret and a kind say where their time went; a type and a program say the program that ran (below)
+  if (node.column < 2 && onward.length > 0) parts.push(`${listOf(onward)}.`);
+  if (node.column < 3) {
+    // the program or tool that ran most under it, from the cells that pass through it
+    const programs = new Map<string, number>();
+    for (const cell of graph.cells) {
+      if (!cell.path.includes(node.id)) continue;
+      const last = nodes.get(cell.path.at(-1) as string);
+      if (last !== undefined && last.column === 3 && last.more === undefined)
+        programs.set(last.name, (programs.get(last.name) ?? 0) + cell.ms);
+    }
+    const top = [...programs].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+    if (top !== undefined)
+      parts.push(
+        programs.size === 1 && top[1] >= node.ms ? `All of it ran ${top[0]}.` : `Most used program: ${top[0]}.`,
+      );
+  }
   if (node.out < node.ms) parts.push(`${formatDuration(node.ms - node.out)} ends here.`);
   return parts.join(' ');
 }
@@ -620,7 +716,8 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
 /** One flow in words. */
 export function linkSentence(graph: SankeyGraph, link: SankeyLink): string {
   const byId = new Map(graph.columns.flat().map(each => [each.id, each.name]));
-  return `${byId.get(link.from) ?? ''} to ${byId.get(link.to) ?? ''}: ${formatDuration(link.ms)}, ${String(percentOf(link.ms, graph.total))}% of ${scopeWord(graph)}.`;
+  const to = byId.get(link.to) === '' ? (onwardOf(graph, link.to)[0] as string) : link.to;
+  return `${byId.get(link.from) ?? ''} to ${byId.get(to) ?? ''}: ${formatDuration(link.ms)}, ${String(percentOf(link.ms, graph.total))}%.`;
 }
 
 /** What is picked, in words; nothing when it is not in the picture any more. */
@@ -642,3 +739,13 @@ export const leftOutLine = (graph: Pick<SankeyGraph, 'leftOut'>): string | undef
   graph.leftOut.length === 0
     ? undefined
     : `Left out: ${graph.leftOut.map(each => `${each.name} ${formatDuration(each.ms)}`).join(', ')}.`;
+
+/**
+ * The one line over the picture: the total, how many ferrets side by side (over a pack: their time adds up past the clock), and what
+ * was left out. "9 h 37 min of work and waiting, 6 ferrets side by side. Left out: idle 52 h 44 min."
+ */
+export function introLine(graph: Pick<SankeyGraph, 'total' | 'ferrets' | 'leftOut'>): string {
+  const side = graph.ferrets > 1 ? `, ${String(graph.ferrets)} ferrets side by side` : '';
+  const left = leftOutLine(graph);
+  return `${formatDuration(graph.total)} of work and waiting${side}.${left === undefined ? '' : ` ${left}`}`;
+}

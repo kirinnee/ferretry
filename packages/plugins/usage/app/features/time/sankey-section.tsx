@@ -38,8 +38,8 @@ export function SankeySection({
   readonly left: Filters;
   /** The page's own filter state, changed from here as well as from the flame chart. */
   readonly onLeft: (next: Filters) => void;
-  /** The one line that says what it covers. */
-  readonly scope: string;
+  /** What else the picture says it covers (the part zoomed to is not it); the total, the ferrets and what is left out it says itself. */
+  readonly scope?: string | undefined;
 }) {
   return (
     <Fold id={id} summary={summary} title={title}>
@@ -63,7 +63,7 @@ function Body({
   readonly inputs: readonly SankeyInput[];
   readonly left: Filters;
   readonly onLeft: (next: Filters) => void;
-  readonly scope: string;
+  readonly scope: string | undefined;
 }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [look, setLook] = useState<SankeyLook | undefined>(undefined);

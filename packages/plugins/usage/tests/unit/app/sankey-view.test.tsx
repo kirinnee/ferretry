@@ -3,6 +3,7 @@ import { interact, mount, pressKey } from '@ferretry/app/testing';
 import { type Filters, startFilters } from '../../../app/features/time/flame-model.ts';
 import {
   buildSankey,
+  introLine,
   buildSankeyTree,
   MAX_NODES,
   nodeSentence,
@@ -84,9 +85,14 @@ describe('the sankey view', () => {
   it('draws a node for each name, says each in words, and says what it covers', async () => {
     const { view } = await render();
     const graph = graphOf();
-    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toBe('Covers the whole time.');
+    // one line: the total, what was left out, and what it covers
+    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toBe(
+      `${introLine(graph)} Covers the whole time.`,
+    );
+    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toContain('Left out:');
+    // the invisible places that keep room for a flow with no type are not drawn, and cannot be focused
     const nodes = [...view.container.querySelectorAll('[data-node]')];
-    expect(nodes.length).toBe(graph.columns.flat().length);
+    expect(nodes.length).toBe(graph.columns.flat().filter(node => node.through !== true).length);
     const first = graph.columns[0]?.[0];
     if (first === undefined) throw new Error('no node');
     expect(view.container.querySelector(`[data-node="${first.id}"]`)?.getAttribute('aria-label')).toBe(
@@ -96,10 +102,9 @@ describe('the sankey view', () => {
     // the column headings are on the picture, over one ferret there is no ferret column
     expect([...view.container.querySelectorAll('.fy-sk-head')].map(head => head.textContent)).toEqual([
       'Kind of work',
-      'Command or tool',
-      'Program',
+      'Type of command',
+      'Program or tool',
     ]);
-    expect(view.container.querySelector('[data-sankey-left-out]')?.textContent).toContain('Left out:');
     // the readout follows focus, and clears again
     const node = view.container.querySelector(`[data-node="${first.id}"]`) as Element;
     await interact(() => node.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
@@ -157,13 +162,13 @@ describe('the sankey view', () => {
       },
     ];
     const { view, opened, parents } = await render({ from: crowded });
-    const more = view.container.querySelector('[data-node="more:2"]') as Element;
+    const more = view.container.querySelector('[data-node="more:3"]') as Element;
     expect(more.getAttribute('aria-label')).toContain(`${String(20 - (MAX_NODES - 1))} more`);
     await interact(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     await interact(() => pressKey(more, 'Enter'));
     await interact(() => pressKey(more, ' '));
     await interact(() => pressKey(more, 'a'));
-    expect(opened).toEqual([2, 2, 2]);
+    expect(opened).toEqual([3, 3, 3]);
     // a node that is not a "more" opens nothing
     const plain = view.container.querySelector('[data-node="k:command"]') as Element;
     await interact(() => plain.dispatchEvent(new MouseEvent('click', { bubbles: true })));
@@ -313,13 +318,13 @@ describe('the sankey view', () => {
     const { view, opened, parents } = await render({
       from: crowded,
       look: 'diagram',
-      open: new Set([2]),
+      open: new Set([3]),
       openParents: new Set(['/k:command']),
     });
     const button = view.container.querySelector('.fy-sk-close button') as HTMLElement;
-    expect(button.textContent).toBe('Show fewer in “Command or tool”');
+    expect(button.textContent).toBe('Show fewer in “Program or tool”');
     await interact(() => button.click());
-    expect(opened).toEqual([2]);
+    expect(opened).toEqual([3]);
     const details = view.container.querySelector('details.fy-fl-table') as HTMLDetailsElement;
     await interact(() => {
       details.open = true;
@@ -353,14 +358,14 @@ describe('the sankey view', () => {
     // each level has its heading, in the order it runs
     expect([...diagram.view.container.querySelectorAll('.fy-sk-head')].map(head => head.textContent)).toEqual([
       'Kind of work',
-      'Command or tool',
-      'Program',
+      'Type of command',
+      'Program or tool',
     ]);
     expect(diagram.view.container.querySelector('svg')).not.toBeNull();
     await diagram.view.unmount();
   });
 
-  it('says a pack is ferret time, longer than the clock', () => {
+  it('says the ferrets side by side, once, in the line over the picture', () => {
     const pack = buildSankey(
       [
         { ferret: 'a', name: 'Lead', rows },
@@ -368,7 +373,8 @@ describe('the sankey view', () => {
       ],
       startFilters(),
     );
-    expect(nodeSentence(pack, pack.columns[0]?.[0] as never)).toContain('of the ferret time');
+    expect(introLine(pack)).toContain('2 ferrets side by side');
+    expect(nodeSentence(pack, pack.columns[0]?.[0] as never)).not.toContain('ferret time');
   });
 });
 
@@ -395,7 +401,7 @@ describe('the Time page with the Sankey', () => {
     await interact(() => (fold.querySelector('[data-fold-toggle]') as HTMLElement).click());
     await clock.wait(20);
     expect(client.calls.at(-1)?.query?.breakdown).toBe('1');
-    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toBe(
+    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toContain(
       'Covers the whole time, not the part you zoomed to.',
     );
     expect(view.container.querySelectorAll('[data-node]').length).toBeGreaterThan(3);
@@ -404,7 +410,7 @@ describe('the Time page with the Sankey', () => {
     expect(here).not.toBeNull();
     await interact(() => here.click());
     await interact(() => (fold.querySelector('[data-flame-kind="you"]') as HTMLInputElement).click());
-    expect(fold.querySelector('[data-sankey-left-out]')?.textContent).toContain('waiting for you');
+    expect(fold.querySelector('[data-sankey-scope]')?.textContent).toContain('waiting for you');
     await interact(() => (fold.querySelector('[data-flame-kind="you"]') as HTMLInputElement).click());
     await interact(() => here.click());
     // the same state is the flame chart's: ticking a kind off there takes it out of the flows too
@@ -419,7 +425,7 @@ describe('the Time page with the Sankey', () => {
     await view.unmount();
   });
 
-  it('over a pack, says it is ferret time, longer than the clock, and asks the pack for the sum only while open', async () => {
+  it('over a pack, says the ferrets run side by side, and asks the pack for the sum only while open', async () => {
     const client = fakeClient({
       'GET /v1/ferrets/:ferretId/time': () => ({ ...timeAnalysis(), helpers: 5 }),
       'GET /v1/ferrets/:ferretId/time/pack': (call: { query?: Readonly<Record<string, string>> | undefined }) => {
@@ -443,9 +449,7 @@ describe('the Time page with the Sankey', () => {
     await interact(() => (fold.querySelector('[data-fold-toggle]') as HTMLElement).click());
     await clock.wait(20);
     expect(packCalls().at(-1)?.query?.breakdown).toBe('1');
-    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toContain(
-      'ferret time, longer than the clock',
-    );
+    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toContain('ferrets side by side');
     expect(view.container.querySelectorAll('[data-node]').length).toBeGreaterThan(6);
     await view.unmount();
   });

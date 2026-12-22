@@ -835,3 +835,15 @@
     min-height: 44px;
   }
 }
+/* A flow followed in part: its band stays soft and only the picked share is lit; the part of a node that is not picked is dimmed. */
+.fy-sk-link[data-part] {
+  fill: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.fy-sk-lit {
+  fill: color-mix(in srgb, var(--c) 66%, transparent);
+  pointer-events: none;
+}
+.fy-sk-dim {
+  fill: var(--bg);
+  fill-opacity: 0.6;
+}

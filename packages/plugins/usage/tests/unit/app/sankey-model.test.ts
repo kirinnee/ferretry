@@ -4,8 +4,9 @@ import { type Filters, startFilters, withKind } from '../../../app/features/time
 import {
   buildSankey,
   buildSankeyTree,
-  fitLabel,
   figuresOf,
+  fitLabel,
+  introLine,
   layoutSankey,
   leftOutLine,
   linkKey,
@@ -19,7 +20,6 @@ import {
   pickSentence,
   ribbonPath,
   type SankeyGraph,
-  type SankeyInput,
   type SankeyNode,
   shadeOf,
   traceOf,
@@ -37,6 +37,11 @@ const one = (rows: readonly TimeBreakdownRow[], left = all, open: ReadonlySet<nu
 
 /** The column with this real number (a graph draws only the columns that have something in them). */
 const col = (graph: SankeyGraph, column: number) => graph.columns.find(each => each[0]?.column === column) ?? [];
+/** What a column says: its drawn nodes, never the invisible places that keep room for a flow with no type. */
+const names = (graph: SankeyGraph, column: number): string[] =>
+  col(graph, column)
+    .filter(node => node.through !== true)
+    .map(node => node.name);
 const MIN = 60_000;
 const two = (rowsA: readonly TimeBreakdownRow[], rowsB: readonly TimeBreakdownRow[], left = all) =>
   buildSankey(
@@ -65,7 +70,7 @@ describe('the sankey graph', () => {
   it('has no first column over one ferret, and every flow adds up', () => {
     const graph = one(ROWS);
     expect(graph.columns.length).toBe(3);
-    expect(graph.words).toEqual(['Kind of work', 'Command or tool', 'Program']);
+    expect(graph.words).toEqual(['Kind of work', 'Type of command', 'Program or tool']);
     expect(graph.total).toBe(1710 + 5_000);
     expect(graph.ferrets).toBe(1);
     expect(graph.columns.flat().some(node => node.column === 0)).toBe(false);
@@ -81,33 +86,25 @@ describe('the sankey graph', () => {
     for (const column of graph.columns) for (const node of column) expect(sums.get(node.id) ?? 0).toBe(node.out);
   });
 
-  it('says nothing twice: a word the kind already says is not said again, and the program takes its place', () => {
-    const ci = one([row({ kind: 'ci', waiting: true, command: 'ci', target: 'gh', ms: 400 })]);
-    expect(ci.columns.map(column => column.map(node => node.name))).toEqual([['Waiting for CI'], ['gh']]);
-    expect(col(ci, 2)[0]?.column).toBe(2);
-    // with no program under it, the kind says it all
-    const bare = one([row({ kind: 'ferret', waiting: true, command: 'ferret', ms: 400 })]);
-    expect(bare.columns.map(column => column.map(node => node.name))).toEqual([['Waiting for another ferret']]);
-    // a word that is not the kind's own word stays
-    const tests = one([row({ kind: 'build', command: 'test', target: 'bun', ms: 400 })]);
-    expect(tests.columns.map(column => column.map(node => node.name))).toEqual([
-      ['Builds and tests here'],
-      ['Tests'],
-      ['bun'],
-    ]);
-    // the list says it the same way
-    expect(
-      buildSankeyTree(
-        [{ ferret: undefined, name: 'x', rows: [row({ kind: 'ci', command: 'ci', target: 'gh', ms: 400 })] }],
-        all,
-      ).map(each => each.name),
-    ).toEqual(['Waiting for CI', 'gh']);
+  it('puts programs and tools always in the last column, types of command in the third', () => {
+    const graph = one(ROWS, all, new Set([0, 1, 2, 3]));
+    expect(names(graph, 2).sort()).toEqual(['Commands', 'Tests', 'Type check']);
+    expect(names(graph, 3).sort()).toEqual(['Other names', 'Read', 'bun', 'gh', 'git', 'tsc']);
+    // a flow with no type to say (gh under Waiting for CI, git, Read) passes the third column in an invisible place of its own
+    const through = col(graph, 2).filter(node => node.through === true);
+    expect(through.map(node => node.ms).sort((a, b) => a - b)).toEqual([10, 30, 50, 400]);
+    expect(through.every(node => node.name === '')).toBe(true);
+    const gh = graph.links.find(link => link.to === 'p:ci:gh');
+    expect(gh?.from).toBe('t:p:ci:gh');
+    expect(graph.links.find(link => link.to === 't:p:ci:gh')?.from).toBe('k:ci');
+    // `git` is said once, and a name its parent already says is drawn once
+    expect(names(graph, 2)).not.toContain('git');
   });
 
   it('keeps the ferret column over a pack, and draws no column nobody filled', () => {
     const graph = two(ROWS, ROWS);
     expect(graph.columns.length).toBe(4);
-    expect(graph.words).toEqual(['Ferrets', 'Kind of work', 'Command or tool', 'Program']);
+    expect(graph.words).toEqual(['Ferrets', 'Kind of work', 'Type of command', 'Program or tool']);
     expect(graph.columns[0]?.map(node => node.name)).toEqual(['milo', 'tess']);
     // every node over a pack says how much each ferret put into it, largest first
     const tests = col(graph, 2).find(node => node.name === 'Tests');
@@ -125,26 +122,77 @@ describe('the sankey graph', () => {
     expect(layoutSankey(lone, 640, 360).step).toBe(0);
   });
 
+  it('says nothing twice, and leaves the third column out when only invisible places are in it', () => {
+    // a type that only repeats its kind is not drawn; the program stands in the last column
+    const ci = one([row({ kind: 'ci', waiting: true, command: 'ci', target: 'gh', ms: 400 })]);
+    expect(ci.columns.map(column => column.map(node => node.name))).toEqual([['Waiting for CI'], ['gh']]);
+    expect(ci.words).toEqual(['Kind of work', 'Program or tool']);
+    expect(col(ci, 3)[0]?.column).toBe(3);
+    expect(ci.links).toEqual([{ from: 'k:ci', to: 'p:ci:gh', ms: 400 }]);
+    // with no program under it the kind says it all
+    const bare = one([row({ kind: 'ferret', waiting: true, command: 'ferret', ms: 400 })]);
+    expect(bare.columns.map(column => column.map(node => node.name))).toEqual([['Waiting for another ferret']]);
+    // a name the kind already says ends the flow at the kind
+    const sleep = one([row({ kind: 'sleep', waiting: true, command: 'sleep', target: 'sleep', ms: 400 })]);
+    expect(sleep.columns.map(column => column.map(node => node.name))).toEqual([['Waiting in a sleep']]);
+    // git and a tool stand in the last column, straight from their kind
+    const git = one([
+      row({ kind: 'command', tool: 'Bash', command: 'git', target: 'git', ms: 400 }),
+      row({ kind: 'command', tool: 'Bash', command: 'git', ms: 100 }),
+      row({ kind: 'command', tool: 'Edit', ms: 200 }),
+    ]);
+    expect(git.columns.map(column => column.map(node => node.name))).toEqual([
+      ['Other commands and tools'],
+      ['git', 'Edit'],
+    ]);
+    // a type that is not its kind's own word stays, with its program
+    const tests = one([row({ kind: 'build', command: 'test', target: 'bun', ms: 400 })]);
+    expect(tests.columns.map(column => column.map(node => node.name))).toEqual([
+      ['Builds and tests here'],
+      ['Tests'],
+      ['bun'],
+    ]);
+    // the list says it the same way
+    expect(
+      buildSankeyTree(
+        [
+          {
+            ferret: undefined,
+            name: 'x',
+            rows: [row({ kind: 'ci', command: 'ci', target: 'gh', ms: 400 })],
+          },
+        ],
+        all,
+      ).map(each => each.name),
+    ).toEqual(['Waiting for CI', 'gh']);
+  });
+
+  it('keeps the places of the folded programs as one invisible place, and the picture still adds up', () => {
+    const many = Array.from({ length: 20 }, (_, n) =>
+      row({ kind: 'command', tool: `tool${String(n).padStart(2, '0')}`, ms: 100 + n }),
+    );
+    const rows = [...many, row({ kind: 'build', command: 'test', target: 'bun', ms: 300 })];
+    const graph = one(rows);
+    const third = col(graph, 2);
+    // the places of the programs that folded into "N more" are one invisible place, not a dozen
+    expect(third.filter(node => node.through === true).length).toBe(MAX_NODES - 1);
+    expect(third.filter(node => node.through === true && node.id === 't:more').length).toBe(1);
+    expect(third.reduce((sum, node) => sum + node.ms, 0)).toBe(col(graph, 3).reduce((sum, node) => sum + node.ms, 0));
+  });
+
   it('names the nodes with words people use, and keeps a flow that ends early', () => {
     const graph = one(ROWS, all, new Set([0, 1, 2, 3]));
-    const names = (column: number): string[] => col(graph, column).map(node => node.name);
-    expect(names(2)).toContain('Tests');
-    expect(names(2)).toContain('Commands');
-    expect(names(2)).toContain('Read');
-    expect(names(2)).toContain('Other names');
-    expect(names(3)).toEqual(expect.arrayContaining(['bun', 'tsc']));
-    // a word that is the kind's own word is not said twice: the program takes its place, and there is no fourth level
-    expect(names(2)).toContain('gh');
-    expect(names(2)).not.toContain('Waiting for CI');
-    expect(names(3)).not.toContain('gh');
-    // `git` under Git is said once
-    expect(names(3)).not.toContain('git');
+    expect(names(graph, 2)).toContain('Tests');
+    expect(names(graph, 2)).toContain('Commands');
+    expect(names(graph, 3)).toContain('Other names');
+    expect(names(graph, 3)).toEqual(expect.arrayContaining(['bun', 'tsc', 'gh']));
     const model = col(graph, 1).find(node => node.kind === 'model');
     expect(model?.out).toBe(0);
     expect(model?.ms).toBe(300);
     const shell = col(graph, 2).find(node => node.name === 'Commands');
-    // a shell tool with no command word is "Commands"; one that names its command word is that word
+    // a shell tool with no command word is "Commands"; it ends there
     expect(shell?.ms).toBe(20);
+    expect(shell?.out).toBe(0);
     const tests = col(graph, 2).find(node => node.name === 'Tests');
     expect(tests?.waiting).toBe(false);
     expect(tests?.ms).toBe(700);
@@ -175,21 +223,40 @@ describe('the sankey graph', () => {
     expect(one([], startFilters()).total).toBe(0);
   });
 
+  it('says the total, the ferrets side by side and what was left out, in one line', () => {
+    expect(introLine(one(ROWS, startFilters()))).toBe('2 s of work and waiting. Left out: idle 5 s.');
+    expect(introLine(one([row({ kind: 'model', ms: 40 * MIN })]))).toBe('40 min of work and waiting.');
+    const pack = two([row({ kind: 'model', ms: 40 * MIN })], [row({ kind: 'model', ms: 25 * MIN })]);
+    expect(introLine(pack)).toBe('1 h 5 min of work and waiting, 2 ferrets side by side.');
+    expect(introLine({ ...pack, leftOut: [{ name: 'idle', ms: 52 * 60 * MIN }] })).toBe(
+      '1 h 5 min of work and waiting, 2 ferrets side by side. Left out: idle 52 h.',
+    );
+  });
+
   it('joins what is too thin for a label into "N more", and keeps a lone thin node', () => {
     const graph = one(ROWS, all);
-    const names = (column: number): string[] => col(graph, column).map(node => node.name);
-    // 3% of 6710 is 201: Tests (700) and CI (400) stay; the rest (type check, git, Read, Commands, Other names) join one
-    expect(names(2)).toEqual(['Tests', 'gh', '5 more']);
-    const more = col(graph, 2).at(-1);
-    expect(more?.more).toBe(5);
-    expect(more?.ms).toBe(310);
+    // 3% of 6710 is 201: Tests (700) stays; type check (200) and commands (20) join one; of the programs bun (700) and gh (400) stay
+    expect(names(graph, 2)).toEqual(['Tests', '2 more']);
+    const types = col(graph, 2).find(node => node.more !== undefined);
+    expect(types?.more).toBe(2);
+    expect(types?.ms).toBe(220);
+    expect(names(graph, 3)).toEqual(['bun', 'gh', '4 more']);
+    const programs = col(graph, 3).at(-1);
+    expect(programs?.more).toBe(4);
+    expect(programs?.ms).toBe(290);
+    // the invisible places of the programs that folded are one, and they come before the "N more"
+    expect(
+      col(graph, 2)
+        .filter(node => node.through === true)
+        .map(node => node.id),
+    ).toEqual(['t:p:ci:gh', 't:more']);
     // two thin nodes and one more that is not: a single thin node is not folded into "1 more"
     const lone = one(
       [row({ kind: 'build', command: 'test', ms: 1000 }), row({ kind: 'command', tool: 'Read', ms: 5 })],
       all,
     );
-    expect(col(lone, 2).map(node => node.name)).toEqual(['Tests', 'Read']);
-    expect(col(lone, 2).some(node => node.more !== undefined)).toBe(false);
+    expect(names(lone, 3)).toEqual(['Read']);
+    expect(col(lone, 3).some(node => node.more !== undefined)).toBe(false);
   });
 
   it('folds a crowded column into "N more" that opens, and loses no time', () => {
@@ -197,19 +264,22 @@ describe('the sankey graph', () => {
       row({ kind: 'command', tool: `tool${String(n).padStart(2, '0')}`, ms: 100 + n }),
     );
     const folded = one(many);
-    const column = col(folded, 2);
+    // every tool is a program with no type: the third column holds only invisible places, so it is not drawn
+    expect(folded.words).toEqual(['Kind of work', 'Program or tool']);
+    const column = col(folded, 3);
     expect(column.length).toBe(MAX_NODES);
     const more = column.at(-1);
     expect(more?.more).toBe(20 - (MAX_NODES - 1));
     expect(more?.name).toBe(`${String(20 - (MAX_NODES - 1))} more`);
     expect(folded.closable).toEqual([]);
     expect(column.reduce((sum, node) => sum + node.ms, 0)).toBe(folded.total);
-    expect(folded.links.filter(link => link.to === 'more:2').length).toBe(1);
-    const opened = one(many, all, new Set([2]));
-    expect(col(opened, 2).length).toBe(20);
-    expect(col(opened, 2).some(node => node.more !== undefined)).toBe(false);
+    expect(folded.links.filter(link => link.to === 'more:3').length).toBe(1);
+    expect(folded.links.find(link => link.to === 'more:3')?.from).toBe('k:command');
+    const opened = one(many, all, new Set([3]));
+    expect(col(opened, 3).length).toBe(20);
+    expect(col(opened, 3).some(node => node.more !== undefined)).toBe(false);
     // an open column can be closed again; one that has nothing to fold cannot
-    expect(opened.closable).toEqual([2]);
+    expect(opened.closable).toEqual([3]);
     expect(one(many, all, new Set([1])).closable).toEqual([]);
   });
 
@@ -240,6 +310,7 @@ describe('the sankey layout', () => {
       expect(placed.a + placed.length).toBeLessThanOrEqual(640 + 0.001);
     }
     expect(layout.links.length).toBe(graph.links.length);
+    expect(layout.scale).toBeGreaterThan(0);
     const column = col(graph, 1);
     const gaps = (column.length - 1) * NODE_GAP_PX;
     const used = (layout.nodes.filter(placed => placed.node.column === 1) ?? []).reduce(
@@ -331,57 +402,126 @@ describe('following a path', () => {
   const graph = two(rowsA, rowsB);
   const node = (id: string): SankeyNode => graph.columns.flat().find(each => each.id === id) as SankeyNode;
 
-  it('keeps the whole path of a node and fades the rest', () => {
+  it('lights only the picked share of a node: a ferret picked lights its own part of a band, not the whole band', () => {
+    const trace = traceOf(graph, { node: 'f:a' });
+    expect(trace.ms).toBe(56 * MIN);
+    // the build kind carries 49 min, 40 of them milo's
+    expect(trace.nodes.get('k:build')).toBe(40 * MIN);
+    expect(trace.nodes.get('w:build:c:test')).toBe(40 * MIN);
+    expect(trace.nodes.get('p:build:bun')).toBe(40 * MIN);
+    expect(trace.links.get('k:build>w:build:c:test')).toBe(40 * MIN);
+    // the other ferret is not lit
+    expect(trace.nodes.has('f:b')).toBe(false);
+    expect(trace.nodes.get('f:a')).toBe(56 * MIN);
+  });
+
+  it('lights all of a node that is the whole path, going back to the ferrets and on to the program', () => {
     const trace = traceOf(graph, { node: 'k:build' });
-    expect([...trace.nodes].sort()).toEqual(['f:a', 'f:b', 'k:build', 'p:w:build:c:test:bun', 'w:build:c:test']);
-    expect(trace.links.has('f:a>k:build')).toBe(true);
-    expect(trace.links.has('f:a>k:ci')).toBe(false);
+    expect(trace.ms).toBe(49 * MIN);
+    expect(trace.nodes.get('f:a')).toBe(40 * MIN);
+    expect(trace.nodes.get('f:b')).toBe(9 * MIN);
+    expect(trace.nodes.get('p:build:bun')).toBe(49 * MIN);
+    expect(trace.links.get('f:a>k:build')).toBe(40 * MIN);
     expect(trace.nodes.has('k:model')).toBe(false);
+    expect(trace.links.has('f:a>k:ci')).toBe(false);
   });
 
-  it('keeps the whole path of a flow: what leads to it and what comes of it', () => {
-    const key = linkKey({ from: 'k:build', to: 'w:build:c:test' });
+  it('lights only the picked share of a flow: the cells that run through it', () => {
+    const key = linkKey({ from: 'f:a', to: 'k:build' });
     const trace = traceOf(graph, { link: key });
-    expect(trace.nodes.has('f:a')).toBe(true);
-    expect(trace.nodes.has('p:w:build:c:test:bun')).toBe(true);
+    expect(trace.ms).toBe(40 * MIN);
+    expect(trace.nodes.get('k:build')).toBe(40 * MIN);
+    expect(trace.nodes.get('p:build:bun')).toBe(40 * MIN);
+    expect(trace.nodes.has('f:b')).toBe(false);
     expect(trace.nodes.has('k:ci')).toBe(false);
-    expect(trace.links.has(key)).toBe(true);
-    // a flow that is not in the picture follows nothing
-    expect(traceOf(graph, { link: 'x>y' })).toEqual({ nodes: new Set(), links: new Set() });
+    // a flow that is not in the picture lights nothing
+    expect(traceOf(graph, { link: 'x>y' })).toEqual({ nodes: new Map(), links: new Map(), ms: 0 });
+    expect(traceOf(graph, { node: 'gone' }).ms).toBe(0);
   });
 
-  it('says a node in words: its share, who spent it, where it went, all of it or the largest', () => {
+  it('adds up in every column to the picked time, less what ends early, over random sums', () => {
+    let seed = 11;
+    const next = (below: number): number => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return seed % below;
+    };
+    const KINDS = ['model', 'build', 'ci', 'command', 'sleep', 'you'] as const;
+    const COMMANDS = ['test', 'typecheck', 'lint', 'git', 'ci', undefined, undefined] as const;
+    const TOOLS = ['Read', 'Edit', 'Bash', undefined] as const;
+    const TARGETS = ['bun', 'tsc', 'gh', 'git', undefined] as const;
+    for (let round = 0; round < 40; round += 1) {
+      const lanes = Array.from({ length: 1 + next(4) }, (_, lane) => ({
+        ferret: `f${String(lane)}`,
+        name: `ferret${String(lane)}`,
+        rows: Array.from({ length: 4 + next(30) }, () => {
+          const command = COMMANDS[next(COMMANDS.length)];
+          const tool = TOOLS[next(TOOLS.length)];
+          const target = TARGETS[next(TARGETS.length)];
+          return row({
+            kind: KINDS[next(KINDS.length)] as (typeof KINDS)[number],
+            ms: 1 + next(900) * 1000,
+            waiting: next(2) === 0,
+            ...(command === undefined ? {} : { command }),
+            ...(tool === undefined ? {} : { tool }),
+            ...(target === undefined ? {} : { target }),
+          });
+        }),
+      }));
+      const random = buildSankey(
+        lanes.map(lane => ({ ...lane, ferret: lanes.length === 1 ? undefined : lane.ferret })),
+        all,
+        new Set(round % 2 === 0 ? [] : [1, 2, 3]),
+      );
+      for (const [index, column] of random.columns.entries())
+        for (const pickNode of column) {
+          const trace = traceOf(random, { node: pickNode.id });
+          expect(trace.ms).toBe(pickNode.ms);
+          for (const [at, each] of random.columns.entries()) {
+            const lit = each.reduce((sum, candidate) => sum + (trace.nodes.get(candidate.id) ?? 0), 0);
+            expect(lit).toBeLessThanOrEqual(trace.ms);
+            // the columns before and the one it stands in are lit by all of it
+            if (at <= index) expect(lit).toBe(trace.ms);
+          }
+          for (const [key, lit] of trace.links) {
+            const link = random.links.find(each => linkKey(each) === key);
+            expect(lit).toBeLessThanOrEqual(link?.ms ?? 0);
+          }
+        }
+    }
+  });
+
+  it('says a node in words: its share, who spent it, where it went, the program that ran most', () => {
     expect(nodeSentence(graph, node('w:build:c:test'))).toBe(
-      'Tests: 49 min, 75% of the ferret time. milo 40 min, tess 9 min. All of it ran bun.',
+      'Tests: 49 min, 75%. milo 40 min, tess 9 min. All of it ran bun.',
     );
     expect(nodeSentence(graph, node('k:build'))).toBe(
-      'Builds and tests here: 49 min, 75% of the ferret time. milo 40 min, tess 9 min. All of it went to Tests.',
+      'Builds and tests here: 49 min, 75%. milo 40 min, tess 9 min. Tests 49 min. All of it ran bun.',
     );
-    // a ferret says where its time went, three at most and how many more
+    // a ferret says where its time went, three at most and how many more with their time, and the program that ran most
     expect(nodeSentence(graph, node('f:a'))).toBe(
-      'milo: 56 min, 86% of the ferret time. Spent on Builds and tests here 40 min, Waiting for CI 10 min, Model thinking 5 min, 1 more.',
+      'milo: 56 min, 86%. Builds and tests here 40 min, Waiting for CI 10 min, Model thinking 5 min, 1 more 1 min. Most used program: bun.',
     );
     // what ends here is said, and one ferret is named alone
-    expect(nodeSentence(graph, node('k:model'))).toBe(
-      'Model thinking: 5 min, 8% of the ferret time. Only milo. 5 min ends here.',
+    expect(nodeSentence(graph, node('k:model'))).toBe('Model thinking: 5 min, 8%. Only milo. 5 min ends here.');
+    // a flow through an invisible place goes to the program after it
+    expect(nodeSentence(graph, node('k:ci'))).toBe(
+      'Waiting for CI: 10 min, 15%. Only milo. gh 10 min. All of it ran gh.',
     );
   });
 
-  it('says a node over one ferret without a who, and the time as the time', () => {
+  it('says a node over one ferret without a who', () => {
     const single = one([
       row({ kind: 'build', command: 'test', target: 'bun', ms: 6 * MIN }),
       row({ kind: 'ci', command: 'ci', target: 'gh', ms: 4 * MIN }),
     ]);
     const tests = col(single, 2).find(each => each.name === 'Tests') as SankeyNode;
-    expect(nodeSentence(single, tests)).toBe('Tests: 6 min, 60% of the time. All of it ran bun.');
-    // a node whose time flows on in parts says "ran" with each
+    expect(nodeSentence(single, tests)).toBe('Tests: 6 min, 60%. All of it ran bun.');
+    // a node whose time flows on in parts says the one that ran most
     const split = one([
       row({ kind: 'build', command: 'test', target: 'bun', ms: 90_000 }),
       row({ kind: 'build', command: 'test', target: 'node', ms: 30_000 }),
     ]);
-    expect(nodeSentence(split, col(split, 2)[0] as SankeyNode)).toBe(
-      'Tests: 2 min, 100% of the time. Ran bun 1.5 min, node 30 s.',
-    );
+    expect(nodeSentence(split, col(split, 2)[0] as SankeyNode)).toBe('Tests: 2 min, 100%. Most used program: bun.');
   });
 
   it('lists the first three ferrets and how many more', () => {
@@ -393,7 +533,7 @@ describe('following a path', () => {
       })),
       all,
     );
-    expect(nodeSentence(four, col(four, 2)[0] as SankeyNode)).toContain('a 4 min, b 3 min, c 2 min, 1 more.');
+    expect(nodeSentence(four, col(four, 2)[0] as SankeyNode)).toContain('a 4 min, b 3 min, c 2 min, 1 more 1 min.');
   });
 
   it('says a "N more" node opens, a flow in words, and nothing for what is no longer there', () => {
@@ -401,12 +541,16 @@ describe('following a path', () => {
       row({ kind: 'command', tool: `tool${String(n).padStart(2, '0')}`, ms: 100 + n }),
     );
     const folded = one(many);
-    const more = col(folded, 2).at(-1) as SankeyNode;
+    const more = col(folded, 3).at(-1) as SankeyNode;
     expect(nodeSentence(folded, more)).toContain('Tap to open each one.');
     expect(linkSentence(graph, { from: 'k:build', to: 'w:build:c:test', ms: 49 * MIN })).toBe(
-      'Builds and tests here to Tests: 49 min, 75% of the ferret time.',
+      'Builds and tests here to Tests: 49 min, 75%.',
     );
-    expect(linkSentence(graph, { from: 'x', to: 'y', ms: MIN })).toBe(' to : 1 min, 2% of the ferret time.');
+    // a flow into an invisible place is said as the flow to the program after it
+    expect(linkSentence(graph, { from: 'k:ci', to: 't:p:ci:gh', ms: 10 * MIN })).toBe(
+      'Waiting for CI to gh: 10 min, 15%.',
+    );
+    expect(linkSentence(graph, { from: 'x', to: 'y', ms: MIN })).toBe(' to : 1 min, 2%.');
     expect(pickSentence(graph, { node: 'k:model' })).toBe(nodeSentence(graph, node('k:model')));
     expect(pickSentence(graph, { node: 'gone' })).toBeUndefined();
     expect(pickSentence(graph, { link: 'f:a>k:model' })).toContain('milo to Model thinking');
@@ -415,7 +559,7 @@ describe('following a path', () => {
 });
 
 describe('the list over one ferret and over a pack', () => {
-  const single: readonly SankeyInput[] = [
+  const single = [
     {
       ferret: undefined,
       name: 'This ferret',

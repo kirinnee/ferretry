@@ -79,11 +79,7 @@ function Scene() {
         inputs={data}
         left={left}
         onLeft={setLeft}
-        scope={
-          pack
-            ? 'Covers the whole time, not the part you zoomed to. Ferrets run side by side, so this is ferret time, longer than the clock.'
-            : 'Covers the whole time, not the part you zoomed to.'
-        }
+        scope="Covers the whole time, not the part you zoomed to."
         summary={pack ? `${String(data.length)} ferrets, side by side` : 'Tests 10%, Waiting for CI 40%'}
         title={pack ? "Where the pack's time flows" : 'Where the time flows'}
       />

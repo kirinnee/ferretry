@@ -18,6 +18,7 @@ import {
   figuresOf,
   type Label,
   layoutSankey,
+  introLine,
   leftOutLine,
   linkKey,
   LINE_PX,
@@ -81,7 +82,7 @@ export function SankeyView({
   readonly look: SankeyLook | undefined;
   readonly onLook: (look: SankeyLook) => void;
   /** The one line that says what it covers. */
-  readonly scope: string;
+  readonly scope?: string | undefined;
 }) {
   const host = useRef<HTMLDivElement | null>(null);
   const width = useBoxWidth(host);
@@ -100,7 +101,8 @@ export function SankeyView({
   const layout = useMemo(() => layoutSankey(graph, flow, across, tail), [graph, flow, across, tail]);
   const shades = useMemo(() => {
     const out = new Map<string, number>();
-    for (const column of graph.columns) column.forEach((node, index) => out.set(node.id, shadeOf(index)));
+    for (const column of graph.columns)
+      column.filter(node => node.through !== true).forEach((node, index) => out.set(node.id, shadeOf(index)));
     return out;
   }, [graph]);
   // what is followed: a pointer or focus on it for a moment, or a tap that holds it
@@ -123,7 +125,9 @@ export function SankeyView({
       </div>
     );
   const labelOf = (placed: PlacedNode): Label | undefined => {
-    const peers = layout.nodes.filter(each => each.node.column === placed.node.column).sort((a, b) => a.b - b.b);
+    const peers = layout.nodes
+      .filter(each => each.node.column === placed.node.column && each.node.through !== true)
+      .sort((a, b) => a.b - b.b);
     const next = peers[peers.indexOf(placed) + 1];
     const room = Math.max(0, (next === undefined ? across : next.b) - placed.b - 2);
     const lastColumn = graph.columns.findIndex(column => column.includes(placed.node)) === graph.columns.length - 1;
@@ -151,7 +155,8 @@ export function SankeyView({
       ref={host}
     >
       <p className="tm-mut" data-sankey-scope="">
-        {scope}
+        {introLine(graph)}
+        {scope === undefined ? '' : ` ${scope}`}
       </p>
       {phone ? (
         <div className="fy-fl-modes">
@@ -195,24 +200,38 @@ export function SankeyView({
                   const key = flowKey(link.link);
                   const shade = shades.get(link.link.to) ?? 72;
                   const d = ribbonPath(layout, link, down, { flow, across });
-                  const faded = trace !== undefined && !trace.links.has(key);
+                  // only the picked share of a flow is lit: the rest of its band stays soft
+                  const lit = trace?.links.get(key);
+                  const part = lit !== undefined && lit < link.link.ms;
+                  const tone = from === undefined || to === undefined ? 'var(--fg-soft)' : nodeTone(to);
                   return (
-                    <g data-faded={faded ? '' : undefined} key={key}>
+                    <g data-faded={trace !== undefined && lit === undefined ? '' : undefined} key={key}>
                       <path
                         className="fy-sk-link"
                         d={d}
                         data-flow={key}
-                        data-on={trace?.links.has(key) === true ? '' : undefined}
+                        data-on={lit !== undefined ? '' : undefined}
+                        data-part={part ? '' : undefined}
                         onClick={() =>
                           setPicked(previous => (samePick(previous, { link: key }) ? undefined : { link: key }))
                         }
                         onPointerEnter={() => setPoint({ link: key })}
                         onPointerLeave={() => setPoint(undefined)}
                         style={{
-                          ['--c' as string]: from === undefined || to === undefined ? 'var(--fg-soft)' : nodeTone(to),
+                          ['--c' as string]: tone,
                           ['--soft' as string]: `${String(Math.round(shade / 2))}%`,
                         }}
                       />
+                      {part ? (
+                        <path
+                          className="fy-sk-lit"
+                          d={ribbonPath(layout, { ...link, thickness: Math.max(1, lit * layout.scale) }, down, {
+                            flow,
+                            across,
+                          })}
+                          style={{ ['--c' as string]: tone }}
+                        />
+                      ) : null}
                       {to?.waiting === true ? (
                         <path d={d} fill={`url(#fy-sk-stripe-${id})`} pointerEvents="none" />
                       ) : null}
@@ -221,30 +240,34 @@ export function SankeyView({
                 })}
               </g>
               <g className="fy-sk-nodes">
-                {layout.nodes.map(placed => {
-                  const { node } = placed;
-                  return (
-                    <Node
-                      active={samePick(picked, { node: node.id })}
-                      down={down}
-                      faded={trace !== undefined && !trace.nodes.has(node.id)}
-                      graph={graph}
-                      key={node.id}
-                      label={labelOf(placed)}
-                      onActivate={() => {
-                        if (node.more !== undefined) onOpen(node.column);
-                        else
-                          setPicked(previous =>
-                            samePick(previous, { node: node.id }) ? undefined : { node: node.id },
-                          );
-                      }}
-                      onPoint={on => setPoint(on ? { node: node.id } : undefined)}
-                      placed={placed}
-                      shade={shades.get(node.id) ?? 72}
-                      stripe={`fy-sk-stripe-${id}`}
-                    />
-                  );
-                })}
+                {layout.nodes
+                  .filter(placed => placed.node.through !== true)
+                  .map(placed => {
+                    const { node } = placed;
+                    const lit = trace?.nodes.get(node.id);
+                    return (
+                      <Node
+                        active={samePick(picked, { node: node.id })}
+                        down={down}
+                        faded={trace !== undefined && lit === undefined}
+                        share={lit === undefined || node.ms <= 0 ? 1 : Math.min(1, lit / node.ms)}
+                        graph={graph}
+                        key={node.id}
+                        label={labelOf(placed)}
+                        onActivate={() => {
+                          if (node.more !== undefined) onOpen(node.column);
+                          else
+                            setPicked(previous =>
+                              samePick(previous, { node: node.id }) ? undefined : { node: node.id },
+                            );
+                        }}
+                        onPoint={on => setPoint(on ? { node: node.id } : undefined)}
+                        placed={placed}
+                        shade={shades.get(node.id) ?? 72}
+                        stripe={`fy-sk-stripe-${id}`}
+                      />
+                    );
+                  })}
               </g>
             </g>
             <defs>
@@ -273,11 +296,6 @@ export function SankeyView({
       <p className="fy-fl-readout" data-sankey-readout="">
         {sentence ?? 'Tap or focus a node or a flow to follow it.'}
       </p>
-      {left === undefined ? null : (
-        <p className="tm-cap" data-sankey-left-out="">
-          {left}
-        </p>
-      )}
       {phone ? null : (
         <SankeyTree collapsed graph={graph} onToggleParent={onToggleParent} onToggleRow={onToggleRow} rows={rows} />
       )}
@@ -292,6 +310,7 @@ function Node({
   down,
   active,
   faded,
+  share,
   onActivate,
   onPoint,
   shade,
@@ -304,6 +323,8 @@ function Node({
   readonly down: boolean;
   readonly active: boolean;
   readonly faded: boolean;
+  /** How much of the node is lit while a path is followed: the rest of its bar is dimmed. */
+  readonly share: number;
   readonly onActivate: () => void;
   readonly onPoint: (on: boolean) => void;
   readonly shade: number;
@@ -349,6 +370,16 @@ function Node({
       />
       {node.waiting ? (
         <rect fill={`url(#${stripe})`} height={h} pointerEvents="none" rx={2} width={w} x={x} y={y} />
+      ) : null}
+      {share < 1 ? (
+        <rect
+          className="fy-sk-dim"
+          height={down ? h : h * (1 - share)}
+          pointerEvents="none"
+          width={down ? w * (1 - share) : w}
+          x={down ? x + w * share : x}
+          y={down ? y : y + h * share}
+        />
       ) : null}
       {label === undefined ? null : (
         <text className="fy-sk-label" dominantBaseline="central" x={left} y={top + LINE_PX / 2}>
