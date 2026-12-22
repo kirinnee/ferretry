@@ -7,7 +7,7 @@
  *   ?view=graph|list  ?open=all  ?theme=<family>-<mode>  ?style=<id>  ?palette=<id>  ?mode=light|dark
  */
 import { type DaemonReach, ScreenHrefProvider } from '@ferretry/app';
-import { noteClientDaemon } from '@ferretry/app/testing';
+import { noteClientDaemon } from '@ferretry/app/testing/settings-shell';
 import { Profiler } from 'react';
 import type { Instant } from '@ferretry/std';
 import { createRoot } from 'react-dom/client';
