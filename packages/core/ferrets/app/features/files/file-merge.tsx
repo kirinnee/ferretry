@@ -28,6 +28,19 @@ export interface FileMergeProps {
   readonly onMine: (text: string) => void;
 }
 
+/**
+ * The per-block buttons of the phone's merge, worded as the rest of the screen is. In `unifiedMergeView` the library's "accept" keeps the
+ * person's lines as they are and its "reject" puts the file's lines back, so: accept = Keep mine, reject = Use theirs.
+ */
+const blockButton = (type: 'accept' | 'reject', action: (event: MouseEvent) => void): HTMLElement => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.name = type;
+  button.textContent = type === 'accept' ? 'Keep mine' : 'Use theirs';
+  button.onmousedown = action;
+  return button;
+};
+
 const PHONE = '(max-width: 767px)';
 
 const onPhone = (): boolean => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
@@ -92,7 +105,7 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
             original: right,
             highlightChanges: true,
             gutter: true,
-            mergeControls: edit,
+            mergeControls: edit ? blockButton : false,
             collapseUnchanged: { margin: 3, minSize: 6 },
           }),
         ],

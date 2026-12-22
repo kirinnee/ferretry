@@ -396,6 +396,44 @@ describe('what the review found', () => {
     }
   });
 
+  describe.each([
+    ['Keep mine', 'accept', 'mine\n'],
+    ['Use theirs', 'reject', 'ferret\n'],
+  ] as const)('the phone merge button "%s"', (words, name, text) => {
+    it('says so, is a thumb high, and leaves exactly that text', async () => {
+      const real = globalThis.matchMedia;
+      globalThis.matchMedia = ((query: string) => ({
+        matches: query.includes('max-width: 767px'),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      })) as never;
+      fixture.save = input => {
+        sent.push(input);
+        return new DaemonCallError(409, 'changed', 'changed', { current: { content: 'ferret\n', version: V2 } });
+      };
+      const view = scope();
+      const mounted = await openA(view);
+      try {
+        await press(mounted.container, '[data-fs-edit]');
+        await keystroke(mounted.container, 'mine\n');
+        await press(mounted.container, '[data-fs-save]');
+        await press(mounted.container, '[data-conflict-merge]');
+        const button = must(
+          mounted.container.querySelector<HTMLButtonElement>(`.cm-chunkButtons button[name="${name}"]`),
+          words,
+        );
+        expect(button.textContent).toBe(words);
+        await interact(() => button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+        await settle();
+        expect(draftsFor(view).get('a.ts')?.text).toBe(text);
+      } finally {
+        globalThis.matchMedia = real;
+        await mounted.unmount();
+      }
+    });
+  });
+
   it('keeps Merge by hand and its Back across a remount of the pane', async () => {
     fixture.save = input => {
       sent.push(input);

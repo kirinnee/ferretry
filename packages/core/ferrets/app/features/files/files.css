@@ -1141,14 +1141,11 @@ button.kt-fs-row:active {
   font-size: var(--text-2xs);
 }
 
-.kt-fs-merge[data-phone] .cm-chunkButtons button {
-  min-height: 36px;
-  min-width: 36px;
-}
-
 /* Accept / Reject of a changed block, from our own tokens (CodeMirror's are saturated green and red with white text). The extra class
    outranks the editor's own theme rule, which is scoped to the editor. */
 .kt-fs-merge .cm-editor .cm-chunkButtons button {
+  min-height: 44px;
+  padding-inline: var(--gap-md);
   border: var(--stroke) solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-3);
@@ -1161,10 +1158,6 @@ button.kt-fs-row:active {
 .kt-fs-merge .cm-editor .cm-chunkButtons button[name='accept'] {
   background: var(--accent-soft);
   color: var(--accent);
-}
-
-.kt-fs-merge .cm-editor .cm-chunkButtons button[name='reject'] {
-  color: var(--err);
 }
 
 /* On a phone the buttons are a row of their own above the red lines, not floated over them (a long line would run under them), and stay
