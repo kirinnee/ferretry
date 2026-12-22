@@ -274,6 +274,7 @@ describe('the owner’s yes', () => {
         if (key === 'Enter' || key === 'Escape') state.gone = true;
         return true;
       },
+      acted: () => undefined,
       nudge: () => undefined,
       sleep: async () => undefined,
       memory: { read: async () => ({}), write: async () => undefined },

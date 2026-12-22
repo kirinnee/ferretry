@@ -35,6 +35,7 @@ export const RENDER_PALETTE_TOKENS = [
   'code-bg',
   'code-fg',
   'code-border',
+  'code-sel-bg',
   // Status: an ink and its tint.
   'ok',
   'ok-bg',
@@ -48,9 +49,12 @@ export const RENDER_PALETTE_TOKENS = [
   'syn-addition',
   'syn-comment',
   'syn-deletion',
+  'syn-function',
   'syn-keyword',
   'syn-meta',
   'syn-number',
+  'syn-property',
+  'syn-punct',
   'syn-string',
   'syn-type',
   // Tools.
@@ -187,7 +191,8 @@ export function renderContrastPairs(highContrast: boolean): readonly RenderContr
     text('accent', 'surface'),
     text('accent-fg', 'accent'),
     text('code-fg', 'code-bg', body),
-    ...SYNTAX.map(ink => text(ink, 'code-bg')),
+    text('code-fg', 'code-sel-bg'),
+    ...SYNTAX.flatMap(ink => [text(ink, 'code-bg'), text(ink, 'code-sel-bg')]),
     ...STATUS.flatMap(ink => [text(ink, `${ink}-bg` as RenderPaletteToken), text(ink, 'surface')]),
     ...SERIES.flatMap(ink =>
       (['surface', 'bg'] as const).map(ground => ({ floor: MARK, ground, ink, kind: 'mark' as const })),

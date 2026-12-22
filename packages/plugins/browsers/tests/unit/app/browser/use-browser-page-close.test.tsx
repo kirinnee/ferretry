@@ -86,8 +86,8 @@ describe('useBrowserPageClose', () => {
       return <>{close.element}</>;
     }
     const view = await mount(<Probe />);
-    const requestClose = async (target: BrowserPageSummary): Promise<void> => {
-      void close?.requestClose(target).then(answer => answers.push(answer));
+    const requestClose = async (target: BrowserPageSummary, asked = false): Promise<void> => {
+      void close?.requestClose(target, asked).then(answer => answers.push(answer));
       await settle();
     };
     return { view, requestClose, acted, cleared, answers };
@@ -133,6 +133,14 @@ describe('useBrowserPageClose', () => {
     await press('[data-close-ask-close]');
     expect(acted).toEqual([{ action: 'close-page', pageId: 'P1' }]);
     expect(answers).toEqual([false, true]);
+    await view.unmount();
+  });
+
+  test('a close the host already asked about skips the ask and still closes the page', async () => {
+    const { view, requestClose, acted } = await open({ name: 'Kit' });
+    await requestClose(page('P1'), true);
+    expect(dialog()).toBeNull();
+    expect(acted).toEqual([{ action: 'close-page', pageId: 'P1' }]);
     await view.unmount();
   });
 

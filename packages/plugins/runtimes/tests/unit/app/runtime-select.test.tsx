@@ -165,7 +165,7 @@ describe('RuntimeSelect', () => {
   it('shows health only for a login whose status was read, and quota only when the feed has a row', async () => {
     const state: Harness = { value: 'claude-a', chosen: null };
     const store = storeOf('claude-a', 'codex-b');
-    const view = await mount(host(store, state, { usage: [{ agent: 'codex-b', fiveHourPercent: 80 }] }));
+    const view = await mount(host(store, state, { usage: [{ agent: 'login-codex-b', fiveHourPercent: 80 }] }));
     await settle();
     await openBox(view.container);
     const rows = optionsOpen();

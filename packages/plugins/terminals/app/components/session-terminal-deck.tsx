@@ -765,10 +765,10 @@ export function SessionTerminalDeck({
       select: setActiveId,
       // The tab's × goes through the SAME close as the toolbar: one ask, only when a ferret or a job is using the shell.
       // A declined ask (or a refused DELETE) returns false, so the tab and the shell both stay.
-      close: async id => {
+      close: async (id, options) => {
         const target = listed.find(item => item.id === id);
         if (target === undefined) return;
-        return await closeOne(target);
+        return await closeOne(target, options?.asked === true);
       },
     },
     list !== null,
@@ -854,7 +854,8 @@ export function SessionTerminalDeck({
    * same function), both go through it. It asks ONCE and only when a ferret or a job is using the shell; an idle prompt
    * or an ended shell closes at once.
    */
-  const requestClose = async (terminal: TerminalView): Promise<boolean> => {
+  const requestClose = async (terminal: TerminalView, asked = false): Promise<boolean> => {
+    if (asked) return true;
     const request = terminalCloseAsk(terminal, isEnded(terminal.id));
     return request === undefined ? true : await closeAsk.ask(request);
   };
@@ -870,12 +871,12 @@ export function SessionTerminalDeck({
   };
 
   /** Closes one terminal (toolbar or workspace tab). Resolves false when it stayed open: declined ask or refused DELETE. */
-  const closeOne = async (target: TerminalView): Promise<boolean> => {
+  const closeOne = async (target: TerminalView, asked = false): Promise<boolean> => {
     if (isEnded(target.id)) {
       clearEnded(target.id);
       return true;
     }
-    if (!(await requestClose(target))) return false;
+    if (!(await requestClose(target, asked))) return false;
     const index = listed.findIndex(item => item.id === target.id);
     const fallbackId = listed[index + 1]?.id ?? listed[index - 1]?.id ?? null;
     setBusy(true);

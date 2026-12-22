@@ -8,6 +8,7 @@ import { proxiesRoutes } from './routes.ts';
 import { ForwarderHost } from './lib/forwarder-host.ts';
 import { machineProxyEnvironment, machineProxyLaunchPart } from './lib/launch-part.ts';
 import { ProxyResolver } from './lib/resolver.ts';
+import { ProxySignIns } from './lib/sign-ins.ts';
 
 /**
  * Proxies (daemon half): the pool and the machine switch from `proxies.yaml`, handed to other plugins through the port,
@@ -37,10 +38,12 @@ export default implementDaemon(manifest, {
     });
     const forwarder = new ForwarderHost(proxies, kernel.state);
     kernel.lifecycle.onStop(() => forwarder.close());
+    const signIns = new ProxySignIns(kernel.config, needs.vault, kernel.state);
     return {
       routes: {
         ...proxiesRoutes(
           proxies,
+          signIns,
           () => approvals.view(),
           () => approvals.sentence(),
         ),
