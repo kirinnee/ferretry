@@ -214,10 +214,18 @@ export function RadarChart({ title, axes, items, ring, note, hideTitle, hideName
             <thead>
               <tr>
                 <th className="py-xs pr-sm text-left font-normal text-muted" scope="col">
-                  Measure · outer edge
+                  {axes.every(axis => axis.maxText === '') ? 'Measure' : 'Measure · outer edge'}
                 </th>
                 {everyone.map((item, column) => (
                   <th className="px-xs py-xs text-right font-semibold text-fg" key={String(column)} scope="col">
+                    {/* The key: the page's own picks (hideNames) can be scrolled out of sight. */}
+                    {column < shown.length ? (
+                      <span
+                        aria-hidden="true"
+                        className="mr-1 inline-block size-2 rounded-xs"
+                        style={{ background: shown[column]?.tone }}
+                      />
+                    ) : null}
                     {item.label}
                   </th>
                 ))}

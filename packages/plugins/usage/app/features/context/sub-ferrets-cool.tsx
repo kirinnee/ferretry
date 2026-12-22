@@ -11,6 +11,7 @@ import type { ContextAnalysis, ContextSubFerret } from '../../../contract/index.
 import { estimate, tokensText, usdText } from './format.ts';
 import { colourOfFerret } from './growth-chart.tsx';
 
+type FerretId = ContextSubFerret['ferret'];
 const MAX_PICKED = 3;
 /** A shape needs this many known measures before it says anything. */
 const MIN_KNOWN = 3;
@@ -31,7 +32,7 @@ const MEASURES: readonly {
 ];
 
 /** The first three by cost, dearest first; an unpriced one comes after every priced one. */
-const costliest = (rows: readonly ContextSubFerret[]): readonly string[] =>
+const costliest = (rows: readonly ContextSubFerret[]): readonly FerretId[] =>
   [...rows]
     .sort((a, b) => (b.costUsdMicros ?? -1) - (a.costUsdMicros ?? -1))
     .slice(0, MAX_PICKED)
@@ -40,15 +41,15 @@ const costliest = (rows: readonly ContextSubFerret[]): readonly string[] =>
 /** Who started whom (area = cost), and up to three picked sub-ferrets side by side. */
 export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysis }) {
   const { subFerrets, members } = analysis;
-  const [picked, setPicked] = useState<readonly string[] | null>(null);
+  const [picked, setPicked] = useState<readonly FerretId[] | null>(null);
   const [refused, setRefused] = useState(false);
-  const [hover, setHover] = useState<string | null>(null);
+  const [hover, setHover] = useState<FerretId | null>(null);
   const member = new Map(members.map(other => [other.id, other]));
-  const listed = new Set<string>(subFerrets.map(row => row.ferret));
+  const listed = new Set<FerretId>(subFerrets.map(row => row.ferret));
   // Every listed sub-ferret with its whole line of ancestors: `members` names them all, even those the list left out.
-  const lineage = new Map<string, string | undefined>(subFerrets.map(row => [row.ferret, row.parent]));
+  const lineage = new Map<FerretId, FerretId | undefined>(subFerrets.map(row => [row.ferret, row.parent]));
   for (const parent of [...lineage.values()]) {
-    for (let at: string | undefined = parent; at !== undefined && !lineage.has(at); at = member.get(at)?.parent) {
+    for (let at: FerretId | undefined = parent; at !== undefined && !lineage.has(at); at = member.get(at)?.parent) {
       lineage.set(at, member.get(at)?.parent);
     }
   }
@@ -66,6 +67,16 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
   });
   const links: LinkGraphLink[] = [...lineage].flatMap(([to, from]) => (from === undefined ? [] : [{ from, to }]));
   const chosen = (picked ?? costliest(subFerrets)).filter(id => listed.has(id));
+  // A pick with a curve keeps the colour it has in the graph and the table; the others take the first colours left.
+  const toneOf = new Map<string, string>();
+  for (const id of chosen) {
+    const own = analysis.growth.series.some(series => series.ferret === id) ? colourOfFerret(analysis, id) : undefined;
+    if (own !== undefined) toneOf.set(id, own);
+  }
+  for (const id of chosen) {
+    const taken = new Set(toneOf.values());
+    if (!toneOf.has(id)) toneOf.set(id, [0, 1, 2, 3, 4, 5].map(vizTone).find(tone => !taken.has(tone)) ?? vizTone(0));
+  }
   const axes: RadarAxis[] = MEASURES.map(measure => {
     const known = subFerrets.flatMap(row => measure.read(row) ?? []);
     const max = Math.max(0, ...known);
@@ -76,7 +87,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
       maxText: known.length > 0 ? measure.text(max) : 'none known',
     };
   });
-  const items = chosen.flatMap((id, place) => {
+  const items = chosen.flatMap(id => {
     const row = subFerrets.find(other => other.ferret === id);
     return row === undefined
       ? []
@@ -84,7 +95,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
           {
             key: id,
             label: row.name,
-            tone: vizTone(place),
+            tone: toneOf.get(id) ?? vizTone(0),
             values: MEASURES.map(measure => measure.read(row)),
             texts: MEASURES.map(measure => {
               const value = measure.read(row);
@@ -94,9 +105,8 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
         ];
   });
   // One drawn shape is the largest on every axis whatever it is, which says nothing: it needs a second to be set against.
-  const enough =
-    items.length >= 2 && items.every(item => item.values.filter(value => value !== null).length >= MIN_KNOWN);
-  const toggle = (id: string): void => {
+  const enough = items.filter(item => item.values.filter(value => value !== null).length >= MIN_KNOWN).length >= 2;
+  const toggle = (id: FerretId): void => {
     const next = chosen.includes(id) ? chosen.filter(other => other !== id) : [...chosen, id];
     setRefused(next.length > MAX_PICKED);
     if (next.length <= MAX_PICKED) setPicked(next);
@@ -106,7 +116,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
       <LinkGraph
         format={usdText}
         links={links}
-        more={Math.max(0, analysis.subFerretsTotal - subFerrets.length)}
+        more={Math.max(0, analysis.subFerretsTotal - links.length)}
         nodes={nodes}
         title="Who started whom"
       />
@@ -131,7 +141,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
                 type="button"
               >
                 {chosen.includes(row.ferret) ? (
-                  <span className="ctx-sw" style={{ background: vizTone(chosen.indexOf(row.ferret)) }} />
+                  <span className="ctx-sw" style={{ background: toneOf.get(row.ferret) }} />
                 ) : null}
                 {row.name}
               </button>
@@ -148,7 +158,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
               hideNames
               hideTitle
               items={items}
-              lit={hover}
+              lit={hover !== null && chosen.includes(hover) ? hover : null}
               note={`Each axis is scaled to the largest of all ${String(subFerrets.length)} sub-ferrets listed. Brief and result are estimated (~).`}
               title="Sub-ferrets side by side"
             />

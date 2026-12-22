@@ -160,7 +160,7 @@ describe('usage#0 Context panel, Cool', () => {
       const graph = section(page.container, 'subferrets').textContent ?? '';
       expect(graph).toContain('lead: no cost here, started by mara');
       expect(graph).toContain('kid: $0.000, started by lead');
-      expect(graph).toContain('29 more are not drawn');
+      expect(graph).toContain('28 more are not drawn');
     });
   });
 
@@ -178,6 +178,30 @@ describe('usage#0 Context panel, Cool', () => {
       const note = section(page.container, 'fixed').textContent ?? '';
       expect(note).toContain('counted inside');
       expect(note).not.toContain('not in the ring');
+    });
+  });
+
+  it("draws the shapes of the picks that are known even when a third is not, in each one's own colour", async () => {
+    const base = contextAnalysis();
+    const kid = {
+      ferret: FerretIdSchema.parse('f-kid'),
+      name: 'kid',
+      parent: IDS.mara,
+      brief: null,
+      result: null,
+      turns: 3,
+      costUsdMicros: 2_000_000,
+      peak: 9_000,
+    };
+    await withPage({ ...base, subFerrets: [...base.subFerrets, kid], subFerretsTotal: 3 }, async page => {
+      await page.cool();
+      const part = section(page.container, 'subferrets');
+      // ines knows only her turns; kid and tobi know three or more, so the shape is still drawn.
+      expect(part.querySelectorAll('[data-radar-shape]')).toHaveLength(3);
+      const stroke = part.querySelector('[data-radar-shape="f-tobi"]')?.getAttribute('stroke') ?? '';
+      const swatches = [...part.querySelectorAll('[style*="background"]')].map(el => el.getAttribute('style') ?? '');
+      // tobi's colour in the table, the picks and the shape is one colour.
+      expect(swatches.filter(style => style.includes(stroke)).length).toBeGreaterThanOrEqual(2);
     });
   });
 });
