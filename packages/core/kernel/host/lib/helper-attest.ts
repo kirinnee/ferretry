@@ -86,9 +86,13 @@ export type RequestVerdict =
   | { readonly kind: 'refuse'; readonly reason: HelperRefusal };
 
 export function judgeRequest(request: ParsedRequest | undefined, state: RequestState): RequestVerdict {
+  // 7. Nothing is answered once the channel is closed or its delivery cap is spent. (The caller re-checks its own
+  // approval inside `answer`, right before the write.)
+  if (state.closed) return { kind: 'refuse', reason: 'closed' };
   // 6. Exactly one well-formed request; only `get` for the approved server can ever carry bytes.
   if (request === undefined) return { kind: 'refuse', reason: 'request' };
   if (request.verb !== 'get') return { kind: 'empty' };
   if (request.server !== state.server) return { kind: 'refuse', reason: 'server' };
+  if (state.delivered >= state.max) return { kind: 'refuse', reason: 'deliveries' };
   return { kind: 'serve', server: request.server };
 }
