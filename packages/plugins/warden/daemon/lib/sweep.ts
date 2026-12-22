@@ -735,6 +735,15 @@ function wireAnomaly(anomaly: WardenAnomaly): WireWardenAnomaly {
 /** The status the owner and a person read: the whole fleet, spend and savings included. */
 export type WardenOwnerStatusView = WardenStatusView & Required<Pick<WardenStatusView, 'spend' | 'savings'>>;
 
+/**
+ * What the blessings written through one state file have changed: ONE tracker is shared by every sweep service built over that file
+ * (the plain one the routes read and the stepping one the loop runs), so a sweep's write moves the number the disk guard compares.
+ */
+export class BlessingTracker {
+  changes = 0;
+  written: string | undefined;
+}
+
 export class WardenSweepService {
   private readonly ports: WardenSweepPorts;
   /** Why the machine item was last refused, until it lands again: said once, not on every sweep that repeats it. */
@@ -743,20 +752,18 @@ export class WardenSweepService {
   constructor(
     ports: WardenSweepPorts,
     private readonly settings: WardenSweepSettings,
+    private readonly blessings: BlessingTracker = new BlessingTracker(),
   ) {
     // Every state write carries the daily rollup, so no call site has to remember to fold it.
     this.ports = { ...ports, state: this.countingBlessings(withDailyRollup(ports.state, ports.nowMs)) };
   }
-
-  private blessingChanges = 0;
-  private blessingsWritten: string | undefined;
 
   /**
    * A number that moves whenever a different set of blessings is written, before and after the write: what a synchronous
    * last look compares to know its strict read is still the newest.
    */
   blessingRevision(): number {
-    return this.blessingChanges;
+    return this.blessings.changes;
   }
 
   private countingBlessings(store: WardenStateStore): WardenStateStore {
@@ -764,13 +771,13 @@ export class WardenSweepService {
       read: async () => await store.read(),
       write: async state => {
         const written = JSON.stringify(state.blessings ?? {});
-        if (written === this.blessingsWritten) return await store.write(state);
-        this.blessingChanges++;
+        if (written === this.blessings.written) return await store.write(state);
+        this.blessings.changes++;
         try {
           await store.write(state);
-          this.blessingsWritten = written;
+          this.blessings.written = written;
         } finally {
-          this.blessingChanges++;
+          this.blessings.changes++;
         }
       },
     };

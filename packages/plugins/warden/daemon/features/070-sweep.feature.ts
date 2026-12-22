@@ -9,7 +9,7 @@ import { conversationStuckInbox, conversationStuckInput } from '../stuck-ports.t
 import { keptJobsSection } from '../lib/focus-task.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../lib/inbox-stuck-list.ts';
 import { INPUT_STUCK_REF, StuckInputList } from '../lib/input-stuck-list.ts';
-import { WardenSweepService, type WardenSweepPorts, type WardenSweepSettings } from '../lib/sweep.ts';
+import { BlessingTracker, WardenSweepService, type WardenSweepPorts, type WardenSweepSettings } from '../lib/sweep.ts';
 import { wardenTriggerEnabled } from '../lib/triggers.ts';
 import { hostLoad } from '../host-load.ts';
 import { parseWardenConfigPatch } from '../lib/config.ts';
@@ -186,10 +186,11 @@ function register({
     machineName: () => undefined,
   };
   // Every route and every task reads and writes through the plain ports ...
-  const service = new WardenSweepService(ports, settings);
+  const blessings = new BlessingTracker();
+  const service = new WardenSweepService(ports, settings, blessings);
   // ... and the sweep run by the loop alone goes through ports that report each step as it settles (the watch's progress comes ONLY from
   // `run()`: a status read every few seconds must never hide a hung sweep). Nothing is refused or cancelled.
-  const runService = new WardenSweepService(pulse.stepping(ports), settings);
+  const runService = new WardenSweepService(pulse.stepping(ports), settings, blessings);
   const port: Partial<WardenApi> = {
     status: async scope => {
       const due = late.loop.nextDueAtMs();
