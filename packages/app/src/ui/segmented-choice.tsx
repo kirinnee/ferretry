@@ -1,6 +1,6 @@
 /**
  * SEGMENTED CHOICE — a labelled radio group drawn as one pill of segments: exactly one segment is on, and the reader
- * picks which. It is for a choice between a few named ways in ("New | Continue", "Folder | Project"), not for a switch
+ * picks which. It is for a choice between a few named ways in, not for a switch
  * (that is `FastSwitch`) and not for a long list (that is a picker).
  *
  * It follows the WAI-ARIA radio-group pattern (https://www.w3.org/WAI/ARIA/apg/patterns/radio/):

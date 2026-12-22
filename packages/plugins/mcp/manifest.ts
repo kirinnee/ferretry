@@ -37,6 +37,7 @@ import {
   MCP_WRAPPER_GRANTS_STATE,
   McpFerretsBehind,
   McpHarnessTrust,
+  McpLaunchNames,
   McpPort,
   McpServerAdded,
   McpSignInChanged,
@@ -514,7 +515,7 @@ export default definePlugin({
 
   hooks: {
     // Kiro (which uses MCP for the repository-files gate) answers its own trust switch through this, so MCP never uses Kiro.
-    offers: [{ hook: McpHarnessTrust }],
+    offers: [{ hook: McpHarnessTrust }, { hook: McpLaunchNames }],
     // Runtimes reads the `mcp` components a profile names through this plugin, which alone owns them (its `takers` list).
     takes: [
       { hook: FerretChanged },

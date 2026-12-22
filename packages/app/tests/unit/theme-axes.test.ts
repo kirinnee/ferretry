@@ -176,7 +176,7 @@ describe('the catalogue, the files and themes.css agree', () => {
     for (const id of PALETTE_IDS) expect(isPaletteId(id)).toBe(true);
   });
 
-  it('has 12 palettes, each with its own proper name from its pack, and none a plain colour word', () => {
+  it('has 13 palettes, each with its own proper name from its pack, and none a plain colour word', () => {
     expect(PALETTES.map(entry => entry.label)).toEqual([
       'Inkwell',
       'Skyline',
@@ -189,6 +189,7 @@ describe('the catalogue, the files and themes.css agree', () => {
       'Aurora',
       'Afterglow',
       'Briefing',
+      'Watercolour',
       'High contrast',
     ]);
     // The pack is the one owner of its name: the catalogue reads every label from it, so a rename is an edit to that pack alone.
@@ -221,6 +222,7 @@ describe('the catalogue, the files and themes.css agree', () => {
       swiss: 'geist',
       accessible: 'contrast',
       briefing: 'briefing',
+      paint: 'watercolour',
       retro: 'geist',
       mission: 'mission',
       hud: 'mission',

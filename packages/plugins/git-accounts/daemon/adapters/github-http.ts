@@ -173,6 +173,8 @@ export class FetchGithubHttp implements GithubHttp {
     } catch (error) {
       throw unreachable(error);
     }
+    // The sign-in's verdict is known now: it is reported before the blob host is asked for anything.
+    request.onApiStatus(first.status);
     // The answer to a request that carried a token is never read as text: only its status and its `Location` matter.
     await first.body?.cancel();
     if (first.status < 300 || first.status >= 400) {
@@ -275,6 +277,8 @@ export class FetchGithubHttp implements GithubHttp {
         GIT_ACCOUNT_CODES.providerUnreachable,
       );
     }
+    // The verdict on the sign-in is known from the headers alone: it is reported before the body is read.
+    request.onApiStatus?.(response.status);
     const text = await boundedText(response);
     // A request that carried a token gets its answer sanitized the way the Vault sanitizes a minted exchange: only JSON
     // is kept, every string (keys too) is decoded and checked, and a string that holds the bearer in any form it can be
