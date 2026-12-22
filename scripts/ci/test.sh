@@ -159,7 +159,10 @@ fi
 
 # The integration tier starts real Chromes, and the first one on a fresh runner is slow — paid once
 # here rather than inside whichever test happens to start it (see the script).
-[[ ${mode} == "int" && ${FY_CI_CHROME_WARM:-} != 1 ]] && ./scripts/ci/warm-chrome.sh
+if [[ ${mode} == "int" && ${FY_CI_CHROME_WARM:-} != 1 ]]; then
+  if pinned_chrome="$(bun scripts/ci/pin-chrome.ts)" && [[ -n ${pinned_chrome} ]]; then export PATH="${pinned_chrome}:${PATH}"; fi
+  ./scripts/ci/warm-chrome.sh
+fi
 
 echo "🧪 Running ${mode} tests with coverage..."
 rm -f "${coverage_file}"

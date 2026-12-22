@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   browserProxyAddress,
   editedProxiesText,
-  putSecret,
   readProxies,
   reasonOf,
-  removeSecret,
+  fileSignIn,
+  proxyEntry,
   secretNamesFor,
   writeProxies,
 } from '../../../app/lib/proxies-config.ts';
@@ -62,10 +62,14 @@ describe('editedProxiesText', () => {
 
   test('adds a proxy with a sign-in as secret references, never values', () => {
     const text = editedProxiesText(YAML, {
-      add: { name: 'us1', url: 'http://us.example:8080', signIn: { user: 'PROXY_US1_USER', pass: 'PROXY_US1_PASS' } },
+      add: {
+        name: 'us1',
+        url: 'http://us.example:8080',
+        signIn: { user: 'PROXY_POOL_US1_USER', pass: 'PROXY_POOL_US1_PASS' },
+      },
     });
-    expect(text).toContain('${secret:PROXY_US1_USER}');
-    expect(text).toContain('${secret:PROXY_US1_PASS}');
+    expect(text).toContain('${secret:PROXY_POOL_US1_USER}');
+    expect(text).toContain('${secret:PROXY_POOL_US1_PASS}');
   });
 
   test('removes one proxy and leaves the rest', () => {
@@ -92,26 +96,43 @@ describe('editedProxiesText', () => {
 
 describe('writeProxies', () => {
   test('writes the edited text against the etag read, and answers what the daemon decided', async () => {
-    const { client, calls } = recordingClient(() => ({ outcome: 'pending' }));
+    const { client, calls } = recordingClient(() => ({ outcome: 'pending', etag: 'e2' }));
     const current = { status: STATUS, text: YAML, etag: 'e1', waiting: [] } as unknown as Parameters<
       typeof writeProxies
     >[1];
-    expect(await writeProxies(client, current, { remove: 'eu1' })).toBe('pending');
+    expect(await writeProxies(client, current, { remove: 'eu1' })).toEqual({ outcome: 'pending', etag: 'e2' });
     expect(calls[0]).toMatchObject({ route: 'PUT /v1/config/file', body: { path: 'proxies.yaml', etag: 'e1' } });
   });
 });
 
 describe('secrets and small helpers', () => {
+  test('a filing entry is the exact valid reference entry read, and invalid or absent entries are never guessed', () => {
+    // Arrange + Act + Assert
+    expect(proxyEntry(YAML, 'eu1')).toEqual({ url: 'socks5://eu.example:1080' });
+    expect(proxyEntry(YAML, 'absent')).toBeUndefined();
+    expect(proxyEntry('pool: off\n', 'us1')).toBeUndefined();
+    expect(proxyEntry('pool:\n  us1:\n    url: bad\n', 'us1')).toBeUndefined();
+  });
   test('secret names come from the pool name, upper-cased with dashes as underscores', () => {
-    expect(secretNamesFor('us-east-1')).toEqual({ user: 'PROXY_US_EAST_1_USER', pass: 'PROXY_US_EAST_1_PASS' });
+    expect(secretNamesFor('us-east-1')).toEqual({
+      user: 'PROXY_POOL_US_EAST_1_USER',
+      pass: 'PROXY_POOL_US_EAST_1_PASS',
+    });
   });
 
-  test('a value goes to the secret store by name, and a removal names it in the path', async () => {
+  test('a sign-in goes to the daemon by proxy name, in one body, and nowhere else', async () => {
     const { client, calls } = recordingClient(() => ({}));
-    await putSecret(client, 'PROXY_US1_PASS', 'v');
-    await removeSecret(client, 'PROXY_US1_PASS');
-    expect(calls[0]).toMatchObject({ route: 'POST /v1/secrets', body: { name: 'PROXY_US1_PASS', value: 'v' } });
-    expect(calls[1]?.route).toBe('DELETE /v1/secrets/:name');
+    await fileSignIn(client, 'us1', 'carol', 'v', {
+      revision: 'e1',
+      entry: { url: 'http://proxy.example:8080' },
+      request: '00000000-0000-4000-8000-000000000001',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      route: 'POST /v1/proxies/:name/sign-in',
+      params: { name: 'us1' },
+      body: { username: 'carol', password: 'v' },
+    });
   });
 
   test('reasonOf says the error, or that the machine did not answer', () => {

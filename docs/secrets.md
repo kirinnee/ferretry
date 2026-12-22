@@ -2836,8 +2836,10 @@ could not apply. The write it gets is **create-only**, and nothing wider:
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
   (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
+  Proxies declares it too, for `PROXY_POOL_<NAME>_USER` / `PROXY_POOL_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
+  effect (never replacing an existing write). Its prefix-restricted grant has no take-back or stored-value comparison member. Removing a proxy keeps the credentials unless the owner explicitly selects their deletion through the existing Secrets route ([proxies.md](proxies.md)).
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
-  this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
+  this caller's own, reads nothing out and records `import-take-back`. This existing import-only grant is not handed to prefix-restricted filing callers such as Proxies. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
   and `fetchMinted` answer minted names only, so MCP can add and take back such a key and never read or place it.
 - **The write is recorded as the caller's** in the mint ledger (as any plugin's `put`), with ids and a write nonce, never a
@@ -3020,6 +3022,31 @@ admin:ssh_signing_key, read:user, user:email` (`GITHUB_TOKEN_SCOPES`): `admin:` 
 **GAP.** Ferretry stores a token it did not issue and the person manages its expiry. A token can carry scopes beyond the ones
 asked (the check requires at least these, never at most), and GitHub gives no way to narrow a classic token to some repositories.
 The 401 note lives in the daemon's memory: after a restart it returns on the first call GitHub refuses.
+
+### A Git account is shown in Accounts and stored where it was (W4-5: `accounts`, `git-accounts`)
+
+Accounts' list is **one list of everything Ferretry signs in with**, so each connected Git account appears in it as a read-only
+item tagged "Git": its token ("token connected, scopes …"), each project's SSH key (public line, fingerprint, registered or being
+repaired) and its signing key. **Storage did not move**: the token and the private keys stay sealed where they were
+(`state/git-accounts/tokens.json`, `keys.json`), under the same vault key, in a holder that `use` and `${secret:NAME}` still cannot reach.
+Moving the seals would add no protection and would put the push path at risk.
+
+- **The seam is a read-only hook.** Accounts OFFERS `accounts.git-view` (key `git`, `takers: ['git-accounts']`); Git accounts is the one
+  plugin that answers it, with the facts `GET /v1/git-accounts` and `GET /v1/git-accounts/project-keys` already answer. Accounts
+  reads it through `GET /v1/accounts/git-accounts` (the owner's view: `secrets.use`, person only; a ferret is refused) and parses
+  the answer with a **strict schema** (`accounts/contract/git-view.ts`): fixed field names, and every text field refuses what a token
+  (`ghp_…`, `github_pat_…`) or a private key (`-----BEGIN … PRIVATE KEY`) looks like. A provider that answers anything else is
+  refused, not passed on. Git accounts builds the answer into a new object, so a field added to its record later is never carried across by accident.
+- **No new holder.** Accounts holds no token and no private key, a ferret gets nothing it did not get at launch, the audit is unchanged
+  (a read), and Git accounts off answers `available: false`, which the screen never draws as "no Git accounts".
+- **Governance is the project link.** The item shows "Used by projects linked to this account" in place of the account switch: a ferret
+  uses a Git account only inside a project linked to it and only through git and gh. No new switch semantics.
+- **Archive is not offered** for a Git item: it would hide the account from every linked project and silently break their pushes. The
+  disabled button says so. Search matches the login, name, host and project names; the item appears under All only.
+- **Reconnect, remove, backup and signing stay Git accounts' own routes and gates**, reached from the item by one link to Settings ›
+  GitHub accounts.
+
+**GAP.** If the owner later wants the two sealed files merged into Accounts' document, that is a follow-up with an upgrade step; this piece does not do it.
 
 ## A project's SSH key (B3, per project since P7: `git-accounts`)
 

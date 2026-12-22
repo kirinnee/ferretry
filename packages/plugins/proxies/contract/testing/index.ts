@@ -13,8 +13,8 @@ export function fakeProxy(name: string, url: string, password?: string): Resolve
       ? {}
       : {
           credentials: {
-            username: new OwnSecret('PROXY_USER', 'user'),
-            password: new OwnSecret('PROXY_PASS', password),
+            username: new OwnSecret('PROXY_POOL_USER', 'user'),
+            password: new OwnSecret('PROXY_POOL_PASS', password),
           },
         }),
   };

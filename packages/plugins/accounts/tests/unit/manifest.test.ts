@@ -15,8 +15,17 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the owner reveal and export routes, the four import routes and the registry-run route", () => {
-    expect(routes).toHaveLength(80);
+  test('the combined Git listing is a person-only secrets.use read, like the existing listings', () => {
+    expect(routes.find(entry => entry.key === 'GET /v1/accounts/git-accounts')).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: USE.secrets,
+      noStore: true,
+      audit: SKIP_READ,
+    });
+  });
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the owner reveal and export routes, the four import routes, the registry-run route and the Git accounts view route", () => {
+    expect(routes).toHaveLength(81);
   });
   test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
     for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {

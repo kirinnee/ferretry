@@ -29,6 +29,7 @@
  * Every load and every write runs one at a time, so two of them can never each decide against a record the other is
  * about to replace.
  */
+import { ConfigFileTurns } from './file-turn.ts';
 import { addedSecretReferenceSentences, secretReferencesIn } from '../secrets.ts';
 import { type Duration, milliseconds } from '@ferretry/std';
 import type {
@@ -388,12 +389,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = queue.then(work, work);
-    queue = run.catch(() => undefined);
-    return run;
-  };
+  const turns = new ConfigFileTurns();
+  const serial = turns.serial;
 
   let settled = new Map<string, Settled>();
   let loaded = false;
@@ -765,6 +762,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         throw new Error(`${pluginId} did not declare that config file`);
     };
     return {
+      withFile: turns.reader(own, () => settled),
       file<Shape>(def: ConfigFileDef<Shape>): Shape | undefined {
         own(def);
         // The settled value is authority (including secret references), never a plugin's mutable object.

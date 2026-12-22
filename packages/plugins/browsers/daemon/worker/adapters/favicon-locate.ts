@@ -5,8 +5,8 @@
  * the page or a caller says is ever spliced into it.
  *
  * Which addresses are the page's icon: every explicit `link rel=icon`, resolved against the document's base (the page's own rule
- * for its links), at most eight, fragments dropped. Answers `{ links }`. (A page that names none has no icon here: Chrome fetches
- * the implicit `/favicon.ico` in the browser process, where no page event can see it.)
+ * for its links), at most eight, fragments dropped. Answers `{ links, implicit }`: `implicit` is the document's own `/favicon.ico`
+ * address, which `pickIcon` tries LAST and only when Chrome's own icon fetch for it was seen (a page that names none still reads as "none").
  */
 export const FAVICON_LOCATE = `(() => {
   const clean = (value, base) => {
@@ -17,5 +17,8 @@ export const FAVICON_LOCATE = `(() => {
     } catch { return undefined; }
   };
   const anchors = [...document.querySelectorAll('link[rel~="icon" i][href]')].slice(0, 8);
-  return { links: anchors.map(anchor => clean(anchor.getAttribute('href'), document.baseURI)).filter(href => href !== undefined) };
+  return {
+    links: anchors.map(anchor => clean(anchor.getAttribute('href'), document.baseURI)).filter(href => href !== undefined),
+    implicit: clean('/favicon.ico', document.location.href),
+  };
 })()`;

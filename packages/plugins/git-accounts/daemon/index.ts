@@ -45,6 +45,7 @@ import { DeviceFlows } from './lib/device-flow.ts';
 import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 import { TokenConnect } from './lib/token-connect.ts';
+import { gitAccountsView } from './lib/accounts-view.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
 import { defaultBranchReader } from './features/push-check/default-branch.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
@@ -304,6 +305,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           }),
         },
         hooks: {
+          // Accounts draws each connected account's public facts (W4-5): ids, scopes, public key lines; never a token or a key.
+          'accounts.git-view:git': gitAccountsView({
+            accounts: () => service.list(),
+            projectKeys: async () => (await keyService.read()).keys,
+          }),
           // A ferret in a project linked to an account pushes and signs as it (r9 B4); every ferret gets Ferretry's `gh` (B10).
           'launch.parts': () => [
             {
