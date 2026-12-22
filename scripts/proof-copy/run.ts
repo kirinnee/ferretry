@@ -13,8 +13,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Browser, type BrowserContext, type CDPSession, type Page, chromium } from 'playwright-core';
-import { buildSite } from '../../packages/app/tests/realworld/bad-network/site.ts';
-import { serveSite } from '../../packages/app/tests/realworld/bad-network/site.ts';
+import { buildSite, serveSite } from './site.ts';
 
 const APP = 'https://ferretry.pages.dev';
 const ROOT = process.cwd();
