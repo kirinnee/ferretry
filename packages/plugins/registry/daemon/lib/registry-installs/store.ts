@@ -20,10 +20,10 @@ import { z } from 'zod';
 import { RegistryPartReceiptSchema } from '../../../contract/items/parts.ts';
 import { RegistryPackageSchema } from '../../../contract/items/package.ts';
 
-export const REGISTRY_INSTALLS_SCHEMA_VERSION = 1 as const;
+const REGISTRY_INSTALLS_SCHEMA_VERSION = 1 as const;
 
 /** One thing an install wrote. `entry` names a server inside a shared `.mcp.json`; otherwise `path` is a whole file. */
-export const RegistryInstalledFileSchema = z.strictObject({
+const RegistryInstalledFileSchema = z.strictObject({
   path: z.string().min(1).max(4_096),
   sha256: z.string().regex(/^[0-9a-f]{64}$/u),
   entry: z.string().min(1).max(64).optional(),
