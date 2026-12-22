@@ -2,7 +2,6 @@ import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/ma
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { lazyComponent } from './lazy.ts';
-import type { DetailTimer } from './lib/detail-client.ts';
 
 /** The view module (React), loaded on first use: a Vite dynamic-import variable, so the registry generator never loads React. */
 const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'surfaces'}.tsx`);
@@ -35,13 +34,7 @@ export default implementApp(manifest, {
         ),
         rounds: lazyComponent<PanelProps>(async () => {
           const view = await import('./views/round-detail.tsx');
-          const timer: DetailTimer = {
-            every: (read, milliseconds) => {
-              const id = globalThis.setInterval(read, milliseconds);
-              return () => globalThis.clearInterval(id);
-            },
-          };
-          return view.createRoundsPanel(client, timer);
+          return view.createRoundsPanel(client);
         }),
       },
     };

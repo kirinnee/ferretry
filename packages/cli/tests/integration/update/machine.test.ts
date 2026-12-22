@@ -266,7 +266,7 @@ describe('the daemon controller a person’s fy builds', () => {
     await writeFile(join(h.home, 'stray.txt'), 'somebody else’s files');
     const { controller } = await controllerIn(h);
     await should(controller.restart({ midTurnSaid: true })).rejectedWith(
-      /is not empty and has no home\.json.*reinstall 4.291.10 or later/s,
+      /is not empty and has no home\.json.*Ferretry 5 does not read an older Ferretry/s,
     );
   });
 
@@ -324,7 +324,9 @@ describe('restarting the daemon from an update, into a folder that is not a form
       },
       { view: async () => await Promise.resolve(undefined) },
     );
-    await should(machine.deps.lifecycle.restart()).rejectedWith(/has no home.json.*reinstall 4.291.10 or later/s);
+    await should(machine.deps.lifecycle.restart()).rejectedWith(
+      /has no home.json.*Ferretry 5 does not read an older Ferretry/s,
+    );
     should(io.stderr()).containEql('fyd was not running; starting it');
   });
 });

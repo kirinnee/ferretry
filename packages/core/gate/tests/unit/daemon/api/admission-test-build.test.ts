@@ -131,9 +131,19 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
   test('every act in STEP_UP_ACTS is satisfied with no ceremony (fresh, every-caller and stored), each skip audited', () => {
     const stageIds: Record<string, string> = {};
     for (const [act, schema] of Object.entries(STEP_UP_SUBJECTS))
-      for (const prefix of ['st', 'tps', 'srs', 'prs'])
-        if (schema.safeParse(`${prefix}_0123456789abcdef01234567`).success)
-          stageIds[act] = `${prefix}_0123456789abcdef01234567`;
+      for (const candidate of [
+        ...['st', 'tps', 'srs', 'prs', 'rv'].map(prefix => `${prefix}_0123456789abcdef01234567`),
+        `ax_${'0123456789abcdef'.repeat(4)}_0123456789abcdef01234567`,
+        `cpa_${'0123456789abcdef'.repeat(4)}`,
+      ])
+        if (schema.safeParse(candidate).success) stageIds[act] = candidate;
+    // The two acts that RETURN a plaintext value are never satisfied without a ceremony, whatever the build (owner rule
+    // 2026-12-17: "Passkey is ALWAYS required"); a bypass that admits one fails this test.
+    const neverSkipped: readonly string[] = [
+      STEP_UP_ACTS.revealValue,
+      STEP_UP_ACTS.exportAccounts,
+      STEP_UP_ACTS.copyAccounts,
+    ];
     for (const skipsPasskey of [true, false]) {
       const w = world({ policy: tryGate, skipsPasskey });
       w.enrol('phone', FULL_DEVICE_GRANTS, false);
@@ -153,8 +163,9 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
           // Kept proofs are never claimed fresh; the stored claim is what answers.
           expect(proof !== undefined).toBe(skipsPasskey);
         }
-        if (!stepUpKeepsProof(act) || skipsPasskey) expect(claimed).toBe(skipsPasskey);
+        if (!stepUpKeepsProof(act) || skipsPasskey) expect(claimed).toBe(skipsPasskey && !neverSkipped.includes(name));
         expect(presentation?.freshStepUp).toBe(skipsPasskey);
+        if (neverSkipped.includes(name)) expect(w.recorded.map(row => row.subject)).not.toContain(name);
       }
       expect(w.recorded.length > 0).toBe(skipsPasskey);
     }

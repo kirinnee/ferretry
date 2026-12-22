@@ -20,7 +20,7 @@
  */
 
 import { WebCryptoRelayCrypto, type RelayCrypto } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { Button, EmptyFerret } from '@ferretry/app/ui';
 import { Search } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { RegistryFindItem } from '../../../contract/index.ts';
@@ -49,6 +49,7 @@ import {
   FAILED_BESIDE_ROWS,
   INDEXING_BESIDE_ROWS,
   emptyState,
+  ferretOf,
   FIND_PLACEHOLDER,
   FIND_SEARCH_LABEL,
   FIND_TITLE,
@@ -244,6 +245,8 @@ export function FindPage({
           failure,
         });
 
+  const emptyPose = empty === null ? undefined : ferretOf(empty.kind);
+
   const act = (state: EmptyState): void => {
     if (state.next.action === 'add-registry') onAddRegistry();
     else if (state.next.action === 'clear-filters') clearFilters();
@@ -396,9 +399,10 @@ export function FindPage({
 
           {empty !== null ? (
             <div
-              className="kt-panel flex min-w-0 flex-col items-start gap-xs px-control-x py-3"
+              className={`kt-panel flex min-w-0 flex-col gap-xs px-control-x py-3 ${emptyPose === undefined ? 'items-start' : 'items-center text-center'}`}
               data-find-empty={empty.kind}
             >
+              {emptyPose === undefined ? null : <EmptyFerret pose={emptyPose} />}
               <p className="m-0 break-words text-cell text-fg">{empty.sentence}</p>
               <Button type="button" size="sm" onClick={() => act(empty)} data-find-next={empty.next.action}>
                 {empty.next.label}

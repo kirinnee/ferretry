@@ -470,7 +470,7 @@ id. So `GET /v1/ferrets`, `GET /v1/ferrets/:ferretId`, `GET /v1/ferrets/by-reque
 `GET /v1/archived-sessions`, `GET /v1/ferrets/:ferretId/pins`, `GET /v1/restarts`,
 `GET /v1/ferrets/:ferretId/handover`, `GET /v1/ferrets/:ferretId/relaunch-settings` and the `GET /v1/events` journal
 stream all ask `fleet.use`. So does what a ferret SAID, was SENT, ASKED or REPORTED: `GET /v1/ferrets/:ferretId/logs`,
-`/log-page`, `/log-search`, `/messages` (its transcript), `/transcript-images/:handle`, `/question` (the pending
+`/log-page`, `/conversation-search`, `/messages` (its transcript), `/transcript-images/:handle`, `/question` (the pending
 question), `/sends`, `/sends/:sendId`, `/queue`, `/handoffs/:name`, `/attachments/:attachmentId` and `/result` (what a
 finished ferret reported), and `GET /v1/lessons/directory`, which names every ferret's id, name and folder. A remote caller whose `fleet.use` is narrowed is refused (a device: 403
 `grant_device_not_granted`) before anything is read. (4.x left every one of them that it had ungoverned, and this page said so; a device the owner had
@@ -484,7 +484,7 @@ and could otherwise have rewritten notes it is not allowed to see. It is `use`, 
 behaviour, and `configure` would put the passkey step-up on the app's ordinary pin button. Admission is unchanged for a
 ferret's own credential and for the owner over loopback. The owner's sidebar pin (`…/pin`, `…/unpin`, below) asks `fleet.use` too.
 This list is what that change touched and no more: it says nothing about any other route that names a ferret (the
-asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`, `/v1/links/history`, `/v1/renders`), which are
+asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`, `/v1/renders`), which are
 neither opened nor closed by it.
 **Declared GAP — what an agent reads of ANOTHER ferret is 4.x's and is not fenced here.** A ferret calling these routes
 gets the full record, archive, pin board, journal, transcript, question and result of an unrelated ferret, as 4.x gave it: `fy ps -a`, `fy status <id>`,
@@ -672,6 +672,46 @@ plays (a 32 MiB file is eight requests), and the first request scans the whole f
 others read only their range ([a file is scanned once](#media-scan-once)). `GET` only; `HEAD` is not routed. The working tree keeps its mebibyte: only the
 media folder has this route.
 
+<a id="save-file"></a>
+
+**Saving a file is `filesystem` _configure_, a person's act, and no new capability.** `PUT /v1/ferrets/:ferretId/fs/file?path=`
+with `{ content, version }` replaces the text of ONE existing file of a ferret's folder
+(`core/ferrets/contract/file-save.ts`; the daemon half is `lib/session/filesystem/service.ts` `saveFile`). It is
+`operator`, `caller: 'person'` (an agent is refused at admission, and again in the handler: it has its own tools),
+`filesystem` _configure_ (the axis the worktree writes use, so a governed device needs the passkey unlock and its step-up),
+`noStore`, `guard: 'secrets'`, and audited as `file.saved` ([audit.md](audit.md#file-saved)). A `--limited` device or one with
+`filesystem` configure off is refused with the same `403` before anything is read.
+
+**What `filesystem` configure now also allows: a device holding it can change a file that later RUNS.** The route writes any
+text file of a ferret's folder that a read could serve, and a ferret's folder holds scripts, `package.json`, hooks and CI
+files. A device that can save can therefore change code the ferret, a build or the person runs next. That is the same reach
+`POST /v1/worktrees` and `.mcp.json` writes already gave this grant; it is declared here so nobody grants it believing it
+is a viewer's.
+
+| Risk                                               | What stops it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A save silently overwrites what a ferret wrote     | The read answers `version`, the SHA-256 of the exact bytes on disk; a save sends it back and is refused `409 changed`, with the text and version now there, when the file no longer has it. The version, never a clock.                                                                                                                                                                                                                                                                                                                 |
+| A save writes masks over a secret                  | A file that holds a vault value is read-only (`readOnly: masked`, no `version`) and a save of it is `403 holds_secret`. No hash of such a file is ever answered: a hash can confirm a guess.                                                                                                                                                                                                                                                                                                                                            |
+| A save reaches the daemon's config, keys or grants | The pin is the agent's fence for a person too: the state home (by name and by identity) and a file with more than one name are refused (`403 denied`), and nothing inside any `.git` is saved.                                                                                                                                                                                                                                                                                                                                          |
+| A link makes the write land somewhere else         | The walk allows no link anywhere on the way; the write is the kernel's `replaceExisting`, which replaces a regular file only, never through a link, keeps its mode and puts the new file in with one rename. A name or a folder that is still swapped for a link at the last look (inside the kernel's write, right before the rename) is `changed` and nothing is written. One swapped there and back again within the write is not seen, and could land in a `.git`; only something that can already write `.git` itself can do that. |
+| A save creates, renames or deletes                 | It cannot: a name that is gone is `404 not_found` and is never recreated; there is no create, rename, delete or folder route.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| A body no file could be                            | The text is at most the read's 1 MiB (`413 too_large`), well-formed UTF-8 with no NUL (`400 invalid_content`); the body is read to a bound of six times that plus an envelope (JSON can spell one byte as six) and refused before any disk work.                                                                                                                                                                                                                                                                                        |
+| Two saves at once                                  | One at a time per real file, keyed on the file's joined real path (a ferret whose folder is inside another's takes the same lock): look, compare, write. The second finds the first's text and is `409 changed`.                                                                                                                                                                                                                                                                                                                        |
+
+**The gap that cannot be closed, said plainly.** A ferret writes through its own tools and holds no lock this daemon can ask
+it to obey. The save looks at the file again as late as it can, from the same descriptor, and proves the name still
+reaches it, twice: once early, and once more inside the kernel's write (`RootWriteOptions.beforeReplace`) after the new file is
+written and synced, right before the rename. A write that lands after that last look and before the rename returns is
+replaced by the save. **Measured** (60 saves each, one real disk, this machine at load 38, the last look to the rename's
+return): 1 KB median 0.15 ms, max 1.2 ms; 1 MiB median 0.27 ms, max 2.0 ms. About a millisecond, never zero, and nothing in
+this route can make it zero. (The first version looked before the kernel wrote and synced the new file, and lost a write
+made 1 ms after that look in 60 of 60 tries.)
+
+**A save can switch off the gitignore gate.** `.gitignore` is an ordinary file here: a device with `filesystem` configure can
+save it without a line, then read the file that line was hiding. There is no override for the gate on a read; this is a way
+round it for a configure holder. Names on the fixed deny list (`.env`, keys) stay refused, and the masking of private values
+still applies. Refusing `.gitignore` would be stricter; it is left editable because the owner may want to edit it.
+
 <a id="media-scan-once"></a>
 
 **A media file is scanned for vault values once, not once per piece.** The scan reads every byte, so doing it for each
@@ -714,11 +754,11 @@ and `GET …/versions/:version` are `operator`, `caller: 'any'`, no capability; 
 opened) is `operator`, `caller: 'person'`, no capability, and keys the mark by the credential's device (`host` for the
 local one). `log`, `merge` and `split` are actions of the existing agenda `POST`, gated by who acts: a ferret may touch
 only its own items (and a lead its sub-ferrets'), the owner any.
-The one governed act inside the agenda is an answer that **confirms a held configuration change**
-([agenda.md](agenda.md#confirming-a-configuration-change)): it asks that file's grant, exactly as
-`POST /v1/config/confirm` does. The answer route therefore declares `consultsGrants` — no demand of its own,
-but the boundary hands the handler the caller's grant standing, so the question can be asked. A route that
-asks a grant question without one can only refuse every caller.
+In 4.x an agenda answer could **confirm a held configuration change**; in 5.0 none does: the owner confirms one only
+through `POST /v1/config/confirm` (Settings › Files or `fy config confirm`), which asks that file's grant itself
+([agenda.md](agenda.md#confirming-a-configuration-change)).
+`POST /v1/config/discard` drops a held edit and is judged like `confirm` (the file's `configure`, the fleet's `use`, never an
+agent), but asks no passkey of its own: it only tightens, so the unlock is all it needs.
 
 ## Permissive by default; LOCALITY is the layer
 
@@ -738,7 +778,7 @@ The prompt comes when the person presses something (a press is never quiet), and
 **unlock** is the **second layer**: a governed caller does nothing until its device unlocks the machine,
 and the unlock then stands in for the step-up over every `configure` and the `use` of `terminal`,
 `browser`, `pairing`, `secrets`, `sharing` and `device` — except minting a code, widening a device, sealing secrets for
-another machine ([secrets.md](secrets.md#copying-secrets-to-another-machine)), or turning "what agents
+another machine — its secrets and, since W4-4b, its accounts too ([secrets.md](secrets.md#copying-secrets-to-another-machine)), or turning "what agents
 may control" back ON (terminals/browsers/files) from a remote device, which always want a passkey for
 that act ([design/zero-trust.md](design/zero-trust.md) B1). Turning one of those three OFF never asks
 for more than the ordinary `fleet.configure` step-up — only the ON half of a write does, so a single
@@ -859,7 +899,7 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) �
 2. **Does switching it off also stop the thing that undoes it?** Not yet. With catalogs as files there is
    nothing a remote device has to undo: what was exported stays exported, a leaked device is revoked
    through `pairing`, and the host's own `fy registry` commands are ungoverned. Members (phase 2b-1) are
-   `sharing.use` too: minting a share needs a fresh `share-registry` passkey from a governed caller, and a
+   `sharing.use` too. Making a registry public (and turning it off) is `sharing.configure`: `PUT /v1/registries/:id/visibility` refuses a device that holds only `sharing.use`, and making it public ALWAYS needs a fresh `publish-registry` passkey, claimed once, whoever arrives: the host's admin token (which holds no device) and a ferret's credential are refused, and only a governed device that just proved it can publish (the proof buys one publication). Turning it off narrows access and asks for no new passkey, from the host or a device, though Gate's ordinary unlock and `sharing.configure` checks still apply before the handler runs. Copying the public link stays `sharing.use`. A guest reads one public registry and receives no device grants. Minting a share needs a fresh `share-registry` passkey from a governed caller, and a
    ferret may list shares and members but never mint, end or revoke. The same holds for the owner's mark
    "They need a new passkey" on an invite ([registry.md](registry.md#lost-devices-they-need-a-new-passkey)):
    `PUT /v1/registry-shares/:shareId/new-passkey` is `sharing.use` for a person caller only (a ferret is refused) and,
@@ -874,6 +914,9 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) �
    changes none of this: it is minted under the same `sharing.use` and step-up, and the relay adds a
    carrier for the sealed `join` and `member` records, never a route or a grant
    ([registry.md](registry.md) "A link works on the carriers pairing uses").
+   Public-registry guests hold no machine capability or unlock. They use only guest routes for the one
+   registry admitted by their sealed `guest` record; members and guests cannot use each other's routes.
+   Every request checks the registry's current standing, and switching public off closes live guest sessions.
    Download links ([registry.md](registry.md#the-daemon-3f-4)) are `sharing.use` as well: making one, moving one to
    another version, and widening one (a later end, a higher or no cap) want a fresh `share-link` passkey from a
    governed caller (the act `share-registry` does not buy, and the reverse), Copy and a narrowing change need
@@ -1021,11 +1064,12 @@ at admission, so one passkey buys one install. At the machine, nothing is asked 
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
 (act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
 2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
-`approve-account-default`, owner ruling 2026-12-17): those six are asked of EVERY caller, the admin token on loopback
+`approve-account-default`, owner ruling 2026-12-17) **and importing logins from another password manager's export** (act
+`import-accounts`, W4-2): those seven are asked of EVERY caller, the admin token on loopback
 included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
 the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
 gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
-default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
+default's `ad_<the whole SHA-256, 64 hex, of that one line>`, or an import's `imp_<the whole SHA-256, 64 hex, of the staged import's id and the exact selection, seeds included>`, nothing being staged with Access for those three), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
 [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
@@ -1054,9 +1098,21 @@ their capability demand, so the first challenge asks it; the machine's own owner
 the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
 list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
 `asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
-`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+`approve-plugin`, `approve-account-default` and `import-accounts`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
 local caller**: the `registry-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
 the machine installs from a file, or moves a ferret, without one.
+
+**`copy-accounts`: copying accounts to another machine** (W4-4b, review of #4121) is asked of EVERY caller and is one of the acts that
+return a value, so **no build skips it** (`STEP_UP_ACTS_RETURN_VALUE`, beside reveal and export). The offer's "target" is whoever signed
+it and anyone can mint one, so a copy of accounts is, in effect, a reveal of those accounts to that target: the proof is bound to
+`cpa_<the whole SHA-256, 64 hex, of the import id, the target's daemon id, the offer's public key, the secret names, the account handles and the
+seeds flag>`, derived from the one verified offer and the exact request, and the 403's summary shows the target's whole daemon id, the
+number of accounts and secrets, and "with" or "without 2FA seeds". The caller must be a governed paired device holding **both**
+`secrets.configure` and `fleet.configure` (the same check as reveal and export); the admin token and every ferret are refused. The target
+claims `import-accounts` for the same copy before the import is spent, so there are two passkeys, one per machine. **Declared gap:
+this machine cannot know which machines you paired** — the source holds no record of the other machine's identity, so it cannot refuse an
+offer from an identity somebody made up; your passkey approval of the fingerprint shown is the proof, and the app must offer only machines
+this device has pinned, with their name beside the fingerprint (the Copy to another machine panel lists only the machines this device has paired and keeps the id each prompt shows in the details of its own press, [secrets.md](secrets.md#the-copy-panel)). A copy of secrets alone stays `clone-secrets`.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
@@ -1225,7 +1281,9 @@ What does **not** change: grants still narrow exactly as before (a `--limited` d
 still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
 predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
 a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
-ceremony; the app starts none. Every act that would have asked a passkey and was admitted without one leaves a
+ceremony; the app starts none. **The acts that return a plaintext value are the exception** (`reveal-value` and `export-accounts`,
+[Owner reveal and export](#owner-reveal-and-export), and `copy-accounts`, which seals accounts for a machine the caller names): no build skips them, and a claim is checked for its act and its staged subject before any bypass can
+accept it. Every act that would have asked a passkey and was admitted without one leaves a
 `step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
 build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
 
@@ -1648,11 +1706,10 @@ command says so at the moment somebody might be tempted to do that instead.
   than it, rendered and scrubbed exactly as `/logs` is, so whoever may read the tail may scroll back
   through the rest. Its `start` is a byte offset into the transcript and its `file` an opaque digest of
   the file's path and identity — positions, never content, and never the path itself.
-- **The log search route (`GET /v1/ferrets/:ferretId/log-search`) reads the same transcript as `/logs`, at
-  the same `operator` minimum, and widens nothing.** It searches every record, not just a tail, so it
-  answers no more than scrolling all the way back already shows. A match is decided on the SCRUBBED
-  text and its snippet is cut from it, so the search cannot be used to ask whether a secret value
-  appears in the transcript, and no snippet carries one.
+- **The chat search route (`GET /v1/ferrets/:ferretId/conversation-search`) reads the Tail's log, at `fleet.use`, and widens
+  nothing.** It searches the same rows scrolling back shows, newest first. The daemon masks each candidate row with the secrets
+  known now and only then decides a match, and the snippet is cut from the masked text, so the search cannot be used to ask
+  whether a secret value appears in the conversation, and no snippet carries one.
 - ~~Web Push enrolment is governed by `pairing`.~~ **Closed by B5.** A device enrolling **itself** — reading
   the key, enrolling, listing and un-enrolling its own enrolments — needs no capability and no step-up,
   because it grants nothing: it lets this daemon reach the device that asked, and only it. A default
@@ -1747,3 +1804,19 @@ through Gate's loosening hold. The app reports only on foreground use (page visi
 reconnect, from its background client, so a locked machine never prompts merely to save a reminder fact and an idle
 device does not move the prompt. A limited (`fleet.use`-only) device may report: only the prompt time moves. No
 budget reads this fact; the budget's separate `timeZone` keeps its loosening hold for every set, change or removal.
+
+## Owner reveal and export
+
+The every-caller acts `reveal-value` and `export-accounts` each require a fresh, single-use passkey
+for exactly one staged subject, even on an unlocked device, with `stepUpOnActions` off and **in a test build**.
+Their routes carry `boundProof` on the capability demand: admission still asks the grants, the device and the unlock but asks and spends
+no generic step-up, so the browser is asked exactly one passkey, the one bound to the staged reveal (with the per-act confirmation on or
+off, a step-up current or absent, and a window of zero minutes).
+Only governed paired devices holding `fleet.configure` (Accounts) or `secrets.configure` (Vault)
+qualify; host admin tokens and ferret credentials are refused before a body read. See
+[the exception's six rules](secrets.md#the-owners-reveal-and-export).
+
+`export-accounts` stages the sorted account ids and the seed/recovery inclusion flags. Its `ax_…`
+subject contains their SHA-256 digest and a random single-use nonce. The digest is metadata only;
+it never enters audit or notifications. An export proof cannot reveal a field or export another
+selection, and revocation ends both outstanding reveal and export stages.

@@ -4,7 +4,7 @@ import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { WardenFlagged } from '../../contract/index.ts';
 import { WardenSweepLoop } from '../lib/runtime.ts';
-import { type WardenRunView, wardenFlags } from '../lib/protocol.ts';
+import type { WardenRunView } from '../lib/protocol.ts';
 import type { WardenContext, WardenBindings } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -12,15 +12,16 @@ function register({
   kernel,
   asks,
   nowMs,
+  pulse,
   late,
-}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs'> & {
-  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'syncMachineReading'>;
+}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs' | 'pulse'> & {
+  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'runService' | 'syncMachineReading'>;
 }) {
   // A flag is announced when it first appears (not on every sweep that still sees it).
   let flagged = new Set<string>();
   const announce = (view: WardenRunView): void => {
     const now = new Set<string>();
-    for (const anomaly of wardenFlags(view)) {
+    for (const anomaly of view.anomalies) {
       const key = `${anomaly.sessionId}|${anomaly.kind}`;
       now.add(key);
       if (!flagged.has(key))
@@ -48,13 +49,24 @@ function register({
   const loop = new WardenSweepLoop(
     {
       run: async options => {
-        await late.syncMachineReading();
-        const view = await late.service.run(options);
-        void drainLeadReports();
-        announce(view);
-        return view;
+        pulse.begin();
+        try {
+          await late.syncMachineReading();
+          const view = await late.runService.run(options);
+          void drainLeadReports();
+          announce(view);
+          pulse.end(true);
+          return view;
+        } catch (error) {
+          pulse.end(false);
+          throw error;
+        }
       },
-      intervalMs: async () => await late.service.intervalMs(),
+      intervalMs: async () => {
+        const intervalMs = await late.service.intervalMs();
+        pulse.armedWith(intervalMs);
+        return intervalMs;
+      },
     },
     {
       every: (intervalMs, tick) => kernel.clock.every(milliseconds(intervalMs), tick),
@@ -68,6 +80,8 @@ function register({
     lifecycleOrder: 6,
     arm: (stopped: () => boolean) => {
       let disarm: (() => void) | undefined;
+      // The silence watch counts from here, so a slow boot or an arm that rejects below is counted too.
+      pulse.armed();
       void loop.arm().then(
         off => {
           if (stopped()) off();

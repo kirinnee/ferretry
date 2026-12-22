@@ -31,11 +31,26 @@ import {
   ToolInstallRequestSchema,
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
-import { type IMachineGateway, type MachineHarness, MachineCommandError, type ToolShown } from './ports.ts';
+import {
+  type IMachineGateway,
+  type MachineFileEdit,
+  type MachineHarness,
+  MachineCommandError,
+  type ToolShown,
+  type WaitingChange,
+} from './ports.ts';
 
 /** One file as the kernel's config route answers it, and what a write of it did (the parts this verb reads). */
-const ConfigFileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1) });
+const ConfigFileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1), state: z.string().optional() });
 const ConfigWrittenSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
+const WaitingStatusSchema = z.looseObject({
+  pending: z.array(
+    z.looseObject({
+      path: z.string(),
+      changes: z.array(z.string()),
+    }),
+  ),
+});
 
 /**
  * How long the CLI waits for a tool install: the daemon answers only when the installer is done, and its own limits run longer than the
@@ -103,18 +118,24 @@ export class ClientMachineGateway implements IMachineGateway {
     return CloneReviewSchema.parse(await this.client.call(MACHINE_ROUTES.reviewClone, { body }));
   }
 
-  async setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'> {
+  async setAgentControl(field: keyof AgentControl, on: boolean): Promise<MachineFileEdit> {
     return await this.editFile(LIMITS_FILE, text => {
       const current = agentControlOf(text);
       return current === null ? null : withAgentControl(text, { ...current, [field]: on });
     });
   }
 
+  async waiting(path: string): Promise<WaitingChange | undefined> {
+    const status = WaitingStatusSchema.parse(await this.kernel.call('GET /v1/config/status', {}));
+    const found = status.pending.find(item => item.path === path);
+    return found === undefined ? undefined : { changes: found.changes };
+  }
+
   async agendaMode(): Promise<boolean | null> {
     return agendaModeOf(await this.readFile(AGENDA_FILE).then(file => file.text));
   }
 
-  async setAgendaMode(on: boolean): Promise<'applied' | 'held'> {
+  async setAgendaMode(on: boolean): Promise<MachineFileEdit> {
     return await this.editFile(AGENDA_FILE, text => withAgendaMode(text, on));
   }
 
@@ -123,12 +144,16 @@ export class ClientMachineGateway implements IMachineGateway {
   }
 
   /** One owner's file edited as text (its comments and other keys stay) and written against the etag it was read at. */
-  private async editFile(path: string, edit: (text: string) => string | null): Promise<'applied' | 'held'> {
+  private async editFile(path: string, edit: (text: string) => string | null): Promise<MachineFileEdit> {
     const file = await this.readFile(path);
     const edited = edit(file.text);
     if (edited === null)
       throw new MachineCommandError(`${path} has a problem; fix it first (see \`config show ${path}\`).`);
-    if (edited === file.text) return 'applied';
+    // The text already says it: in effect only when nothing waits. A file that is pending holds exactly this text
+    // (or somebody else's change beside it) on disk, and one that does not check is not in effect at all: saying
+    // "applied" over either would call a switch off that is still on.
+    if (edited === file.text)
+      return file.state === 'pending' ? 'held' : file.state === 'invalid' ? 'broken' : 'applied';
     const written = ConfigWrittenSchema.parse(
       await this.kernel.call('PUT /v1/config/file', { body: { path, text: edited, etag: file.etag } }),
     );

@@ -44,6 +44,7 @@ beforeAll(async () => {
   provider = new FakeProvider(`http://127.0.0.1:${String(server.port)}`, { expiresIn: 30, sse: true });
   current = provider;
   variable = mcpOAuthSecretNames('linear', provider.serverUrl).variable;
+  const access = mcpOAuthSecretNames('linear', provider.serverUrl).access;
   scratch = await mkdtemp(join(tmpdir(), 'fy-token-e2e-'));
   daemon = await bootRealDaemon(
     [
@@ -54,7 +55,7 @@ beforeAll(async () => {
     ],
     {
       'config/logins/claude-you.yaml': 'harness: claude-code\nstore: ferretry\n',
-      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\nagent: true\n',
+      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\n',
       'config/profiles/default.yaml': 'contents:\n  - mcp/linear\n',
       'config/mcp/linear.yaml': `url: ${provider.serverUrl}\nauth: oauth\n`,
     },
@@ -68,13 +69,14 @@ beforeAll(async () => {
   expect(done.status).toBe(200);
   // What the ferret's environment held when it LAUNCHED: the access token the sign-in filed (the access, then the refresh).
   staleToken = provider.issued.at(-2) as string;
-});
+  await daemon.commitLaunch('f1', { [variable]: access });
+}, 30_000);
 
 afterAll(async () => {
   await daemon?.dispose();
   server?.stop(true);
   if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });
-});
+}, 30_000);
 
 /**
  * The real Claude CLI, as a ferret's pane would run it: the entry the launch writes for a signed-in server, the launch

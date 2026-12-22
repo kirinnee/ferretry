@@ -2,10 +2,15 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { Copy, Pencil, Square } from 'lucide-react';
 import { ContextActionsMenu } from '../../../../app/features/list/context-actions-menu.tsx';
 import type { FerretActionFormHost, FerretActionSection } from '../../../../app/features/header/registry.ts';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must, pressKey } from '../support/dom.ts';
 
 let mounted: Mounted | undefined;
+// The sheet's own swap timer runs on a clock the test moves, never on a real wait.
+let clock: ManualClock | undefined;
 afterEach(async () => {
+  clock?.restore();
+  clock = undefined;
   await mounted?.unmount();
   mounted = undefined;
 });
@@ -233,10 +238,11 @@ describe('the row menu as a sheet (after a touch)', () => {
   it('a “…” row opens its form in the sheet, compact', async () => {
     const { seen } = await mountMenu({ touch: true });
     // A real tap begins with a press; without one the first click is the opening finger's lift and is swallowed.
+    clock = installManualClock();
     fire(document.body, 'pointerdown');
     await click('[data-ferret-action-item="rename"]');
     // The app's sheet animates in and out, so the swap settles a moment later.
-    await interact(() => new Promise(resolve => setTimeout(resolve, 400)));
+    await interact(() => clock?.advance(400));
     expect(document.body.querySelector('[data-ferret-row-menu]')).toBeNull();
     expect(document.body.querySelector('[data-ferret-action-sheet] [data-form="rename"]')).not.toBeNull();
     expect(document.body.querySelector('[data-compact]')?.textContent).toBe('true');

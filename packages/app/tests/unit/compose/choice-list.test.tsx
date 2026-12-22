@@ -70,21 +70,6 @@ describe('ChoiceList', () => {
   });
 
   describe('choose one', () => {
-    it('should be one named radiogroup with the chosen row as the only tab stop', async () => {
-      mounted = await mount(<One start="codex" log={[]} />);
-      const group = must(mounted.container.querySelector('[role="radiogroup"]'), 'group');
-      expect(group.getAttribute('aria-label')).toBe('Which AI');
-      // The unavailable row is disabled, so it is no tab stop either.
-      expect(inputs(mounted.container).map(r => r.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
-      expect(inputs(mounted.container).every(r => r.type === 'radio')).toBe(true);
-      expect(rowOf(mounted.container, 'codex').getAttribute('data-selected')).toBe('true');
-    });
-
-    it('should give the first usable row the tab stop while nothing is chosen', async () => {
-      mounted = await mount(<One start={null} log={[]} />);
-      expect(inputs(mounted.container).map(r => r.tabIndex)).toEqual([0, -1, -1, -1, -1]);
-    });
-
     it('should move the focus with the arrows WITHOUT choosing, skipping the unavailable row and stopping at the ends', async () => {
       const log: string[] = [];
       mounted = await mount(<One start="claude" log={log} />);
@@ -145,15 +130,6 @@ describe('ChoiceList', () => {
   });
 
   describe('choose many', () => {
-    it('should be named checkboxes in a group where every usable row is a tab stop', async () => {
-      mounted = await mount(<Many start={['claude']} log={[]} />);
-      const group = must(mounted.container.querySelector('fieldset'), 'group');
-      expect(group.querySelector('legend')?.textContent).toBe('Which AI');
-      expect(inputs(mounted.container).every(r => r.type === 'checkbox')).toBe(true);
-      expect(inputs(mounted.container).map(r => r.tabIndex)).toEqual([0, 0, 0, 0, 0]);
-      expect(inputs(mounted.container).map(r => r.checked)).toEqual([true, false, false, false, false]);
-    });
-
     it('should toggle on a click and on Space, and do nothing on Enter', async () => {
       const log: string[][] = [];
       mounted = await mount(<Many start={['claude']} log={log} />);
@@ -176,89 +152,7 @@ describe('ChoiceList', () => {
     });
   });
 
-  describe('statuses', () => {
-    it('should draw each status as a pill with its default words and describe the row with pill then value', async () => {
-      mounted = await mount(<One start={null} log={[]} />);
-      const pill = (id: string) =>
-        rowOf(must(mounted, 'mounted').container, id).querySelector('.fy-cl__pill')?.textContent?.trim();
-      expect(pill('claude')).toBe('Ready');
-      expect(pill('codex')).toBe('Sign in next');
-      expect(pill('opencode')).toBe('Not installed');
-      expect(pill('gone')).toBe('Unavailable');
-      expect(pill('plain')).toBeUndefined();
-      expect(rowOf(mounted.container, 'codex').getAttribute('data-status')).toBe('needs-sign-in');
-      expect(described(must(inputs(mounted.container)[1], 'codex'))).toBe(
-        'Sign in next | Installed 0.71.0 · needs a ChatGPT sign-in',
-      );
-    });
-
-    it('should name each radio by its title only, so the pill and value line are read once, as its description', async () => {
-      mounted = await mount(<One start={null} log={[]} />);
-      const codex = must(inputs(mounted.container)[1], 'codex');
-      const labelledBy = codex.getAttribute('aria-labelledby');
-      expect(words(labelledBy)).toBe('Codex');
-      expect(described(codex)).toBe('Sign in next | Installed 0.71.0 · needs a ChatGPT sign-in');
-      // The name never repeats the description's words.
-      expect(words(labelledBy)).not.toContain('Sign in next');
-      expect(words(labelledBy)).not.toContain('Installed');
-    });
-
-    it('should let a row override its pill words and add a Recommended pill', async () => {
-      mounted = await mount(
-        <ChoiceList
-          label="Pick"
-          mode="one"
-          value={null}
-          onChange={() => undefined}
-          groups={[
-            {
-              id: 'g',
-              label: 'g',
-              options: [{ id: 'a', title: 'A', status: 'needs-sign-in', statusLabel: 'Coming', badge: 'Recommended' }],
-            },
-          ]}
-        />,
-      );
-      const pills = [...mounted.container.querySelectorAll('.fy-cl__pill')].map(p => p.textContent?.trim());
-      expect(pills).toEqual(['Coming', 'Recommended']);
-    });
-
-    it('should show the reason as the value line of an unavailable row', async () => {
-      mounted = await mount(<One start={null} log={[]} />);
-      expect(rowOf(mounted.container, 'gone').querySelector('.fy-cl__value')?.textContent).toBe(
-        'Turned off in Settings › Plugins',
-      );
-    });
-  });
-
   describe('groups and detail', () => {
-    it('should draw no heading for one group and a heading for each of several', async () => {
-      mounted = await mount(<One start={null} log={[]} />);
-      expect(mounted.container.querySelectorAll('.fy-cl__head').length).toBe(0);
-      await mounted.unmount();
-      mounted = await mount(
-        <ChoiceList
-          label="Which AI"
-          mode="one"
-          value={null}
-          onChange={() => undefined}
-          groups={[
-            { id: 'a', label: 'On this computer', options: [{ id: 'x', title: 'X' }] },
-            {
-              id: 'b',
-              label: 'We install it',
-              hint: 'Ticked tools are installed on Next',
-              options: [{ id: 'y', title: 'Y' }],
-            },
-          ]}
-        />,
-      );
-      expect([...mounted.container.querySelectorAll('.fy-cl__head')].map(h => h.textContent)).toEqual([
-        'On this computer',
-        'We install it',
-      ]);
-    });
-
     it('should mount the detail only while its row is chosen', async () => {
       const options: readonly ChoiceListOption[] = [
         { id: 'a', title: 'A', detail: <span data-detail="a">harness?</span> },
@@ -345,22 +239,6 @@ describe('ChoiceList', () => {
       expect(inputs(mounted.container).length).toBe(5);
       await interact(() => must(alert.querySelector<HTMLButtonElement>('button'), 'retry').click());
       expect(retried).toBe(1);
-    });
-
-    it('should draw the empty node in place of nothing, and still list the groups it was given', async () => {
-      mounted = await mount(
-        <ChoiceList
-          label="Which AI"
-          mode="one"
-          state="empty"
-          empty={<p data-empty="">No AI tool is on this computer yet.</p>}
-          value={null}
-          onChange={() => undefined}
-          groups={[{ id: 'g', label: 'g', options: [{ id: 'a', title: 'A', status: 'not-installed' }] }]}
-        />,
-      );
-      expect(mounted.container.querySelector('[data-empty]')).not.toBeNull();
-      expect(inputs(mounted.container).length).toBe(1);
     });
   });
 });

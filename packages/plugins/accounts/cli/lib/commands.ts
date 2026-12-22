@@ -50,6 +50,9 @@ export function accountVerbs(
       },
       async (read, c) => c.accounts.add(arg(read, 0), bag(read)),
     ),
+    'account import': verb({ command: 'import', args: ['file'] }, async (read, c) =>
+      c.accounts.importFile(arg(read, 0)),
+    ),
     'account edit': verb(
       { command: 'edit', args: ['id'], values: ['label', 'username'], switches: ['no-username', 'password'] },
       async (read, c) => c.accounts.edit(arg(read, 0), bag(read)),
@@ -63,6 +66,19 @@ export function accountVerbs(
         switches: ['words', 'pin', 'yes'],
       },
       async (read, c) => c.accounts.generate(arg(read, 0), bag(read)),
+    ),
+    'account password change': verb(
+      { command: 'change', args: ['id'], values: ['ferret', 'site'], ...YES, switches: ['yes'] },
+      async (read, c) => c.accounts.changePassword(arg(read, 0), bag(read)),
+    ),
+    'account password change-url': verb({ command: 'change-url', args: ['id', 'url'] }, async (read, c) =>
+      c.accounts.changeUrl(arg(read, 0), arg(read, 1)),
+    ),
+    'account password promote': verb({ command: 'promote', args: ['id'], ...YES, switches: ['yes'] }, async (read, c) =>
+      c.accounts.promotePending(arg(read, 0), bag(read)),
+    ),
+    'account password discard': verb({ command: 'discard', args: ['id'], ...YES, switches: ['yes'] }, async (read, c) =>
+      c.accounts.discardPending(arg(read, 0), bag(read)),
     ),
     'account rename': verb({ command: 'rename', args: ['id', 'new-id'] }, async (read, c) =>
       c.accounts.rename(arg(read, 0), arg(read, 1)),

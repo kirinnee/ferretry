@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { requestOpens } from '@ferretry/app';
-import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import type { Place } from '../../../../app/lib/places.ts';
@@ -17,8 +17,12 @@ ensureDom();
 
 const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 let mounted: Mounted | null = null;
+// The search waits a debounce after the last keystroke: the page's timers are a clock the test moves, so no real wait is spent.
+let clock: ManualClock;
+const DEBOUNCE_PASSES_MS = 260;
 /** Another suite may have taken the browser storage away (a boot-view suite swaps it): this one keeps a memory one so its seen marks are real. */
 beforeEach(() => {
+  clock = installManualClock();
   if (typeof globalThis.localStorage === 'undefined') {
     const values = new Map<string, string>();
     Object.defineProperty(globalThis, 'localStorage', {
@@ -35,6 +39,7 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  clock.restore();
 });
 
 interface Opened {
@@ -179,8 +184,15 @@ describe('the Inbox', () => {
   it('says “All done” on a clear screen, a different sentence for each empty filter', async () => {
     const { root } = await draw({ open: [] }, 'inbox');
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. Nothing needs an answer.');
+    expect(root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('cheer');
     await click(root, '[data-inbox-filter="updates"]');
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. No updates.');
+    expect(root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('sit');
+    await mounted?.unmount();
+    // An open Request waits on the owner beside this empty Inbox: no ferret cheers.
+    const waiting = await draw({ open: [row(2, { type: 'input' })] }, 'inbox');
+    expect(waiting.root.querySelector('[data-asks-empty]')).not.toBeNull();
+    expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
   });
 
   it('answers in place with ONE tap: the agenda’s one answer path is called once, however often the button is pressed', async () => {
@@ -447,7 +459,7 @@ describe('the search box', () => {
   });
   const search = async (root: HTMLElement, text: string) => {
     await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, text);
-    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await interact(() => clock.advance(DEBOUNCE_PASSES_MS));
     await spin();
   };
 
@@ -463,7 +475,7 @@ describe('the search box', () => {
     });
     await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'sp');
     await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'spec');
-    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await interact(() => clock.advance(DEBOUNCE_PASSES_MS));
     await spin();
     expect(calls).toBe(1);
     expect(calledOn(world, 'GET /v1/search')[0]?.query).toMatchObject({ q: 'spec', v: '2' });
@@ -497,7 +509,7 @@ describe('the search box', () => {
       each => each.querySelector('[data-label]')?.textContent === 'Phone file speed',
     ) as HTMLElement;
     await interact(() => option.click());
-    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await interact(() => clock.advance(DEBOUNCE_PASSES_MS));
     await spin();
     expect(calledOn(world, 'GET /v1/search').at(-1)?.query).toMatchObject({
       kind: 'card',
@@ -520,7 +532,6 @@ describe('the search box', () => {
     expect(root.querySelector('[data-search-more]')).not.toBeNull();
     // Pressing it asks for the next page, by the daemon's own cursor, and nothing asked for it before.
     await click(root, '[data-search-more]');
-    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
     await spin();
     expect(calledOn(world, 'GET /v1/search').map(call => call.query?.cursor)).toEqual([undefined, '1.2.abc']);
     await mounted?.unmount();
@@ -606,7 +617,7 @@ describe('long lists, failures and a device without storage', () => {
       world.daemon.routes = { 'GET /v1/search': () => Object.assign(new Error('boom'), { status: 500 }) };
     });
     await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'spec');
-    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await interact(() => clock.advance(DEBOUNCE_PASSES_MS));
     await spin();
     expect(root.querySelector('[data-search-failed]')).not.toBeNull();
     await mounted?.unmount();
@@ -614,7 +625,7 @@ describe('long lists, failures and a device without storage', () => {
       world.daemon.routes = { 'GET /v1/search': () => ({ hits: [], total: 0, indexed: { cards: 0, asks: 0 } }) };
     });
     await typeInto(none.root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'spec');
-    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await interact(() => clock.advance(DEBOUNCE_PASSES_MS));
     await spin();
     expect(none.root.querySelector('[data-search-empty]')?.textContent).toBe('Nothing matches.');
   });

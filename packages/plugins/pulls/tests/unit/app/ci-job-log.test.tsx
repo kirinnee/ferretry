@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { interact, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import { JOB_LOG_ROUTE, type CiClient } from '../../../app/features/ci-run/ci-api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
+import { CiEndpoints } from '../../../contract/index.ts';
+
 import { CiRunPage } from '../../../app/features/ci-run/ci-run-page.tsx';
 import type { CiJobLog } from '../../../contract/job-log.ts';
 import { failedRun, NOW } from '../../fixtures/ci-run-views.ts';
+
+const JOB_LOG_ROUTE = CiEndpoints.jobLog.key;
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const SCOPE = { project: PROJECT, repo: { owner: 'octo', name: 'hello' } };
@@ -26,7 +30,7 @@ const click = async (element: Element): Promise<void> => {
 describe('Show log on a failed job', () => {
   test('reads the log only when asked, opens the failed step first with numbered lines, keeps the others shut', async () => {
     const calls: string[] = [];
-    const client: CiClient = {
+    const client: PullsClient = {
       call: async <Answer,>(route: string, init?: { params?: Readonly<Record<string, string>> }): Promise<Answer> => {
         calls.push(`${route} ${init?.params?.jobId ?? ''}`);
         return (route === JOB_LOG_ROUTE ? { ...LOG, jobId: Number(init?.params?.jobId) } : failedRun()) as Answer;
@@ -59,7 +63,7 @@ describe('Show log on a failed job', () => {
   });
 
   test('a refused read says why and offers Try again', async () => {
-    const client: CiClient = {
+    const client: PullsClient = {
       call: async <Answer,>(route: string): Promise<Answer> => {
         if (route === JOB_LOG_ROUTE) throw new Error('GitHub has no log for that job (it may have expired)');
         return failedRun() as Answer;
@@ -83,7 +87,7 @@ describe('Show log on a failed job', () => {
   });
 
   const open = async (log: CiJobLog) => {
-    const client: CiClient = {
+    const client: PullsClient = {
       call: async <Answer,>(route: string, init?: { params?: Readonly<Record<string, string>> }): Promise<Answer> =>
         (route === JOB_LOG_ROUTE ? { ...log, jobId: Number(init?.params?.jobId) } : failedRun()) as Answer,
     };

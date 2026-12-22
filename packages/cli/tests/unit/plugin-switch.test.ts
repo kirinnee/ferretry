@@ -384,13 +384,33 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
       world: w,
       io,
       restarts,
-    } = world({ 'GET /v1/config/file': [FILE('work: on\n', 'e1', 'pending')] }, ['agenda', 'board']);
-    should(await runFy(['plugin', 'on', 'agenda'], w)).equal(0);
-    should(io.stdout())
-      .containEql('waits for your confirmation')
-      .and.containEql('confirm: fy config confirm plugins.yaml')
-      .and.containEql('Board and Agenda start on the next daemon restart: `fy daemon restart`')
+    } = world(
+      {
+        'GET /v1/config/file': [FILE('work: on\n', 'e1', 'pending')],
+        'GET /v1/config/status': [
+          {
+            status: 200,
+            body: {
+              directory: '/h/config',
+              files: [],
+              issues: [],
+              pending: [{ path: 'plugins.yaml', etag: 'e1', changes: ['turns work on (Board and Agenda start)'] }],
+              checkedAt: 'x',
+            },
+          },
+        ],
+      },
+      ['agenda', 'board'],
+    );
+    should(await runFy(['plugin', 'on', 'agenda'], w)).equal(1);
+    const said = io.stdout();
+    should(said)
+      .containEql('not in effect yet: turns work on (Board and Agenda start)')
+      .and.containEql('See what waits: fy config confirm')
+      .and.containEql('After you confirm it: `fy daemon restart`')
       .and.not.containEql('already on');
+    // What waits is shown BEFORE the command that confirms it.
+    should(said.indexOf('turns work on')).be.below(said.indexOf('config confirm'));
     should(restarts).deepEqual([]);
   });
 
@@ -416,9 +436,9 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
       },
       ['agenda'],
     );
-    should(await runFy(['plugin', 'on', 'agenda'], w)).equal(0);
+    should(await runFy(['plugin', 'on', 'agenda'], w)).equal(1);
     should(io.stdout()).equal(
-      'Wrote plugins.yaml; it waits for your confirmation: turns work on (Board and Agenda start).\n  confirm: fy config confirm plugins.yaml\n  Once you confirm it, Board and Agenda start on the next daemon restart: `fy daemon restart`\n',
+      'Wrote plugins.yaml, but it is not in effect yet: this change needs your confirmation: turns work on (Board and Agenda start).\n  See what waits: fy config confirm\n  or take it out of plugins.yaml and save again\n  Once you confirm it, Board and Agenda start on the next daemon restart: `fy daemon restart`\n',
     );
     should(restarts).deepEqual([]);
   });
@@ -453,7 +473,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
       },
       ['voice'],
     );
-    should(await runFy(['plugin', 'on', 'voice'], held.world)).equal(0);
+    should(await runFy(['plugin', 'on', 'voice'], held.world)).equal(1);
     should(held.io.stdout()).containEql(`it is written, but ${note}.`).and.not.containEql('daemon restart');
     should(held.restarts).deepEqual([]);
   });
@@ -546,7 +566,7 @@ describe('fy daemon status says why Board and Agenda are off, from what plugins.
 
   it('says confirm then restart while the file is held', async () => {
     should(await status(FILE('work: on\n', 'e1', 'pending'))).containEql(
-      'work     Board and Agenda wait for you to confirm config/plugins.yaml: `fy config confirm plugins.yaml`, then `fy daemon restart`',
+      'work     Board and Agenda wait for you in config/plugins.yaml (see what waits: `fy config confirm`), then `fy daemon restart`',
     );
   });
 

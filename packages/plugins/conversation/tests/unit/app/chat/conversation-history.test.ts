@@ -36,6 +36,16 @@ describe('log history joined with the shared sync store', () => {
     expect(history.get().rows).toEqual([]);
     expect(history.get().heldAt).toBeUndefined();
   });
+  test('a log asked for again while it is gone keeps saying gone until there is an answer', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    const missing = { ...view([], 0), value: undefined, version: undefined };
+    history.accept({ ...missing, status: 'gone' });
+    history.accept({ ...missing, status: 'loading' });
+    expect(history.get()).toMatchObject({ status: 'gone', history: 'unavailable' });
+    history.accept(view(['a']));
+    expect(history.get()).toMatchObject({ status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a']);
+  });
   test('an ended ferret opens from the newest log page without a live window', async () => {
     const queries: unknown[] = [];
     const history = new ConversationHistory({
@@ -70,7 +80,7 @@ describe('log history joined with the shared sync store', () => {
     });
     history.accept(view(['z'], 122));
     const pending = history.loadOlder();
-    await history.reach(40, source.identity);
+    await history.reach({ identity: source.identity, offset: 40 });
     finish(page(['y'], '1.121'));
     await pending;
     expect(
@@ -92,23 +102,83 @@ describe('log history joined with the shared sync store', () => {
         expect(query).toEqual({ afterId: 'b' });
         return page(['c', 'z']);
       },
-      around: async (identity, offset) => {
+      around: async place => {
         jumps++;
-        expect(identity).toBe(source.identity);
-        expect(offset).toBe(40);
+        expect(place).toEqual({ identity: source.identity, offset: 40 });
         return { ...page([]), rows: [hit], first: '1.98', last: '1.98', hit: 'b', above: 'more' as const };
       },
     });
     history.accept(view(['z'], 122));
-    expect(await history.reach(40, source.identity)).toBe(true);
+    expect(await history.reach({ identity: source.identity, offset: 40 })).toBe(true);
     expect(jumps).toBe(1);
     expect(pages).toBe(0);
     expect(history.get().rows.map(row => row.kind)).toEqual(['assistant-text', 'gap', 'assistant-text']);
-    expect(await history.reach(40, source.identity)).toBe(true);
+    expect(await history.reach({ identity: source.identity, offset: 40 })).toBe(true);
     expect(jumps).toBe(1);
     await history.fillGap(history.get().rows[1]!.id);
     expect(pages).toBe(1);
     expect(history.get().rows.map(row => row.id)).toEqual(['b', 'c', 'z']);
+  });
+
+  test('a jump to a record id merges through the same path: the searched rows and their hole stay when the live window moves on', async () => {
+    const asked: unknown[] = [];
+    const hit = row('b');
+    const history = new ConversationHistory({
+      page: async () => page([]),
+      around: async place => {
+        asked.push(place);
+        return { ...page([]), rows: [hit], first: '1.98', last: '1.98', hit: 'b', above: 'more' as const };
+      },
+    });
+    history.accept(view(['y', 'z'], 122));
+    // The row has no file place at all (an entries-based harness): it is found by its id.
+    expect(await history.reach({ recordId: 'b' })).toBe(true);
+    expect(asked).toEqual([{ recordId: 'b' }]);
+    const ids = () =>
+      history
+        .get()
+        .rows.filter(each => each.kind !== 'gap')
+        .map(each => each.id);
+    expect(ids()).toEqual(['b', 'y', 'z']);
+    expect(history.get().holes.size).toBe(1);
+    // The next live change (a newer row arrives) keeps the searched row and its hole.
+    history.accept(view(['y', 'z', 'w'], 123));
+    expect(ids()).toEqual(['b', 'y', 'z', 'w']);
+    expect(history.get().holes.size).toBe(1);
+    // A row already held is reached with no read.
+    expect(await history.reach({ recordId: 'z' })).toBe(true);
+    expect(await history.reach({ recordId: 'b' })).toBe(true);
+    expect(asked).toHaveLength(1);
+  });
+
+  test('a record the log answers with other rows is not reached, and a changed epoch is refused', async () => {
+    const history = new ConversationHistory({
+      page: async () => page([]),
+      around: async () => ({
+        ...page([]),
+        rows: [row('q')],
+        first: '1.1',
+        last: '1.1',
+        hit: 'q',
+        above: 'more' as const,
+      }),
+    });
+    history.accept(view(['z'], 122));
+    expect(await history.reach({ recordId: 'b' })).toBe(false);
+    const moved = new ConversationHistory({
+      page: async () => page([]),
+      around: async () => ({
+        ...page([]),
+        rows: [row('b')],
+        head: { epoch: 9, seq: 1 },
+        first: '1.1',
+        last: '1.1',
+        hit: 'b',
+        above: 'more' as const,
+      }),
+    });
+    moved.accept(view(['z'], 122));
+    expect(await moved.reach({ recordId: 'b' })).toBe(false);
   });
 
   test('a sleeping chat loads at most ten pages and continues at its remembered hole', async () => {

@@ -1,10 +1,32 @@
 import { describe, expect, test } from 'bun:test';
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
-import { projectOfFolder, resolveProject } from '../../daemon/lib/projects.ts';
+import { ToolsService } from '../../daemon/lib/service.ts';
+import { resolveProject } from '../../daemon/lib/projects.ts';
 import { toolLaunchSource, toolSkillParts } from '../../daemon/lib/launch-parts.ts';
 import { addRequest, ID_A, ID_B, manifest, NOW, PROJECTS, skill, world } from './support.ts';
 
 const stubInstall = () => ({ secrets: {}, signIn: 'ok' as const, addedAt: NOW, signedInAt: NOW });
+
+test('install rows carry the selected revision’s time-left command, not the global package’s', async () => {
+  const { service, packages, installs } = world();
+  const revision = 'a'.repeat(64);
+  packages.stored.set('aws', { package: manifest({ expiry: 'never', timeLeft: undefined }), skill: skill() });
+  packages.archived.set(`aws/${revision}`, {
+    package: manifest({ timeLeft: { command: ['old-time-left', '--seconds'] } }),
+    skill: skill(),
+  });
+  installs.files.set(ID_A, { tools: { aws: { installs: { work: stubInstall() } } } });
+  installs.files.set(ID_B, { tools: { aws: { packageRevision: revision, installs: { work: stubInstall() } } } });
+  const listed = await service.list();
+  expect(listed.packages[0]?.expiry).toBe('never');
+  expect(listed.installs[0]).toMatchObject({ expiry: 'never' });
+  expect(listed.installs[0]).not.toHaveProperty('timeLeft');
+  expect(listed.installs[1]).toMatchObject({
+    packageRevision: revision,
+    expiry: { every: '12h' },
+    timeLeft: { command: ['old-time-left', '--seconds'] },
+  });
+});
 
 const refused = async (work: Promise<unknown>): Promise<ToolsRefused> => {
   const error = await work.then(
@@ -401,22 +423,6 @@ describe('reading', () => {
     packages.stored.clear();
     expect((await service.list()).installs).toEqual([]);
   });
-
-  test('the sign-in list gets one row per install', async () => {
-    const { service } = world();
-    await service.add(addRequest());
-    expect(await service.signInRows()).toEqual([
-      {
-        kind: 'tool',
-        id: `${ID_A}/aws/personal`,
-        name: 'aws · personal',
-        project: { id: ID_A, name: 'ferretry' },
-        state: 'needed',
-        expiry: { every: '12h' },
-        renewable: false,
-      },
-    ]);
-  });
 });
 
 describe('use and remove', () => {
@@ -517,36 +523,69 @@ describe('the ferret’s project', () => {
   test('a folder in a project reads its tools; one outside, or in a project with none, reads nothing', async () => {
     const { service } = world();
     await service.add(addRequest());
-    expect(await service.toolsForFolder('/work/ferretry')).toEqual(['aws']);
-    expect(await service.toolsForFolder('/work/ferretry/.worktrees/x')).toEqual(['aws']);
-    expect(await service.toolsForFolder('/work/ferretry-other')).toEqual([]);
-    expect(await service.toolsForFolder('/work/liftoff')).toEqual([]);
+    const toolsOf = async (folder: string) => (await service.launchFor(folder))?.tools ?? [];
+    expect(await toolsOf('/work/ferretry')).toEqual(['aws']);
+    expect(await toolsOf('/work/ferretry/.worktrees/x')).toEqual(['aws']);
+    expect(await toolsOf('/work/ferretry-other')).toEqual([]);
+    expect(await toolsOf('/work/liftoff')).toEqual([]);
   });
 
-  test('the deepest project holding a folder wins, and a trailing slash does not matter', async () => {
-    const nested = [
-      { id: ID_A, name: 'a', path: '/w/a/' },
-      { id: ID_B, name: 'b', path: '/w/a/sub' },
-    ];
-    const directory = async () => nested;
-    expect((await projectOfFolder(directory, '/w/a/sub/x'))?.id).toBe(ID_B);
-    expect((await projectOfFolder(directory, '/w/a/other'))?.id).toBe(ID_A);
-    expect(await projectOfFolder(async () => undefined, '/w/a')).toBeUndefined();
-  });
-
-  test('a folder in a repository from elsewhere belongs to the project that holds that repository', async () => {
-    const holding = [
-      {
-        id: ID_A,
-        name: 'a',
-        path: '/w/a',
-        extraRepos: [{ path: '/srv/tool', commonDirectory: '/srv/tool/.git', addedAt: '2026-12-19T00:00:00.000Z' }],
+  test('the project of a folder is the one Projects names for it, even a hand-made work tree under a broader project', async () => {
+    const { installs, packages } = world();
+    const asked: string[] = [];
+    const service = new ToolsService({
+      packages,
+      installs,
+      projects: async () => PROJECTS,
+      // Projects has the folder's Git repository; Tools reads none and takes the answer as given.
+      projectOf: async folder => {
+        asked.push(folder);
+        return folder === '/home/k/scratch/wt' ? PROJECTS[0] : undefined;
       },
-      { id: ID_B, name: 'b', path: '/w/b' },
-    ];
-    const directory = async () => holding as never;
-    expect((await projectOfFolder(directory, '/srv/tool/src'))?.id).toBe(ID_A);
-    expect(await projectOfFolder(directory, '/srv/other')).toBeUndefined();
+      now: () => NOW,
+    });
+    await service.add(addRequest());
+    expect((await service.launchFor('/home/k/scratch/wt'))?.tools).toEqual(['aws']);
+    expect(await service.launchFor('/work/ferretry')).toBeUndefined();
+    // ONE question per launch: the project is asked once, not once for the tools and again for the wrappers.
+    expect(asked).toEqual(['/home/k/scratch/wt', '/work/ferretry']);
+  });
+
+  test('a launch is ONE snapshot: an owner that changes between reads cannot pair one project’s tools with another’s wrapper folder', async () => {
+    const { installs, packages } = world();
+    let asked = 0;
+    // The first read names ferretry; any later read of the same folder would name liftoff-infra (a scan moved the owner).
+    const service = new ToolsService({
+      packages,
+      installs,
+      projects: async () => PROJECTS,
+      projectOf: async () => PROJECTS[asked++ === 0 ? 0 : 1],
+      now: () => NOW,
+    });
+    await service.add(addRequest());
+    await service.add(
+      addRequest({
+        project: 'liftoff-infra',
+        as: 'x',
+        package: {
+          manifest: manifest({ name: 'jq', setup: { kind: 'none' }, expiry: 'never', secrets: [] }),
+          skill: skill(),
+        },
+      }),
+    );
+    const published: [string, string[]][] = [];
+    const source = toolLaunchSource({
+      launchFor: async folder => await service.launchFor(folder),
+      publish: async (project, wrappers) => {
+        published.push([project, wrappers.map(wrapper => wrapper.tool)]);
+        return '/shims';
+      },
+      warn: () => {},
+    });
+    await source.parts({ ferret: 'f1', harness: 'codex', folder: '/work/ferretry' } as never);
+    // Ferretry's tool list, Ferretry's revisions and Ferretry's folder: never liftoff-infra's jq published into Ferretry's shims.
+    expect(published).toEqual([[ID_A, ['aws']]]);
+    expect(asked).toBe(1);
   });
 
   test('a project is found by id, folder or name, and an ambiguous or unknown name is refused', async () => {
@@ -580,9 +619,10 @@ describe('the launch source', () => {
   const spec = { ferret: 'f1', harness: 'codex', folder: '/work/ferretry' } as never;
   test('a ferret in a project with installs gets their skills', async () => {
     const source = toolLaunchSource({
-      toolsFor: async folder => (folder === '/work/ferretry' ? ['aws'] : []),
-      tree: async tool => ({ tree: tool }) as never,
-      wrappersFor: async () => undefined,
+      launchFor: async folder =>
+        folder === '/work/ferretry'
+          ? { project: ID_A, tools: ['aws'], tree: async tool => ({ tree: tool }) as never, wrappers: [] }
+          : undefined,
       publish: async () => '',
       warn: () => {},
     });
@@ -593,22 +633,18 @@ describe('the launch source', () => {
   test('a store that fails starts the ferret without them and says so once, in words', async () => {
     const warned: string[] = [];
     const source = toolLaunchSource({
-      toolsFor: async () => {
+      launchFor: async () => {
         throw new Error('state is damaged');
       },
-      tree: async () => undefined,
-      wrappersFor: async () => undefined,
       publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });
     expect(await source.parts(spec)).toEqual([]);
     expect(warned).toEqual(['Tools: ferret f1 started without its tool skills and wrappers (state is damaged)']);
     const other = toolLaunchSource({
-      toolsFor: async () => {
+      launchFor: async () => {
         throw 'plain';
       },
-      tree: async () => undefined,
-      wrappersFor: async () => undefined,
       publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });

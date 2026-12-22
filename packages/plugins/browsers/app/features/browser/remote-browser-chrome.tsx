@@ -36,7 +36,8 @@ import { remotePageLabel, type RemoteViewportMode } from '../../lib/remote-brows
 import { Badge, Button } from '@ferretry/app/ui';
 import { useSettledBusy } from './use-settled-busy.ts';
 
-export type RemoteBrowserConnection = 'detached' | 'connecting' | 'connected' | 'disconnected';
+/** `stopped`: the display is attached, but the page's live picture stopped and nothing typed or pressed would be seen. */
+export type RemoteBrowserConnection = 'detached' | 'connecting' | 'connected' | 'stopped' | 'disconnected';
 
 /** A running browser that has committed a page; the other states carry none. */
 export type RemoteBrowserPageStatus = Extract<BrowserStatus, { url: string }>;
@@ -121,7 +122,9 @@ export function RemoteBrowserStatusBar({ status, connection, busy = false }: Rem
               ? 'Connecting…'
               : connection === 'disconnected'
                 ? 'Display disconnected — reconnecting…'
-                : 'Display idle'}
+                : connection === 'stopped'
+                  ? 'The live picture stopped.'
+                  : 'Display idle'}
         </span>
       </div>
     </div>

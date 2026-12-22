@@ -107,6 +107,29 @@ describe('time labels', () => {
 });
 
 describe('wardenStatusLine', () => {
+  it('shows an outage once with the start in the viewer’s local short time', () => {
+    const since = new Date(2026, 6, 31, 10, 42).toISOString();
+    const local = new Date(since).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    expect(wardenStatusLine(wardenStatus({ network: { offline: true, since } }), NOW)).toEqual({
+      lead: `Offline since ${local} — holding nudges, stops, moves and asks`,
+      parts: [],
+    });
+  });
+
+  it('shows an outage without inventing a missing or unreadable start time', () => {
+    for (const network of [{ offline: true }, { offline: true, since: 'unreadable' }])
+      expect(wardenStatusLine(wardenStatus({ network }), NOW)).toEqual({
+        lead: 'Offline — holding nudges, stops, moves and asks',
+        parts: [],
+      });
+  });
+
+  it('keeps today’s line for online and older daemons without the field', () => {
+    const expected = { lead: 'Rules only', parts: ['every 2 min', 'not swept yet'] };
+    expect(wardenStatusLine(wardenStatus({ network: { offline: false } }), NOW)).toEqual(expected);
+    expect(wardenStatusLine(wardenStatus(), NOW)).toEqual(expected);
+  });
+
   it('should say the Warden is off and nothing else', () => {
     // Arrange
     const disabledLayers = wardenStatus({ triage: { jev: stopped('disabled'), llm: stopped('disabled') } });

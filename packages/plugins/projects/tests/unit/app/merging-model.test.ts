@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
+import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import { parseSettingsText, renderSettingsText } from '../../../app/lib/settings-api.ts';
 import {
   consentWords,
-  HELD_WORDS,
+  heldWords,
   MERGE_CHOICES,
   MergeConsentAnswerSchema,
   mergeSummary,
@@ -19,7 +20,11 @@ describe('merging model (owner, Q4)', () => {
     ]);
     expect(mergeSummary(undefined)).toBe('Who may merge');
     expect(mergeSummary('always')).toBe('Ferrets may merge');
-    expect(HELD_WORDS).toContain('waits for your confirm');
+    expect(heldWords('always')).toBe(
+      `${HELD_SAVE_WORDS} It lets no ferret merge by itself: a lead still needs your yes, or a topic that runs on its own.`,
+    );
+    expect(heldWords('never')).toBe(HELD_SAVE_WORDS);
+    expect(heldWords('ask')).toBe(HELD_SAVE_WORDS);
   });
 
   it('words the consent in force with where it was written', () => {

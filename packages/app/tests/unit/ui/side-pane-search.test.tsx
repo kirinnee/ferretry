@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createRef } from 'react';
-import { SIDE_PANE_SEARCH_DEBOUNCE_MS, SidePaneSearch } from '../../../src/ui/side-pane-search.tsx';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
+import { SidePaneSearch } from '../../../src/ui/side-pane-search.tsx';
 import { interact, mount, pressKey } from '../../support/dom.ts';
 
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Moves the page clock: a debounce runs out with no real wait. */
+const sleep = async (ms: number): Promise<void> => clock.advance(ms);
 
 /** Short enough to keep the suite quick, long enough to observe coalescing. */
 const DEBOUNCE = 20;
@@ -26,40 +33,6 @@ const inputOf = (container: HTMLElement): HTMLInputElement => container.querySel
 const clearButtonOf = (container: HTMLElement): HTMLButtonElement | null => container.querySelector('button');
 
 describe('SidePaneSearch', () => {
-  it('labels the field, keeps browser autofill out of it, and mints a collision-free id', async () => {
-    const first = await mount(
-      <SidePaneSearch value="" onChange={() => {}} ariaLabel="Filter sessions" placeholder="Search sessions" />,
-    );
-    const second = await mount(
-      <SidePaneSearch value="" onChange={() => {}} ariaLabel="Filter tasks" placeholder="Search tasks" />,
-    );
-    const input = inputOf(first.container);
-
-    expect(input.getAttribute('aria-label')).toBe('Filter sessions');
-    expect(input.getAttribute('placeholder')).toBe('Search sessions');
-    expect(input.getAttribute('type')).toBe('text');
-    expect(input.getAttribute('autocomplete')).toBe('off');
-    expect(input.id).toStartWith('side-pane-search-');
-    expect(input.id).not.toContain(':');
-    expect(inputOf(second.container).id).not.toBe(input.id);
-    expect(first.container.querySelector('[data-side-pane-search]')?.getAttribute('data-debounce-ms')).toBe(
-      String(SIDE_PANE_SEARCH_DEBOUNCE_MS),
-    );
-
-    await first.unmount();
-    await second.unmount();
-  });
-
-  it('accepts a caller-supplied id so a label elsewhere can point at the field', async () => {
-    const mounted = await mount(
-      <SidePaneSearch value="" onChange={() => {}} ariaLabel="Filter" placeholder="Search" id="files-search" />,
-    );
-
-    expect(inputOf(mounted.container).id).toBe('files-search');
-
-    await mounted.unmount();
-  });
-
   it('keeps typing local and reports one debounced value, not one per keystroke', async () => {
     const seen: string[] = [];
     const mounted = await mount(

@@ -14,6 +14,7 @@ export {
   device,
   ferret,
   member,
+  guest,
   owner,
   ownerWithPasskey,
   standInAdmission,
@@ -61,17 +62,18 @@ export {
   type TestResponse,
   testHost,
 } from './host.ts';
+export { inThreadDatabases } from './in-thread-db.ts';
 export { testPluginClient } from './plugin-client.ts';
+// File-browser and worktree tests must exercise the same pinners the host uses.
+export { PosixSessionRootPinner, ProcfsSessionRootPinner } from '../host/adapters/pinned/index.ts';
 export { FakeRetention, type RetentionRecord } from './retention.ts';
 export { testExists, testReadBytes, testReadText } from './read-text.ts';
 export {
   COMPARED,
   type DescriptorRow,
   type FieldDiff,
-  type ParityResult,
   type Table,
   fieldDiffs,
-  parity,
   rowsOf,
 } from './parity.ts';
 export { RouteTable, compareRouteSpecificity, orderRoutesBySpecificity } from './router.ts';

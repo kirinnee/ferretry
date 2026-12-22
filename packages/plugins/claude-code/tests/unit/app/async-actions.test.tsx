@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installManualClock, interact, type ManualClock, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { InstalledPage } from '../../../app/features/onboarding/installed-page.tsx';
@@ -8,6 +8,14 @@ import { DialogCard, PermissionCard } from '../../../app/views/prompt-cards.tsx'
 import { HarnessCliViewSchema, type HarnessDialog, type PermissionRequest } from '../../../contract/index.ts';
 import { type Call, scripted, stepHarness } from '../../fixtures/onboarding/harness.ts';
 
+let clock: ManualClock | undefined;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 const mounted: Mounted[] = [];
 afterEach(async () => {
   for (const view of mounted.splice(0)) await view.unmount();
@@ -19,7 +27,7 @@ const open: typeof mount = async node => {
 };
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 const button = (root: ParentNode, selector: string): HTMLButtonElement =>
@@ -36,7 +44,7 @@ const press = async (target: HTMLButtonElement): Promise<void> => {
   });
   expect(target.disabled).toBe(true);
   expect(target.getAttribute('aria-busy')).toBe('true');
-  await interact(() => new Promise(resolve => setTimeout(resolve, 175)));
+  await interact(() => clock?.advance(175));
   expect(target.querySelector('[data-spinner]') !== null).toBe(true);
 };
 const REFUSED = 'This machine refused the request.';
@@ -222,4 +230,34 @@ describe('Claude Code actions show the wait (B5-24)', () => {
       });
     }
   }
+});
+
+describe('Claude Code: the update to an unverified version asks first', () => {
+  it('opening the dialog and cancelling it write nothing; Confirm writes once and names the version the dialog shows', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ 'GET /v1/claude-code/update': VIEW, 'POST /v1/claude-code/update': VIEW }, calls);
+    const Settings = createSettings(client as PluginClient) as ComponentType;
+    const view = await open(<Settings />);
+    await settle();
+    const writes = (): Call[] => calls.filter(call => call.route.startsWith('POST'));
+
+    await interact(() => button(view.container, '[data-unverified-update]').click());
+    expect(document.body.textContent, 'the dialog says what the update does').toContain('could break');
+    expect(document.body.textContent, 'and names the version it would install').toContain('3.0.0');
+    expect(writes(), 'opening the dialog writes nothing').toHaveLength(0);
+
+    await interact(() => button(document, '[data-unverified-cancel]').click());
+    await settle();
+    expect(document.querySelector('[data-unverified-confirm]'), 'Cancel closes the dialog').toBeNull();
+    expect(writes(), 'Cancel writes nothing').toHaveLength(0);
+
+    await interact(() => button(view.container, '[data-unverified-update]').click());
+    await interact(() => button(document, '[data-unverified-confirm]').click());
+    await settle();
+    expect(writes(), 'Confirm writes exactly once').toHaveLength(1);
+    expect(writes()[0]?.init?.body, 'the write confirms and names the version the dialog said').toEqual({
+      confirmUnverified: true,
+      target: '3.0.0',
+    });
+  });
 });

@@ -14,12 +14,15 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { useOptionalRouter } from '@ferretry/app';
-import { RouteLink } from '@ferretry/app/ui';
+import { RouteLink, useDataView } from '@ferretry/app/ui';
 import { daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
+import { SplitDonut } from './analytics-cool.tsx';
+import { SideBySide } from './analytics-side-by-side.tsx';
 import type { AnalyticsRequest } from './analytics-custom-query.tsx';
 import { type AnalyticsMachine, type MachineOutcome, machinesSummary, readEveryMachine } from './analytics-fanout.ts';
+import { type CommandRequest, CommandInsightsSection } from '../commands/command-insights-section.tsx';
 import { AnalyticsMetricChart, type MetricChartPoint, type MetricChartSeries } from '@ferretry/app/ui';
 import {
   ANALYTICS_BUCKETINGS,
@@ -44,6 +47,7 @@ import {
   OVERVIEW_METRICS,
   OVERVIEW_SPLITS,
   type OverviewBucket,
+  type OverviewRow,
   type OverviewMetric,
   type OverviewSplit,
   type OverviewTopSession,
@@ -145,17 +149,37 @@ export const overviewChartPoints = (
     };
   });
 
+/** What a split shows, in either view: the same folded rows and the same words. */
+const splitProps = (rows: readonly OverviewRow[], split: OverviewSplit, metric: OverviewMetric) => ({
+  label: `${METRIC_TITLES[metric]} ${SPLIT_TITLES[split].toLowerCase()}`,
+  rows: overviewGroups(rows, split, metric).map(group => {
+    const reading = metricReading(group.totals, metric);
+    return { key: group.key, value: reading.value, unknown: reading.unknown, sessions: group.totals.sessions };
+  }),
+  format: (value: number) => formatMetric(metric, value),
+  unknownWord: UNKNOWN_WORDS[metric],
+  limit: split === 'purpose' ? 6 : 5,
+});
+
 type MachineReads = readonly MachineOutcome<MachineWindowRead>[];
 
 export interface AnalyticsOverviewPageProps {
   readonly machines: readonly AnalyticsMachine[];
   readonly requestAnalytics: AnalyticsRequest;
   readonly now: () => Date;
+  /** Reads what each kind of command cost for the period on one machine; absent, the overview shows no Commands. */
+  readonly requestCommands?: CommandRequest;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
 }
 
-export function AnalyticsOverviewPage({ machines, requestAnalytics, now, timeZone }: AnalyticsOverviewPageProps) {
+export function AnalyticsOverviewPage({
+  machines,
+  requestAnalytics,
+  now,
+  timeZone,
+  requestCommands,
+}: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
   const [reads, setReads] = useState<MachineReads>([]);
@@ -253,7 +277,16 @@ export function AnalyticsOverviewPage({ machines, requestAnalytics, now, timeZon
             No machine answered, so there is nothing to show. Nothing was assumed to be zero.
           </p>
         ) : (
-          <OverviewSections overview={overview} bucketing={bucketing} machines={machines.length} />
+          <OverviewSections
+            overview={overview}
+            bucketing={bucketing}
+            machines={machines.length}
+            commands={
+              requestCommands === undefined ? undefined : (
+                <CommandInsightsSection machines={machines} request={requestCommands} days={days} />
+              )
+            }
+          />
         )}
       </div>
     </div>
@@ -372,12 +405,15 @@ function OverviewSections({
   overview,
   bucketing,
   machines,
+  commands,
 }: {
   readonly overview: AnalyticsOverview;
   readonly bucketing: AnalyticsBucketing;
   readonly machines: number;
+  readonly commands: ReactNode;
 }) {
   const [metric, setMetric] = useState<OverviewMetric>('cost');
+  const cool = useDataView() === 'cool';
   const buckets = bucketing === 'day' ? overview.days : overviewWeeks(overview.days, overview.rows);
   const points = overviewChartPoints(buckets, metric, bucketing);
   return (
@@ -428,24 +464,29 @@ function OverviewSections({
               <span className="font-semibold text-fg">{SPLIT_TITLES[split]}</span>
               <span className="text-meta font-normal text-muted">{METRIC_TITLES[metric]}</span>
             </h3>
-            <MetricSplit
-              label={`${METRIC_TITLES[metric]} ${SPLIT_TITLES[split].toLowerCase()}`}
-              rows={overviewGroups(overview.rows, split, metric).map(group => {
-                const reading = metricReading(group.totals, metric);
-                return {
-                  key: group.key,
-                  value: reading.value,
-                  unknown: reading.unknown,
-                  sessions: group.totals.sessions,
-                };
-              })}
-              format={value => formatMetric(metric, value)}
-              unknownWord={UNKNOWN_WORDS[metric]}
-              limit={split === 'purpose' ? 6 : 5}
-            />
+            {cool ? (
+              <SplitDonut {...splitProps(overview.rows, split, metric)} total={METRIC_TITLES[metric]} />
+            ) : (
+              <MetricSplit {...splitProps(overview.rows, split, metric)} />
+            )}
           </section>
         ))}
+        {commands === undefined ? null : (
+          <section
+            aria-labelledby="analytics-split-commands"
+            className="kt-panel grid min-w-0 content-start gap-sm px-md py-md lg:col-span-2"
+            data-analytics-split="commands"
+          >
+            <h3 id="analytics-split-commands" className="m-0 flex items-baseline justify-between gap-md text-cell">
+              <span className="font-semibold text-fg">Commands</span>
+              <span className="text-meta font-normal text-muted">what running things cost</span>
+            </h3>
+            {commands}
+          </section>
+        )}
       </div>
+
+      {cool && <SideBySide rows={overview.rows} />}
 
       <TopSessions sessions={overview.topSessions} machines={machines} />
     </>

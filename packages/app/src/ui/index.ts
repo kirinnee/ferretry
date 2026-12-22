@@ -7,6 +7,10 @@
 export * from './primitives.tsx';
 export * from './bottom-sheet.tsx';
 export * from './brand-mark.tsx';
+export type { FerretProps } from './ferret/ferret.tsx';
+/** The mascot. Its drawing is a lazy chunk (`ferret/app-ferret.ts`), so it is not in the entry chunk. */
+export { Ferret } from './ferret/app-ferret.ts';
+export * from './empty-ferret.tsx';
 export * from './cache-updating.tsx';
 export * from './chunk-error-boundary.tsx';
 export * from './command-bar.tsx';
@@ -35,7 +39,9 @@ export * from './underline-tabs.tsx';
 export * from './hooks/use-app-viewport.ts';
 export * from './hooks/use-back-dismiss.ts';
 export * from './hooks/use-dialog-focus.ts';
-export * from './hooks/use-document-visible.ts';
+// Named, not `export *`: the lazy ferret shares these two hook files, and Bun (the visual scenes' builder, 1.4.4) then drops their set-up
+// behind a star export, so React is undefined in every page that uses them.
+export { useDocumentVisible, whenBackOnScreen } from './hooks/use-document-visible.ts';
 export * from './hooks/use-fine-pointer.ts';
 export * from './hooks/use-fullscreen.ts';
 export * from './hooks/use-input-modality.ts';
@@ -78,7 +84,7 @@ export * from './lib/reveal-hidden.ts';
 export * from './jump-to-latest.tsx';
 export * from './floating.tsx';
 export * from './sortable-list.tsx';
-export * from './use-motion-allowed.ts';
+export { motionAllowed, useMotionAllowed } from './use-motion-allowed.ts'; // Named for the same reason as `use-document-visible`.
 export * from './lib/sortable-order.ts';
 export * from './living-background.tsx';
 export * from './read-press.ts';
@@ -86,3 +92,10 @@ export * from './inline-code.tsx';
 export * from './action-row.tsx';
 export * from './action-button.tsx';
 export * from './hooks/use-busy-action.ts';
+export * from './owner-reveal.tsx';
+export * from './data-view.tsx';
+export * from './donut-chart.tsx';
+export * from './link-graph.tsx';
+export * from './radar-chart.tsx';
+export * from './viz-tone.ts';
+export * from './timeline-chart.tsx';

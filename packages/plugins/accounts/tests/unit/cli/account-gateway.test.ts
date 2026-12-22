@@ -74,6 +74,7 @@ describe('ProtocolAccountGateway', () => {
     await attempt(async () => await gateway.putDefault({ scope: 'sites', key: 'github.com', account: 'GITHUB_WORK' }));
     await attempt(async () => await gateway.addFactor('GITHUB_WORK', { label: 'phone', kind: 'security-key' }));
     await attempt(async () => await gateway.removeFactor('GITHUB_WORK', TF));
+    await attempt(async () => await gateway.stageImport('name,url,username,password'));
 
     should(calls.map(call => call.route)).eql([
       'GET /v1/accounts',
@@ -91,10 +92,12 @@ describe('ProtocolAccountGateway', () => {
       'PUT /v1/accounts/defaults',
       'POST /v1/accounts/:id/factors',
       'DELETE /v1/accounts/:id/factors/:factor',
+      'POST /v1/accounts/imports',
     ]);
     should(calls.map(call => call.route).filter(route => !declared.has(route))).eql([]);
     should(calls[1]?.init).eql({ params: { id: 'GITHUB_WORK' }, body: { label: 'work github' } });
     should(calls[2]?.init?.body).eql({ to: 'GITHUB_HOME' });
+    should(calls[15]?.init).eql({ body: { text: 'name,url,username,password' } });
     should(calls[3]?.init).eql({ params: { id: 'GITHUB_WORK' } });
     should(calls[4]?.init).eql({ params: { id: 'GITHUB_WORK' }, body: { from: 'GITHUB_OLD' } });
     should(calls[5]?.init?.body).eql({ from: 'GITHUB_OLD' });
@@ -306,5 +309,47 @@ describe('ProtocolCopyGateway profile targets', () => {
 
   it('should refuse a stage the contract does not describe', async () => {
     await should(new ProtocolCopyGateway(rig({ stage: 'nope' }).client).stageProfileTargets()).be.rejected();
+  });
+});
+
+describe('the change-password calls (W4-1b)', () => {
+  it("should post the owner's ask and parse a result that holds names and never a value", async () => {
+    const { calls, client } = rig({
+      status: 'started',
+      account: { id: 'GITHUB_WORK', label: 'GitHub work' },
+      host: 'github.com',
+    });
+    const result = await new ProtocolAccountGateway(client).changePassword('GITHUB_WORK', {
+      ferret: 'lizzette',
+      host: 'github.com',
+    });
+    should(result.status).equal('started');
+    should(calls[0]).eql({
+      route: 'POST /v1/accounts/:id/password/change',
+      init: { params: { id: 'GITHUB_WORK' }, body: { ferret: 'lizzette', host: 'github.com' } },
+    });
+    const leaky = new ProtocolAccountGateway(
+      rig({ status: 'changed', account: { id: 'A', label: 'A' }, host: 'github.com', password: 'hunter2' }).client,
+    );
+    await should(leaky.changePassword('GITHUB_WORK', { ferret: 'lizzette' })).be.rejected();
+  });
+
+  it('should record the change page, and settle a pending password through the two routes', async () => {
+    const { calls, client } = rig({ acted: true });
+    const gateway = new ProtocolAccountGateway(client);
+    await gateway.setChangeUrl('GITHUB_WORK', 'https://github.com/settings/security');
+    should(await gateway.actOnPending('GITHUB_WORK', 'promote')).eql({ acted: true });
+    await gateway.actOnPending('GITHUB_WORK', 'discard');
+    should(calls.map(call => call.route)).eql([
+      'PUT /v1/accounts/:id/change-url',
+      'POST /v1/accounts/:id/password/pending/promote',
+      'POST /v1/accounts/:id/password/pending/discard',
+    ]);
+    should(calls[0]?.init).eql({
+      params: { id: 'GITHUB_WORK' },
+      body: { changeUrl: 'https://github.com/settings/security' },
+    });
+    for (const route of calls.map(call => call.route)) should(declared.has(route)).be.true();
+    await should(gateway.setChangeUrl('GITHUB_WORK', 'http://github.com/x')).be.rejected();
   });
 });

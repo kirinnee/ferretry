@@ -20,12 +20,14 @@ import {
   WardenGuardConfigSchema,
   WardenJevActsSchema,
   WardenLadderStepSchema,
+  WardenSelfWatchSchema,
   WardenLayerStatusSchema,
   WardenLayersSchema,
   WardenLeaveDurationSchema,
   WardenMayActAloneSchema,
   WardenRecommendationSchema,
   WardenReviveConfigSchema,
+  WardenStatusViewSchema as WireWardenStatusViewSchema,
   WardenTriageReasonSchema,
   WardenVerdictKindSchema,
   type WardenConfig,
@@ -138,17 +140,6 @@ const WardenAnomalySchema = z.object({
   task: CardRefSchema.optional(),
 });
 export type WardenAnomaly = z.infer<typeof WardenAnomalySchema>;
-const WardenStuckInputFlagSchema = WardenAnomalySchema.extend({ kind: z.literal('input_stuck') });
-export type WardenStuckInputFlag = z.infer<typeof WardenStuckInputFlagSchema>;
-const WardenStuckInboxFlagSchema = WardenAnomalySchema.extend({ kind: z.literal('inbox_stuck') });
-export type WardenStuckInboxFlag = z.infer<typeof WardenStuckInboxFlagSchema>;
-export function wardenFlags(view: {
-  readonly anomalies: readonly WardenAnomaly[];
-  readonly stuckInput?: readonly WardenStuckInputFlag[] | undefined;
-  readonly stuckInbox?: readonly WardenStuckInboxFlag[] | undefined;
-}): readonly WardenAnomaly[] {
-  return [...view.anomalies, ...(view.stuckInput ?? []), ...(view.stuckInbox ?? [])];
-}
 const WardenFailoverAccountViewSchema = z.object({
   agent: z.string().min(1),
   model: z.string().optional(),
@@ -308,6 +299,7 @@ const WardenActionKindSchema = z.enum([
   'approve_command',
   'refuse_command',
   'interrupt',
+  'dismiss_dialog',
 ]);
 export type WardenActionKind = z.infer<typeof WardenActionKindSchema>;
 const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
@@ -358,6 +350,7 @@ export function wardenActionOutcome(action: Pick<WardenAction, 'action' | 'outco
       return undefined;
     case 'approve_command':
     case 'refuse_command':
+    case 'dismiss_dialog':
       return 'cleared';
   }
 }
@@ -419,6 +412,7 @@ export const WardenJevCheckSchema = z.object({
     'approve_command',
     'refuse_command',
     'interrupt',
+    'dismiss_dialog',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
@@ -488,12 +482,12 @@ const WardenBlessingViewSchema = z.object({
 });
 export type WardenBlessingView = z.infer<typeof WardenBlessingViewSchema>;
 export const WardenStatusViewSchema = z.object({
+  mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
+  network: WireWardenStatusViewSchema.shape.network,
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
   anomalies: z.array(WardenAnomalySchema),
-  stuckInput: z.array(WardenStuckInputFlagSchema).optional(),
-  stuckInbox: z.array(WardenStuckInboxFlagSchema).optional(),
   fingerprint: z.string(),
   liveWarden: z.string().optional(),
   lastSpawnAt: InstantSchema.optional(),
@@ -511,13 +505,12 @@ export const WardenStatusViewSchema = z.object({
   reviveTotals: WardenReviveResultsSchema.optional(),
   ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
+  selfWatch: WardenSelfWatchSchema.optional(),
 });
 export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;
 const WardenRunViewSchema = z.object({
   sweptAt: InstantSchema,
   anomalies: z.array(WardenAnomalySchema),
-  stuckInput: z.array(WardenStuckInputFlagSchema).optional(),
-  stuckInbox: z.array(WardenStuckInboxFlagSchema).optional(),
   spawned: z.string().optional(),
   assignedWardens: z.array(z.string()).optional(),
   message: z.string().optional(),

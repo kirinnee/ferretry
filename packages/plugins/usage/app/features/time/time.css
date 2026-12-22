@@ -1,0 +1,206 @@
+/* THE TIME VIEW. Tokens only; nothing here invents a colour, size or radius. No boxes, hairlines between sections, tabular
+   figures. Written for 390 px first: the wider layouts appear from the PANE's own width (container queries), never the window. */
+.tm {
+  container-type: inline-size;
+  padding: var(--gap-md) var(--gap-md) var(--flow-5);
+  font-size: var(--text-sm);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.tm-mut,
+.tm-sub {
+  color: var(--muted);
+}
+.tm-warn {
+  margin: var(--gap-md) 0 0;
+  color: var(--warn);
+}
+.tm-block {
+  display: block;
+}
+.tm-failed {
+  display: block;
+  color: var(--err);
+  font-size: var(--text-xs);
+}
+.tm-cap {
+  margin: var(--gap-sm) 0 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.5;
+}
+.tm-vt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm) var(--gap-md);
+}
+.tm-view {
+  margin-left: auto;
+  order: 2;
+}
+.tm-btn {
+  height: var(--control-h-sm);
+  padding: 0 var(--gap-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--fg-soft);
+  font-size: var(--text-xs);
+}
+.tm-refused {
+  padding: var(--gap-md) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  align-items: flex-start;
+  color: var(--err);
+}
+.tm-refused p {
+  margin: 0;
+}
+.tm-say {
+  margin: var(--gap-md) 0 2px;
+  font-size: var(--text-lg);
+  line-height: 1.35;
+  font-weight: var(--weight-strong);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.tm-sub {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tm-sec {
+  margin-top: var(--flow-4);
+  padding-top: var(--gap-sm);
+  border-top: 1px solid var(--border);
+}
+.tm-sec > h2 {
+  margin: 0 0 var(--gap-sm);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--chrome-fg);
+}
+
+/* where it went: swatch, name, bar, amount, share; the bar goes when the pane is narrow */
+.tm-rows,
+.tm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tm-rows li,
+.tm-list li {
+  border-bottom: 1px solid var(--divider-color);
+}
+.tm-row,
+.tm-item {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  gap: var(--gap-sm);
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tm-row {
+  grid-template-columns: 14px minmax(0, 1fr) auto 3rem;
+}
+.tm-row .tm-track {
+  display: none;
+}
+.tm-item {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+}
+.tm-row:hover,
+.tm-item:hover,
+.tm-row[data-on] {
+  background: var(--surface-2);
+}
+.tm-row-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tm-n {
+  text-align: right;
+  white-space: nowrap;
+}
+.tm-p {
+  text-align: right;
+  color: var(--muted);
+}
+.tm-sw {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background-color: var(--c);
+}
+.tm-track {
+  height: 10px;
+  background: var(--surface-2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.tm-fill {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 3px;
+  background-color: var(--c);
+}
+.tm-sw[data-striped],
+.tm-fill[data-striped] {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--bg) 62%, transparent) 3px 6px
+  );
+}
+.tm-item-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tm-item-text small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.tm-more {
+  margin-top: var(--gap-sm);
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+/* The ring and its list fill the row, so the title stands over both (the kit caps its own width at 620px). */
+.tm-cool [data-donut] {
+  max-width: none;
+}
+@container (min-width: 560px) {
+  .tm-row {
+    grid-template-columns: 14px minmax(0, 1fr) 34% 5rem 3rem;
+    min-height: 32px;
+  }
+  .tm-row .tm-track {
+    display: block;
+  }
+  .tm-item {
+    min-height: 36px;
+  }
+  .tm-say {
+    font-size: 20px;
+  }
+}

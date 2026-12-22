@@ -90,6 +90,12 @@ class Disk {
     this.#current = { token: this.#opened.toString(16).padStart(16, '0'), bytes: bytesOf(lines) };
   }
 
+  /** A file of exactly these bytes, which a test may leave unfinished or dirty. */
+  putBytes(bytes: Uint8Array): void {
+    this.#opened += 1;
+    this.#current = { token: this.#opened.toString(16).padStart(16, '0'), bytes };
+  }
+
   clear(): void {
     this.#current = undefined;
   }
@@ -127,7 +133,11 @@ const entries: TranscriptEntry[] = [
   { id: 'e2', at: '2026-02-01T09:00:02.000Z' as Instant, role: 'assistant', text: 'entries only reply' },
 ];
 
-const reader = (disk: Disk, exists: (ferret: string) => boolean = ferret => ferret === 'lead') =>
+const reader = (
+  disk: Disk,
+  exists: (ferret: string) => boolean = ferret => ferret === 'lead',
+  now: () => number = () => 0,
+) =>
   registerReader({
     bytes: disk.open,
     transcripts: async () => ({
@@ -152,7 +162,7 @@ const reader = (disk: Disk, exists: (ferret: string) => boolean = ferret => ferr
           data: async value => JSON.parse(mask(JSON.stringify(value))) as unknown,
         }),
     },
-    now: () => 0,
+    now,
   });
 
 const call = (query: Record<string, string> = {}, params: Record<string, string> = {}) =>
@@ -172,7 +182,6 @@ const refusal = async (promise: Promise<unknown>) =>
   );
 
 const LOGS = 'GET /v1/ferrets/:ferretId/logs';
-const SEARCH = 'GET /v1/ferrets/:ferretId/log-search';
 const MESSAGES = 'GET /v1/ferrets/:ferretId/messages';
 const IMAGE = 'GET /v1/ferrets/:ferretId/transcript-images/:handle';
 
@@ -218,17 +227,6 @@ describe('a ferret’s transcript read from the harness bytes', () => {
 
     expect(served.status).toBe(200);
     expect(JSON.parse(served.body)).toMatchObject({ image: { mediaType: 'image/png' } });
-  });
-
-  test('log-search finds a word and masks the secret in the snippet', async () => {
-    const disk = new Disk();
-    disk.put(conversation());
-    const { routes } = reader(disk);
-
-    const raw = (await routes[SEARCH](call({ q: 'deploy' }))).body;
-
-    expect(raw).toContain('deploy');
-    expect(raw).not.toContain(SECRET);
   });
 
   test('messages are bounded rows and mask the secret', async () => {
@@ -293,7 +291,6 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     const reading = reader(disk);
 
     for (let index = 0; index < 5; index += 1) await reading.routes[LOGS](call());
-    await reading.routes[SEARCH](call({ q: 'deploy' }));
     await reading.routes[MESSAGES](call({ limit: '10' }));
     // Let the closes of the duplicates (fire and forget) settle.
     await Promise.resolve();
@@ -332,5 +329,75 @@ describe('a ferret’s transcript read from the harness bytes', () => {
 
     expect(before).not.toContain('deployed using');
     expect(after).toContain('deployed using [redacted]');
+  });
+
+  test('asks within a moment reuse the held handle; a replaced file, a removed one and a later moment open afresh', async () => {
+    const disk = new Disk();
+    disk.put(conversation().slice(0, 2));
+    let at = 0;
+    const { routes } = reader(disk, undefined, () => at);
+
+    await routes[LOGS](call());
+    at += 500;
+    await routes[LOGS](call());
+    at += 500;
+    await routes[LOGS](call());
+    // One open served three asks, and nothing was opened only to be closed as a duplicate.
+    expect(disk.handles).toHaveLength(1);
+    expect(disk.handles[0]?.closed).toBe(false);
+
+    // The file was replaced: the held handle answers nothing, so the next ask opens the new one and reads IT.
+    disk.put(conversation());
+    at += 100;
+    expect((await routes[LOGS](call())).body).toContain('deployed using [redacted]');
+    expect(disk.handles).toHaveLength(2);
+
+    // The file is gone: unresolved at once, not served from the handle held before.
+    disk.clear();
+    at += 100;
+    expect(await refusal(routes[LOGS](call()))).toBeDefined();
+
+    // After the moment the harness is asked again even when nothing changed.
+    disk.put(conversation());
+    at += 100;
+    await routes[LOGS](call());
+    const opened = disk.handles.length;
+    at += 5_000;
+    await routes[LOGS](call());
+    expect(disk.handles.length).toBe(opened + 1);
+  });
+
+  describe('a safety read of a transcript longer than one read step', () => {
+    const MiB = 1024 * 1024;
+    /** Nine 1 MiB records, then a few small ones: past 8 MiB, yet its last 2 MiB holds fewer than 200 records. */
+    const sparse = (): string[] => [
+      ...Array.from({ length: 9 }, (_, n) => user(n + 10, 'x'.repeat(MiB))),
+      user(30, 'please wait'),
+      assistantWithTool(31, 'thinking', 'waiting', 'sleep 600'),
+    ];
+    const asked = async (disk: Disk) => await reader(disk).reads.transcriptEvents('lead', 200, true);
+
+    test('is answered when the sparse tail is clean: the window is read whole in one step', async () => {
+      const disk = new Disk();
+      disk.put(sparse());
+
+      const answer = await asked(disk);
+
+      expect(JSON.stringify(answer.events)).toContain('sleep 600');
+    });
+
+    test('is still refused when the tail ends in a record that is not finished', async () => {
+      const disk = new Disk();
+      disk.putBytes(new TextEncoder().encode(`${sparse().join('\n')}\n{"type":"user","uuid":"u-cut"`));
+
+      expect(await asked(disk).catch((error: unknown) => error)).toMatchObject({ failure: 'transcript_unreadable' });
+    });
+
+    test('is still refused when a record inside the window cannot be parsed', async () => {
+      const disk = new Disk();
+      disk.put([...sparse(), '{not json', user(40, 'after')]);
+
+      expect(await asked(disk).catch((error: unknown) => error)).toMatchObject({ failure: 'transcript_unreadable' });
+    });
   });
 });

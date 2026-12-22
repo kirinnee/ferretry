@@ -1,6 +1,15 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
+  type PasswordChangeResult,
+  PasswordChangeResultSchema,
+  type RaisePasswordChangeRequest,
+  PendingActedSchema,
+  RaisePasswordChangeRequestSchema,
+  SetChangeUrlRequestSchema,
   type AccountHintList,
+  type ImportPreview,
+  ImportPreviewSchema,
+  StageImportRequestSchema,
   AccountHintListSchema,
   type GeneratedPassword,
   GeneratedPasswordSchema,
@@ -89,6 +98,30 @@ export class ProtocolAccountGateway implements IAccountGateway {
     });
   }
 
+  async changePassword(id: string, body: RaisePasswordChangeRequest): Promise<PasswordChangeResult> {
+    return await this.#call('POST /v1/accounts/:id/password/change', PasswordChangeResultSchema, {
+      params: { id },
+      body: RaisePasswordChangeRequestSchema.parse(body),
+    });
+  }
+
+  async setChangeUrl(id: string, changeUrl: string | null): Promise<void> {
+    await this.#call('PUT /v1/accounts/:id/change-url', z.looseObject({}), {
+      params: { id },
+      body: SetChangeUrlRequestSchema.parse({ changeUrl }),
+    });
+  }
+
+  async actOnPending(id: string, act: 'promote' | 'discard'): Promise<{ readonly acted: boolean }> {
+    return await this.#call(
+      act === 'promote'
+        ? 'POST /v1/accounts/:id/password/pending/promote'
+        : 'POST /v1/accounts/:id/password/pending/discard',
+      PendingActedSchema,
+      { params: { id } },
+    );
+  }
+
   async removeAccount(id: string): Promise<RemovedAccount> {
     return await this.#call('DELETE /v1/accounts/:id', RemovedAccountSchema, { params: { id } });
   }
@@ -156,6 +189,12 @@ export class ProtocolAccountGateway implements IAccountGateway {
   async removeFactor(account: string, factor: string): Promise<RemovedTwoFactorKey> {
     return await this.#call('DELETE /v1/accounts/:id/factors/:factor', RemovedTwoFactorKeySchema, {
       params: { id: account, factor },
+    });
+  }
+
+  async stageImport(text: string): Promise<ImportPreview> {
+    return await this.#call('POST /v1/accounts/imports', ImportPreviewSchema, {
+      body: StageImportRequestSchema.parse({ text }),
     });
   }
 

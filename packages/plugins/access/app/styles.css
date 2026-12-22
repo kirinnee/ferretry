@@ -1,380 +1,7 @@
 /* Access's app-half stylesheet. The shell loads every plugin's `app/styles.css` through the generated
    `packages/app/src/generated/plugin-styles.css`; nothing in the app half imports this.
 
-   THE MASCOT (`features/pairing/ferret-mascot.tsx`, `.fy-ferret`), drawn by Onboarding's last page. Colour comes from the theme's own tokens; the ferret is the Fleet
-   Grid logo's own colour (`--accent`, the hub of the mark) tinted toward white and shaded toward black, so it re-tints
-   with the theme. The one hue the logo has no token for is the pink of the nose and cheeks: pink mixed into `--accent`.
-
-   MOTION RULES, for both:
-   - every animation and transition sits inside the ONE `no-preference` block at the end, gated again on the app's own
-     Motion setting (`:root[data-motion='reduced']`), so what is outside that block is the STILL picture: the sky at
-     rest, the mascot in the final pose of whatever stage it is on;
-   - only `transform` and `opacity` ever animate;
-   - `[data-paused]` (the tab is hidden) pauses every loop. */
-
-/* ───────── the mascot ───────── */
-.fy-ferret {
-  --fy-ferret-fur: var(--accent);
-  --fy-ferret-cream: color-mix(in srgb, var(--accent) 34%, white);
-  --fy-ferret-cream-light: color-mix(in srgb, var(--accent) 18%, white);
-  --fy-ferret-glow: color-mix(in srgb, var(--accent) 62%, white);
-  --fy-ferret-mask: color-mix(in srgb, var(--accent) 42%, black);
-  --fy-ferret-ear: color-mix(in srgb, var(--accent) 48%, white);
-  --fy-ferret-nose: color-mix(in srgb, pink 82%, var(--accent));
-  --fy-ferret-eye: color-mix(in srgb, var(--accent) 20%, black);
-  --fy-ferret-blush: color-mix(in srgb, pink 88%, var(--accent));
-  --fy-ferret-hole: color-mix(in srgb, var(--accent) 24%, black);
-  display: block;
-  width: 100%;
-  height: auto;
-  overflow: visible;
-}
-.fy-ferret-halo {
-  fill: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.fy-ferret-hill,
-.fy-ferret-lip {
-  fill: color-mix(in srgb, var(--accent) 20%, var(--bg));
-}
-.fy-ferret-lip-edge {
-  fill: none;
-  stroke: color-mix(in srgb, var(--accent) 45%, transparent);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.fy-ferret-hole {
-  fill: var(--fy-ferret-hole);
-}
-.fy-ferret-fur {
-  fill: var(--fy-ferret-fur);
-}
-.fy-ferret-ear {
-  fill: var(--fy-ferret-ear);
-}
-.fy-ferret-cream {
-  fill: var(--fy-ferret-cream);
-}
-.fy-ferret-muzzle {
-  fill: var(--fy-ferret-cream-light);
-}
-.fy-ferret-mask {
-  fill: var(--fy-ferret-mask);
-}
-.fy-ferret-eye {
-  fill: var(--fy-ferret-eye);
-}
-.fy-ferret-glint {
-  fill: #fff;
-}
-.fy-ferret-blush {
-  fill: var(--fy-ferret-blush);
-  opacity: 0.6;
-}
-.fy-ferret-nose {
-  fill: var(--fy-ferret-nose);
-}
-.fy-ferret-mouth {
-  fill: none;
-  stroke: var(--fy-ferret-mask);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-}
-.fy-ferret-whiskers {
-  fill: none;
-  stroke: var(--fy-ferret-mask);
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  opacity: 0.55;
-}
-.fy-ferret-paw {
-  fill: var(--fy-ferret-fur);
-  stroke: var(--fy-ferret-mask);
-  stroke-opacity: 0.35;
-  stroke-width: 1.2;
-}
-
-/* The still picture of each pose: how high the ferret stands, and whether the arm and the resting paw are out. */
-.fy-ferret-body {
-  transform: translateY(34px);
-}
-.fy-ferret[data-pose='curious'] .fy-ferret-body {
-  transform: translateY(18px);
-}
-.fy-ferret[data-pose='cheer'] .fy-ferret-body {
-  transform: translateY(0);
-}
-.fy-ferret-wave-again {
-  transform-box: view-box;
-  transform-origin: 149px 160px;
-}
-.fy-ferret-wave {
-  transform-box: view-box;
-  transform-origin: 149px 160px;
-  transform: rotate(22deg);
-  opacity: 0;
-}
-.fy-ferret-paw-rest {
-  opacity: 0;
-}
-.fy-ferret[data-pose='cheer'] .fy-ferret-wave,
-.fy-ferret[data-pose='cheer'] .fy-ferret-paw-rest {
-  opacity: 1;
-}
-.fy-ferret-head,
-.fy-ferret-eyes,
-.fy-ferret-nose {
-  transform-box: fill-box;
-}
-.fy-ferret-head {
-  transform-origin: 50% 100%;
-}
-.fy-ferret-eyes,
-.fy-ferret-nose {
-  transform-origin: 50% 50%;
-}
-
-/* ───────── motion: everything that moves, in one place ───────── */
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion='reduced']) .fy-ferret-body {
-    transition: transform 520ms cubic-bezier(0.3, 1.3, 0.4, 1);
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-pose='peek'] .fy-ferret-head {
-    animation: fy-ferret-bob 4.2s ease-in-out infinite;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-pose='curious'] .fy-ferret-head {
-    animation: fy-ferret-curious 1.3s ease-in-out infinite;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-pose='curious'] .fy-ferret-nose {
-    animation: fy-ferret-sniff 0.5s ease-in-out infinite;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-pose='cheer'] .fy-ferret-body {
-    animation: fy-ferret-rise 760ms cubic-bezier(0.2, 1.35, 0.35, 1) both;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-pose='cheer'] .fy-ferret-head {
-    animation: fy-ferret-dook 1000ms 650ms ease-in-out both;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-pose='cheer'] .fy-ferret-paw-rest {
-    animation: fy-ferret-pop 380ms 420ms cubic-bezier(0.2, 1.6, 0.4, 1) both;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-pose='cheer'] .fy-ferret-wave {
-    animation: fy-ferret-wave 1300ms 700ms ease-in-out both;
-  }
-  /* r11 O10: the ferret answers a tap (`data-poke`) or, on a device that can hover, a hover, with a hello. */
-  :root:not([data-motion='reduced']) .fy-ferret[data-poke]:not([data-pose='cheer']) .fy-ferret-head {
-    animation: fy-ferret-hello 900ms ease-in-out infinite;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-poke]:not([data-pose='cheer']) .fy-ferret-ear-l,
-  :root:not([data-motion='reduced']) .fy-ferret[data-poke]:not([data-pose='cheer']) .fy-ferret-ear-r {
-    animation: fy-ferret-ears 380ms ease-in-out infinite;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-poke]:not([data-pose='cheer']) .fy-ferret-nose {
-    animation: fy-ferret-sniff 0.5s ease-in-out infinite;
-  }
-  @media (hover: hover) {
-    :root:not([data-motion='reduced']) .fy-ferret:hover:not([data-pose='cheer']) .fy-ferret-head {
-      animation: fy-ferret-hello 900ms ease-in-out infinite;
-    }
-    :root:not([data-motion='reduced']) .fy-ferret:hover:not([data-pose='cheer']) .fy-ferret-ear-l,
-    :root:not([data-motion='reduced']) .fy-ferret:hover:not([data-pose='cheer']) .fy-ferret-ear-r {
-      animation: fy-ferret-ears 380ms ease-in-out infinite;
-    }
-    :root:not([data-motion='reduced']) .fy-ferret:hover:not([data-pose='cheer']) .fy-ferret-nose {
-      animation: fy-ferret-sniff 0.5s ease-in-out infinite;
-    }
-  }
-  /* r11 O10 fix: the pupils follow the pointer (the drawing carries --fy-look-x/y, set from script), on EVERY pose. */
-  :root:not([data-motion='reduced']) .fy-ferret-look {
-    transform: translate(calc(var(--fy-look-x, 0) * 1px), calc(var(--fy-look-y, 0) * 1px));
-    transition: transform 140ms ease-out;
-  }
-  /* A tap, or a hover on a device that can hover: the whole ferret hops, and a cheering one waves its arm once more. */
-  :root:not([data-motion='reduced']) .fy-ferret[data-poke] .fy-ferret-hop {
-    animation: fy-ferret-hop 560ms ease-out;
-  }
-  :root:not([data-motion='reduced']) .fy-ferret[data-poke][data-pose='cheer'] .fy-ferret-wave-again {
-    animation: fy-ferret-wave-again 1000ms ease-in-out;
-  }
-  @media (hover: hover) {
-    :root:not([data-motion='reduced']) .fy-ferret:hover .fy-ferret-hop {
-      animation: fy-ferret-hop 560ms ease-out;
-    }
-    :root:not([data-motion='reduced']) .fy-ferret[data-pose='cheer']:hover .fy-ferret-wave-again {
-      animation: fy-ferret-wave-again 1000ms ease-in-out;
-    }
-  }
-  /* A hidden tab keeps nothing running: the mascot pauses. */
-  :root:not([data-motion='reduced']) .fy-ferret[data-paused] * {
-    /* `!important`: the pose rules above are more specific than this one, and a hidden tab must win over all of them. */
-    animation-play-state: paused !important;
-  }
-}
-
-@keyframes fy-ferret-rise {
-  from {
-    transform: translateY(18px);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-@keyframes fy-ferret-bob {
-  50% {
-    transform: translateY(-2.5px);
-  }
-}
-@keyframes fy-ferret-curious {
-  0%,
-  100% {
-    transform: rotate(-5deg);
-  }
-  50% {
-    transform: rotate(5deg) translateY(-2px);
-  }
-}
-@keyframes fy-ferret-sniff {
-  50% {
-    transform: scale(1.18);
-  }
-}
-@keyframes fy-ferret-blink {
-  0%,
-  92%,
-  100% {
-    transform: scaleY(1);
-  }
-  95% {
-    transform: scaleY(0.08);
-  }
-}
-@keyframes fy-ferret-dook {
-  0%,
-  100% {
-    transform: rotate(0);
-  }
-  15% {
-    transform: rotate(-8deg);
-  }
-  30% {
-    transform: rotate(8deg);
-  }
-  45% {
-    transform: rotate(-7deg);
-  }
-  60% {
-    transform: rotate(7deg);
-  }
-  80% {
-    transform: rotate(-2deg);
-  }
-}
-@keyframes fy-ferret-pop {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.6);
-  }
-}
-/* The arm comes up out of the hole, waves a few times, and settles raised. */
-@keyframes fy-ferret-wave {
-  0% {
-    opacity: 0;
-    transform: rotate(0);
-  }
-  15% {
-    opacity: 1;
-    transform: rotate(34deg);
-  }
-  35% {
-    transform: rotate(10deg);
-  }
-  55% {
-    transform: rotate(34deg);
-  }
-  75% {
-    transform: rotate(12deg);
-  }
-  100% {
-    opacity: 1;
-    transform: rotate(22deg);
-  }
-}
-@keyframes fy-ferret-hop {
-  40% {
-    transform: translateY(-7px);
-  }
-}
-@keyframes fy-ferret-wave-again {
-  0%,
-  100% {
-    transform: rotate(0);
-  }
-  20% {
-    transform: rotate(14deg);
-  }
-  40% {
-    transform: rotate(-8deg);
-  }
-  60% {
-    transform: rotate(14deg);
-  }
-  80% {
-    transform: rotate(-6deg);
-  }
-}
-
-/* ───────── r11 O10: the ferret answers a hover (a mouse) or a tap (a phone has no hover) ─────────
-   It rises out of the hole, tilts its head hello, wiggles its ears and sniffs. The still part (it is higher) shows under
-   reduced motion too, so the reaction is never lost; only the motion goes. `data-poke` is set by the mascot for ~1.4 s
-   after a tap. A cheering ferret is already as high as it gets and is left alone. */
-.fy-ferret {
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.fy-ferret-ear-l,
-.fy-ferret-ear-r {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-}
-.fy-ferret-ear-l {
-  --fy-ear-dir: -1;
-}
-.fy-ferret-ear-r {
-  --fy-ear-dir: 1;
-}
-.fy-ferret[data-poke]:not([data-pose='cheer']) .fy-ferret-body {
-  transform: translateY(14px);
-}
-.fy-ferret[data-poke][data-pose='curious'] .fy-ferret-body {
-  transform: translateY(4px);
-}
-@media (hover: hover) {
-  .fy-ferret:hover:not([data-pose='cheer']) .fy-ferret-body {
-    transform: translateY(14px);
-  }
-  .fy-ferret[data-pose='curious']:hover .fy-ferret-body {
-    transform: translateY(4px);
-  }
-}
-@keyframes fy-ferret-hello {
-  0%,
-  100% {
-    transform: rotate(0);
-  }
-  30% {
-    transform: rotate(-7deg) translateY(-2px);
-  }
-  70% {
-    transform: rotate(7deg) translateY(-2px);
-  }
-}
-@keyframes fy-ferret-ears {
-  0%,
-  100% {
-    transform: rotate(0);
-  }
-  50% {
-    transform: rotate(calc(var(--fy-ear-dir) * 14deg));
-  }
-}
+   (The mascot is no longer drawn here: it is `Ferret` in `@ferretry/app/ui`, with its own motion css.) */
 
 /* THE PASSKEY OFFER'S TWO ANSWERS ARE ONE SIZE (r11 O10) AND CONTENT-SIZED (owner ruling C-6, "dont make the button take the full
    width"). On a phone the answer row stacks them, each at its own width; here the stack is one grid column as wide as the longer
@@ -398,6 +25,7 @@
 .fy-pair-main {
   display: flex;
   flex-direction: column;
+  isolation: isolate;
   min-height: 100%;
 }
 .fy-pair-main > .fy-spf {
@@ -430,6 +58,29 @@
     inset-block-start: calc(max(0px, env(safe-area-inset-top)) + 52px);
   }
 }
+/* On a step page (the setup, the pairing pages) and on the setup's loading cover (which has no step page yet) the toast is NOT drawn: it lay over the question, the ferret and the bar, and the flow itself shows it
+   worked. It stays in the page as a status line for a screen reader (one pixel, clipped), without its close button. */
+body:has([data-step-page]) .fy-pair-toast,
+body:has([data-setup-flow]) .fy-pair-toast {
+  border: 0;
+  box-shadow: none;
+  clip: rect(0 0 0 0);
+  height: 1px;
+  inset: auto;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  pointer-events: none;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+body:has([data-step-page]) .fy-pair-toast svg,
+body:has([data-step-page]) .fy-pair-toast__close,
+body:has([data-setup-flow]) .fy-pair-toast svg,
+body:has([data-setup-flow]) .fy-pair-toast__close {
+  display: none;
+}
 .fy-pair-toast svg {
   flex: none;
   color: var(--ok);
@@ -452,4 +103,10 @@
 }
 .fy-pair-toast__close:hover {
   color: var(--fg);
+}
+
+/* The passkey page says its own, more precise line ("You can add one later in Settings › Security while the window is open."): the frame's general
+   "You can do this later in Settings." under Skip for now would disagree with it, so it is not drawn on this page. */
+.fy-spf:has([data-passkey-step]) .fy-spf__means {
+  display: none;
 }

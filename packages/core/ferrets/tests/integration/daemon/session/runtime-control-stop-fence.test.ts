@@ -1,20 +1,12 @@
 import { afterEach, describe, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { type RuntimeControlRequest, SessionViewSchema } from '../../../../daemon/lib/protocol/session.ts';
-import { diskSessionsRoot } from '@ferretry/kernel/testing';
 import should from 'should';
 import { FileSessionEffectLedger } from '../../../../daemon/adapters/session/effects/file-session-effect-ledger.ts';
-import { StorageSessionLifecycleRepository } from '../../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
 import { KeyedSerialExecutor } from '../../../../daemon/adapters/storage/keyed-serial-executor.ts';
 import type { SerialExecutor } from '../../../../daemon/lib/ports.ts';
-import { createSessionRecord, transitionSessionRecord } from '../../../../daemon/lib/session/lifecycle/policy.ts';
-import { SessionLifecycleService } from '../../../../daemon/lib/session/lifecycle/service.ts';
-import { defaultSessionLifecycleSettings } from '../../../../daemon/lib/session/lifecycle/settings.ts';
-import type { SessionLifecycleLauncher } from '../../../../daemon/lib/session/lifecycle/types.ts';
+import { ferretId } from '../../../../contract/testing/index.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
-import { memoryStorage } from '../../../support/daemon/storage.ts';
+import { liveSession } from '../../../support/daemon/live-session.ts';
 import { sessionView } from '../../../support/daemon/session-view.ts';
 import { harnessCatalogs } from '../../../unit/daemon/session/runtime-control/harness-fixture/catalogs.ts';
 import type { CodexPickerCleanup } from '../../../unit/daemon/session/runtime-control/harness-fixture/cleanup.ts';
@@ -42,16 +34,17 @@ const NOW = '2026-08-07T16:45:00.000Z';
 const STARTED_AT = '2026-08-07T16:40:00.000Z';
 const TERMINATED_AT = '2026-08-07T16:42:00.000Z';
 const SESSION = parseSessionId('runtime-stop-fence');
+const worldId = () => ferretId(SESSION);
 const STOP_REASON = 'operator stop';
 const STOP_FAILURE = 'tmux refused';
 const AGENT = '/opt/fleet/bin/claude-auto-loge';
 const COMPACT = { action: 'compact' } as const satisfies RuntimeControlRequest;
 
-const homes = new Set<string>();
+const worlds = new Set<Awaited<ReturnType<typeof liveSession>>>();
 
 afterEach(async () => {
-  for (const home of homes) await rm(home, { recursive: true, force: true });
-  homes.clear();
+  for (const world of worlds) await world.close();
+  worlds.clear();
 });
 
 interface Gate {
@@ -113,11 +106,14 @@ interface FixtureOptions {
 }
 
 async function buildFixture(options: FixtureOptions = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'ferretry-runtime-stop-fence-'));
-  homes.add(home);
-  const { storage } = await memoryStorage({ clock: { now: () => NOW } });
-  const { root, folder } = await diskSessionsRoot(home, SESSION);
   const serial = new ObservedSerial();
+  const world = await liveSession({ id: SESSION, serial });
+  worlds.add(world);
+  const { storage } = world;
+  const folder = world.folder;
+  await world.start({ options: { mode: 'interactive' } });
+  serial.requested.length = 0;
+  serial.entered.length = 0;
   const actions: string[] = [];
   const harness = options.harness ?? 'claude';
   const executable = harness === 'codex' ? '/opt/fleet/bin/codex-auto-loge' : AGENT;
@@ -126,18 +122,8 @@ async function buildFixture(options: FixtureOptions = {}) {
     { harness, agent: harness === 'codex' ? 'codex-auto-loge' : 'claude-auto-loge' },
     { status: 'running', startedAt: STARTED_AT, finishedAt: TERMINATED_AT, exitCode: 137 },
   );
-  const initialRepository = new StorageSessionLifecycleRepository(
-    storage,
-    wire.config as unknown as ConstructorParameters<typeof StorageSessionLifecycleRepository>[1],
-  );
-  const created = createSessionRecord(
-    { agent: executable, command: [executable], cwd: '/work/ferretry', mode: 'interactive', name: 'Runtime fence' },
-    { id: SESSION, cwd: '/work/ferretry', at: STARTED_AT, settings: defaultSessionLifecycleSettings },
-  ).record;
-  const starting = transitionSessionRecord(created, 'starting', STARTED_AT).record;
-  const running = transitionSessionRecord(starting, 'running', STARTED_AT);
-  await initialRepository.reserve(SESSION);
-  await initialRepository.write(running.record, running.event);
+  await storage.writeConfig(SESSION, wire.config);
+  await storage.writeState(SESSION, wire.state);
   await storage.updateState(SESSION, current => ({
     ...(current as Record<string, unknown>),
     turn: 1,
@@ -146,40 +132,16 @@ async function buildFixture(options: FixtureOptions = {}) {
     exitCode: 137,
   }));
 
-  const effects = new FileSessionEffectLedger(root, SESSION);
-  const lifecycleRepository = new StorageSessionLifecycleRepository(storage);
-  const launcher: SessionLifecycleLauncher = {
-    alive: async () => true,
-    launch: async () => {
-      throw new Error('the race fixture never launches a pane');
-    },
-    ready: async () => undefined,
-    deliver: async () => {
-      throw new Error('the race fixture never delivers a first turn');
-    },
-    snapshot: async () => {
-      actions.push('lifecycle:snapshot');
-    },
-    stop: async () => {
-      actions.push('lifecycle:stop');
-      options.stopEntered?.release();
-      if (options.stopRelease !== undefined) await options.stopRelease.promise;
-      throw new Error(STOP_FAILURE);
-    },
+  const effects = new FileSessionEffectLedger(world.files.root(SESSION), SESSION);
+  world.ports.lastSnapshot = async () => {
+    actions.push('lifecycle:snapshot');
   };
-  const lifecycle = new SessionLifecycleService(
-    {
-      repository: lifecycleRepository,
-      launcher,
-      tasks: { writeAssignedTask: async () => '/unused/turn.md' },
-      effects,
-      directories: { resolve: async path => path },
-      ids: { next: () => SESSION },
-      clock: { now: () => NOW },
-      serial,
-    },
-    defaultSessionLifecycleSettings,
-  );
+  world.runner.stop = async () => {
+    actions.push('lifecycle:stop');
+    options.stopEntered?.release();
+    if (options.stopRelease !== undefined) await options.stopRelease.promise;
+    throw new Error(STOP_FAILURE);
+  };
 
   const view = async () => {
     const [config, state] = await Promise.all([storage.readConfig(SESSION), storage.readState(SESSION)]);
@@ -259,15 +221,14 @@ async function buildFixture(options: FixtureOptions = {}) {
   return {
     actions,
     effects,
-    lifecycle,
+    service: world.service,
     runtime,
     serial,
     storage,
     view,
     close: async () => {
-      await storage.close();
-      await rm(home, { recursive: true, force: true });
-      homes.delete(home);
+      await world.close();
+      worlds.delete(world);
     },
   };
 }
@@ -293,7 +254,7 @@ describe('runtime control and lifecycle stop share one mutation fence', () => {
     const stopRelease = gate();
     const fixture = await buildFixture({ stopEntered, stopRelease });
     try {
-      const stopping = rejected(fixture.lifecycle.stop(SESSION, STOP_REASON));
+      const stopping = rejected(fixture.service.stop(worldId(), 'now', STOP_REASON));
       await stopEntered.promise;
 
       // Act
@@ -330,7 +291,7 @@ describe('runtime control and lifecycle stop share one mutation fence', () => {
     try {
       const controlling = fixture.runtime.control(SESSION, COMPACT, 'runtime-wins');
       await inputEntered.promise;
-      const stopping = rejected(fixture.lifecycle.stop(SESSION, STOP_REASON));
+      const stopping = rejected(fixture.service.stop(worldId(), 'now', STOP_REASON));
       await fixture.serial.waitForRequests(2);
       should(fixture.serial.entered).deepEqual([SESSION]);
       should(fixture.actions).not.containEql('lifecycle:snapshot');

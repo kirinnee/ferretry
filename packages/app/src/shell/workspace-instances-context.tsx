@@ -38,7 +38,7 @@ export function useWorkspaceInstanceList(
     for (const item of items) {
       const callbacks: InstanceActions = {
         select: () => latest.current.select(item.id),
-        close: () => latest.current.close(item.id),
+        close: options => latest.current.close(item.id, options),
       };
       store.open(
         {
@@ -51,6 +51,7 @@ export function useWorkspaceInstanceList(
           ...(item.status === undefined ? {} : { status: item.status }),
           ...(item.glyph === undefined ? {} : { glyph: item.glyph }),
           ...(item.favicon === undefined ? {} : { favicon: item.favicon }),
+          ...(item.iconNote === undefined ? {} : { iconNote: item.iconNote }),
         },
         callbacks,
       );

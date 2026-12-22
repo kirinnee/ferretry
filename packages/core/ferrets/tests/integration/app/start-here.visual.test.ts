@@ -1,185 +1,117 @@
 /**
- * r11 S8 in a real browser, Ferrets' half: on a machine with projects and NO ferret history, New ferret lists the
- * projects ABOVE the Folder box (the page's real slot order), says nothing of "no ferret has been started", opens with a
- * project's `?folder=` already in the box on the first render, and starts with the exact folder and a request id.
- *
- * Fake daemon, no network (`fixtures/new-ferret-projects-scene.tsx`). Set `FY_S8_FERRETS_SHOTS_DIR` to keep PNGs.
+ * New ferret on a machine with projects and no ferret history, on a phone: the projects are listed, picking one fills the Works in
+ * field, and the start is exact. This is the page's ONE browser test, so it also holds what only a browser can see: Start is inside
+ * the window with no scrolling, the three pickers share left edge, right edge and height, Runtime sits below them across the same
+ * edges, the page title is read once (the top bar's), and nothing scrolls sideways.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { describe, expect, it } from 'bun:test';
+import { settled, visualScene } from '@ferretry/app/testing/browser';
 
-setDefaultTimeout(60_000);
+const must = <T>(value: T | null | undefined, what: string): T => {
+  if (value === null || value === undefined) throw new Error(`expected ${what}`);
+  return value;
+};
 
-const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_S8_FERRETS_SHOTS_DIR ?? '';
-
-type Browser = Awaited<ReturnType<typeof sharedChromium>>;
-type Page = Awaited<ReturnType<Browser['newPage']>>;
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-new-ferret-projects-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/new-ferret-projects-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      return new Response(html, { headers: { 'content-type': 'text/html' } });
-    },
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
-
-const VARIANTS = [
-  { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
-  { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
-  { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
-  { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
-] as const;
-type Variant = (typeof VARIANTS)[number];
-
+const scene = visualScene({ entry: 'fixtures/new-ferret-projects-scene.tsx', from: import.meta.dir });
+const phone = { width: 390, scheme: 'light' } as const;
 const FOLDER = '#fy-new-ferret-folder';
 const ROWS = '[data-new-ferret-project-row]';
-const OLD_COPY = 'No ferret on this daemon has been started in a folder yet';
+/** The row of three, one height; Runtime is a full-width field BELOW it (even typed) and shares the row's edges. */
+const PICKERS = ['#fy-new-ferret-folder', '#fy-new-ferret-model', '#fy-new-ferret-mode'] as const;
+const RUNTIME = '#fy-new-ferret-runtime';
+const PHONE_HEIGHT = 844;
 
-interface Recorded {
-  route: string;
-  headers: Record<string, string> | undefined;
-  body: unknown;
-}
-const startsOf = (tab: Page): Promise<Recorded[]> =>
-  tab.evaluate(() =>
-    (window as unknown as { __calls: Recorded[] }).__calls.filter(call => call.route === 'POST /v1/ferrets'),
-  );
-
-const folderOf = (start: Recorded | undefined): string | undefined =>
-  (start?.body as { folder?: string } | undefined)?.folder;
-
-const withTab = async (variant: Variant, query: string, run: (tab: Page) => Promise<void>): Promise<void> => {
-  const context = await browser.newContext({
-    viewport: { width: variant.width, height: variant.height },
-    colorScheme: variant.scheme,
-    deviceScaleFactor: variant.phone ? 2 : 1,
-    hasTouch: variant.phone,
-    isMobile: variant.phone,
-  });
-  const origin = server?.url.origin ?? '';
-  await context.route('**/*', async route =>
-    new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-  );
-  const tab = await context.newPage();
-  tab.setDefaultTimeout(10_000);
-  try {
-    await tab.goto(`${origin}/?theme=studio-${variant.scheme}${query}`);
-    await tab.waitForSelector(FOLDER);
-    // The Folder box's own read of the (empty) ferret list settles into its empty copy.
-    await tab.waitForTimeout(300);
-    await run(tab);
-  } finally {
-    await context.close();
-  }
-};
-
-/** Fills the two fields a start needs besides the folder, then presses Create ferret. */
-const create = async (tab: Page): Promise<void> => {
-  await tab.fill('#fy-new-ferret-runtime', 'claude-auto-loge');
-  await tab.fill('#fy-new-ferret-prompt', 'Port the page');
-  await tab.getByRole('button', { name: 'Create ferret' }).click();
-  await tab.waitForFunction(() => (window as unknown as { __navigated: string[] }).__navigated.length > 0);
-};
-
-describe('New ferret with projects and no ferret history', () => {
-  for (const variant of VARIANTS)
-    it(`${variant.name}: the page draws the where-it-works panel in the Folder's place, picking fills it, and the start is exact`, () =>
-      withTab(variant, '', async tab => {
-        const geometry = await tab.evaluate(
-          ([folder, rows]) => ({
-            sectionTop: document.querySelector('[data-new-ferret-projects]')?.getBoundingClientRect().top ?? -1,
-            fieldTop: document.querySelector(folder as string)?.getBoundingClientRect().top ?? -1,
-            rows: document.querySelectorAll(rows as string).length,
-            body: document.body.innerText,
-            scrollWidth: document.documentElement.scrollWidth,
-            clientWidth: document.documentElement.clientWidth,
-          }),
-          [FOLDER, ROWS],
-        );
-        console.info(
-          `[s8-ferrets] ${variant.name}: panel top ${geometry.sectionTop.toFixed(1)}, folder id top ${geometry.fieldTop.toFixed(1)}, rows ${geometry.rows}, scrollWidth ${geometry.scrollWidth} <= ${geometry.clientWidth}`,
-        );
-        expect(geometry.rows, 'two projects, two rows').toBe(2);
-        expect(geometry.sectionTop, 'the real page draws the slot').toBeGreaterThanOrEqual(0);
-        expect(geometry.fieldTop, 'the panel carries the id the page’s label points at').toBeGreaterThanOrEqual(0);
-        expect(geometry.body, 'the old picker copy is gone').not.toContain(OLD_COPY);
-        expect(geometry.body, 'the page draws no folder box of its own beside the panel').not.toContain(
-          'No recent folders',
-        );
-        expect(geometry.scrollWidth, 'no sideways scroll').toBeLessThanOrEqual(geometry.clientWidth);
-        if (shotsDir !== '') await tab.screenshot({ fullPage: true, path: join(shotsDir, `${variant.name}-new.png`) });
-
-        // Picking project 2 fills the box with its folder, exactly as registered (it ends in a space).
-        await tab.locator(ROWS).nth(1).click();
-        expect(await tab.locator(FOLDER).inputValue()).toBe('/fake/p2 ');
-        await create(tab);
-        const starts = await startsOf(tab);
-        console.info(
-          `[s8-ferrets] ${variant.name}: ${starts.length} POST, folder ${JSON.stringify(folderOf(starts[0]))}, request id ${starts[0]?.headers?.['x-fy-request-id']}`,
-        );
-        expect(starts, 'one start').toHaveLength(1);
-        expect(folderOf(starts[0]), 'the registered path, untrimmed').toBe('/fake/p2 ');
-        expect(starts[0]?.headers?.['x-fy-request-id'] ?? '', 'a request id travels with the start').not.toBe('');
-      }));
-
-  for (const variant of VARIANTS)
-    it(`${variant.name}: ?folder= is in the box on the first render and a start sends it exactly`, () =>
-      withTab(variant, '&folder=%2Ffake%2Fp1', async tab => {
-        const first = await tab.evaluate(() => (window as unknown as { __firstFolder?: string }).__firstFolder);
-        console.info(`[s8-ferrets] ${variant.name}: first-render folder ${JSON.stringify(first)}`);
-        expect(first, 'the prefill is there on the first commit').toBe('/fake/p1');
-        expect(await tab.locator(FOLDER).inputValue()).toBe('/fake/p1');
-        expect(await tab.locator(`${ROWS}[aria-pressed="true"]`).count(), 'the matching project row is marked').toBe(1);
-        if (shotsDir !== '')
-          await tab.screenshot({ fullPage: true, path: join(shotsDir, `${variant.name}-prefilled.png`) });
-        await create(tab);
-        const starts = await startsOf(tab);
-        expect(starts, 'exactly one POST /v1/ferrets').toHaveLength(1);
-        expect(folderOf(starts[0])).toBe('/fake/p1');
-        expect(starts[0]?.headers?.['x-fy-request-id'] ?? '', 'with its request id').not.toBe('');
-      }));
-});
-
-describe('a folder with a trailing space', () => {
-  it('is carried verbatim from ?folder= into the start', async () => {
-    await withTab(VARIANTS[0], '&folder=%2Ffake%2Fp2%20', async tab => {
-      expect(await tab.locator(FOLDER).inputValue()).toBe('/fake/p2 ');
-      await create(tab);
-      expect(folderOf((await startsOf(tab))[0])).toBe('/fake/p2 ');
+describe('New ferret with projects and no ferret history (phone)', () => {
+  it('lists the projects, picking one fills the Folder box, and the start sends it exactly', async () => {
+    await scene.open(phone, async (page, run) => {
+      await run.goto('/?theme=studio-light');
+      await page.waitForSelector(FOLDER);
+      await settled(page);
+      expect(await page.locator(ROWS).count(), 'two projects, two rows').toBe(2);
+      const body = await page.evaluate(() => document.body.innerText);
+      expect(body, 'the old picker copy is gone').not.toContain(
+        'No ferret on this daemon has been started in a folder yet',
+      );
+      expect(body, 'the page draws no folder box of its own beside the panel').not.toContain('No recent folders');
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+      ).toBe(true);
+      // Start is where a thumb finds it without scrolling anything, and the page has not been scrolled.
+      const start = must(await page.getByRole('button', { name: 'Start ferret' }).boundingBox(), 'the Start button');
+      expect(start.y, 'Start is not above the window').toBeGreaterThanOrEqual(0);
+      expect(start.y + start.height, 'Start is inside the window').toBeLessThanOrEqual(PHONE_HEIGHT);
+      expect(
+        await page.evaluate(
+          () => (document.scrollingElement?.scrollTop ?? 0) + (document.querySelector('main')?.scrollTop ?? 0),
+        ),
+        'nothing was scrolled to get there',
+      ).toBe(0);
+      // The pickers are one column on a phone: the same left edge, the same right edge and the same height.
+      const boxes = await Promise.all(
+        PICKERS.map(async selector => must(await page.locator(selector).boundingBox(), selector)),
+      );
+      const spread = (values: readonly number[]): number => Math.max(...values) - Math.min(...values);
+      expect(spread(boxes.map(box => box.x)), 'one left edge').toBeLessThanOrEqual(1);
+      expect(spread(boxes.map(box => box.x + box.width)), 'one right edge').toBeLessThanOrEqual(1);
+      expect(spread(boxes.map(box => box.height)), 'one height').toBeLessThanOrEqual(1);
+      // Runtime is the field below them, across the same edges (here its typed spelling: no picker is contributed).
+      const runtime = must(await page.locator(RUNTIME).boundingBox(), RUNTIME);
+      const row = boxes.at(0);
+      expect(runtime.y, 'Runtime is below the row').toBeGreaterThan(
+        Math.max(...boxes.map(box => box.y + box.height)) - 1,
+      );
+      expect(Math.abs(runtime.x - (row?.x ?? 0)), 'Runtime shares the left edge').toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(runtime.x + runtime.width - ((row?.x ?? 0) + (row?.width ?? 0))),
+        'and the right edge',
+      ).toBeLessThanOrEqual(1);
+      // A phone rule once cut the prompt box to one line: it stays a box a few lines can be written in.
+      const prompt = must(await page.locator('#fy-new-ferret-prompt').boundingBox(), 'the prompt box');
+      expect(prompt.height, 'the prompt box is at least 120px tall').toBeGreaterThanOrEqual(120);
+      // The top bar already says "New ferret": the page's own heading is there for a screen reader only.
+      const heading = must(await page.locator('#new-ferret-heading').boundingBox(), 'the heading');
+      expect(Math.max(heading.width, heading.height), 'no visible title under the top bar').toBeLessThanOrEqual(1);
+      // Picking project 2 fills the box with its folder, exactly as registered (it ends in a space).
+      await page.locator(ROWS).nth(1).click();
+      expect(await page.locator(FOLDER).inputValue()).toBe('/fake/p2 ');
+      await page.fill('#fy-new-ferret-runtime', 'claude-auto-loge');
+      await page.fill('#fy-new-ferret-prompt', 'Port the page');
+      // The runtime named a login with a model catalog: its select box and ONE quiet line (never a second row) now stand there.
+      await page.waitForSelector('[data-live-model-list]');
+      expect(await page.locator('[data-live-model-list]').count(), 'one quiet line under the model').toBe(1);
+      await page.getByRole('button', { name: 'Start ferret' }).click();
+      await page.waitForFunction(() => (window as unknown as { __navigated: string[] }).__navigated.length > 0);
+      const starts = await page.evaluate(() =>
+        (
+          window as unknown as {
+            __calls: { route: string; headers?: Record<string, string>; body: { folder?: string } }[];
+          }
+        ).__calls.filter(call => call.route === 'POST /v1/ferrets'),
+      );
+      expect(starts, 'one start').toHaveLength(1);
+      expect(starts[0]?.body.folder, 'the registered path, untrimmed').toBe('/fake/p2 ');
+      expect(starts[0]?.headers?.['x-fy-request-id'] ?? '', 'a request id travels with the start').not.toBe('');
+      expect(run.errors).toEqual([]);
     });
+    // The same page at the same width with a MOUSE (no 44px touch floor): the quiet lines must not pull the fields together. The pull
+    // follows the link's own floor, not the width, so the gap from a quiet line to the next label is the same as with a finger.
+    await scene.open(
+      phone,
+      async (page, run) => {
+        await run.goto('/?theme=studio-light');
+        await page.waitForSelector(FOLDER);
+        await settled(page);
+        await page.fill('#fy-new-ferret-runtime', 'claude-auto-loge');
+        await page.waitForSelector('[data-live-model-list]');
+        const line = must(await page.locator('[data-live-model-list]').boundingBox(), 'the model line');
+        const next = must(await page.locator('label[for="fy-new-ferret-mode"]').boundingBox(), 'the Mode label');
+        expect(
+          next.y - (line.y + line.height),
+          'from the quiet line to the next label, at least 12px',
+        ).toBeGreaterThanOrEqual(12);
+        expect(run.errors).toEqual([]);
+      },
+      { context: { hasTouch: false, isMobile: false } },
+    );
   });
 });

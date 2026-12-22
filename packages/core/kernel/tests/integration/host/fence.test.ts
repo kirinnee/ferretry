@@ -361,3 +361,10 @@ describe('the fence (§7.7, §9.3)', () => {
     if (third.kind === 'running') running.push(third.host);
   });
 });
+
+test('the real adapter reads the same soft descriptor limit inherited by a child shell', async () => {
+  const text = execFileSync('sh', ['-c', 'ulimit -n'], { encoding: 'utf8' }).trim();
+  const limit = await nodeFs(() => 'r').descriptorLimit?.();
+  if (text === 'unlimited') expect(limit).toBeGreaterThan(2048);
+  else expect(limit).toBe(Number(text));
+});

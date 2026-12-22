@@ -5,60 +5,35 @@
  * change the owner has not seen (`409 apply_conflict`, then the new text is shown).
  */
 
-import type { LessonsGlobalDocument } from '../../contract/index.ts';
-import { useEffect, useState } from 'react';
-import { SettingGroup } from '@ferretry/app';
+import { useState } from 'react';
+import { SettingGroup, useAction, useRead } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { Save } from 'lucide-react';
-import type { LessonsConnection } from './api.ts';
-import { fetchGlobalLessons, lessonsErrorMessage, putGlobalLessons } from './api.ts';
+import type { LessonsGlobalDocument } from '../../contract/index.ts';
+import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 
-export function GlobalLessonsEditor({ connection }: { readonly connection: LessonsConnection }) {
-  const [document, setDocument] = useState<LessonsGlobalDocument | null>(null);
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState<string | null>(null);
+export function GlobalLessonsEditor({ connection: { api } }: { readonly connection: LessonsConnection }) {
+  const { value: document, error: unread, set } = useRead(call => api.global(call), [api]);
+  /** What the owner typed; `undefined` shows the document itself. */
+  const [typed, setTyped] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  const load = (current: () => boolean) =>
-    fetchGlobalLessons(connection).then(
-      next => {
-        if (!current()) return;
-        setDocument(next);
-        setDraft(next.text);
-      },
-      (reason: unknown) => {
-        if (current()) setError(lessonsErrorMessage(reason));
-      },
-    );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read once per daemon on screen
-  useEffect(() => {
-    let current = true;
-    void load(() => current);
-    return () => {
-      current = false;
-    };
-  }, [connection]);
-
-  const save = async () => {
-    if (document === null) return;
-    setSaving(true);
-    setError(null);
+  const draft = typed ?? document?.text ?? '';
+  const save = useAction(async (text: string, etag: string) => {
     setSaved(false);
+    const show = (next: LessonsGlobalDocument) => {
+      set(() => next);
+      setTyped(undefined);
+    };
     try {
-      const next = await putGlobalLessons(connection, draft, document.etag);
-      setDocument(next);
-      setDraft(next.text);
+      show(await api.writeGlobal({ body: { text, etag } }));
       setSaved(true);
     } catch (reason) {
-      setError(lessonsErrorMessage(reason));
-      // The document moved, or the write was refused: show what is there now.
-      await load(() => true);
-    } finally {
-      setSaving(false);
+      // The document moved, or the write was refused: show what is there now. Unread, what the owner typed stays.
+      await api.global().then(show, () => undefined);
+      throw reason;
     }
-  };
+  });
+  const problem = save.error ?? unread;
 
   return (
     <div className="min-w-0" data-global-lessons="">
@@ -72,21 +47,21 @@ export function GlobalLessonsEditor({ connection }: { readonly connection: Lesso
             aria-label="Global lessons"
             rows={8}
             className="min-h-[160px] w-full rounded-control border border-border bg-surface-2 p-2 font-mono text-meta"
-            disabled={document === null || saving}
+            disabled={document === undefined || save.busy}
             value={draft}
             onChange={event => {
-              setDraft(event.target.value);
+              setTyped(event.target.value);
               setSaved(false);
             }}
           />
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              busy={saving}
+              busy={save.busy}
               busyLabel="Saving…"
               icon={<Save size={16} aria-hidden="true" />}
-              disabled={document === null || draft === document.text}
-              onClick={() => void save()}
+              disabled={document === undefined || draft === document.text}
+              onClick={() => document !== undefined && void save.run(draft, document.etag)}
             >
               Save
             </Button>
@@ -96,9 +71,9 @@ export function GlobalLessonsEditor({ connection }: { readonly connection: Lesso
               </span>
             )}
           </div>
-          {error !== null && (
+          {problem !== undefined && (
             <p role="alert" className="m-0 text-meta text-err">
-              {error}
+              {lessonsErrorMessage(problem)}
             </p>
           )}
         </li>

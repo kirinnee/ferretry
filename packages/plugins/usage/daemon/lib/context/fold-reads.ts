@@ -2,7 +2,15 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 import type { Result } from '@ferretry/std';
 import type { AnalyticsPricingRate, ContextMember } from '../../../contract/index.ts';
-import { emptyFold, type FerretFold, type FoldSnapshot, hasIncompleteUsage, snapshotFold } from './fold-state.ts';
+import {
+  emptyFold,
+  type FerretFold,
+  type FoldSnapshot,
+  hasIncompleteUsage,
+  INCOMPLETE_USAGE_NOTE,
+  type LoginTimeline,
+  snapshotFold,
+} from './fold-state.ts';
 import { foldEvents } from './turn-fold.ts';
 
 /** The one bounded, disposable in-memory cache shared by both consumers. */
@@ -20,10 +28,29 @@ export interface FoldReadsDeps {
     options: ContextEventsOptions,
   ) => Promise<Result<ContextEventPage, ConversationRefusal>>;
   readonly store: FoldStore;
+  /**
+   * Who the ferret ran on, and when it moved (`undefined`: the history could not be read). Absent means no attribution is
+   * offered at all: every call is then booked to the unknown login.
+   */
+  readonly logins?: (ferret: FerretId) => Promise<LoginTimeline | undefined>;
   readonly nowMs: () => number;
   readonly yieldToLoop: () => Promise<void>;
   readonly pageBytes: number;
 }
+
+/**
+ * The whole login history as one value (the GENERATION of a ferret's launch evidence): two histories are the same only when
+ * this is. A fold is booked under one, a cached cost is keyed on one, and any difference invalidates what was built on it.
+ */
+const historyKey = (timeline: LoginTimeline | undefined): string =>
+  timeline === undefined ? 'unreadable' : JSON.stringify([timeline.first, timeline.moves, timeline.transcripts ?? 1]);
+const attributionOf = historyKey;
+/**
+ * What a CACHED COST is read under: the history above plus how many launches have succeeded, so an ordinary same-login resume
+ * (which changes no attribution, and so keeps a fold) still invalidates a cost cached before it.
+ */
+export const generationKey = (timeline: LoginTimeline | undefined): string =>
+  `${historyKey(timeline)}#${String(timeline?.launches ?? 0)}`;
 
 const refusalSentence = (refusal: ConversationRefusal): string => {
   switch (refusal.code) {
@@ -47,9 +74,15 @@ export interface Read {
   readonly limited: boolean;
   /** The worker must not requeue without progress. */
   readonly stalled?: boolean;
+  /** What a cost cached from this read must be checked against (see {@link generationKey}). */
+  readonly generation?: string;
 }
 
-type MutableRead = Omit<Read, 'fold'> & { readonly fold: FerretFold };
+type MutableRead = Omit<Read, 'fold'> & {
+  readonly fold: FerretFold;
+  /** This answer IS the pause already in force, served from a validation-only read. */
+  readonly existingPause?: true;
+};
 
 export const STALLED_RETRY_MS = 60_000;
 const paused = (
@@ -62,6 +95,15 @@ const paused = (
   stalled: true,
   note,
 });
+/** Why a session is partial after the ferret opened another conversation: the one sentence every reader prints. */
+const EARLIER_NOT_COUNTED =
+  'Figures are a floor: an earlier conversation of this ferret is not counted (its transcript was replaced).';
+/** Why a session is partial when its launch history cannot be read: the transcript alone cannot say what else it spent. */
+const LAUNCHES_UNREADABLE =
+  'Figures are a floor: this ferret’s launch history could not be read, so whether an earlier conversation is missing, and which sign-in each call ran on, is not known.';
+/** Why a session is partial when its launches kept changing while it was read: the transcript and the history may not agree. */
+const LAUNCHES_CHANGED =
+  'Figures are a floor: the ferret’s launches changed while it was being read, so the transcript read and its launch history may not agree.';
 const capacityNote =
   'Reading paused: this fold reached its bounded memory share. Figures are a floor for the validated prefix.';
 
@@ -94,14 +136,16 @@ export class FoldReads {
     }
     const release = this.deps.store.pin?.(ferret);
     const work = this.#read(ferret, catalog, fresh, budget)
-      .then(read => {
+      .then(({ existingPause, ...read }) => {
         if (read.status === 'unreadable') this.forget(ferret);
         if (read.stalled) {
-          // A pause still inside its window keeps the ORIGINAL deadline: a validation-only poll that returns it must
-          // never extend it, or a record completed meanwhile would not be parsed while the tab keeps polling.
+          // A pause still in force keeps the ORIGINAL deadline: a validation-only poll that returns it must never extend
+          // it, or a record completed meanwhile would not be parsed while the tab keeps polling. That holds even when the
+          // poll STARTED inside the window and finished at or after it, so the answer says which pause it came from.
           const prior = this.#stalled.get(ferret);
           const now = this.deps.nowMs();
-          const at = prior !== undefined && now - prior.at < STALLED_RETRY_MS ? prior.at : now;
+          const at =
+            prior !== undefined && (existingPause === true || now - prior.at < STALLED_RETRY_MS) ? prior.at : now;
           this.#stalled.delete(ferret);
           this.#stalled.set(ferret, { at, note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
@@ -116,20 +160,69 @@ export class FoldReads {
     return await work;
   }
 
+  /**
+   * One read of a ferret, checked against its launch history on both sides: the history is sampled before and after, and a
+   * launch that landed meanwhile means the transcript and the history may disagree, so it is read once more against the
+   * history as it stands; if that one is overtaken too, the answer is partial and says so.
+   */
   async #read(
     ferret: FerretId,
     catalog: readonly AnalyticsPricingRate[],
     fresh: boolean,
     budget: Budget,
   ): Promise<MutableRead> {
+    const sample = async (): Promise<LoginTimeline | undefined> =>
+      await this.deps.logins?.(ferret).catch(() => undefined);
+    const same = (a: LoginTimeline | undefined, b: LoginTimeline | undefined): boolean =>
+      attributionOf(a) === attributionOf(b);
+    let timeline = await sample();
+    let read = await this.#readWith(ferret, catalog, fresh, budget, timeline);
+    if (read.status === 'unreadable') return read;
+    const after = await sample();
+    if (same(timeline, after)) return { ...read, generation: generationKey(after) };
+    // A history that changed AT ALL means the calls already counted may sit under the wrong logins: the fold is discarded (it
+    // carries the history it was booked with, which no longer matches) and the transcript read again from its start.
+    timeline = after;
+    read = await this.#readWith(ferret, catalog, false, budget, timeline);
+    if (read.status === 'unreadable') return read;
+    const last = await sample();
+    if (same(timeline, last)) return { ...read, generation: generationKey(last) };
+    read.fold.launchesWhy = LAUNCHES_CHANGED;
+    return { ...read, status: 'partial', note: LAUNCHES_CHANGED, generation: generationKey(last) };
+  }
+
+  async #readWith(
+    ferret: FerretId,
+    catalog: readonly AnalyticsPricingRate[],
+    fresh: boolean,
+    budget: Budget,
+    timeline: LoginTimeline | undefined,
+  ): Promise<MutableRead> {
     if (fresh) this.forget(ferret);
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
+    if (fold.offset > 0 && fold.attributedWith !== undefined && fold.attributedWith !== attributionOf(timeline)) {
+      // Its calls were booked under another history: never reuse a fold across a change, read the transcript from its start.
+      this.deps.store.remove?.(ferret);
+      fold = emptyFold();
+    }
     const stalledAt = this.#stalled.get(ferret);
     const backoff = !fresh && stalledAt !== undefined && this.deps.nowMs() - stalledAt.at < STALLED_RETRY_MS;
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
     let restarted = false;
     let progressed = false;
+    // Ferrets' launch records say whether the ferret ever opened another conversation (its current transcript then does not
+    // hold what it spent before) and an unreadable history says nothing at all: either way the figures are a floor, whatever
+    // this cache held (cold, rebuilt, or a fresh recompute). A reader with no history to ask (`logins` unset) is not told so.
+    const launchesWhy =
+      this.deps.logins === undefined
+        ? undefined
+        : timeline === undefined
+          ? LAUNCHES_UNREADABLE
+          : (timeline.transcripts ?? 1) > 1
+            ? EARLIER_NOT_COUNTED
+            : undefined;
     for (;;) {
+      fold.launchesWhy = launchesWhy;
       // Validate even paused/exhausted warm folds before serving any old figures.
       const probe = exhausted() || (backoff && !restarted) || fold.accountingOverflow;
       const page = await this.deps.events(ferret, {
@@ -168,7 +261,7 @@ export class FoldReads {
         await this.deps.store.write(ferret, fold);
       }
       if (fold.accountingOverflow) return paused(fold, capacityNote);
-      if (backoff && !restarted) return paused(fold, stalledAt?.note);
+      if (backoff && !restarted) return { ...paused(fold, stalledAt?.note), existingPause: true };
       if (probe && exhausted())
         return {
           fold,
@@ -180,7 +273,8 @@ export class FoldReads {
       fold.spendFromOffset = read.spendFromOffset;
       fold.ownerCreatedAt = read.ownerCreatedAt;
       fold.incompleteUsage ||= read.incompleteUsage === true;
-      foldEvents(fold, read.events, catalog);
+      fold.attributedWith = attributionOf(timeline);
+      foldEvents(fold, read.events, catalog, timeline);
       const moved = read.end - read.from;
       budget.bytes -= moved;
       progressed ||= moved > 0;
@@ -202,13 +296,16 @@ export class FoldReads {
       if (read.end >= read.size)
         return {
           fold,
-          status: incompleteUsage ? 'partial' : 'read',
+          status: incompleteUsage || fold.launchesWhy !== undefined ? 'partial' : 'read',
           limited: false,
-          note: incompleteUsage
-            ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
-            : fold.carriedCalls === 0
-              ? undefined
-              : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
+          note:
+            fold.launchesWhy !== undefined
+              ? fold.launchesWhy
+              : incompleteUsage
+                ? INCOMPLETE_USAGE_NOTE
+                : fold.carriedCalls === 0
+                  ? undefined
+                  : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
         };
       if (moved === 0) return paused(fold);
       await this.deps.yieldToLoop();

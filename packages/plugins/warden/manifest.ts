@@ -1,6 +1,7 @@
 import { extraRoutes } from './manifest/routes.ts';
 import { needs, uses, state, network } from './manifest/ports.ts';
 import { TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { McpFerretsBehind } from '@ferretry/plugin-mcp/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   ACTIONS_ROW_SLOT,
@@ -218,6 +219,7 @@ export default definePlugin({
     config: [WARDEN_CONFIG, WARDEN_DIALOG_RULES],
     readModels: ['flags', 'verdicts', 'agenda', 'config'],
     publishes: [WardenFlagged, WardenActed, WardenConfigChanged],
+    subscribes: [McpFerretsBehind],
   },
 
   // A screen a person taught Ferretry is a screen of their work: its frame is owner-only and pinned by identity.
@@ -251,7 +253,7 @@ export default definePlugin({
   // Every ferret's brief carries the three ways to reach the owner (Warden › People: ask, input, notice), so a
   // ferret that needs the owner raises an ask instead of asking in its own chat. `role: 'any'`, every harness.
   instructions: [{ id: 'reaching-owner', text: 'instructions/reaching-owner.md', when: { role: 'any' } }],
-  doctor: ['warden-sweep'],
+  doctor: ['warden-sweep', 'warden-self-watch'],
   // It reads reports and the Jev guard model over the network; it starts wardens (ferrets) through Ferrets, not a process.
   permissions: { roots: [], network: [...network], spawn: [], secrets: ['JEV_API_KEY'] },
 });

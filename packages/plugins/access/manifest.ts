@@ -1,3 +1,4 @@
+import { OwnerValueDisclosed } from '@ferretry/core-gate/contract';
 import { SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
@@ -312,8 +313,6 @@ export default definePlugin({
       panel('device.settings', { id: 'notifications', order: 30 }),
       // The first-run step that offers this device a passkey (side client; skips when it holds one): `onboarding` below.
       panel('onboarding.step', { id: 'onboarding-passkey', order: 2 }),
-      // The picture on Onboarding's last page ("You're set up"): the cheering ferret, in the `onboarding.end` slot it offers.
-      panel('onboarding.end', { id: 'end-mascot', order: 1 }),
     ],
   },
 
@@ -337,7 +336,7 @@ export default definePlugin({
     ],
     readModels: ['devices'],
     publishes: [DevicesChanged],
-    subscribes: [AsksChangedV2],
+    subscribes: [OwnerValueDisclosed, AsksChangedV2],
   },
 
   hooks: {

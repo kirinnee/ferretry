@@ -47,9 +47,9 @@ export interface StickToBottomOptions {
 }
 
 /** How long a saved position waits for the content to grow tall enough before settling for the nearest. */
-export const READING_RESTORE_PATIENCE_MS = 4_000;
+const READING_RESTORE_PATIENCE_MS = 4_000;
 /** How long the reader's position settles before it is written: a fling is one write, not hundreds. */
-export const READING_WRITE_SETTLE_MS = 150;
+const READING_WRITE_SETTLE_MS = 150;
 
 export interface StickToBottom {
   readonly viewportRef: MutableRefObject<HTMLDivElement | null>;

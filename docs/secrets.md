@@ -112,8 +112,7 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value** (two named, narrow exceptions, both a running ferret getting its OWN renewed token, and one bus command that carries a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host); and, by the owner's own mark, [In every terminal](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job), a port member handed to Terminals alone). Not to an agent, not to `fy`, not
-to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
+**There is no ordinary route, command or API that returns a secret value**. Three named, narrow exceptions return a value: [the owner’s reveal and export](#the-owners-reveal-and-export) (to the owner’s own paired device, one passkey per value), and the two token-renewal routes, each a running ferret getting back its OWN renewed token ([MCP’s](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token) and [ChatGPT’s](#the-second-exception-same-shape-a-running-ferret-gets-its-own-renewed-chatgpt-access-token)). One more thing carries a token without returning it: [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host), a bus command that is not a route. And, by the owner’s own mark, [In every terminal](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job) is a port member handed to Terminals alone. Ordinary routes return no value to an agent, to `fy`, to the browser or to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
 things hold a `SecretVault` (plus the [every-terminal opener](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job),
 which opens one entry per marked name for Terminals alone) — the redactor, the use executor, the fleet launch environment that
@@ -123,7 +122,41 @@ its own sealed document of refresh tokens and client secrets), the
 [outbound provider authorizer](#speed-up-keys-the-fifth-holder), and the
 [secret export](#copying-secrets-to-another-machine), which answers only ciphertext that another machine
 alone can open — and none of them returns what it read.
-A getter added "just for testing" would delete the whole property.
+A getter added "just for testing" would delete the whole property. The separately constructed `SecretOwnerReveal` holder opens one scoped entry for its own owner-device route; it holds the store and cipher directly, and adds no getter to either class.
+
+### The owner's reveal and export
+
+The owner's reveal and export is a named, narrow exception, and the only one that shows a value to a person. Only a governed paired
+device holding `secrets.configure` (Vault) or `fleet.configure` (Accounts) may call it. Host admin
+tokens, `arrivedOnHost` and all ferret/session credentials are refused before reading the body.
+Every call requires a new passkey for `reveal-value` or `export-accounts`, even on an unlocked
+device and whatever `stepUpOnActions` says, **in every build**: a try or preview build, which asks no passkey for
+anything else, still asks this one. The route asks no unnamed step-up first: the browser is asked exactly one passkey,
+the one bound to the staged reveal or export. The single-use proof binds one staged subject: an
+account and field, a scoped secret name, or the exact export selection digest.
+
+Reveals and exports share ONE hourly ledger, capped at ten for the machine and for each device; the eleventh is
+refused in words. An export hands over every selected account at once, so it spends one slot, and it is refused,
+nothing exported, when the ledger is full or cannot be read or written (fail closed), exactly like a reveal. The slot
+is committed before any value is opened, so an attempt that claimed its proof also uses a slot if opening the value fails. Each reveal or export alerts the owner's other devices with names only. Audit records
+contain device id, account id and field label (or secret name and scope), act and outcome; never
+a value, prefix, length or hash. Revoking a device ends its pending stages.
+
+Each exception has its own named holder that answers one value to its own route; it adds no
+getter to `SecretVault`, `AccountVault` or either directory. Every other route retains the
+never-opening directory. Responses use `Cache-Control: no-store`. The app keeps revealed values
+only in memory, hides them after 30 seconds, and copies only on an explicit tap; IndexedDB,
+Cache Storage and the service worker never store them. There is no CLI reveal or export verb.
+
+Account export sends Bitwarden-compatible CSV directly to the paired browser's download as one buffered
+response: the browser saves the file only after it has received all of it, and the app revokes its Blob URL.
+The daemon writes no plaintext file, including temporary files. Only selected accounts and
+explicitly selected seeds/recovery codes are included, and the passkey summary names exactly
+what is included. Sealed machine-to-machine export remains a separate operation.
+
+**GAP:** the daemon cannot distinguish a phone from a laptop browser, so it cannot promise
+"not on the computer". A ferret holding the admin token could pair a fake device; today that
+same-user process can already read the key file. Review this boundary again when the sandbox lands.
 
 [Accounts](#accounts-and-sign-ins-the-store) (the former saved logins) — the input bridge's password manager — follow the
 same rule over a **separate** sealed document (`login-secrets.json`, under the same key). The route table is
@@ -1085,70 +1118,19 @@ per-document plan (one refused document writes nothing of the set).
 
 ## Accounts and sign-ins: the store
 
-The saved logins became **accounts** (one identity: label, plain username, password, 2FA keys) and
-**sign-ins** (how one account signs in at one place, a website or a terminal tool). The model, and how a saved
-login maps onto it, is in [input requests](input-requests.md#accounts-and-sign-ins-data-model); this is the store.
-The code is `packages/daemon/src/lib/secrets/accounts.ts`.
+**Accounts** hold one identity (label, plain username, password and 2FA keys); **sign-ins** describe how one
+account signs in at one place, a website or a terminal tool. The model is in
+[input requests](input-requests.md#accounts-and-sign-ins-data-model); this is the store.
+The code is `packages/plugins/accounts/daemon/lib/accounts.ts`.
 
-| File (`state/`, all `0600`) | Holds                                                                       | Written by                      |
-| --------------------------- | --------------------------------------------------------------------------- | ------------------------------- |
-| `login-entries.json`        | the index, `v: 2`: accounts by handle, sign-ins by id. Nothing secret.      | every change (the commit point) |
-| `login-secrets.json`        | the secret fields, sealed under the vault's key, filed under account keys   | a change that seals a value     |
-| `login-entries.v1.json`     | the saved-login index exactly as it was before the migration (`v: 1` bytes) | the migration, once, if absent  |
-
-**The migration runs once, at boot, before any route mounts**, under the store's one lock:
-
-1. Read the index. Absent: nothing to do. It parses as neither version: **damaged** — nothing is migrated,
-   written or swept ([damaged is not empty](#damaged-is-not-empty)). Already `v: 2`: nothing to migrate.
-2. A `v: 1` index: read the sealed document. Every sealed name the saved logins point at must be in it, and the
-   accounts must point at every one of them. Otherwise **damaged**: nothing is migrated, nothing swept.
-3. Keep the `v: 1` bytes as `login-entries.v1.json`, **only if no such file exists**.
-4. Write the `v: 2` index. **This is the one commit point.**
-5. **The sealed document is not written at all.** An account keeps its saved login's key, so every sealed name is
-   the one it always was; only the index moves where it names a value from. The sweep then runs against `v: 2`.
-
-A stop before 4 leaves `v: 1` in place, and the next boot does the same again, to the same ids. A stop after 4 is
-committed. A reader before the commit migrates `v: 1` in memory with the same pure function, so it sees exactly
-what the commit will write; a change made before the commit (there is none at boot, but the rule holds) keeps the
-`v: 1` copy first and checks the sealed document the same way.
+| File                                                    | Holds                                                                       | Written by                      |
+| ------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------- |
+| `state/accounts/accounts.json`                          | the index, `format: 1`: accounts by handle, sign-ins by id. Nothing secret. | every change (the commit point) |
+| Accounts' sealed `login-secrets.json` document in Vault | secret fields, sealed under the vault's key, filed under account keys       | a change that seals a value     |
 
 **The sweep keeps every seal an account points at: its password AND each 2FA key's seed.** The list it keeps is
 built from one function in the protocol (`sealedNamesOf`); a sweep that walked only the password would delete
 every saved 2FA seed at the next boot, and a test fails if it does.
-
-**The migration is one kept `security.changed` record** (`kind: accounts-migrated`), in counts only: saved
-logins, accounts, sign-ins, facts dropped (seen at a place that is none of the login's), places dropped, via
-links dropped, 2FA seeds moved, and providers left without a link. The boot log names those providers: a login
-went **via** them (Sign in with Google), the provider signs in on no site, so the link was dropped and nothing
-ties them to that site's page any more. Give such an account its site in Settings › Accounts.
-
-### Going back to an older daemon
-
-An older daemon reads `login-entries.json` with its `v: 1` schema, so a `v: 2` index is **damaged** to it, never
-empty: its list says so, every change to a saved login refuses, its boot sweep keeps everything, saved values stay
-masked, and no input offers a saved login. To go back:
-
-1. Stop the daemon.
-2. `mv ~/.ferretry/state/login-entries.v1.json ~/.ferretry/state/login-entries.json`
-3. Start the older daemon.
-
-Every change made to accounts after the upgrade is lost: the older daemon sees the saved logins as they were. A
-value sealed after the upgrade stays in `login-secrets.json`, masked, until the older daemon's sweep removes it.
-
-**A password or seed you changed or deleted after the upgrade is gone from the restored index too.** The new daemon
-swept the old value once nothing pointed at it, but the restored `v: 1` index still names it. Both daemons then read
-the store as **damaged** — it fails closed, never empty:
-
-- the older daemon types nothing for that login ("lost its password") and its boot sweep keeps everything;
-- upgrading again, the migration finds a saved login naming a value that is not there, so it migrates nothing and
-  **every change refuses**, including the delete that would fix it.
-
-To repair it, in the **older** daemon, before upgrading again:
-
-1. Find the login the older daemon says has lost its password or 2FA seed.
-2. Type its password (or seed) again, or delete that login: `fy account edit <NAME> --password` (or `--totp` in
-   that older `fy`), or `fy account rm <NAME>`; Settings › Accounts does the same.
-3. Upgrade. The index now names only values that are there, so it migrates.
 
 ### Routes
 
@@ -1156,20 +1138,21 @@ All under the `secrets` capability (`use` to read, `configure` to change); every
 `secrets.changed` record, by handle or sign-in id only. **Every write is the owner's**: a ferret is refused before
 its body is read, exactly as for the vault (honest-client until a ferret has its own credential).
 
-| Route                                                     | Does                                                                        |
-| --------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so          |
-| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to            |
-| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password          |
-| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                      |
-| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it)      |
-| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe?, recipeHosts? }` |
-| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
-| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
-| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
-| `POST /v1/accounts/:id/password/generate`                 | owner only: make a password in the daemon as the current one (below)        |
-| `GET /v1/accounts/:id/history`                            | owner only: when old passwords were replaced, and the uses (below)          |
-| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
+| Route                                                                            | Does                                                                                            |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /v1/accounts`                                                               | owner only: accounts and sign-ins; recipes masked; damaged says so                              |
+| `GET /v1/accounts/hint?site=`                                                    | one hint per sign-in for the site, and the providers it leads to                                |
+| `GET /v1/accounts/look-alike`                                                    | owner only: groups of accounts with the same username AND password                              |
+| `PUT /v1/accounts/:id`                                                           | create or change an account: label, username, password                                          |
+| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id`                        | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it)                          |
+| `POST /v1/accounts/:id/sign-ins`                                                 | add a sign-in `{ place, method?, recipe?, autoApplyRecipe?, recipeHosts? }`                     |
+| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                                       | change or remove one sign-in                                                                    |
+| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`                           | the owner approves or declines a ferret's recipe; `{decision, pin?}`                            |
+| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`                           | "these look like one account": merge, or keep apart                                             |
+| `POST /v1/accounts/:id/password/generate`                                        | owner only: make a password in the daemon as the current one (below)                            |
+| `GET /v1/accounts/:id/history`                                                   | owner only: when old passwords were replaced, and the uses (below)                              |
+| `POST /v1/accounts/:id/password/change`, `…/pending/promote`, `PUT …/change-url` | owner only: change a password on its site, settle a pending one, record the change page (below) |
+| `PUT /v1/accounts/defaults`                                                      | owner only: the default account for a place (below)                                             |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
 
@@ -1213,6 +1196,52 @@ typing; `AccountDirectory.observeSignIn` appends it), do not change `updatedAt`,
 matching sign-in is still one use, by account and observed destination (`usedPassword`); no sign-in fact (steering, echo
 looks) is kept for it.
 
+### Change a password (one yes, proven by a sign-in)
+
+Design: [Accounts, "Generator and change password"](https://ferretry-secrets.pages.dev/accounts/) and [What you still approve](https://ferretry-secrets.pages.dev/grant/) ("Change a password — One yes"; W4-1b). The owner, or a ferret asking, says "change the GitHub work password"; the owner taps **one yes**; the machine opens the site's change page in its own window, types the old and a freshly made new password, and **keeps the old one current until a fresh sign-in with the new one works**.
+
+| Route / verb                                                                                            | What                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `change_password { account, site? }` (ferret tool)                                                      | raises the owner's ONE request and answers `waiting(request)`; later `changed` or `stopped`. It can do nothing else (below).    |
+| `GET /v1/password-changes`, `POST /v1/password-changes/:id/answer {choice: yes\|no}`                    | the Requests modal's requests and the owner's one yes (the `approve-sign-in-grant` act: a passkey from a remote device)         |
+| `POST /v1/accounts/:id/password/change {ferret, host?}`, `fy account password change <id> --ferret <n>` | the owner's own ask: the passkeyed call IS the yes, so no second request. `ferret` is the browser session the window belongs to |
+| `POST /v1/accounts/:id/password/pending/promote\|discard`, `fy account password promote\|discard <id>`  | the owner's call on a typed-but-unproven new password (a change that did not finish)                                            |
+| `PUT /v1/accounts/:id/change-url {changeUrl}`, `fy account password change-url <id> <url\|->`           | where the site changes a password, for a site with no well-known address                                                        |
+
+- **A ferret can only ask.** `change_password` is a ferret-only tool that raises one request naming the account, the site and who asked.
+  Nothing is typed, generated or sealed until the OWNER answers yes: never a standing rule, never "Use automatically", never a
+  passkey-free path. A ferret refused `owner_only` on every other route. An account set to Never for ferrets, an archived one and one
+  with no password are refused before anything is raised. Ten asks an hour per ferret.
+- **Which page.** `https://<host>/.well-known/change-password` first: the machine's OWN window opens it (a browser follows the site's redirect to the real page), so the daemon fetches
+  no site itself and `kernel.fetch` is never asked to reach an arbitrary host. If that page shows no change form the machine can read,
+  it tries the account's recorded `changeUrl` in a second window (nothing was typed in the first); with none recorded the run **stops and says to record one**. Whatever it is must be an `https` page of the account's own site
+  (`plan.ts boundTo`); an origin fence blocks off-origin navigation, redirects and submission before they reach another host. An off-origin or unreadable page stops the attempt; it never triggers the fallback.
+- **The new password** is made inside the daemon by the W4-1a generator, shaped by the site's own box (`maxlength`, `minlength`, the classes the page
+  allows; rules that cannot be read refuse, never fall back to defaults), sealed as `pendingPassword` on the account (`seal`, `startedAt`, `host`;
+  its seal is named by `sealedNamesOf`, claimed by `accountIndexProblems` and masked as `login:pending:<digest>`), and typed once. **The account's
+  current password and every sign-in are untouched.** The seal and its running hold are created in one store turn, so an owner promotion or discard cannot settle it before verification. The hold is released when the run stops; the owner may then settle the pending password.
+- **Reading the page.** Browsers reads a change form by the stated _purpose_ of its boxes only (`autocomplete=current-password` / `new-password`,
+  `challenges/change-reader.ts`): one or two new-password boxes and at most one current; a box with no stated purpose, a third password box or a
+  page that asks for a person's step is `unknown` and the machine stops before typing. It writes only through the page input target (the Browsers
+  switch, the person-took-it-over check and the field re-check all run there) and takes the profile's one-login-at-a-time turn.
+- **Account proof.** The change window must first submit the current password and prove the approved account in that same fresh context. The site's active account/session area must explicitly say **Signed in as** the saved username and contain its own sign-out control. A username elsewhere on the page, an editable statement, multiple account areas or a direct change form without this sign-in are ambiguous and stop before a new password is made. **Sites without a clear Signed in as area cannot be changed automatically:** change the password on the site yourself, then update the account.
+- **Action binding.** Machine password writes and submissions repeat the account, pinned document and focused-node checks in the same synchronous isolated-world call as `execCommand('insertText')` or `requestSubmit()`. A field outside the account document, without an owning form, or without supported text insertion is refused; there is no native-input fallback. Failures after typing leave the result uncertain.
+  The submit follows the browser's own Enter rule: the form's first submit button (a submit button, or an image input, found from the field's own root) is passed to `requestSubmit`. No such button is refused **before any text is typed**, because Enter would do nothing there and a forced submission is a native GET. A button that is disabled (its own or a fieldset's) is judged **only in the submit call**, after the typing, because a page may enable Save once the boxes are filled: still disabled then, nothing is sent and the answer is uncertain. Everything the call reads off the form (its method, its attributes, its document, `requestSubmit`) comes from the browser's own prototypes captured once in that call, because a control named `method`, `hasAttribute` and so on hides the form's own property. A GET the page states (form `method=get`, or the button's `formmethod=get`) is refused before typing for the same reason. A form with **no method attribute at all** is a page form whose script should handle the submit, so it still submits, but inside that same call: a one-shot `submit` listener on the window (bubble phase, so after the page's own handlers) stops a submission nobody handled and answers uncertain with nothing sent, and for the call the form is a POST, so a page that stops the event without handling it cannot put a value in the URL. The method is restored right after.
+- **GAP: the page can still change inside or immediately after that one step**, including in its own input and submit handlers, which run after our check. A session changed on the server or in another tab while this page still shows the old account cannot be seen from the page.
+- **Proof.** A second, fresh (incognito) window opens the site and signs in with the username and the exact PENDING password; only a page that then shows
+  the approved account's explicit active-session identity, with nothing left to sign in to, is `verified`, and only then does the pending seal BECOME the current one (the old one goes to history, never
+  deleted by this). A code, a passkey, an unreadable screen or a page that still asks for the password **stops it**, and the password is never typed twice.
+- **When it does not finish** (a stop, an unclear page, a crash): current = old, the pending one is kept and shown on the account as "A change did
+  not finish — check the site", the owner gets the stop request with the machine's masked picture (the W1-17 request), and the ferret is told once.
+  The owner can **make the pending password current** (after checking the site takes it) or **forget it**. The asking ferret receives the finished outcome once on its next call; subsequent new attempts are refused while that pending password is unresolved.
+- **Use, never read.** No old, new or pending value is in a request, an answer, a tool result, an audit line (`secrets.changed`: account, host and
+  `changed|stopped|declined` only), a ferret's message or the PWA. Browsers receives values as closures that exist for the one write.
+- **GAP: the verifying sign-in opens the site's root** (`https://<host>/`); a site whose sign-in is not reachable from there stops with "no sign-in
+  the machine can read" and leaves the password pending. **GAP: a change's stop request is informational** — the window has closed, so there is no
+  "I'll finish it" hand-over; the owner finishes on the site and promotes the pending password. **GAP: an owner-started change needs a ferret session**
+  (`--ferret`) because the machine's window is a ferret's browser session; the app has no "Change password" button for that reason. **GAP: not
+  exercised against a live site in this PR**; the owner test below is the first real run. A merge is refused while either account has an unresolved pending password.
+
 **The default account per place** is `config/account-defaults.yaml`, not a part of the account store: its lines hold
 **handles only**, never a value, and every change to it is held for the owner when anyone else makes it, a ferret's removal included; the OWNER's own write
 that only REMOVES lines needs no passkey (an edit made on the disk is held even then: Ferretry can't tell who edited the file, so it waits for you; owner decision !A243; [Default accounts](config-files.md#default-accounts)). `PUT /v1/accounts/defaults { scope, within?, key, account }`
@@ -1236,16 +1265,8 @@ takes its password and seeds only when the kept one has none (resealed under the
 vault), and is refused, with nothing changed, when both keep a different password or a different seed (the one not kept would be swept and lost), when both sign in at one place, or
 when a via link would point an account at itself; via links and `[[FROM]]` in recipes follow to the kept account.
 
-**The saved-login routes keep working for one release, as a projection.** `GET /v1/secrets/logins` (and its hint)
-answer one saved login per account: `match` is every place it signs in, `domains` its websites' login domains,
-and method, recipe and auto-apply its primary sign-in's (its website, else its first terminal). A change to the
-account (label, username, password, removing its seed, rename, delete) always works; a seed is saved only with a
-passkey ([2FA keys](#2fa-keys)), so a `totp` seed sent there is `403 add_2fa_key_needs_passkey`. A change to **where or how** it
-signs in (`match`, `domains`, `method`, `recipe`, `autoApplyRecipe`) maps 1:1 onto the account's one sign-in,
-and for an account that signs in at several places it is `409 account_has_sign_ins`: an older app's or CLI's body
-cannot say which sign-in it means, and guessing would be a lossy write. A fact the daemon sees is filed on the
-sign-in it was typed at (`AccountDirectory.observeSignIn`, the input service's only writer), and only at one of
-that sign-in's own places; anything else is not kept.
+A fact the daemon sees is filed on the sign-in it was typed at (`AccountDirectory.observeSignIn`, the input
+service's only writer), and only at one of that sign-in's own places; anything else is not kept.
 
 **Advertised.** The input is sign-in aware on the daemon's side ([one tap](input-requests.md#the-next-time-one-tap)):
 its offers name the sign-in, and a deliver's `signIn` must be one of the account's. The daemon reports
@@ -1310,7 +1331,7 @@ pairing code, widening a device or any other act takes. Both directions are test
   seed (that still takes your passkey). A paired device always keeps its own slot, so the app can always stage.
 - **The old seed path is refused in the store itself** (`applySeed`), not only at its route: no caller, now or later,
   writes a seed except through the passkey-bound save.
-- **Write-only.** No route, command, log, agenda item or push answers a seed or a code made from it. After the save
+- **Write-only seeds.** No route, command, log, agenda item or push answers a seed. The owner’s separately guarded `totp-code-now` reveal answers one current code after its own passkey and masks that code from other reads for two minutes. After the save
   the owner sees "Automatic codes: on".
 - **Removing a key never asks for a passkey**: it only narrows what this machine can do. Its seed is swept with it.
 
@@ -1401,6 +1422,79 @@ of `Passwords/Common-Credentials/10k-most-common.txt` (MIT, Daniel Miessler), an
 [2fa.directory](https://github.com/2factorauth/twofactorauth) (MIT, 2factorauth and Contributors).
 Exact upstream revisions, extraction rules and full licence notices are in
 `packages/plugins/accounts/daemon/lib/health-data/`.
+
+### Import from another password manager (W4-2)
+
+Design: [ferretry-secrets.pages.dev/accounts](https://ferretry-secrets.pages.dev/accounts/) "Import and export". The file is read
+on this machine, the owner picks which logins to keep, and a passkey saves them. Code: `packages/plugins/accounts/daemon/lib/import/`
+(one reader per format, one staging service) and `daemon/routes/imports.ts`.
+
+**Formats read (CSV only).** The format is told from the header row; an unknown header is refused in words naming them.
+
+| Format          | Header it is told by                                            | Code seed column |
+| --------------- | --------------------------------------------------------------- | ---------------- |
+| 1Password       | `Title`, `Url` or `Website`, `Username`, `Password`, `Favorite` | `OTPAuth`        |
+| Bitwarden       | `login_uri`, `login_username`, `login_password`                 | `login_totp`     |
+| Chrome          | `name`, `url`, `username`, `password`                           | none             |
+| Apple Passwords | `Title`, `URL`, `Username`, `Password`, `OTPAuth`               | `OTPAuth`        |
+| KeePassXC       | `Group`, `Title`, `Username`, `Password`                        | `TOTP`           |
+
+1Password's CSV holds **logins only**, and the screen says so; Bitwarden's non-login items (notes, payment card entries, identities) are left
+out. **Not yet:** 1PUX and Bitwarden JSON, a passkey, a custom field, an attachment, a folder or a tag (each is dropped, not
+guessed at). KeePass 1.x CSV is not supported; export through KeePassXC instead. Broken quoting, duplicate or empty
+headers and rows with the wrong column count are refused before any mapping. Unusable code seeds, sites, passwords,
+missing, overlong or hidden-character names (a joined emoji), overlong or hidden-character usernames and notes over 4,000
+characters are flagged in the preview and cannot be selected. A username is kept exactly as supplied (only the edge spaces
+the store trims go) and is never collapsed or changed; one the store cannot keep is flagged, not rewritten. A file is
+refused, holding nothing, if its preview could not be sent, so one bad import never hides the others. When two existing
+accounts share a site and username, the one with the lowest immutable key is the match, in the preview and the commit alike.
+A private note is never silently cut. The browser checks the file size before reading; the CLI reads at most
+2 MiB plus one byte, refusing an oversized export with the same sentence as the daemon.
+
+**What is kept.** Title → name; the url's host (never a path) → the one site the login signs in at (an exact-host match, the
+default width); username; password (sealed); notes → a private note (sealed: imports are private by default). Every imported
+account is a **Login**, and its switch is **Ask first**: nothing is written to `accounts.yaml`, so no import can ever make an
+account "Use automatically". A code seed is kept **only** when the owner ticks "also import code seeds".
+
+**The route set** (all the owner's; a ferret is refused before the body is read):
+
+| Route                                  | What it does                                                                                         | Passkey                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------- |
+| `POST /v1/accounts/imports`            | `{ text }` (at most 2 MiB and 2,000 rows) → a staged import and its preview                          | no                         |
+| `GET /v1/accounts/imports`             | the previews of what waits                                                                           | no                         |
+| `DELETE /v1/accounts/imports/:id`      | cancel: the file is zeroed and dropped                                                               | no                         |
+| `POST /v1/accounts/imports/:id/commit` | `{ items: [{ row, replacePassword?, duplicateKey? }], seeds }` saves the picked rows, all or nothing | **yes, `import-accounts`** |
+
+**The staged file** lives in daemon memory only (a `Buffer`, never written to disk), for 10 minutes, at most 4 at once. It is
+zeroed on commit, cancel and a scheduled timeout even while imports are idle. Accounts › Import logins lists waiting
+imports, including files staged by `fy account import` on the host: a paired phone can open or cancel the preview without
+uploading the file again. The preview carries names, hosts, usernames and flags (has password, has note, has seed,
+already saved as, cannot be saved) and **never a password, a note's text or a seed**; no answer, log or audit record quotes a
+row. (The request body that carried the text is a JavaScript string the runtime frees on its own schedule: the zeroing is of
+the held bytes, which is a declared limit, not a wipe of every copy the process ever made.)
+
+**The passkey** is `import-accounts`, asked of EVERY caller (the machine's own admin token holds no passkey, so `fy account
+import` shows the preview and says to finish in the app). Its subject is `imp_` and the whole SHA-256 of the import's
+id and the exact selection: which rows, which duplicates replace a password, and which rows' seeds go. The daemon derives it
+from the staged import and names it in the `403 grant_step_up_required`, so a proof for one selection saves that selection
+only; rows whose seeds would actually be saved change the subject when seeds are turned on. The daemon's bound summary
+appears inside the passkey prompt and reads "Save N logins, includes M code seeds". Password-only replacements and repeated
+rows that are skipped save no code seeds and are excluded from that seed count. Access reads each act's subject through
+Gate's shared schema for that named act.
+
+**Duplicates.** The same host and username (case aside) as an existing account is skipped by default; the owner may tick
+"replace its password" for that one login, and only the password is changed (the old one is not kept in history until the
+password history lands). A duplicate that is ticked without that is skipped and counted, never written. The preview and
+selection carry its immutable `duplicateKey`, included in the passkey subject. The transaction rechecks that identity
+before claiming a proof or writing anything. A stale preview is refused; the panel refreshes the matches and resets the
+selection so the owner reviews again before a fresh passkey.
+
+**All or nothing.** The commit is one directory turn: the checks, every sealed value and the index are one change, so a failure
+anywhere (a full store, a value that will not seal) writes nothing and leaves the import waiting for another try. More than 256
+accounts is refused by the store's own cap, in its words.
+
+**Audit.** The commit records a `secrets.changed` entry with the import id, created and replaced account ids, saved seed
+and skipped duplicate counts. Its answer names those ids and counts too, never a value.
 
 ## Standing sign-in rules
 
@@ -1807,8 +1901,8 @@ programs: [curl]
   secret in it is refused like in any config file). A broken edit keeps the last good version.
 - **Widening is held for the owner, narrowing is free** ([config files, rule 2](config-files.md)). Adding a host or a
   program, clearing a non-empty list to "any", or deleting the file is a widening: it is written but **held**, the tighter
-  limits stay in effect, and the owner confirms it with `fy config confirm vault-limits/<NAME>.yaml`, in Settings ›
-  Secrets, or by answering Allow on the agenda item. Narrowing, and a first limit on a secret that had none, take effect at
+  limits stay in effect, and the owner confirms it with `fy config confirm vault-limits/<NAME>.yaml` or in Settings ›
+  Files (Settings › Secrets only says it waits). Narrowing, and a first limit on a secret that had none, take effect at
   once. A ferret cannot widen its own secret's limits.
 - **Fail closed.** If a limited secret's file does not check and no earlier version stands, that secret is refused and the
   refusal says why. A program limit with no way to prove the program refuses.
@@ -1869,15 +1963,85 @@ programs: [curl]
 
 ## Copying secrets to another machine
 
-Setting up a new machine no longer means pasting every key again. On the new machine, **Copy settings
-from another machine** offers **Copy secrets from <machine>…**; on any machine, **Settings → Secrets →
-Copy to another machine…** does the same from the other end. Either way a person picks the secrets by
-name — each row says where that machine's configuration uses it, and whether the receiving machine
-already holds one (it is **kept**: a copy only adds, never replaces) — and the sending machine asks for a
-**passkey for that copy**.
+Setting up a new machine no longer means pasting every key again. **Settings → ‹machine› → Secrets → Copy to another
+machine…** sends the secrets of THAT machine (and, if ticked, its accounts) to another machine this device has paired. A
+person picks the secrets by name — each row says whether the receiving machine already holds one (it is **kept**: a copy
+only adds, never replaces) — and the sending machine asks for a **passkey for that copy**. The panel is built; its
+sections are [The panel](#the-copy-panel) and the routes under [How it works](#how-it-works) (`POST /v1/secrets/imports`,
+`POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`).
+
+**Not built, and not promised:** an `fy` verb for a copy, and "Copy secrets from <machine>…" on a new machine's setup
+screen. Read that wording, wherever it still appears in this section, as the design of those two.
 Secrets never travel as a side effect of copying configuration. The one exception is the keys of the **API-key
 logins** being cloned, which are named in the preview and follow in the same sealed copy — see
 [Sign-ins are not copied; API keys are](#sign-ins-are-not-copied-api-keys-are).
+
+### The copy panel
+
+**Where:** Settings › ‹machine› › Secrets has one button, **Copy to another machine…**. The panel is the Vault's
+(`packages/core/vault/app/features/copy`). It is a dialog of one thing at a time, and each step's heading takes focus when
+it appears. Nothing in it is a typed address, id, link or pasted offer.
+
+1. **Pick a machine.** Only the machines THIS DEVICE HAS PAIRED, by name, from the shell's own list (`useEveryDaemon`). This
+   machine itself and a pairing a newer one replaced (a machine that was reset) are left out; two with one name are told apart
+   the way the rest of the app does (`distinctDaemonName`). A machine that cannot be chosen is shown, with the reason in a few
+   words: offline, locked (its own **Unlock** press), Vault off or still connecting, or this device may not change its
+   secrets. With no other machine paired the panel says so and links to **/pair**.
+2. **Tick what to copy.** Secrets, and Accounts when Accounts is on (search, Select all). A secret the other machine already
+   holds says _already there, will be kept_; if that machine's list cannot be read it says _not known if it is there_. A
+   sign-in secret, an SSH key account and a Git account are listed with their reason and cannot be ticked. **Copy 2FA codes
+   too** is its own tick, off by default, drawn only while a ticked account has a seed.
+3. **Two presses.** The panel says up front that there are two, so no browser blocks the second passkey prompt. **1. Send from
+   this machine**: the picked machine opens the offer, this machine checks it and seals what was ticked behind its passkey.
+   **2. Save on ‹machine›**: the picked machine opens the sealed copy once and files it (behind its own passkey when it wants
+   one, always for accounts). The sentence says what goes where. For a copy WITH accounts, each press has its own **Details**
+   with the id its passkey prompt shows, so the person can compare: press 1 (this machine's prompt) shows the id of the picked
+   machine, press 2 (the other machine's prompt) shows the id of THIS machine ("copied from …"). A copy of secrets alone shows
+   no id in either prompt (its `clone-secrets` demand has no summary), so the panel says nothing of one.
+
+**The offer must be from the picked machine.** Before anything goes to this machine's export route, the panel checks that
+`offer.daemonId` is the picked row's pinned daemon id, `offer.sourceDaemonId` is this machine's id and the names are the ones
+asked; before the second press it checks the bundle's `importId`, both ids, the names, the account handles and the seeds flag the
+same way. Any mismatch stops the copy in a sentence and sends nothing further.
+
+**An offer lives five minutes.** The panel says until when, says when it ran out (also while nobody presses) and offers to
+start again. A cancelled passkey keeps the step: both routes refuse a missing passkey before they seal or file anything, so a
+cancelled prompt spends nothing, and the words say that and until when the offer or the sealed copy waits.
+
+**What it says afterwards, in names and never values:** copied, kept (already there), accounts copied (they arrive Ask first)
+and accounts skipped (_already there, as X_).
+
+- **Part-way (`copy_incomplete`)** draws short lines from the facts the daemon sends beside its sentence (`incomplete` in the
+  refusal body, `CopyIncompleteFactsSchema`: names only, no value, no path, no disk error): _Copied_, _Already there_, _Not
+  copied_, _Not sure_, with the machine's name. The sentence stays for API callers and is what the panel shows when the facts
+  are missing. Accounts that are _not confirmed_ are said so, and the panel points at the other machine's accounts list. One
+  button, **Copy the secrets again** (only while a secret is not held), opens a new copy with only those secrets ticked and NO accounts. The panel never offers to send the accounts again; a copy of accounts
+  alone that stops part-way offers no second copy at all.
+- **A lost answer** is neither "failed" nor "done": the panel says _We can't tell yet_, reads the other machine's lists and shows
+  what is there now. No request is ever sent again by itself. After press 2 ONLY an answer the daemon itself gave (status 400
+  or higher) is a refusal; everything else (a dropped connection, an answer this app cannot read, a session error, a device
+  refused mid-request) may have come after the other machine filed the copy, so it is _not known_.
+- **Names in a result are this machine's.** The handles the other machine reports are its own (it may have filed an account as
+  `BANK_2`), so the panel never looks one up in this machine's list: the accounts copied are the ones asked for minus the ones
+  it already held, and a new handle is only said as _Saved there as …_ in the details. _2FA codes went too_ is said only when
+  an account that was copied has a 2FA key here.
+- **Every list of names** on the done and part-way steps shows at most 10 and then _and N more_ with a **Show all** button; a
+  short list never looks complete. The daemon sends every name (256 at most, 64 characters each) and never cuts one.
+- **Pressing again, closing and leaving.** There is no _Start again_ while the save is on its way, and the 2FA tick turns off
+  when the ticked accounts change, when a machine is picked and on _Start again_. Closing the panel while the save is on its way
+  does not lose its result: the Secrets page keeps that run (names, phase and, until the save has an answer, the locked copy, in memory only) and the next opening shows it, not the
+  choice screen. Navigating away from the Secrets page does lose it: **declared gap**, so look at the other machine's list before
+  copying again. A run that is dropped (the panel closed in any other phase, or _Start again_) stays dropped: it sends nothing,
+  asks for no unlock and stores nothing after any wait that was already on its way.
+
+**The offer and the sealed copy live in the page's memory only**: not in storage, an address, a log, an error text or an
+attribute of the page, and leaving the panel drops them. A program error never shows its own message, which can echo what it
+failed to read.
+
+**Accounts through a hook.** The Vault never imports Accounts. It offers the app hook `vault.copy-accounts` (name, row shape and
+narrowing in `contract/app-hooks.ts`) and Accounts provides it over its own client: a handle, a title, whether a 2FA
+seed exists, and why an account is not copyable. With no provider (Accounts off) the Accounts part is not drawn and secrets
+still copy; rows that do not have the shape are not drawn either, and the panel says the accounts could not be listed.
 
 ### Sign-ins are not copied; API keys are
 
@@ -1979,18 +2143,26 @@ plan older than the update. A report that writes nothing answers `recorded: 0`.
 The browser holds a session to both machines, so it carries messages between them — and it is
 structurally unable to read what it carries.
 
-1. **The receiving machine opens an import** (`POST /v1/secrets/imports`): a one-time X25519 key pair,
-   an id and a five-minute expiry. It signs the public half with its own **daemon identity** — the
-   Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. The private half
+1. **The receiving machine opens an import** (`POST /v1/secrets/imports`, body `{ sourceDaemonId, names }`):
+   a one-time X25519 key pair, an id and a five-minute expiry. It signs the WHOLE offer — the public half, the
+   expiry, the **source machine's daemon id, the scope (`machine`) and the exact names, in order** — with its own **daemon
+   identity**, the Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. One live offer is
+   therefore good for one source and one selection and for nothing else. The private half
    stays in that daemon's memory and nowhere else; a restart forgets it.
 2. **The sending machine seals the chosen values** (`POST /v1/secrets/exports/:importId`). It checks the
-   offer's signature, that the key hashes to the daemon id the offer names, the expiry, and that it is
-   not being asked to copy to itself. Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
+   offer's signature, that the key hashes to the daemon id the offer names, the expiry, that it is not being
+   asked to copy to itself, that the offer names THIS machine as its source and that the names asked for are exactly
+   the offer's. An offer opened for another source or another selection is refused `offer_invalid`. **One offer seals
+   once**: before sealing, the source durably claims the import in a separate authenticated seal in its vault document,
+   so a second request is refused `import_spent` even after a source restart. It retains at most 64 claims through each
+   offer's acceptance window (expiry plus the source's 60-second clock allowance), prunes only expired claims and
+   refuses new ones when full. The claim rechecks expiry after waiting for the vault's write turn and before writing.
+   Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
    with the import id) → AES-256-GCM, with both daemon ids, the import id, the expiry and the names as
    authenticated data. It answers that bundle and nothing else.
 3. **The receiving machine opens it once** (`POST /v1/secrets/imports/:importId`) and files the values in
    its own store. The import is spent by the first attempt, success or not, so a replayed, tampered,
-   re-pointed or late bundle is refused and no bundle can be tried twice against the same key. It checks
+   re-pointed, re-selected or late bundle is refused and no bundle can be tried twice against the same key. It checks
    that every value fits before writing any: a half-copied set is worse than none. **A copy only adds**: a name it
    already holds is never written, and the answer says which names were `imported` (new here, filed at `filedAt`) and
    which were `kept`.
@@ -2015,13 +2187,119 @@ answers carry no bundle id. A lost vault key (`secrets.key`), or an entry that d
 Copy answer `500 links_store_damaged`; an entry that was never kept answers `link_not_live`. Either way the link itself
 still works for anyone who holds the URL.
 
+### Accounts travel in the same copy
+
+**Copying accounts to another machine (W4-4b; the design is `ferretry-secrets.pages.dev/accounts`, "Copy to another machine").** The
+secret copy above carries an optional **accounts part**. It is the same exchange: one import, one key pair, one import id in both
+security logs. Nothing is a second protocol. **It is not the same passkey, though: a copy that carries accounts hands the other machine
+every account value (and, ticked, the 2FA seeds), so it follows the owner's rules for reveal and export — a passkey on EACH machine,
+bound to exactly what travels, from a person's own paired device, with no build and no caller skipping it.** [Two passkeys](#two-passkeys-for-a-copy-of-accounts) below.
+
+| An account's…                                                                                                | Travels?                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name, kind, username, password, tags, favourite                                                              | **Yes.**                                                                                                                                                                                  |
+| Where it signs in: **sites and their match width** (a terminal place names this machine, so it stays behind) | **Yes.**                                                                                                                                                                                  |
+| Extra fields, the note (private or plain)                                                                    | **Yes.**                                                                                                                                                                                  |
+| **Recovery codes** not yet crossed off                                                                       | **Yes — with a line:** crossing one off on one machine does **not** cross it off on the other. Codes already used are left behind.                                                        |
+| 2FA keys: label and facts (phone ending, email, app)                                                         | **Yes.**                                                                                                                                                                                  |
+| A 2FA **seed** (Ferretry makes the codes)                                                                    | **Only if its own tick is on.** A seed on two machines doubles where codes are made, so it is a separate, unticked choice; with it off the key arrives as one the owner holds.            |
+| The account switch                                                                                           | **No.** The account arrives **Ask first**.                                                                                                                                                |
+| A sign-in's recipe and the form pins it learned, how a sign-in goes (a provider link), observed facts        | **No.** They are learned again here.                                                                                                                                                      |
+| Password history, the use log, "keep apart" links, which browser profile a sign-in lives in                  | **No.**                                                                                                                                                                                   |
+| An **SSH key account** (its private key and servers)                                                         | **Never. The copy is refused by name**: "DEPLOY is an SSH key account: a private key never leaves the machine that holds it, so nothing was copied." Make a new key on the other machine. |
+| A **Git account** (its token and project keys, shown in Accounts and kept by Git accounts)                   | **Never, and it cannot be named**: it is not an account of this store. A request that names one is refused 400 in words that say it is connected again on the other machine.              |
+
+**How it is built (`secrets.clone-parts`).** The Vault declares the hook and never imports Accounts; Accounts is the only taker. On the
+source the Vault hands Accounts a **sealer bound to that one import** — it can seal to the target's key and cannot open anything, and
+it works once. Accounts opens the picked accounts inside its own holder and returns **ciphertext only**; the browser that carries the
+bundle sees nothing else. The part is sealed under its own key, expanded from the bundle key, and both ends authenticate the
+header that names the handles and the seeds flag, so a part cannot be added, dropped, retargeted or turned into a seed copy in
+transit. On the target the Vault opens the part once, inside the import's one-time open, and Accounts files it.
+
+**A private key never travels, silently or otherwise.** Picking an SSH key account (or any account that holds an SSH key) refuses the WHOLE
+copy on the source, by the account's handle and with one true sentence, before any value is opened or sealed; and a bundle that carries one
+is refused by the target the same way, whoever sealed it, with nothing filed. A Git account's token and keys stay sealed where Git accounts keeps
+them; it is not an account handle here, so a copy cannot name it.
+
+**Create-only.** An account is never overwritten. One the target held **before this import** at the same site and the same username
+is **skipped, untouched, and listed** in the answer (`accounts.skipped`, with the handle it is held under). Two accounts of the same
+copy are never compared with each other, so two picked accounts at one site with the same username both arrive, and **an account with
+no username matches nothing** (two missing usernames are not a match). A handle already taken by a different account gets a free one
+(`GITHUB_2`). All accounts are filed in one all-or-nothing change, **before** the secrets, after the secrets were checked to fit, so a
+refusal by Accounts or by a full store leaves the machine untouched. Every filed account has no switch entry, so it reads **Ask first**.
+
+**A copy that stops part-way says so.** The accounts are filed first, so a failure after them leaves the machine with the accounts and
+without some secrets. **Any** error from the secrets write at that point — a `SecretStoreError`, a raw `ENOSPC` / `EIO` / `EROFS` out of the atomic
+write, the kernel's damaged-store error — becomes `copy_incomplete`, and the import stays spent. The answer:
+
+- names every account filed, by the handle it has **here**, and the skipped ones as skipped (with the handle they are held under);
+- uses fixed words for any error that is not a `SecretStoreError` ("the secret store could not be written") and **never its message**, which
+  can hold a path, in an answer, a log or a record;
+- does not say flatly that the secrets were not filed: the atomic write renames first and syncs the folder second, so an error can arrive
+  after the new file is in place. The names are **read back**, and the answer says which are held now and which are not; if the read
+  fails too it says the secrets **could not be confirmed**;
+- tells the person the next step: **make a new copy of the secrets only, and do not copy the accounts again.** A new import of the secrets
+  alone completes the copy (a create-only write: a secret that did land comes back as `kept`). Sending the accounts again never overwrites
+  one, but an account with no username, or no site, arrives again as `NAME_2`.
+
+An error from the **accounts** write that is not Accounts' own refusal has the same doubt, since Accounts write atomically too. It is answered
+by name as **not confirmed** ("Check Accounts on this machine to see which of them are here"), with no secret filed, and recorded.
+
+**What the security log says of it.** One row per filed account, by handle, outcome `succeeded` exactly as in a full copy. One summary row
+under the import id, **also `succeeded`** with `incomplete: true`, the counts (`accounts` filed, `secrets` held, `secretsNotConfirmed`,
+`accountsNotConfirmed`) and as many whole secret names as fit (`held`, `notConfirmed`, `unconfirmedAccounts`, then `+N`). A `failed` row would
+be false for the accounts that are filed and would be folded away by Gate (failed rows of one kind from one actor within 60 seconds fold
+whatever their subject), taking the accounts and the import id with it; a `succeeded` row of this kind folds only with an identical one.
+
+**The signed offer.** The accounts part rides on the same version and the same signed offer as the secrets: the offer binds the
+source machine and the secret names, and the source seals once per offer, exactly as for secrets. A copy of accounts alone opens its import
+with no names (the list may be empty). The account handles and the seeds flag are **not** in the signed offer: they are in the bundle's
+authenticated header, chosen on the source behind a passkey that is bound to them (the next section). A bundle with an accounts part on a machine whose Accounts is off is refused
+whole (`accounts_unavailable`), nothing filed.
+
+**Who and what is recorded.** A ferret can neither start nor answer a copy. Both machines record the import id, the other machine's
+id, the **handles** of the accounts, and counts — never a value. The target's log names the source from the bundle: that is **claimed,
+not proved** (the bundle is not signed by the source's identity).
+
+### Two passkeys for a copy of accounts
+
+- **On the source: `copy-accounts`, asked of EVERY caller.** The proof is claimed before anything is sealed and is bound to
+  `cpa_` and the whole SHA-256 (64 hex digits) of **the import id, the target's whole daemon id, the offer's public key, the secret names,
+  the account handles and whether 2FA seeds go**, all read from the one offer that verified (its signature, that its key hashes to the
+  id it names, its expiry, that it is not this machine and that it was opened for this machine and these names) and from the exact
+  request the daemon then seals. A proof for another list, for "no seeds", for another machine or for another offer pays for nothing
+  else; one proof, one use. The prompt names the target (its daemon id, in full, to compare with the fingerprint that machine
+  shows), the number of accounts and secrets, and "with 2FA seeds" or "without 2FA seeds". It never shows a value, and it never shows
+  a name the caller supplied.
+- **Who may ask.** Only a **governed paired device** holding **both `secrets.configure` and `fleet.configure`**, checked as a reveal
+  or an export is. The host's admin token over loopback (which every ferret holds) is refused, a device short of either grant is refused,
+  and a test or preview build does not skip the passkey. A copy of secrets alone is unchanged: `clone-secrets`.
+- **On the target: `import-accounts`, asked of EVERY caller.** Filing accounts and seeds needs the target's own passkey, claimed
+  **before the import is spent** and bound to the import id, the account handles in the bundle's authenticated header and the seeds
+  flag. A refused or cancelled passkey leaves the import usable until it expires. The source's passkey proves nothing here, since anyone can
+  seal a bundle of their own to an offer's public key. The admin token on the target is refused in words that say to finish from the app.
+
+**What a copy of accounts does not change on the way.** An **archived** account arrives **active** (Ask first), and an account the
+source set to **Never** arrives **Ask first** too: both are looser than on the source. Neither a recipe nor the switch travels.
+
+**Declared gaps.** The panel is built ([The copy panel](#the-copy-panel)); no `fy` verb drives a copy (a follow-up, not a
+promise; the accounts part is `accounts: { ids, seeds }` in the body of `POST /v1/secrets/exports/:importId`, `names` may be
+empty). **This machine cannot know which machines you paired.** The source daemon holds no record of the other machine's identity
+(paired devices are browsers; a worker machine dials in; only your device pins daemon fingerprints), so it cannot refuse an offer from
+an identity somebody made up. The proof is **your passkey approval of the fingerprint shown**; the app must therefore offer only
+machines this device has pinned, with their name beside the fingerprint: the panel lists only the machines this device
+has paired, by name, and keeps the id each passkey prompt shows in the details of its own press. A sign-in's way of signing in (a "via Google" link) and the browser profile a sign-in lives in are not carried.
+
 ### Who may do it
 
 All three routes are `secrets` / `configure` ([grants.md](grants.md)), so a device switched off on that
 axis can do none of them. On top of that, **sealing for another machine wants a passkey proved for that
 act alone, every time** — an unlocked device is asked again, whatever `stepUpOnActions` says, exactly
 like adding a device (`clone-secrets` in `STEP_UP_ACTS`; owner decision 2026-10-20: "require the passkey
-again"). The owner at the machine — `fy` with the host's admin token — is not asked, as everywhere.
+again"). The owner at the machine — `fy` with the host's admin token — is not asked, as everywhere. **That is for a copy of secrets.
+A copy that carries accounts is the stricter `copy-accounts` on the source and `import-accounts` on the target, asked of every caller
+(the machine's own admin token included, which is therefore refused), from a device holding `secrets.configure` and `fleet.configure`:
+[Two passkeys](#two-passkeys-for-a-copy-of-accounts).**
 
 ### What it protects against, and what it does not
 
@@ -2035,10 +2313,11 @@ It does NOT protect against:
 
 - **A compromised sending daemon.** It holds the values; it can send them anywhere. That was already
   game over.
-- **A device that may confirm the copy, choosing where it goes.** The sending machine proves only that
+- **A device that may confirm the copy, choosing where it goes (secrets).** The sending machine proves only that
   whoever holds the identity key the offer's daemon id fingerprints asked for these values — not that
   the identity is a machine **you** own. A device that can pass this passkey could hand the sender an
-  offer from an identity of its own. That device already holds `secrets` on the sending machine and could
+  offer from an identity of its own. (A copy of **accounts** is different: accounts have no such door, so the passkey is bound to the
+  target the owner is shown. See the gap below.) That device already holds `secrets` on the sending machine and could
   run `fy secret use --with KEY -- sh -c 'echo $KEY'`, so this opens no new door; the receiving daemon id is in
   the bundle and the import id in both security logs.
 - **The receiving machine.** Once copied, a secret is that machine's, under that machine's threat model.
@@ -2238,7 +2517,7 @@ answers a SANITIZED reply, so the plugin never holds it.
 
 ## The one exception: a running ferret gets its own renewed MCP token
 
-"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once; besides those two routes there is **one bus command** that carries a token, which is not a route and returns nothing to a caller ([below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
+Besides [the owner’s reveal and export](#the-owners-reveal-and-export), there are **two token-renewal exceptions**, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once; besides those two routes there is **one bus command** that carries a token, which is not a route and returns nothing to a caller ([below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
 `POST /v1/ferrets/:ferretId/mcp/token` (MCP, [mcp-oauth.md](mcp-oauth.md#a-ferret-that-outlives-its-token)) hands a RUNNING
 Claude ferret the renewed access token of an MCP server its own launch already holds, so Claude's `headersHelper`
 (`fy mcp token <VARIABLE>`) can keep a ferret that outlives a twelve-hour token working.
@@ -2779,8 +3058,10 @@ could not apply. The write it gets is **create-only**, and nothing wider:
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
   (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
+  Proxies declares it too, for `PROXY_POOL_<NAME>_USER` / `PROXY_POOL_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
+  effect (never replacing an existing write). Its prefix-restricted grant has no take-back or stored-value comparison member. Removing a proxy keeps the credentials unless the owner explicitly selects their deletion through the existing Secrets route ([proxies.md](proxies.md)).
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
-  this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
+  this caller's own, reads nothing out and records `import-take-back`. This existing import-only grant is not handed to prefix-restricted filing callers such as Proxies. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
   and `fetchMinted` answer minted names only, so MCP can add and take back such a key and never read or place it.
 - **The write is recorded as the caller's** in the mint ledger (as any plugin's `put`), with ids and a write nonce, never a
@@ -2964,6 +3245,31 @@ admin:ssh_signing_key, read:user, user:email` (`GITHUB_TOKEN_SCOPES`): `admin:` 
 asked (the check requires at least these, never at most), and GitHub gives no way to narrow a classic token to some repositories.
 The 401 note lives in the daemon's memory: after a restart it returns on the first call GitHub refuses.
 
+### A Git account is shown in Accounts and stored where it was (W4-5: `accounts`, `git-accounts`)
+
+Accounts' list is **one list of everything Ferretry signs in with**, so each connected Git account appears in it as a read-only
+item tagged "Git": its token ("token connected, scopes …"), each project's SSH key (public line, fingerprint, registered or being
+repaired) and its signing key. **Storage did not move**: the token and the private keys stay sealed where they were
+(`state/git-accounts/tokens.json`, `keys.json`), under the same vault key, in a holder that `use` and `${secret:NAME}` still cannot reach.
+Moving the seals would add no protection and would put the push path at risk.
+
+- **The seam is a read-only hook.** Accounts OFFERS `accounts.git-view` (key `git`, `takers: ['git-accounts']`); Git accounts is the one
+  plugin that answers it, with the facts `GET /v1/git-accounts` and `GET /v1/git-accounts/project-keys` already answer. Accounts
+  reads it through `GET /v1/accounts/git-accounts` (the owner's view: `secrets.use`, person only; a ferret is refused) and parses
+  the answer with a **strict schema** (`accounts/contract/git-view.ts`): fixed field names, and every text field refuses what a token
+  (`ghp_…`, `github_pat_…`) or a private key (`-----BEGIN … PRIVATE KEY`) looks like. A provider that answers anything else is
+  refused, not passed on. Git accounts builds the answer into a new object, so a field added to its record later is never carried across by accident.
+- **No new holder.** Accounts holds no token and no private key, a ferret gets nothing it did not get at launch, the audit is unchanged
+  (a read), and Git accounts off answers `available: false`, which the screen never draws as "no Git accounts".
+- **Governance is the project link.** The item shows "Used by projects linked to this account" in place of the account switch: a ferret
+  uses a Git account only inside a project linked to it and only through git and gh. No new switch semantics.
+- **Archive is not offered** for a Git item: it would hide the account from every linked project and silently break their pushes. The
+  disabled button says so. Search matches the login, name, host and project names; the item appears under All only.
+- **Reconnect, remove, backup and signing stay Git accounts' own routes and gates**, reached from the item by one link to Settings ›
+  GitHub accounts.
+
+**GAP.** If the owner later wants the two sealed files merged into Accounts' document, that is a follow-up with an upgrade step; this piece does not do it.
+
 ## A project's SSH key (B3, per project since P7: `git-accounts`)
 
 **Each project has its own SSH key on each Git account it uses, made by Ferretry, and removed with the project.** A ferret
@@ -3075,6 +3381,68 @@ same OS user can connect to it (the folder is `0700` and the socket `0600`, so n
 
 **GAP — SAML single sign-on.** An organisation that enforces SSO needs the key authorised once on GitHub before a push
 to its repositories works; Ferretry cannot do that for the person. Each project has its own key, so it is one click per project on such an organisation (the key list at `github.com/settings/keys` has an "Authorize" button beside each). The account and project screens say so: "Ferretry made a key for this project on @login. On SAML-SSO orgs, authorise it once."
+
+## An SSH key for any server (W3-3b: `accounts`)
+
+**The owner adds (or Ferretry makes) an SSH key for a server; a ferret can `ssh deploy@box` and it works, and the private key never
+leaves the machine's agent.** The kind is `ssh-key` (an account of its own: no password, 2FA keys or sign-ins ride on it, and a merge
+that would join one with a note, recovery codes or another key is refused in words).
+
+- **The key.** Pasted into a write-only box (an unencrypted OpenSSH or PEM private key) or **made here** (ed25519, made in the
+  daemon). It is **sealed** with the account's other secrets (`ssh.seal`, role `SSH`, a masked-output role like any other). The
+  public key and its fingerprint are shown and copyable; there is no route, command or log that returns the private half. It reaches
+  exactly two places: `ssh-keygen -y -f /dev/stdin` (to derive a pasted public key, on stdin) and the daemon's own
+  agent, over a connected descriptor authenticated against the exact spawned pid (Linux `SO_PEERCRED`, Darwin `LOCAL_PEERPID`).
+  Replacing the pathname cannot redirect that established channel. Never a file, argument, environment variable or log line.
+- **Servers.** `user@host[:port]` (a DNS name or an IPv4 address; port 22 is written as none) and the server's **pinned host key**.
+  The owner presses "Look at its host key" (the daemon runs `ssh-keyscan` and shows each type with its fingerprint), compares a
+  fingerprint with one they trust, and presses the one that matches: the daemon scans again and pins **only the key with that
+  fingerprint**. **A ferret never pins a host key, never adds a server and never trusts on first use**: every one of these routes
+  is a person's (`owned`), and a server with no pinned key is not usable.
+- **Delivery, "through the machine".** A ferret's launch gets an `ssh` shim first on its `PATH` (the `gh` shim's pattern: a static
+  `sh` script that runs `fy ssh-plan -- "$@"` and then the real `ssh` with the plan's words). The daemon decides from the ferret's
+  own credential. For a destination that is a **pinned server of an account the ferret may use**, the real `ssh` runs as
+  `ssh -F none -o IdentitiesOnly=yes -o IdentityAgent=<that grant's socket> -o IdentityFile=<public key file> -o
+StrictHostKeyChecking=yes -o UserKnownHostsFile=<the server's pinned file> -o GlobalKnownHostsFile=none -o PasswordAuthentication=no
+-o ForwardAgent=no -l <user> [-p <port>] …`. Any **other** host runs plain `ssh` with the ferret's own arguments and **no Ferretry
+  identity**, so a password prompt keeps today's proved-prompt request. A pinned-server connection accepts only a small set of options
+  (`-p -l -4 -6 -q -v -T -t -n -x -C -N -s` and `-o` for `ConnectTimeout`, `ServerAliveInterval`, `ServerAliveCountMax`,
+  `BatchMode`, `LogLevel`); anything else (`-J`, `-F`, `-i`, `ProxyCommand`, `-L`…) is refused in words, because it could send the identity
+  somewhere the owner did not pin.
+- **The account switch governs use.** **Ask first** raises one just-in-time request (`accounts.ssh-grant:<ferret>:<server>`; ids and
+  `user@host` only, never the account or the key); the owner's **Yes** lasts until the ferret stops, 8 hours at most, for **that one
+  server**; the ask approves nothing by itself, and the answer carries the revision the request showed so one that moved grants
+  nothing. **Never** and **archived** refuse in words **without asking**. No passkey is needed to use (the key is already sealed in
+  the machine's agent). Owner routes: `GET /v1/ssh-grants`, `POST /v1/ssh-grants/:ask/answer`; the plan is `POST /v1/ssh-plan`
+  (a ferret's, outside `/v1/accounts` because every write there is a person's).
+- **Agents.** One foreground OpenSSH agent per owner-approved (ferret, account, server) grant, in a fresh daemon-created
+  `0700` directory. Only the daemon chooses the path. The daemon sends the standard ADD_ID_CONSTRAINED message with
+  the pinned host keys, one user and destination, and a lifetime no longer than the grant. OpenSSH 8.9 or newer is required;
+  an agent that rejects the destination extension fails closed, with no unconstrained fallback. The exact child is killed
+  at expiry, ferret stop, archive, deletion, key/server/pin changes, explicit switch change and daemon stop.
+  A file reload refuses new grants from its start and stages Never until the old agent's exit is confirmed after TERM,
+  socket unlink and KILL (250 ms grace); each retirement settles or the 2-second deadline passes before Never publishes.
+  `accounts.ssh-agent-exit-unconfirmed` records incomplete cutoffs with account, server, ferret, pid and separate exit/socket
+  confirmation flags, without subprocess output. Only confirmed exit guarantees an
+  in-flight signature cannot finish after publication; a rejected or failed reload restores grants under the effective policy.
+- **Consent.** SSH keys are Ask first / Never only. A website's automatic permission never skips the SSH grant. Website
+  sign-ins cannot be added to SSH-key accounts; even an inherited automatic website rule still requires an SSH yes.
+- **Audit.** `accounts.ssh-plan-issued` records a plan, never a successful SSH connection. The agent records
+  `accounts.ssh-agent-started` after constrained loading and `accounts.ssh-agent-ended` at teardown, with account,
+  server, ferret, reason and the number of successful signatures (zero means never signed; `unknown` when the installed
+  agent's debug marker cannot establish the count). Raw debug output is drained in memory, never written, logged or audited.
+  A peer mismatch refuses before the Vault opens and records `accounts.ssh-agent-refused` with names only.
+
+**GAP — same UID.** while a grant lives, a same-user process can reach that grant's agent socket and get signatures for the ONE approved destination only; it cannot extract the key or sign for another host.
+
+The owner-only directory prevents access by other UIDs; it does not isolate a ferret running as the daemon's UID.
+The OpenSSH restriction binds the server's pinned host key and user, rather than an independently proved DNS name or TCP port:
+servers intentionally sharing that host key cannot be distinguished by the agent alone. The shim still pins the configured host/port.
+Interactive SSH is preserved: the ferret runs the real ssh, and the audit never claims the remote command succeeded.
+
+**GAP — the host-key look can be intercepted.** `ssh-keyscan` runs from this machine; an attacker on the path between the machine and
+the server shows the attacker's key to the daemon too. The owner's defence is to compare the fingerprint with one from a trusted
+source (the server's console, a provider's page) before pressing it, and the screen says so.
 
 ## A Git account's GPG signing key (G8: `git-accounts`)
 
@@ -3190,8 +3558,9 @@ unchecked, until setup.
 
 P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
 mode for linked projects. Until P7 is connected here, a linked account with an own key or no managed push key gets no
-SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing; another Git client that uses
-that socket directly can bypass the helper.
+SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing, and that socket is the
+signing-only proxy: it lists identities and signs an SSH signature blob, and refuses SSH authentication, so a Git client that
+uses it directly cannot push. The way past the helper is the declared GAP above (the real `.sock` beside the proxy's `.sig`).
 
 **GAP — the folder is judged by its spelling.** The resolver compares paths as written; a folder reached through a link
 is not matched to a project registered under the link's target.
@@ -3547,6 +3916,28 @@ in the way; programs that run code from their arguments (`git -c alias.x='!…'`
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
 
+## Export selected accounts
+
+`POST /v1/accounts/export` takes `{ accounts: [id, ...], seeds: false, recoveryCodes: false }`.
+A governed paired device needs `fleet.configure` before the body is read. Its passkey proves
+`export-accounts`, bound to the canonical selection digest and a single-use stage nonce;
+changing an account or either inclusion tick requires another proof. The sheet lists selected
+accounts and included fields before confirmation. Seeds and recovery codes start unchecked.
+
+The dedicated `AccountExport` holder reads only selected sealed entries under the account lock.
+It prepares UTF-8 CSV in memory and returns it as the no-store download response, with no plaintext
+state, temporary file or agent folder. The browser creates a download Blob and revokes its URL.
+The [Bitwarden individual-vault columns](https://bitwarden.com/help/condition-bitwarden-import/)
+carry login fields, notes and extra fields; an opted-in first TOTP seed includes its parameters
+in `login_totp`, further seeds go in custom fields, and opted-in recovery codes go in notes
+(including their used marks). A missing selected field refuses the whole export.
+
+CSV quoting preserves values, including formula-leading strings: this is a password-manager import
+file, not a spreadsheet. Once downloaded, the plaintext file belongs to the owner and the app cannot
+erase it. The export spends one slot of the same ten-per-hour ledger a reveal spends, before the holder opens anything, and is
+refused if that ledger is full or unreadable. The export is audited per selected account by name and inclusion flags,
+never by value or selection digest, and the owner's other devices are alerted.
+
 ## Worker proxy sign-ins
 
 A proxy sign-in used by a remote browser is a **copy to another machine**. The daemon resolves it at launch and sends it
@@ -3565,3 +3956,64 @@ needs leave its Linux piped-core-dump limitation open.
 as with “In every terminal”. End-to-end transport and crash-dump guards do not protect a compromised worker user.
 
 Worker proxy approvals are authenticated with Vault’s existing per-plugin sealed documents; a same-user process that can use the vault key, or restore an older sealed file, can restore consent here too (it can already read the store).
+
+## npm: the account's token in the authenticated step (W3-3a: `accounts`)
+
+**What works.** Run `fy account run npm -- whoami`, `ping`, or
+`fy account run npm -- publish /absolute/prepared.tgz`. The token is the password of an **API key** account whose
+credential-destination domain exactly matches the registry host (default `registry.npmjs.org`). Site-association metadata never authorizes sending a token. Name another host with `--registry <host>`
+on `fy account run`. The result contains the program's masked output, never a credential.
+
+**Prepare first, without the token.** Run package preparation, lifecycle hooks and `npm pack` in the normal working
+folder before this command. The authenticated phase accepts only an absolute prepared `.tgz`, never a directory,
+workspace, URL or package script. The daemon reads a regular gzip file of at most 64 MiB (128 MiB unpacked) through the kernel fence and snapshots it in the private run folder before opening the token; swapping the original path afterward changes nothing. It always passes `--ignore-scripts=true`, pins the HTTPS registry, and runs in a private
+empty folder. The npmrc contains a reference (`${NPM_TOKEN_0}`); only that child's environment holds its value.
+Before token access, the daemon rejects any package.json `publishConfig` (npm lets it change transport/configuration), duplicate paths, links and PAX/GNU extensions. Only ordinary ustar files/directories with an unambiguous `package/package.json` are supported, with at most 10,000 entries. Remove `publishConfig` and run `npm pack` again when refused.
+Supported publish options are `--tag <tag>`, `--access public|restricted`, `--json` and `--dry-run`.
+Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
+
+**Who decides, at use.** Never refuses without opening a token. Ask first raises a just-in-time request for the calling
+ferret and registry sign-in. Its approval prompt names only the exact registry host receiving the token, and both its grant and
+the final spawn lease carry that host. A yes for one host cannot authorize another host on the same saved sign-in.
+Use automatically also requires the approved rule to cover that exact registry and the
+ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a
+caller-supplied project never grants that scope. An automatic rule outside that scope refuses; the owner can approve
+the right scope or choose Ask first. **GAP:** the account switch is read last, just before exec; a flip in the milliseconds between that read and the spawn is not seen, and the run then follows the switch as it was (never a state nobody chose). Vault's existing use executor opens the masking lease, mints the opaque child
+environment, and captures bounded output. This constrained child gets no daemon environment or configured recipes.
+For a standard Node/npm installation (`bin/npm` links to `lib/node_modules/npm/bin/npm-cli.js`), the kernel binds both
+the canonical script and the same installation's Node runtime. Vault preserves that executable identity through spawn;
+the script's `/usr/bin/env` shebang never selects another Node from PATH. Other script layouts fail closed.
+This bundled-script binding is opt-in for the registry runner. A general program-limited Vault use never accepts its
+Node runtime as a plain Node match while dropping the fixed npm entry point.
+
+**Transport.** Before reading the token, the daemon writes a `0600` transport preload in the isolated run folder and
+passes it as Node's own `--require` argument before the pinned npm entry point. Failure to load it stops Node before npm
+runs. It refuses every 300–399 response before npm can follow it, and every credential-phase request outside the exact
+approved HTTPS origin (scheme, host and port), with a clear refusal sentence. Use the final registry address directly.
+The isolated step sets `NPM_CONFIG_FETCH_RETRIES=0`: it fails fast instead of retrying a refused transport request.
+A transient network error also gets one attempt; the failure sentence tells the caller to try again if it was transient.
+
+**Revocation.** The approval is checked again after preparation, after Vault opens its mask source and after program
+lookup, immediately before spawn. A synchronous final check makes a revoke or ferret stop win over an asynchronous
+check already in flight. A new approval does not revive that old use. Revocation prevents a pending authenticated
+step from starting; it cannot undo a request already sent or remove a token from an already running npm process.
+The current run finishes or times out; rotate the registry token to invalidate a credential already delivered.
+There is no outstanding Docker helper authority: Docker runs never start.
+
+**Docker is not supported yet.** Every `fy account run docker` request refuses before account selection, token access
+or spawn. Use your own signed-in Docker client in an owner terminal. No registry credential route, retrieval verb,
+nonce or credential-helper script is installed. This also refuses every Engine/context/config override spelling.
+
+**Audit.** One `agent.tool` record per attempted authenticated run: ferret, account id, tool, registry and outcome.
+No token, child environment or internal exception is included.
+
+**Declared gaps.**
+
+- The preload guards the Node `http`/`https` request layer used by the installed npm transport. If npm moves to another
+  transport, that new layer needs its own enforced boundary and installed-CLI proof before credential use is supported.
+- **docker credential helper: needs a peer-attested helper channel**. A readable environment nonce and a live Docker PID
+  do not authenticate its helper. Before enabling Docker, bind delivery to the exact helper process on a daemon-owned
+  private channel; pin an owner-approved local Engine with a command/option allowlist; check scope and revocation again
+  before delivery; prove the installed helper, Docker Hub's canonical key and saved credential types with a real client.
+- A same-user process can inspect the running npm child's environment, as the general use boundary already declares.
+  Masking does not protect against transformed output or an approved program deliberately exfiltrating a credential.

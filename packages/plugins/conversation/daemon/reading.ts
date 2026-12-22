@@ -6,6 +6,8 @@ import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   type ConversationApi,
   type ConversationRefusal,
+  type LaunchRecord,
+  type PendingToolUse,
   pendingToolUseIn,
   type RenderBody,
   type RenderMeta,
@@ -117,7 +119,6 @@ type ReadingApi = Pick<
   | 'transcriptStamp'
   | 'pendingToolUse'
   | 'transcriptLog'
-  | 'logSearch'
   | 'addAttachment'
   | 'attachment'
   | 'unlockAttachment'
@@ -190,6 +191,11 @@ export function buildReading(deps: {
   readonly workSources?: () => readonly WorkSource[];
   /** The transcript parsers harness plugins declare (`transcript.parsers`), asked on the first read. */
   readonly parsers?: () => readonly TranscriptParser[];
+  /**
+   * What Codex's record of the ferret's CURRENT launch says (its route, identity and starting position), never the runtime's
+   * current preference; absent or unproved means no pane candidate.
+   */
+  readonly codexLaunch?: (ferret: FerretId) => Promise<LaunchRecord | undefined>;
 }): ReadingHalf {
   const { kernel, ferrets, asks } = deps;
 
@@ -321,6 +327,34 @@ export function buildReading(deps: {
   const knownFerret = async (ferret: FerretId): Promise<void> => {
     if ((await ferrets.get(ferret)) === undefined) throw new ApiError(404, `no ferret ${ferret}`, 'not_found');
   };
+  /**
+   * A Codex PANE ferret's pending call. It is live only if THIS launch's process wrote it, and a rollout alone cannot say so
+   * (a stopped ferret keeps its record and its unanswered call; a cold resume leaves the dead process's call as the newest),
+   * so the proof is the launch's own record, which names the position of the conversation file where the launch began:
+   * - the ferret is RUNNING (a stopped or starting one has no live process to be waiting), before the tail is read AND after it
+   *   (a stop in between leaves a call nobody waits on);
+   * - the record is for a typed launch with an identity and a position, and is the SAME launch before and after the tail is
+   *   read (a relaunch in between replaces it, so the tail may belong to the new process, the position to the old);
+   * - the file read is the conversation the record began in (when it names one), and the call starts at or after the position.
+   * Any doubt is `undefined`, which the Warden treats as "no call".
+   */
+  const running = async (ferret: FerretId): Promise<boolean> => {
+    const state = (await ferrets.get(ferret))?.state;
+    return state === 'working' || state === 'idle';
+  };
+  const codexPending = async (ferret: FerretId, state: string): Promise<PendingToolUse | undefined> => {
+    if (state !== 'working' && state !== 'idle') return undefined;
+    const before = await deps.codexLaunch?.(ferret);
+    if (before?.channel !== 'typed' || before.launchId === undefined || before.rollout === undefined) return undefined;
+    const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true);
+    const after = await deps.codexLaunch?.(ferret);
+    if (after?.launchId !== before.launchId) return undefined;
+    // A stop after the first look leaves a tail whose call no process is waiting on: running is judged again, last.
+    if (!(await running(ferret))) return undefined;
+    const { conversation, position } = before.rollout;
+    if (conversation !== undefined && tail.conversation !== conversation) return undefined;
+    return pendingToolUseIn(tail.events, { since: position });
+  };
   const api: ReadingApi = {
     // The same reader the routes use: every answer is cut from the harness's bytes and masked by `readRedactor`.
     // The newest messages (a tail) unless a cursor continues forward; `through` ends the page at a message.
@@ -348,9 +382,11 @@ export function buildReading(deps: {
     // The one shell call a ferret waits on, from the masked tail of its own transcript; any failure is "none" (Warden refuses).
     pendingToolUse: async ferret => {
       try {
-        await knownFerret(ferret);
-        const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true);
-        return pendingToolUseIn(tail.events);
+        const summary = await ferrets.get(ferret);
+        if (summary === undefined) return undefined;
+        if (harnessFamily(summary.harness) !== 'codex')
+          return pendingToolUseIn((await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true)).events);
+        return await codexPending(ferret, summary.state);
       } catch {
         return undefined;
       }
@@ -360,12 +396,6 @@ export function buildReading(deps: {
       await guarded(async () => {
         await knownFerret(ferret);
         return { v: 1 as const, ferret, log: await reader.reads.logs(ferret, options?.limit) };
-      }),
-
-    logSearch: async (ferret, query, options) =>
-      await guarded(async () => {
-        await knownFerret(ferret);
-        return await reader.reads.logSearch(ferret, { q: query, ...options });
       }),
 
     addAttachment: async (ferret, upload) =>

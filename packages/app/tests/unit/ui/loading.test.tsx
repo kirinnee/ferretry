@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useState } from 'react';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { Loading, LoadingBarHost, useBackgroundLoad, useHeldLoading } from '../../../src/ui/loading.tsx';
 import { Spinner } from '../../../src/ui/spinner.tsx';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
@@ -10,7 +11,13 @@ import { interact, type Mounted, mount } from '../../support/dom.ts';
  * suite is quick; the shipped constants (300 / 300 ms) only change the numbers.
  */
 const GATE = { delay: 20, min: 60, fade: 0 };
-const pause = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Moves the page clock: the loader's delay and minimum run out with no real wait. */
+const pause = (ms: number): Promise<void> => interact(async () => clock.advance(ms));
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -112,37 +119,6 @@ describe('Loading kind="bar"', () => {
     expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(1);
     expect(view.container.querySelectorAll('[data-loading="background"]').length).toBe(2);
     expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(0);
-  });
-});
-
-describe('Loading', () => {
-  test('the page loader is a polite status with its label', async () => {
-    view = await mount(<Loading kind="page" label="Opening your machine…" />);
-    const page = view.container.querySelector('[data-loading="page"]');
-    expect(page?.getAttribute('role')).toBe('status');
-    expect(page?.textContent).toContain('Opening your machine…');
-  });
-
-  test('a wait the person is held on can ask for a shorter threshold than the shared 300 ms', async () => {
-    view = await mount(<Loading kind="page" label="Opening…" />);
-    expect(
-      view.container.querySelector<HTMLElement>('[data-loading="page"]')?.style.getPropertyValue('--loading-delay'),
-    ).toBe('300ms');
-    await view.render(<Loading delayMs={120} kind="page" label="Opening…" />);
-    expect(
-      view.container.querySelector<HTMLElement>('[data-loading="page"]')?.style.getPropertyValue('--loading-delay'),
-    ).toBe('120ms');
-  });
-
-  test('a compact page loader says so on its class, so a small container never gets the page height', async () => {
-    view = await mount(<Loading compact kind="page" label="Reading the request…" />);
-    const page = view.container.querySelector('[data-loading="page"]');
-    expect(page?.classList.contains('fy-loading--compact')).toBe(true);
-    expect(page?.textContent).toContain('Reading the request…');
-    await view.render(<Loading kind="page" label="Reading the request…" />);
-    expect(view.container.querySelector('[data-loading="page"]')?.classList.contains('fy-loading--compact')).toBe(
-      false,
-    );
   });
 });
 

@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { FerretSummary } from '../../../../contract/index.ts';
-import type { ConvertibleSummary } from '../../../../app/features/move/conversion-model.ts';
 import {
-  type AskToStopJobs,
+  type AccountMoveSummary,
   ChangeAccount,
   type ChangeAccountProps,
   type MoveFerret,
@@ -17,7 +16,7 @@ const refusal = (message: string, code: string, body?: unknown) =>
   Object.assign(new Error(message), { status: 409, code, ...(body === undefined ? {} : { body }) });
 
 type Over = Parameters<typeof summaryOf>[0];
-const source = (over: Over = {}): ConvertibleSummary =>
+const source = (over: Over = {}): AccountMoveSummary =>
   summaryOf({
     id: 'same-ferret',
     harness: 'codex',
@@ -26,7 +25,7 @@ const source = (over: Over = {}): ConvertibleSummary =>
     state: 'working',
     ...over,
   });
-const stopped = (over: Over = {}): ConvertibleSummary => source({ state: 'stopped', ...over });
+const stopped = (over: Over = {}): AccountMoveSummary => source({ state: 'stopped', ...over });
 
 const ATOMI = chosenAccount('codex-auto-atomi', 'codex', {
   displayName: 'Atomi Codex',
@@ -55,18 +54,13 @@ interface Seen {
   moves: { target: Parameters<MoveFerret>[0]; requestId: string }[];
   moved: FerretSummary[];
   cancels: number;
-  asks: number;
 }
 
 const show = async (over: Partial<ChangeAccountProps> & { move?: MoveFerret } = {}) => {
-  const seen: Seen = { moves: [], moved: [], cancels: 0, asks: 0 };
+  const seen: Seen = { moves: [], moved: [], cancels: 0 };
   const { move, ...rest } = over;
   const element = (props: Partial<ChangeAccountProps>) => (
     <ChangeAccount
-      askToStopJobs={async () => {
-        seen.asks += 1;
-        return { messageId: 'move-jobs-1', jobs: [{ pid: 1, command: 'sleep 9' }], alreadyAsked: false };
-      }}
       move={async (target, requestId) => {
         seen.moves.push({ target, requestId });
         return await (move ?? (async () => stopped()))(target, requestId);
@@ -291,7 +285,28 @@ describe('ChangeAccount', () => {
     const { root } = await show({
       move: async () => {
         attempts += 1;
-        if (attempts === 1) throw refusal(message, 'move_refused');
+        if (attempts === 1)
+          throw refusal(message, 'move_refused', {
+            error: 'refused',
+            code: 'move_refused',
+            inflight: {
+              status: 'waiting',
+              turn: 4,
+              blockedBy: 'unknown',
+              restartsWithCli: 0,
+              items: [
+                {
+                  kind: 'process',
+                  verdict: 'unknown',
+                  title: 'Background work',
+                  detail: 'bash /tmp/job.sh',
+                  blocks: true,
+                  backgroundJob: true,
+                  pid: 5100,
+                },
+              ],
+            },
+          });
         return stopped();
       },
     });
@@ -302,6 +317,9 @@ describe('ChangeAccount', () => {
     expect(must(root.querySelector('pre'), 'the refusal').textContent).toBe(message);
     expect(text(root)).toContain('There is no force control');
     expect(text(root)).not.toContain('Force move');
+    expect(text(root)).toContain('pid 5100');
+    expect(text(root)).toContain('bash /tmp/job.sh');
+    expect(root.querySelector('[data-agent-jobs-ask-button]')).toBeNull();
     await press(root, 'Retry safety check');
     expect(attempts).toBe(2);
   });
@@ -434,164 +452,5 @@ describe('ChangeAccount', () => {
     await rerender({ summary: source({ id: 'another-ferret', model: 'gpt-5.6-terra' }) });
     expect(modelField(root).value).toBe('gpt-5.6-terra');
     expect(control(root, 'Review move').disabled).toBe(true);
-  });
-});
-
-describe('ChangeAccount asking the agent to stop its background jobs', () => {
-  const job = (pid: number, detail: string) => ({
-    kind: 'process',
-    verdict: 'unknown',
-    title: 'A program Ferretry doesn’t recognise is running',
-    detail,
-    age: '4m',
-    blocks: true,
-    backgroundJob: true,
-    pid,
-  });
-  const refusedBy = (items: readonly object[]) =>
-    refusal('refused: A program Ferretry doesn’t recognise is running', 'move_refused', {
-      error: 'refused',
-      code: 'move_refused',
-      inflight: { status: 'waiting', turn: 3, blockedBy: 'unknown', items, restartsWithCli: 1 },
-    });
-  const SHELL_JOB = job(5100, '/usr/bin/zsh -c source …/shell-snapshots/snapshot-zsh.sh');
-  const SCRIPT_JOB = job(5101, 'bash /tmp/merge-all.sh 765');
-  const OWNER_CASE = [SHELL_JOB, SCRIPT_JOB];
-  const asked = { messageId: 'move-jobs-5100-5101', jobs: [{ pid: 5100, command: 'zsh' }], alreadyAsked: false };
-
-  const refuse = async (over: Partial<ChangeAccountProps>) => {
-    const shown = await show(over);
-    await pickAccount(shown.root, 'codex-auto-atomi');
-    await review(shown.root);
-    await press(shown.root, 'Move and relaunch');
-    return shown;
-  };
-  const askButton = (root: HTMLElement): HTMLElement | null => root.querySelector('[data-agent-jobs-ask-button]');
-
-  it('offers the ask when only the agent’s own jobs block, sends it once, and leaves the retry to the reader', async () => {
-    let attempts = 0;
-    let asks = 0;
-    const { root } = await refuse({
-      move: async () => {
-        attempts += 1;
-        throw refusedBy(OWNER_CASE);
-      },
-      askToStopJobs: async () => {
-        asks += 1;
-        return asked;
-      },
-    } as Partial<ChangeAccountProps>);
-
-    expect(text(root)).toContain('These are jobs the agent started itself');
-    expect(text(root)).toContain('pid 5101');
-    expect(text(root)).toContain('bash /tmp/merge-all.sh 765');
-    await press(root, 'Ask the agent to stop its background jobs');
-
-    expect(asks).toBe(1);
-    // The ask moves nothing: the move was attempted once, and only the reader's retry tries again.
-    expect(attempts).toBe(1);
-    expect(must(root.querySelector('[data-agent-jobs-ask] [role="status"]'), 'status').textContent).toContain('Asked.');
-    expect(askButton(root)).toBeNull();
-    // Still no force control: the only way on is the safety check again.
-    expect(text(root)).toContain('There is no force control');
-    await press(root, 'Retry safety check');
-    expect(attempts).toBe(2);
-    // A fresh refusal offers the ask again; the daemon answers a repeat with the message already queued.
-    expect(askButton(root)).not.toBeNull();
-  });
-
-  it('never offers the ask when something other than the agent’s own jobs blocks', async () => {
-    const stranger = {
-      kind: 'process',
-      verdict: 'unknown',
-      title: 'A program',
-      detail: 'vendor --watch',
-      blocks: true,
-    };
-    const { root } = await refuse({
-      move: async () => {
-        throw refusedBy([SCRIPT_JOB, stranger]);
-      },
-    });
-    expect(text(root)).not.toContain('Ask the agent to stop its background jobs');
-  });
-
-  it('says so when the agent was already asked about the same jobs', async () => {
-    const { root } = await refuse({
-      move: async () => {
-        throw refusedBy(OWNER_CASE);
-      },
-      askToStopJobs: (async () => ({ ...asked, alreadyAsked: true })) as AskToStopJobs,
-    });
-    await press(root, 'Ask the agent to stop its background jobs');
-    expect(text(root)).toContain('already asked about these jobs');
-  });
-
-  it('sends nothing and says to retry when the jobs have already stopped', async () => {
-    const { root } = await refuse({
-      move: async () => {
-        throw refusedBy([SCRIPT_JOB]);
-      },
-      askToStopJobs: async () => {
-        throw refusal('none of the agent’s own background jobs is in the way any more', 'no_background_jobs');
-      },
-    });
-    expect(text(root)).toContain('This is a job the agent started itself');
-    await press(root, 'Ask the agent to stop its background jobs');
-    expect(text(root)).toContain('None of them is running any more');
-  });
-
-  it('shows the ask in flight and refuses a second press until it answers', async () => {
-    let release!: () => void;
-    let asks = 0;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const { root } = await refuse({
-      move: async () => {
-        throw refusedBy(OWNER_CASE);
-      },
-      askToStopJobs: async () => {
-        asks += 1;
-        await gate;
-        return asked;
-      },
-    });
-    await interact(() => must(askButton(root), 'ask button').click());
-    const pending = control(root, 'Asking the agent…');
-    expect(pending.disabled).toBe(true);
-    expect(pending.querySelector('.fy-spinner')).not.toBeNull();
-    await interact(() => pending.click());
-    await interact(async () => {
-      release();
-      await gate;
-    });
-    await settle();
-    expect(asks).toBe(1);
-    expect(text(root)).toContain('Asked.');
-  });
-
-  it('reports a failed ask and keeps the button to try again', async () => {
-    const { root } = await refuse({
-      move: async () => {
-        throw refusedBy(OWNER_CASE);
-      },
-      askToStopJobs: async () => {
-        throw new Error('the daemon did not answer');
-      },
-    });
-    await press(root, 'Ask the agent to stop its background jobs');
-    expect(text(root)).toContain('Couldn’t ask the agent: the daemon did not answer');
-    expect(control(root, 'Ask the agent to stop its background jobs')).toBeDefined();
-  });
-
-  it('offers no ask when the client carried no inventory (only the sentence), and says there is no force', async () => {
-    const { root } = await refuse({
-      move: async () => {
-        throw refusal('refused', 'move_refused');
-      },
-    });
-    expect(text(root)).not.toContain('Ask the agent to stop its background jobs');
-    expect(text(root)).toContain('There is no force control');
   });
 });

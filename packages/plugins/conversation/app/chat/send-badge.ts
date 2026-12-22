@@ -4,6 +4,7 @@ import type { SendCancelEffectSchema } from '@ferretry/core-mailbox/contract';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { isSessionEndedTimeout } from './send-ledger.ts';
 import { WAIT_REASON_COPY } from '../queue/send-queue.ts';
+import { NOT_SURE_SENT_INLINE } from '../../contract/send-words.ts';
 
 type SendCancelEffect = z.infer<typeof SendCancelEffectSchema>;
 
@@ -23,7 +24,8 @@ const QUIET_TONE = 'border-border bg-surface-2 text-muted';
  * Why a send settled without proof, in plain words. Each says what is KNOWN — never more.
  */
 const REASONS: Readonly<Record<SendUnaccountedReason, string>> = {
-  timeout: 'the agent was still holding it after a long wait',
+  // A lost protocol answer, an agent that never showed it, a queue it never left: only this is true of all three.
+  timeout: 'the agent has not shown it',
   ferret_ended: 'the session ended before it arrived',
   composer_discarded: 'the agent’s queue let go of it before reading it',
   transcript_unreadable: 'the agent’s transcript could not be read, so arrival could not be checked',
@@ -35,7 +37,6 @@ const REASONS: Readonly<Record<SendUnaccountedReason, string>> = {
   landing_unconfirmed: 'it was typed into the agent’s box, but the agent didn’t show it there in time',
   typed_not_submitted: 'it is typed into the agent’s box but was not sent: the Enter did not take',
   not_delivered: 'it never reached the agent',
-  update_unconfirmed: 'it was sent before this update, so Ferretry can’t tell whether the agent got it',
 };
 
 /** What cancelling did on the agent’s screen — only some of it can be undone there, so each says which. */
@@ -85,7 +86,7 @@ const queueBadge = (record: LedgerSendRecord): SendBadge | undefined => {
     case 'failed':
       if (record.fate === 'unaccounted')
         return {
-          label: 'unconfirmed',
+          label: NOT_SURE_SENT_INLINE,
           tone: QUIET_TONE,
           detail: queue.failure ?? 'nothing proves it reached the agent, though it may have',
         };
@@ -99,28 +100,13 @@ const queueBadge = (record: LedgerSendRecord): SendBadge | undefined => {
   }
 };
 
-/** What the 5.0 update left unsaid about a send it marked, in the words every such row ends with. */
-const UPDATE_NOTE = 'unconfirmed — check the chat';
-
-/** Whether the v4 → 5.0 conversion marked this send: its old delivery claim could not be tied to what 5.0 reads. */
-export const isUpdateUnconfirmed = (record: Pick<LedgerSendRecord, 'unaccountedReason'>): boolean =>
-  record.unaccountedReason === 'update_unconfirmed';
-
 /**
- * What an ordinary (unmarked) HELD send says. 5.0 creates no held row itself (the durable hold for an explicit revive is
+ * What a HELD send says. 5.0 creates no held row itself (the durable hold for an explicit revive is
  * a declared pending port); a held row can only have come from before the update, and nothing sends it: a revive
- * leaves it held. So it promises no delivery, and says in the same short sentences as {@link HELD_UPDATE_NOTE} what is
- * true and what to do. It does not repeat "(sent before the update)": only the marked row carries that suffix.
+ * leaves it held. So it promises no delivery, and says what is true and what to do.
  */
 const HELD_NOTE =
   'held from before the update. Ferretry will not send this message on its own. If it is missing from the chat, send it again yourself.';
-
-/**
- * What a HELD send the update marked says. Nothing delivers it when the session is revived (a revive skips a marked
- * row: Ferretry cannot tell whether the old copy already arrived), so the row must not promise that. It keeps the
- * migration sentence's words, so the amber note below the message reads as one note.
- */
-const HELD_UPDATE_NOTE = `${UPDATE_NOTE} (sent before the update). Ferretry will not send this message on its own. If it is missing from the chat, send it again yourself.`;
 
 /**
  * The chip for a send. Every word is a claim the daemon has PROVEN:
@@ -130,7 +116,7 @@ const HELD_UPDATE_NOTE = `${UPDATE_NOTE} (sent before the update). Ferretry will
  *     will be read when the current turn ends. Never shown for a merely busy agent.
  *   * `delivered` — the agent's transcript shows the message.
  *   * `not delivered` — proven absent after every attempt; Retry is safe because it cannot duplicate.
- *   * `unconfirmed` — could be proven neither way. NOT an error, and never red: it may well have
+ *   * `not sure it arrived` — could be proven neither way. NOT an error, and never red: it may well have
  *     landed, and red invites a resend that would make the agent read it twice.
  */
 /**
@@ -149,7 +135,7 @@ const stuckBadge = (record: LedgerSendRecord): SendBadge => ({
   detail: `not typed since ${readAt(record.acceptedAt)}: the agent’s input box could not be read, so nothing was typed. Ferretry keeps trying; the agent’s terminal shows what is in the way`,
 });
 
-const badgeOf = (record: LedgerSendRecord): SendBadge => {
+export const sendBadge = (record: LedgerSendRecord): SendBadge => {
   if (isStuckSend(record)) return stuckBadge(record);
   const queued = queueBadge(record);
   if (queued !== undefined) return queued;
@@ -181,12 +167,9 @@ const badgeOf = (record: LedgerSendRecord): SendBadge => {
     };
   if (record.fate === 'unaccounted' || record.fate === 'timed_out')
     return {
-      label: 'unconfirmed',
+      label: NOT_SURE_SENT_INLINE,
       tone: QUIET_TONE,
-      detail:
-        record.unaccountedReason === 'update_unconfirmed'
-          ? 'unconfirmed — check the chat. This was sent before the update, so Ferretry can’t tell whether the agent got it.'
-          : `unconfirmed — ${reasonOf(record)}; it may still have landed`,
+      detail: `${NOT_SURE_SENT_INLINE} — ${reasonOf(record)}; it may still have landed`,
     };
   // AN OPEN ROW THIS BROWSER CAN NO LONGER READ says that, and why, instead of the last fate it saw:
   // "the daemon has it and is checking" was the sentence a phone kept showing after the daemon had
@@ -203,8 +186,6 @@ const badgeOf = (record: LedgerSendRecord): SendBadge => {
       tone: WAITING_TONE,
       detail: 'it is sitting in the agent’s composer; press Enter to send it or cancel it',
     };
-  if (record.held === true && isUpdateUnconfirmed(record))
-    return { label: 'unconfirmed', tone: QUIET_TONE, detail: HELD_UPDATE_NOTE };
   if (record.held === true) return { label: 'held', tone: WAITING_TONE, detail: HELD_NOTE };
   if (record.fate === 'queued')
     return {
@@ -220,16 +201,4 @@ const badgeOf = (record: LedgerSendRecord): SendBadge => {
         ? `sending again (${attempts(record)}) — the first try was proven not to have arrived`
         : 'the daemon has it and is checking that it reached the agent',
   };
-};
-
-/**
- * The chip for a send. A send the update marked says so WHATEVER its state: a cancelled one keeps its own context
- * (`taken back …`) and ends with the migration sentence, so no marked row is left explaining only part of what is
- * known. A HELD marked row is not "kept safely": nothing delivers it, so it says that instead ({@link HELD_UPDATE_NOTE}).
- * The unconfirmed state itself already says it.
- */
-export const sendBadge = (record: LedgerSendRecord): SendBadge => {
-  const badge = badgeOf(record);
-  if (!isUpdateUnconfirmed(record) || badge.detail.includes(UPDATE_NOTE)) return badge;
-  return { ...badge, detail: `${badge.detail}; unconfirmed — check the chat (sent before the update)` };
 };

@@ -23,6 +23,15 @@ export interface PageFacts {
   readonly failed?: boolean;
 }
 
+/** Why a page is drawn with the globe, in a short sentence for its tab's tooltip (the daemon's reason, never the page's words). */
+const ICON_NOTES: Readonly<Record<NonNullable<BrowserPageSummary['faviconWhy']>, string>> = {
+  none: 'no page icon (the page names none)',
+  'too-large': 'page icon not shown: over 8 KiB',
+  unsupported:
+    'page icon not shown: not a PNG, ICO, JPEG or WebP picture of 256 px or less (an SVG is drawn only where the page’s own policy lets an image be drawn)',
+  unavailable: 'page icon could not be read',
+};
+
 /** An agent acting on a page right now, by the name a person calls it. */
 interface Driver {
   readonly name: string;
@@ -58,5 +67,7 @@ export const browserPageInstance = (
     inUse: !ended && (driver !== null || page.openedBy?.by === 'agent'),
     status,
     glyph: 'browser',
+    ...(page.favicon === undefined ? {} : { favicon: page.favicon }),
+    ...(page.favicon !== undefined || page.faviconWhy === undefined ? {} : { iconNote: ICON_NOTES[page.faviconWhy] }),
   };
 };

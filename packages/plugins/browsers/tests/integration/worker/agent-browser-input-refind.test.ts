@@ -129,6 +129,8 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
       ),
       () => Date.now(),
     );
+    // Closing a session's last page ends its Chrome. This one stays open, so every case opens its own fresh page in ONE Chrome.
+    await browser.openPage('s1', 'keep', { url: `${base}/` });
   }, 60_000);
 
   afterEach(async () => {

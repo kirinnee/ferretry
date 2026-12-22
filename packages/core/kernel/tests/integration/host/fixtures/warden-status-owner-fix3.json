@@ -1,11 +1,11 @@
 {
   "baseline": {
+    "mcpOutdated": [],
     "config": {
       "enabled": true,
       "revive": {
         "enabled": true,
         "windowMinutes": 15,
-        "cooldownMinutes": 30,
         "waveSize": 3,
         "waveGapSeconds": 10,
         "breakerMinutes": 30
@@ -40,6 +40,7 @@
         "failover": true,
         "stop": false,
         "closeLeftovers": true,
+        "cleanUpWorktrees": false,
         "kill": true
       },
       "jevActs": {
@@ -77,6 +78,7 @@
       "blessMinutes": 15,
       "staleAfterMs": 30000
     },
+    "network": { "offline": false },
     "flags": [],
     "fingerprint": "",
     "triage": {
@@ -169,12 +171,12 @@
     }
   },
   "populated": {
+    "mcpOutdated": [],
     "config": {
       "enabled": true,
       "revive": {
         "enabled": true,
         "windowMinutes": 15,
-        "cooldownMinutes": 30,
         "waveSize": 3,
         "waveGapSeconds": 10,
         "breakerMinutes": 30
@@ -209,6 +211,7 @@
         "failover": true,
         "stop": false,
         "closeLeftovers": true,
+        "cleanUpWorktrees": false,
         "kill": true
       },
       "jevActs": {
@@ -246,6 +249,7 @@
       "blessMinutes": 15,
       "staleAfterMs": 30000
     },
+    "network": { "offline": false },
     "lastSweepAt": "2026-11-06T09:00:00.000Z",
     "flags": [
       {

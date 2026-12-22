@@ -2,12 +2,12 @@ import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gate, refusal, repository } from './release-guards-kit.ts';
 
 // The rolling preview's rules in scripts/validate/release-guards.sh (section 4e). Each test breaks one promise in a
 // throwaway copy of the real workflows and scripts.
 setDefaultTimeout(120_000);
 
-const repository = join(import.meta.dir, '../..');
 const rolling = '.github/workflows/rolling-preview.yaml';
 const intAfter = '.github/workflows/int-after.yaml';
 const previewScript = 'scripts/release/preview.sh';
@@ -37,34 +37,27 @@ function edit(directory: string, file: string, from: string, to: string): void {
   writeFileSync(path, after);
 }
 
-function gate(directory: string) {
-  const result = Bun.spawnSync(['bash', join(repository, 'scripts/validate/release-guards.sh'), '--root', directory], {
-    env: process.env,
-  });
-  return { status: result.exitCode, err: result.stderr.toString() };
-}
-
-function refused(mutate: (directory: string) => void, message: string): void {
-  const result = gate(checkout(mutate));
+async function refused(mutate: (directory: string) => void, message: string): Promise<void> {
+  const result = await refusal(checkout(mutate), [message]);
   expect(result.status).toBe(1);
   expect(result.err).toContain(message);
 }
 
-describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)', () => {
-  test('this checkout passes', () => {
-    expect(gate(checkout())).toMatchObject({ status: 0 });
+describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-after.yaml)', () => {
+  test('this checkout passes', async () => {
+    expect(await gate(checkout())).toMatchObject({ status: 0 });
   });
 
-  test('a push, tag or schedule trigger is refused', () => {
-    refused(
+  test('a push, tag or schedule trigger is refused', async () => {
+    await refused(
       directory =>
         edit(directory, rolling, 'on:\n  workflow_call:', 'on:\n  push:\n    tags: [v5-preview]\n  workflow_call:'),
       'may be triggered only by workflow_call, workflow_dispatch and pull_request',
     );
   });
 
-  test('a second job that can write is refused', () => {
-    refused(
+  test('a second job that can write is refused', async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -76,8 +69,8 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
   });
 
-  test('a publish job that does not open with the branch and not-a-pull-request is refused', () => {
-    refused(
+  test('a publish job that does not open with the branch and not-a-pull-request is refused', async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -87,14 +80,14 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
         ),
       "the publish job's if must OPEN with",
     );
-    refused(
+    await refused(
       directory => edit(directory, rolling, ' && inputs.publish == true }}', ' }}'),
       'require inputs.publish == true',
     );
   });
 
-  test('a standalone entry that could write is refused: a dispatch with a publish input, or a publish that defaults to true', () => {
-    refused(
+  test('a standalone entry that could write is refused: a dispatch with a publish input, or a publish that defaults to true', async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -104,22 +97,22 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
         ),
       'publish must be an input of workflow_call alone',
     );
-    refused(
+    await refused(
       directory =>
         edit(directory, rolling, 'type: boolean\n        default: false', 'type: boolean\n        default: true'),
       'publish must be an input of workflow_call alone',
     );
   });
 
-  test('a secret or an environment in the workflow is refused', () => {
-    refused(
+  test('a secret or an environment in the workflow is refused', async () => {
+    await refused(
       directory => edit(directory, rolling, 'GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ secrets.SOMETHING }}'),
       'the publish job uses no environment and no secret',
     );
   });
 
-  test('naming the cask is refused', () => {
-    refused(
+  test('naming the cask is refused', async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -131,8 +124,8 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
   });
 
-  test('a preview.sh that creates or moves a ref itself is refused', () => {
-    refused(
+  test('a preview.sh that creates or moves a ref itself is refused', async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -144,8 +137,8 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
   });
 
-  test('a preview.sh that pushes a tag, or does not keep the release a non-latest pre-release, is refused', () => {
-    refused(
+  test('a preview.sh that pushes a tag, or does not keep the release a non-latest pre-release, is refused', async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -155,18 +148,18 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
         ),
       'must not push or create a tag',
     );
-    refused(
+    await refused(
       directory => edit(directory, previewScript, '--prerelease --latest=false', '--prerelease'),
       'pre-release that is not latest',
     );
-    refused(
+    await refused(
       directory => edit(directory, previewScript, "PREVIEW_TAG='v5-preview'", "PREVIEW_TAG='v5.0.0'"),
       'must name only the tag v5-preview',
     );
   });
 
-  test("int-after's preview job must need a green executed run, on the one branch", () => {
-    refused(
+  test("int-after's preview job must need a green executed run, on the one branch", async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -176,7 +169,7 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
         ),
       'the preview job must call rolling-preview.yaml only on',
     );
-    refused(
+    await refused(
       directory =>
         edit(
           directory,
@@ -188,8 +181,8 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
   });
 
-  test("int-after's preview job takes a train proof only with the gate sealed and the integration jobs skipped", () => {
-    refused(
+  test("int-after's preview job takes a train proof only with the gate sealed and the integration jobs skipped", async () => {
+    await refused(
       directory =>
         edit(
           directory,
@@ -199,11 +192,11 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
         ),
       'the preview job must call rolling-preview.yaml only on',
     );
-    refused(
+    await refused(
       directory => edit(directory, intAfter, "always() && needs.gate.result == 'success' && ", 'always() && '),
       'the preview job must call rolling-preview.yaml only on',
     );
-    refused(
+    await refused(
       directory =>
         edit(
           directory,
@@ -215,23 +208,23 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
   });
 
-  test("int-after's preview job must wait for a green Guard too, and be the gated call with publish: true", () => {
-    refused(
+  test("int-after's preview job must wait for a green Guard too, and be the gated call with publish: true", async () => {
+    await refused(
       directory => edit(directory, intAfter, " && needs.guard.result == 'success'", ''),
       'after int, verdict AND guard succeeded',
     );
-    refused(
+    await refused(
       directory => edit(directory, intAfter, 'needs: [gate, int, verdict, guard]', 'needs: [gate, int, verdict]'),
       'after int, verdict AND guard succeeded',
     );
-    refused(
+    await refused(
       directory => edit(directory, intAfter, '      publish: true', '      publish: false'),
       'after int, verdict AND guard succeeded',
     );
   });
 
-  test('another int-after job that can write is refused', () => {
-    refused(
+  test('another int-after job that can write is refused', async () => {
+    await refused(
       directory =>
         edit(
           directory,

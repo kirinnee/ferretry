@@ -116,8 +116,12 @@ const open = async (path: string, wait: 'theme' | 'module' | 'load') => {
  * it, which can be BEFORE the parser has executed the first classic script, so "it was requested" proves nothing about
  * the strip. `arrival.js` defines the hand-off and strips in ONE synchronous run: once the hand-off exists the strip has
  * already happened. The guarantee under test is "stripped before the later script or module can run", not "eventually".
+ *
+ * It asks every 50 ms, not once per animation frame (Playwright's default): a page held at a script in its head draws no frame,
+ * so a per-frame wait looks once and never again. When `arrival.js` arrived a moment after that first look, it timed out.
  */
-const arrived = (page: Page) => page.waitForFunction(() => '__fyArrival' in window, undefined, { timeout: 5000 });
+const arrived = (page: Page) =>
+  page.waitForFunction(() => '__fyArrival' in window, undefined, { timeout: 5000, polling: 50 });
 
 describe('early arrival in a real browser, under the real CSP', () => {
   test.each(['/pair', '/app/pair', '/app/', '/'])(

@@ -1381,51 +1381,8 @@ consequence:
   says to ask it. An operator who wants the hosted rendezvous **and** their own writes both, which a
   single `relay` block could not express. Saying "no rendezvous, and I mean it" is that entry with
   `"enabled": false` — a decision, which is the one thing an omission can never be.
-- **`carriers` is the one spelling.** Nothing in the product writes `host`, `port` or a `relay` block any
-  more, with one exception: a document whose conversion was refused or failed, or a `--config` file, still
-  spells its bind the legacy way, and recording a port into it writes the legacy `port` (only the journalled
-  conversion below moves legacy keys). A first boot seeds `"carriers": [{ "kind": "bind", "host": "127.0.0.1" }]`, and the port it takes
-  is recorded into that entry. `host`, `port` and the `relay` block are the **legacy spelling** of a
-  one-bind, one-relay list: **converted at boot, removed in a later release**. Until that release they
-  are still read, superseded **per kind** rather than wholesale, so a half-finished migration does not
-  silently move where the daemon listens; a legacy key that a `carriers` entry supersedes is **named
-  at boot** — a key an operator edited with no error, no message and no change in behaviour is the
-  defect this whole shape exists to prevent.
-- **The boot conversion.** Before it reads the document, a starting daemon rewrites the **state home's**
-  `config/daemon.json` when it still has `host`, `port` or `relay` into `carriers` entries, and says so on the boot trail
-  (`configuration converted`). It writes only what the operator wrote, in the new spelling: `host` as
-  typed (loopback when absent) and `port` only if one was written — an unwritten port keeps meaning
-  "this boot may choose, once, and record" — as one `bind` entry; a `relay` block as one `relay` entry
-  with exactly its written fields, `"enabled": false` included and no default filled in. **No relay
-  block written means no relay entry added**: a document with no relay carrier and no legacy block
-  already resolves to the hosted discovery relay, before and after, so omission keeps meaning exactly
-  that. An existing `bind` or `relay` carrier already supersedes its legacy key, which is then only
-  deleted, and the tunnel entry and every other key are left alone. The step is **idempotent** (a
-  document with none of the three keys is not touched), **keeps the original** next to the document as
-  `daemon.json.pre-carriers.<timestamp>` with its original permissions, and records the conversion in
-  `<state home>/carriers-migration.json` (`{ v: 1, conversions: [{ status, at, file, backup, removedKeys,
-addedEntries }] }`, mode `0600`). **The record is written ahead of the document**, in the order backup,
-  `pending` entry, document, entry rewritten `converted`, each file replaced atomically and synced, so no
-  interruption can leave a converted document the record knows nothing about. **That guarantee belongs to
-  the boot conversion alone**: nothing else moves a legacy key — a conversion that is refused, or that
-  fails BEFORE the document is replaced (a backup or journal write error included), leaves the legacy
-  spelling as it was — its `pending` entry is abandoned at the next start — and recording the settled
-  port then writes the legacy `port` beside it rather than a `bind` entry. A failure AFTER the
-  replacement (the final journal write) leaves the converted document with its `pending` entry, which the
-  next start marks `converted`. The next start settles any
-  `pending` entry for the file first: the legacy keys gone means the replacement happened (`converted`),
-  still there means it did not (`abandoned`); the backup is kept either way, and nothing converts twice.
-  **A file named with `--config` is never converted:** it is the operator's own file — it may be a symlink,
-  shared, read-only or under version control — so a boot never replaces it. A legacy key in it is reported
-  on the boot trail as left alone (move `host`/`port`/`relay` into its `carriers` list by hand) and is
-  read as the legacy spelling it still is. **It refuses rather than
-  guesses:** the rewritten document must parse with the full configuration schema and must read
-  identically to the original — listener, port and whether it is recorded, carrier set, bind and public
-  addresses — otherwise nothing is written, the legacy keys stay as they are, and the boot trail says
-  why; the boot then runs on the legacy reading exactly as before. `fyd --check` and `fyd --print-config`
-  only read and never convert. Per machine, to confirm it converted:
-  `jq 'has("host") or has("port") or has("relay")' ~/.ferretry/config/daemon.json` prints `false`, and
-  `cat ~/.ferretry/carriers-migration.json` lists the conversion.
+- Connection settings live in `config/connections.yaml`: `direct` holds the bind host and optional port,
+  and `relay` holds the ordered relay entries. See [configuration files](config-files.md).
 - **Nothing derived is persisted.** The effective list is re-derived on every read from the document
   plus whatever this boot has since decided — a first boot that had to take a different port, a
   `--port` claimed for one run — exactly like `bindUrl` and `publicUrl`. A `carriers` array written
@@ -1653,9 +1610,7 @@ operator is not the one the owner intended.
 
 A rendezvous an operator wrote down **wins and is never overwritten** — the directory is asked only
 for an enabled `source: 'discovery'` entry, so a carrier switched off stays off rather than being
-helpfully re-enabled, and an entry carrying a `url` is already complete. The same holds for a legacy
-`relay` block a document still carries, which is read as a one-relay list when `carriers` declares no
-rendezvous of its own — until the boot conversion has carried it into `carriers` unchanged.
+helpfully re-enabled, and an entry carrying a `url` is already complete.
 Every failure to discover narrows that entry to nothing rather than guessing an address, and the boot
 trail plus `fyd --check` state the consequence and the remedy rather than one bare clause; `--check`
 names the posture in one line: direct-only, hosted, or self-hosted, and which.
@@ -1930,6 +1885,7 @@ later negotiation, and each mode's terminal state is unreachable from the others
 | `pair`            | a **pairing session** | one redemption attempt, one sealed outcome, then the session closes                      |
 | `join`            | a **join session**    | one share-code redemption, one sealed outcome, then the session closes (Member sessions) |
 | `member`          | a **member session**  | requests on the member route table only (Member sessions)                                |
+| `guest`           | a **guest session**   | keyless requests for one public registry, on guest routes only (Guest sessions)          |
 | `link`            | a **host link**       | one process bus as sealed `bytes` records (§18)                                          |
 
 A carrier race (§15) commits at the first inbound frame (`ready`) on one socket — before this side has sent `hs1`, let alone
@@ -2164,10 +2120,12 @@ Pages are whole records and meet exactly at `start`; a page asked of a file that
 session's transcript is `409 log_cursor_stale`. An older daemon answers `unknown_route` and the chat
 keeps reading `/logs`.
 Each page also carries `offsets`, one byte offset per line of `log`, so a row knows where it came from.
-`GET /v1/ferrets/:ferretId/log-search?q=…&who=all|me|agent&tools=0|1` searches the whole transcript and
-answers every match oldest first with that same offset and a scrubbed snippet; the chat loads pages back
-to a match's offset and scrolls to the row that holds it. A search is asked once per query and is not
-conditional.
+`GET /v1/ferrets/:ferretId/conversation-search?q=…&who=all|me|agent&tools=true|false&before=<epoch>.<seq>` searches the
+Tail's log of the conversation, newest first, one bounded look per page (2,000 rows or 8 MiB, at most 50 hits), and answers
+`{ v, ferret, hits[{ recordId, version, kind, snippet, at? }], more, scanned }`: the daemon masks each candidate row
+before it matches, so a secret never matches and no snippet carries one, and the answer never echoes the words asked. `more` is the cursor of the next page (`null`: the
+start of the log). The chat jumps to a hit with `conversation-around?recordId=<id>`. A search is asked once per query and is
+not conditional.
 
 **New records are read forward from a byte, and every page says where its whole records end.** A `log-page`
 is `{ v: 2, ferret, log, start, end, file, offsets }`. `end` is the byte just after the last WHOLE record the read
@@ -3018,7 +2976,7 @@ and says so.
 ### Member sessions
 
 **Status: served (catalogs phase 2b-2).** A daemon's sequence-1 union is `auth`, `stream`, `pair`,
-`join` and `member`, on the direct carrier and the relay alike (plus `join-options`, below). The publisher half is built: the join
+`join`, `member` and `guest`, on the direct carrier and the relay alike (plus `join-options`, below). The publisher half is built: the join
 gate (`registry-members/join.ts`), the member route table (`registry-members/shared-routes.ts`, mounted
 as `MemberDispatcher`), member passkeys and unlocks (`registry-members/passkeys.ts`), and closing a revoked
 member's live sessions. The browser half is built in phase 2c (`join` and `member` modes of the client session); the end-to-end test is 2d. `join-options` and the optional `passkey` on `join` are built in the app too (`join-options` mode of the client session, `lib/relay-join.ts`).
@@ -3113,10 +3071,13 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
      constant time against a dummy when nothing is live); check it is live; check room — the publisher's
      128 members and 512 keys, the member's own 200 keys, and this SHARE's hourly count of successful
      joins and redeems (60). **A refusal for room or the hourly count leaves the code live**, as a full pairing does.
-     Then burn the code (single use) or count one use (multi use), and reserve the key's slot.
+     Then burn the code (single use), or (a sharing code) check that a place is left under its cap counting the joins in
+     flight and add one success to its hourly count, and reserve the key's slot.
   3. Then **persist** the member and the key. Only after the write succeeds does the publisher seal
-     `joined`. A write that fails refuses, and the code stays spent: the owner sees the share as used with
-     no key behind it, and mints another.
+     `joined`. A write that fails refuses, and a single-use code stays spent: the owner sees the share as used with
+     no key behind it, and mints another. A sharing code's exchange is counted here, when the join commits, and not
+     before: a join that is refused or fails before its use is saved (a key already registered, a registry gone)
+     spends nothing, and the count and the history stay inside the share file's bounds.
      So two concurrent joins cannot both spend one code, and nothing a stranger sends can spend one at all.
 - **`joined.response` is `MemberJoinedResponseSchema`, whole**, `carriers` included, for the reason
   `paired.response` is whole. It has no field for a key, a proof or a fingerprint.
@@ -3134,14 +3095,16 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
 - **The passkey window.** A new key can do exactly one thing for ten minutes: register ONE passkey
   (zero-trust B2). More passkeys for that key are registered only from inside a member session that is
   already **unlocked** with an earlier one, never on the key alone. A key that registered no passkey when
-  its window closes is **removed** — it could never do anything — so keys pressed through a leaked
-  multi-use code drain on their own instead of filling the publisher.
+  its window closes is **removed** — it could never do anything — and so is a person a sharing code made
+  that is left with no browser, so keys pressed through a leaked sharing code drain on their own instead of
+  filling the publisher.
 - **Budgets stop floods; a stranger can at most delay the real recipient, never refuse them.** A code
   cannot be guessed, so unlike pairing's five-per-code budget, **no failed attempt is counted against a
   code or a share**: nothing a stranger sends can spend, expire or lock somebody else's code. The hourly
-  count is of successful joins, which need a live code, and it is **per share**, so a leaked multi-use code
+  count is of successful joins, which need a live code, and it is **per share**, so a leaked sharing code
   spends only its own share's hour, never another invitee's. What a leaked code CAN fill is shared room:
-  its member's 200 keys, and with three such leaks the publisher's 512. Keys that never register a passkey
+  members (each exchange makes one, until the code's cap, time limit or the owner's End code), and so the
+  publisher's 128 members and 512 keys. Keys that never register a passkey
   drain when their ten-minute windows close; keys that register a throwaway passkey stay until the owner
   ends that share and revokes its member, which is one press each. Until then a further join is refused
   for room and its code stays live. Failed attempts are bounded by the
@@ -3285,17 +3248,49 @@ join. The rules, said once:
 - A **single-use** code is burned whatever happens next, then compared: minted for this member, it adds
   any catalogs it grants; minted for a different member or for a new one, it is refused and the owner is
   told (owner decision Q5).
-- A **multi-use** code counts a use only when the redeem succeeds and adds a catalog. Reopening a
-  workshop link this browser already joined adds nothing and spends nothing; a browser of a different
-  member is refused and spends nothing, because the code was never single use.
+- A **sharing** code (multi-use) spends nothing on a redeem. A browser whose member this very code made, or
+  that already holds every catalog it gives, is recognised and given nothing; a browser of any other member is
+  refused and spends nothing, because the code was never single use. A `join` makes a new member each time
+  (docs/registry.md "Sharing mode").
 - **Q5 holds only for a browser that uses `redeem`.** A `join` carries a fresh key that links to no
   member, so a browser that chooses to join instead of redeem — or a person in a second browser profile —
   becomes whichever member the code names. That is not a leak (the code was a credential for that member
   either way), and the owner's Members list shows each browser under its member.
 
-**Reserved, not part of this union yet:** `guest`, a session bound to one public catalog with no key at
-all (design §2.8, phase 4), and the sealed `member-revoked` (phase 5). A record with either `t` today is
-an unknown `t` and ends the session with `4400`.
+### Guest sessions
+
+A public registry opens with one sealed record at sequence 1:
+
+```json
+{ "t": "guest", "protocol": "ferretry-relay/2", "registryId": "<1–64 characters>", "appSession": "<16 bytes b64url>" }
+```
+
+There is no key, signature, share code or member passkey. The browser proves the publisher against the
+link's fingerprint before sending the record. The Registry mode admits it only while that registry is
+public, stamping a `guest` principal with holder `guest:<registryId>`. Acceptance is the ordinary sealed
+`authenticated` record. A private registry, an unknown registry, an unavailable mode or an admission
+failure gets the same sealed `4403` `unknown device credential`, with the same verification work and
+answer-size class as an unknown device holder. A second credential is `4400`.
+
+The guest reaches only routes declared `member: 'guest'` in the separate member table. It cannot use
+member unlock, passkey, redeem or other member routes, or any main-table route, even a public one.
+A member cannot use guest routes. Every guest request re-reads `credentials:member`; a registry outside
+its standing is the same `404 there is no such registry`. Turning public off ends its live sessions
+with `4403` and stops new reads. Copies already taken stay.
+
+The lease lasts two minutes at most, and the session ends after thirty seconds with no request (each request starts
+the time again). Each carrier keeps its own small pool of guests (relay 2, others 4): a newer guest ends the oldest
+with `4429`, and the carrier is never told a guest is proved, so a direct socket stays unproved and evictable; the upgrade carries no mode, so a direct or tunnel carrier admits it by its ordinary bounds and applies no guest bound there. When a guest's claim arrives, BEFORE the kernel does any guest admission work or seats it, the kernel asks the carrier (`CarrierPeer.guest`): the carrier then checks the address's guest window (an IPv6 /64 is one address) and closes the socket of a guest it refuses, so only a guest is ever refused for a guest budget; otherwise it holds the socket on per-address guest bounds rather than the unproven ones. The guest's upgrade still counts against the address's ordinary per-address allowance, as any arrival does. The carrier-wide eviction at upgrade time runs before that question, so the no-displacement claim covers admission, not the upgrade. The hosted relay worker does not tell a guest from a device (declared gap, [registry](registry.md)). A guest has nothing to sign a renewal with: the daemon sends no
+`renew`, accepts no renewal, and ends the session with sealed `4441` at the lease end. The client opens
+a new guest session. The twelve-hour cap and renewal rules for signed device/member sessions do not
+extend a guest's lease.
+
+**The relay sees for a guest what it sees for a pairing link:** the machine's fingerprint, the person's
+IP address, when they connect and how much is sent. It can tell someone opened the link; it cannot read
+the registry id, what they read or any content inside the sealed channel. Timing and sizes remain visible.
+
+**Reserved, not part of this union yet:** sealed `member-revoked` (phase 5). That record remains an
+unknown `t` and ends the session with `4400`.
 
 **What a relay operator sees of a member** is §10's list: a pre-auth session for fingerprint X at time T
 from IP Y, a handshake, sealed records, a close. It sees **that** a join or a member session happened,
@@ -3688,8 +3683,7 @@ partial one. The operator runbook is
   the daemon booted from, under the barrier grant and pricing writes hold, and applies it **without a
   restart**: on starts a new carrier; off withdraws the published tunnel, stops `cloudflared`, closes the
   dedicated listener and releases the tunnel, and answers only once the release has. Changes are
-  serialised. A document with no `carriers` key gains one holding only the tunnel, which supersedes no
-  legacy `host`, `port` or `relay` key still in the document. `fy daemon tunnel on|off|status` is the host's door to the
+  serialised. `fy daemon tunnel on|off|status` is the host's door to the
   same route, and `fy daemon status` prints its sentence. The contract is
   `packages/protocol/src/lib/tunnel.ts`.
 - **`cloudflared` is a dependency, not a download.** The Nix package names the store's own binary

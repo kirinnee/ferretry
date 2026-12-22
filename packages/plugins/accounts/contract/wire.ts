@@ -41,7 +41,7 @@ export const SignInRuleSuggestionIdSchema = z
 export const SignInRuleRevisionSchema = z.number().int().min(1).max(1_000_000);
 
 /** The sealed name a saved value lives under in the Vault: never the value. */
-export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOTP|EXTRA|CODE|NOTE)_[0-9A-F]{8}$/u);
+export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOTP|EXTRA|CODE|NOTE|SSH)_[0-9A-F]{8}$/u);
 
 export const PhoneApprovalIdSchema = z
   .string()
@@ -53,6 +53,10 @@ export type CopySaveId = z.infer<typeof CopySaveIdSchema>;
 export const SignInStopIdSchema = z
   .string()
   .regex(/^ss_[0-9a-f]{24}$/u, 'a stopped sign-in id is ss_ and 24 hex digits');
+/** A password change request (W4-1b): `pc_` and 24 hex digits. */
+export const PasswordChangeIdSchema = z
+  .string()
+  .regex(/^pc_[0-9a-f]{24}$/u, 'a password change id is pc_ and 24 hex digits');
 /** A device-code request's id: `dc_` and 24 hex digits. */
 export const DeviceCodeIdSchema = z.string().regex(/^dc_[0-9a-f]{24}$/u, 'a device-code id is dc_ and 24 hex digits');
 export const PlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
@@ -188,6 +192,8 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
   }),
   /** A stopped sign-in (W1-17): the machine's window stopped and the owner has one request with a picture. Names its id only. */
   z.strictObject({ kind: z.literal('sign-in-stop'), stop: SignInStopIdSchema }),
+  /** A password change (W4-1b): the owner's one yes. Names its id only. */
+  z.strictObject({ kind: z.literal('password-change'), change: PasswordChangeIdSchema }),
   /** A staged 2FA seed waiting for the owner's passkey (S101): the stage alone, never the account. */
   z.strictObject({ kind: z.literal('two-factor-seed'), stage: TwoFactorStageIdSchema }),
 ]);

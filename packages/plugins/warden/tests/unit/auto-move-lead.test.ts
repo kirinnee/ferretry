@@ -80,10 +80,21 @@ const nowhere = facts({
 
 const job: AgentJob = { pid: 4242, command: 'bun run dev' };
 
+/** The owner approved this one: the approval path carries it out. */
+const approvedProposal: MoveProposal = {
+  sessionId: 's1',
+  from: 'claude-a-wrapper',
+  to: 'claude-b-wrapper',
+  trigger: 'rate_limited',
+  episode: 'r1',
+};
+
 interface Options {
   readonly mask?: (text: string) => Promise<string>;
   readonly facts?: () => Promise<ReturnType<typeof facts>>;
   readonly jobs?: readonly AgentJob[];
+  /** The job read itself fails (port absent, Ferrets error). */
+  readonly jobsError?: Error;
   readonly survivors?: readonly AgentJob[];
   readonly move?: () => Promise<void>;
   readonly resume?: () => Promise<void>;
@@ -107,13 +118,17 @@ function rig(options: Options = {}) {
       ? [{ askId: 'A1', at: new Date(NOW - HOUR).toISOString(), from: 'claude-a-wrapper', trigger: 'rate_limited' }]
       : [];
   const notices: string[] = [];
+  const keys = new Set<string>();
   const agents = new Map([['s1', 'claude-a-wrapper']]);
   let ledger: unknown = options.ledger;
   const service = new WardenAutoMoveService({
     ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => markedPair),
     ownerHold: async () => options.hold,
-    blockingJobs: async () => options.jobs ?? [],
+    blockingJobs: async () => {
+      if (options.jobsError !== undefined) throw options.jobsError;
+      return options.jobs ?? [];
+    },
     stopJobs: async () => ({ stopped: [], survivors: options.survivors ?? [] }),
     move: async (sessionId, request) => {
       await options.move?.();
@@ -148,6 +163,11 @@ function rig(options: Options = {}) {
       },
     },
     notifyOwner: async notice => {
+      // A keyed notice is ONE raise per key, as Asks' keyed raise makes it.
+      if (notice.key !== undefined) {
+        if (keys.has(notice.key)) return;
+        keys.add(notice.key);
+      }
       notices.push(notice.subject);
     },
     emit: async () => undefined,
@@ -318,7 +338,7 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     const r = rig({ approved: true, jobs: [job] });
     await r.service.approve(proposal, config(), NOW, 'A1');
     should(r.told).have.length(1);
-    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)' });
+    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)', approved: true });
   });
 
   it('should hear the owner’s No, once, in the words of the limit', async () => {
@@ -361,6 +381,7 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     should(why(gone.told[0])).eql({
       code: 'refused',
       reason: 'it is no longer on claude-a-wrapper, so it was not moved',
+      approved: true,
     });
     should(done).equal('moved');
     should(moved.told).have.length(0);
@@ -455,6 +476,57 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(r.told[0]?.cause).containEql({ to: 'claude-b-wrapper' });
   });
 
+  it('should say a scheduled move will be checked again, and an approved one needs a new approval', async () => {
+    // Arrange
+    const scheduled = rig({ jobs: [job] });
+    const approved = rig({ approved: true, jobs: [job] });
+
+    // Act
+    const sweep = await scheduled.run([limited()]);
+    await approved.service.approve(approvedProposal, config(), NOW, 'A1');
+
+    // Assert
+    should(sweep.actions[0]?.detail).containEql("The Warden does not stop a ferret's background jobs yet");
+    should(sweep.actions[0]?.detail).containEql('The Warden will check again.');
+    should(sweep.actions[0]?.detail).not.containEql('Approve it again');
+    should(approved.told[0]?.cause).containEql({ why: { code: 'jobs', jobs: 'pid 4242 (bun)', approved: true } });
+  });
+
+  it("should carry on to the move when the job read fails: the move's own gate decides, nobody is told", async () => {
+    // Arrange
+    const scheduled = rig({ jobsError: new Error('pane gone') });
+    const approved = rig({ approved: true, jobsError: new Error('pane gone') });
+
+    // Act
+    const sweep = await scheduled.run([limited()]);
+    const answer = await approved.service.approve(approvedProposal, config(), NOW, 'A1');
+
+    // Assert: the read was advisory, so both reached ports.move and it went through; no hold, no lead report, no refusal.
+    should(scheduled.agents.get('s1')).equal('claude-b-wrapper');
+    should(approved.agents.get('s1')).equal('claude-b-wrapper');
+    should(scheduled.told).eql([]);
+    should(approved.told).eql([]);
+    should(sweep.actions[0]?.detail ?? '').not.containEql('could not be read');
+    should(answer).not.have.property('refused');
+  });
+
+  it("should let the move's own refusal decide when the job read fails", async () => {
+    // Arrange
+    const r = rig({
+      jobsError: new Error('pane gone'),
+      move: async () => {
+        throw new Error('its safety check refused: a tool call is still running');
+      },
+    });
+
+    // Act
+    await r.run([limited()]);
+
+    // Assert: it was the gate's refusal that was reported, not the unreadable read.
+    should(why(r.told[0])).containEql({ code: 'move_refused' });
+    should(r.agents.get('s1')).equal('claude-a-wrapper');
+  });
+
   it('should hear that jobs survived the Warden stopping them', async () => {
     // Arrange
     const r = rig({ jobs: [job], survivors: [job] });
@@ -544,7 +616,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
       resumesItself: true,
     });
     should(why(r.told[0])).eql({ code: 'move_refused', to: 'claude-b-wrapper', reason: 'the pane is busy' });
-    should(r.told[0]?.causeKey).containEql('>claude-b-wrapper:');
+    should(r.told[0]?.causeKey).equal('exhausted|rate_limited|claude-a-wrapper|r' + String(NOW + HOUR));
     should(r.notices).have.length(1);
   });
 

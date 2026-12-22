@@ -79,22 +79,28 @@ test('the theme contract refuses unknown names and values outside the app token 
   }
 });
 
-test('a theme item names a style and a palette by any well-formed pack id, and ignores a top-level key it does not name', () => {
+test('a theme item names a style and a palette by any well-formed pack id and refuses unknown keys', () => {
   const item = { id: 'dusk', label: 'Dusk' };
-  expect(
-    ThemeSchema.parse({ ...item, style: 'some-new-style', palette: 'some-new-palette', base: 'phosphor' }),
-  ).toEqual({
+  expect(ThemeSchema.parse({ ...item, style: 'some-new-style', palette: 'some-new-palette' })).toEqual({
     ...item,
     style: 'some-new-style',
     palette: 'some-new-palette',
     light: {},
     dark: {},
   });
-  // an OLD id reads as the pack it became, on read only
-  expect(ThemeSchema.parse({ ...item, style: 'aqua', palette: 'ma' })).toMatchObject({
-    style: 'lucid',
-    palette: 'vaporwave',
-  });
+  expect(ThemeSchema.safeParse({ ...item, unknown: 'x' }).success).toBe(false);
   expect(ThemeSchema.safeParse({ ...item, style: 'Not An Id' }).success).toBe(false);
   expect(ThemeSchema.safeParse({ ...item, light: { bg: 'url(x)' } }).success).toBe(false);
+});
+
+test('layout navigation accepts only the sides and styles the shell draws', () => {
+  const layout = LayoutSchema.parse(BUILT_IN_LAYOUTS[0]);
+  for (const side of ['top', 'right']) {
+    expect(LayoutSchema.safeParse({ ...layout, nav: { ...layout.nav, side } }).success).toBe(false);
+    expect(LayoutSelectionSchema.safeParse({ overrides: { nav: { side } } }).success).toBe(false);
+    expect(LayoutSelectionSchema.safeParse({ overrides: { phone: { nav: { side } } } }).success).toBe(false);
+  }
+  expect(LayoutSchema.safeParse({ ...layout, nav: { ...layout.nav, style: 'bar' } }).success).toBe(false);
+  expect(LayoutSelectionSchema.safeParse({ overrides: { nav: { style: 'bar' } } }).success).toBe(false);
+  expect(LayoutSelectionSchema.safeParse({ overrides: { phone: { nav: { style: 'bar' } } } }).success).toBe(false);
 });

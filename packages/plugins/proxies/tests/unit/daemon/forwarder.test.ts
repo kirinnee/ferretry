@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { installMemoryNet } from '../support/memory-net.ts';
 import { OwnSecret } from '@ferretry/kernel/contract';
 import { FORWARDER_USER, type MachineSwitch, type ProxyResolution } from '../../../contract/index.ts';
 import { MachineForwarder } from '../../../daemon/lib/forwarder.ts';
 import { FakeSocket } from '../support/fake-socket.ts';
 import { Client, Loopback } from '../support/loopback.ts';
+
+installMemoryNet();
 
 const TOKEN = 'a'.repeat(64);
 const net = new Loopback();
@@ -25,8 +28,8 @@ const resolved = (url: string, scheme: 'http' | 'socks5' = 'http', credentials =
     ...(credentials
       ? {
           credentials: {
-            username: new OwnSecret('PROXY_US1_USER', 'user1'),
-            password: new OwnSecret('PROXY_US1_PASS', 'pass1'),
+            username: new OwnSecret('PROXY_POOL_US1_USER', 'user1'),
+            password: new OwnSecret('PROXY_POOL_US1_PASS', 'pass1'),
           },
         }
       : {}),
@@ -34,7 +37,13 @@ const resolved = (url: string, scheme: 'http' | 'socks5' = 'http', credentials =
 });
 const unusable: ProxyResolution = {
   ok: false,
-  unusable: { name: 'us1', scheme: 'http', url: 'http://127.0.0.1:1', secret: 'PROXY_US1_PASS', why: 'not_configured' },
+  unusable: {
+    name: 'us1',
+    scheme: 'http',
+    url: 'http://127.0.0.1:1',
+    secret: 'PROXY_POOL_US1_PASS',
+    why: 'not_configured',
+  },
 };
 
 async function forwarder(machine: Partial<MachineSwitch>, pool?: ProxyResolution): Promise<MachineForwarder> {
@@ -304,7 +313,7 @@ describe('MachineForwarder: through the proxy', () => {
     const origin = await echoOrigin();
     const stopped = await forwarder({ onDown: 'stop' }, unusable);
     const text = await ask(stopped, connectTo(origin));
-    expect(text).toContain('its secret PROXY_US1_PASS is not usable (not_configured)');
+    expect(text).toContain('its secret PROXY_POOL_US1_PASS is not usable (not_configured)');
     expect(text).toContain('the machine proxy "us1" cannot be used');
     const direct = await forwarder({ onDown: 'direct' }, unusable);
     const client = await Client.open(direct.port);

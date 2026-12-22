@@ -12,10 +12,12 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
-import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
+import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
+import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
+import { costHandler, generationsOf } from './cost.ts';
 
 /**
  * `GET /v1/ferrets/:ferretId/context?scope=pack|self[&fresh=1]`: the Context view's numbers (`contract/context.ts`).
@@ -49,13 +51,25 @@ export function contextHandler(
  */
 export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'launchRecord' | 'summary'>;
+  readonly ferrets: Pick<
+    FerretsApi,
+    'get' | 'list' | 'mayTouch' | 'launchRecord' | 'summary' | 'loginTimeline' | 'resolve'
+  >;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
   /** The machine's last ended packs, the one holding the ferret left out. */
   readonly packs?: (ferret: FerretId) => readonly PackFigures[];
 }): {
   readonly handler: RouteHandler;
+  /** `GET /v1/usage/cost`: the rolling cost of live sessions, from the same cached folds. */
+  readonly cost: RouteHandler;
+  /** Context's one reader of folds: Time takes its cost from the same fold, so both pages show the same number. */
+  readonly reads: FoldReads;
+  /**
+   * The same reader (same events, same launch history, same bite) over a store of its OWN: for a background walk of many
+   * sessions that must not push what somebody is looking at out of the shared cache.
+   */
+  readonly readsOver: (store: FoldStore) => FoldReads;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
@@ -68,15 +82,26 @@ export function buildContext(deps: {
       throw new ApiError(503, 'Conversation offers no per-turn transcript read on this daemon.', 'plugin_unavailable');
     return await conversation.events(ferret, options);
   };
+  // Who each call ran on: the SIGN-IN the ferret started on, then each change (Ferrets' `loginTimeline`: login ids, never the
+  // runtime names a move records, which can share a login or differ from it). A Ferrets that keeps none, or cannot read it,
+  // books its calls to an explicit unknown login; so does a login its history cannot establish.
+  const logins: NonNullable<FoldReadsDeps['logins']> = async ferret => {
+    const timeline = ferrets.loginTimeline === undefined ? undefined : await ferrets.loginTimeline(ferret);
+    if (timeline === undefined) return undefined;
+    return {
+      first: timeline.first,
+      transcripts: timeline.transcripts,
+      launches: timeline.launches,
+      moves: timeline.changes
+        .map(change => ({ at: Date.parse(change.at), to: change.login ?? UNKNOWN_LOGIN }))
+        .filter(move => Number.isFinite(move.at)),
+    };
+  };
   // ONE reader of folds for the view of every caller and for the background reader of session spend: one fold per
   // ferret, so the two can only ever show the same number.
-  const reads = new FoldReads({
-    events,
-    store,
-    nowMs,
-    yieldToLoop,
-    pageBytes: CONTEXT_LIMITS.pageBytes,
-  });
+  const readerOver = (over: FoldStore): FoldReads =>
+    new FoldReads({ events, store: over, logins, nowMs, yieldToLoop, pageBytes: CONTEXT_LIMITS.pageBytes });
+  const reads = readerOver(store);
   const analyzer = new ContextAnalyzer(
     {
       events,
@@ -96,6 +121,9 @@ export function buildContext(deps: {
     },
     reads,
   );
+  // What a cached figure must have been read under: the generation of the ferret's launch evidence now.
+  const generationOf = async (ferret: string): Promise<string | undefined> =>
+    generationKey(await logins(ferret as FerretId));
   const spend = new SessionSpendReader({
     reads,
     list: async () => await ferrets.list(),
@@ -105,6 +133,9 @@ export function buildContext(deps: {
   });
   return {
     handler: contextHandler(analyzer, ferrets),
-    sessionSpend: async sessions => spend.spend(sessions),
+    cost: costHandler(ferrets, spend, nowMs, generationOf),
+    reads,
+    readsOver: readerOver,
+    sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
   };
 }

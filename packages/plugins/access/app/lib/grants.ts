@@ -118,6 +118,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'clone-secrets': 'copy secrets to another machine',
   'loosen-security': 'make this machine ask for your passkey less often',
   'registry-install': 'install something from a shared registry',
+  'publish-registry': 'make a registry public so anyone can read and install it',
   'share-registry': 'share a registry with someone',
   'publish-code': 'Publish or export plugin code from this review',
   'share-link': 'publish one item as a link anyone holding it can install',
@@ -133,8 +134,12 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-sign-in-grant': 'let a ferret sign in',
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
+  'import-accounts': 'save the logins you picked from an export file',
   'relocate-ferret': 'move a ferret to another machine',
   'approve-worker-proxy': 'let a worker hold a proxy sign-in in memory',
+  'reveal-value': 'reveal this one value',
+  'export-accounts': 'export exactly these accounts and included parts',
+  'copy-accounts': 'copy exactly these accounts, and whether their 2FA seeds go, to the one machine shown',
 };
 
 /**

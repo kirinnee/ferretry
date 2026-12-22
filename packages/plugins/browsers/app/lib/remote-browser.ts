@@ -1,21 +1,25 @@
 import { FY_REQUEST_ID_HEADER } from '@ferretry/app';
 import { STEP_UP_REQUIRED_CODE, UNLOCK_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { SOCKET_CLOSES } from '@ferretry/kernel/contract';
-import { BROWSER_MAX_PAGE_ID_LENGTH, BROWSER_VIEWER_QUERY, BrowserStreamHelloSchema } from '../../contract/index.ts';
 import {
-  type BrowserAction,
-  type BrowserActionResult,
-  BrowserActionResultSchema,
-  type BrowserInputEvent,
-  type BrowserPageSummary,
-  type BrowserStatus,
-  BrowserStatusSchema,
+  BROWSER_MAX_PAGE_ID_LENGTH,
+  BROWSER_VIEWER_QUERY,
+  BrowserStreamHelloSchema,
+  BrowserStreamPictureStoppedSchema,
+} from '../../contract/index.ts';
+import type {
+  BrowserAction,
+  BrowserActionResult,
+  BrowserInputEvent,
+  BrowserPageSummary,
+  BrowserStatus,
 } from '../../contract/wire/browser.ts';
 import {
   assembleBrowserStream,
   type BrowserStreamAssembly,
   EMPTY_BROWSER_STREAM_ASSEMBLY,
 } from '../../contract/wire/stream.ts';
+import { browsersApi } from './clients.ts';
 import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, canOpenSocket } from './scope.ts';
 
 /**
@@ -30,6 +34,10 @@ import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, c
 const FRAME_MAGIC = Uint8Array.of(0x46, 0x59, 0x42, 0x46);
 const FRAME_VERSION = 1;
 const FRAME_HEADER_BYTES = 7;
+/** Version 2 adds one byte after the page-id length: the scale the pixels were drawn at, in quarters (the daemon's `envelope.ts`). */
+const SCALED_FRAME_VERSION = 2;
+const SCALED_FRAME_HEADER_BYTES = 8;
+const SCALE_QUARTERS_MAX = 12;
 const MAX_JPEG_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -40,18 +48,16 @@ export interface RemoteBrowserFrame {
   readonly kind: 'tagged';
   readonly pageId: string;
   readonly jpegBytes: ArrayBuffer;
+  /** How many device pixels each CSS pixel of the picture is (1 unless the daemon drew it sharper): the picture is shown at its own size divided by this. */
+  readonly scale: number;
 }
 
 export type RemoteViewportMode = 'responsive' | 'desktop';
 
-/** The route of one session's browser: its status on GET, an action on POST. */
-const SESSION_BROWSER_ROUTES = {
-  status: 'GET /v1/ferrets/:ferretId/browser',
-  act: 'POST /v1/ferrets/:ferretId/browser',
-  stream: 'GET /v1/ferrets/:ferretId/browser/stream',
-} as const;
+/** The stream's route: the one browser route that is a socket, so it is not a row of the table. */
+const SESSION_BROWSER_STREAM = 'GET /v1/ferrets/:ferretId/browser/stream';
 
-const sessionParams = (scope: BrowserSessionScope): Readonly<Record<string, string>> => ({
+const sessionParams = (scope: BrowserSessionScope): { readonly ferretId: string } => ({
   ferretId: scope.sessionId,
 });
 
@@ -79,14 +85,12 @@ class CrossedBrowserAnswerError extends Error {
  * caller can act on it — a slow or crossed response must not publish another
  * session's state.
  */
-const parseBrowserStatus = (scope: BrowserSessionScope, body: unknown): BrowserStatus => {
-  const status = BrowserStatusSchema.parse(body);
+const checkedBrowserStatus = (scope: BrowserSessionScope, status: BrowserStatus): BrowserStatus => {
   if (status.sessionId !== scope.sessionId) throw new CrossedBrowserAnswerError();
   return status;
 };
 
-const parseBrowserActionResult = (scope: BrowserSessionScope, body: unknown): BrowserActionResult => {
-  const result = BrowserActionResultSchema.parse(body);
+const checkedBrowserActionResult = (scope: BrowserSessionScope, result: BrowserActionResult): BrowserActionResult => {
   if (result.status.sessionId !== scope.sessionId) throw new CrossedBrowserAnswerError();
   return result;
 };
@@ -97,14 +101,28 @@ export const fetchRemoteBrowserStatus = async (
   scope: BrowserSessionScope,
 ): Promise<BrowserStatus> => {
   assertScopeDaemon(daemon, scope);
-  return parseBrowserStatus(
+  return checkedBrowserStatus(
     scope,
-    await daemon.client.call(SESSION_BROWSER_ROUTES.status, {
-      params: sessionParams(scope),
-      ...viewerQuery(scope),
-      quiet: true,
-    }),
+    await browsersApi(daemon.client).status({ params: sessionParams(scope), ...viewerQuery(scope), quiet: true }),
   );
+};
+
+/**
+ * The connections whose daemon refused a resize because of its `scale` (a daemon older than this app, whose action schema is strict),
+ * so they are not asked again: until the connection is made afresh, which is a new client.
+ */
+const scaleRefused = new WeakSet<object>();
+
+/** A daemon's `400 invalid_request`: the resize named a width and a height it has always taken, so what it did not take is the `scale`. */
+const refusedScale = (caught: unknown): boolean => {
+  const refused = caught as { readonly status?: unknown; readonly code?: unknown } | null;
+  return refused?.status === 400 && refused.code === 'invalid_request';
+};
+
+/** The daemon asked the browser and the browser could not: the daemon itself was reached, and the caller was allowed. */
+export const refusedByBrowser = (caught: unknown): boolean => {
+  const refused = caught as { readonly status?: unknown; readonly code?: unknown } | null;
+  return refused?.status === 502 && refused.code === 'upstream_failed';
 };
 
 /** Executes one validated browser action through the daemon. */
@@ -114,15 +132,27 @@ export const runRemoteBrowserAction = async (
   action: BrowserAction,
 ): Promise<BrowserActionResult> => {
   assertScopeDaemon(daemon, scope);
-  return parseBrowserActionResult(
-    scope,
-    await daemon.client.call(SESSION_BROWSER_ROUTES.act, {
-      params: sessionParams(scope),
-      ...viewerQuery(scope),
-      body: action,
-      headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() },
-    }),
-  );
+  const act = async (body: BrowserAction): Promise<BrowserActionResult> =>
+    checkedBrowserActionResult(
+      scope,
+      await browsersApi(daemon.client).act({
+        params: sessionParams(scope),
+        ...viewerQuery(scope),
+        body,
+        headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() },
+      }),
+    );
+  if (action.action !== 'resize' || action.scale === undefined) return await act(action);
+  // A sharper picture is a nicety: a daemon that does not know it must still resize the page, so the phone is not left at the wrong size.
+  const { scale: _scale, ...plain } = action;
+  if (scaleRefused.has(daemon.client)) return await act(plain);
+  try {
+    return await act(action);
+  } catch (caught) {
+    if (!refusedScale(caught)) throw caught;
+    scaleRefused.add(daemon.client);
+    return await act(plain);
+  }
 };
 
 /**
@@ -230,10 +260,15 @@ class RemoteBrowserStreamSocket implements RemoteBrowserSocket {
 
   receive(frame: string | Uint8Array): void {
     if (this.readyState === SOCKET_CLOSED) return;
-    // The display is server-to-client bytes, but for one text frame: the daemon saying which screen this stream is.
-    // Anything else in text is a shape this stream does not have.
+    // The display is server-to-client bytes, but for two text frames: the daemon saying which screen this stream is, and that the page's
+    // picture stopped, which is the viewer's to show. Anything else in text is a shape this stream does not have.
     if (typeof frame === 'string') {
-      this.#hello(frame);
+      if (stoppedRemotePicture(frame) === undefined) {
+        this.#hello(frame);
+        return;
+      }
+      this.opened();
+      this.#emit('message', new MessageEvent('message', { data: frame }));
       return;
     }
     this.opened();
@@ -324,7 +359,7 @@ export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (daemon, s
   }
   try {
     socket.attach(
-      daemon.client.socket(SESSION_BROWSER_ROUTES.stream, sessionParams(scope), {
+      daemon.client.socket(SESSION_BROWSER_STREAM, sessionParams(scope), {
         ...options,
         onOpen: () => socket.opened(),
         onFrame: frame => socket.receive(frame),
@@ -346,6 +381,16 @@ export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (daemon, s
   return socket;
 };
 
+/** The page a text frame says has no live picture any more; `undefined` for any other text. */
+export const stoppedRemotePicture = (text: string): string | undefined => {
+  try {
+    const parsed = BrowserStreamPictureStoppedSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data.pictureStopped : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Decodes the daemon's atomic page-id/JPEG frame envelope, failing closed on
  * everything else.
@@ -360,21 +405,26 @@ export const decodeRemoteBrowserFrame = (message: ArrayBuffer): RemoteBrowserFra
   const bytes = new Uint8Array(message);
   if (bytes.byteLength < FRAME_HEADER_BYTES) return null;
   if (!FRAME_MAGIC.every((value, index) => bytes[index] === value)) return null;
-  if (bytes[4] !== FRAME_VERSION) return null;
+  const scaled = bytes[4] === SCALED_FRAME_VERSION;
+  if (bytes[4] !== FRAME_VERSION && !scaled) return null;
+  const headerBytes = scaled ? SCALED_FRAME_HEADER_BYTES : FRAME_HEADER_BYTES;
+  if (bytes.byteLength < headerBytes) return null;
+  const quarters = scaled ? (bytes[7] ?? 0) : 4;
+  if (quarters < 4 || quarters > SCALE_QUARTERS_MAX) return null;
   const pageIdBytes = new DataView(message).getUint16(5, false);
   if (pageIdBytes === 0 || pageIdBytes > BROWSER_MAX_PAGE_ID_LENGTH * 4) return null;
-  const jpegOffset = FRAME_HEADER_BYTES + pageIdBytes;
+  const jpegOffset = headerBytes + pageIdBytes;
   const jpegLength = bytes.byteLength - jpegOffset;
   if (jpegLength <= 0 || jpegLength > MAX_JPEG_BYTES) return null;
   try {
-    const id = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(FRAME_HEADER_BYTES, jpegOffset));
+    const id = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(headerBytes, jpegOffset));
     if (
       id.length === 0 ||
       id.length > BROWSER_MAX_PAGE_ID_LENGTH ||
       new TextEncoder().encode(id).byteLength !== pageIdBytes
     )
       return null;
-    return { kind: 'tagged', pageId: id, jpegBytes: message.slice(jpegOffset) };
+    return { kind: 'tagged', pageId: id, jpegBytes: message.slice(jpegOffset), scale: quarters / 4 };
   } catch {
     return null;
   }
@@ -392,6 +442,20 @@ export const remoteViewportForContainer = (
     height: Math.max(240, Math.min(1200, Math.round(height))),
   };
 };
+
+/**
+ * The sharpest a screen asks for. The contract allows 3, but measured on a server at 390x700 (the pull request has the table)
+ * a 3x frame of a text page is 261 KB against 148 KB at 2x, arrives at about 12 frames a second against 15, and takes more of
+ * the CPU, for a picture only 1.5 times finer than 2x: a 3x phone shows a 2x frame a little soft and the page stays quick.
+ */
+const REMOTE_MAX_DEVICE_SCALE = 2;
+
+/**
+ * The scale a watching screen asks the browser to draw at: its own device pixel ratio, in quarters, from 1 to
+ * {@link REMOTE_MAX_DEVICE_SCALE}; the daemon lowers it further to the contract's pixel cap. A ratio that is not a number asks for 1.
+ */
+export const remoteScaleForDevice = (ratio: number): number =>
+  Number.isFinite(ratio) ? Math.min(REMOTE_MAX_DEVICE_SCALE, Math.max(1, Math.round(ratio * 4) / 4)) : 1;
 
 export const remoteCanvasPoint = (
   rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },

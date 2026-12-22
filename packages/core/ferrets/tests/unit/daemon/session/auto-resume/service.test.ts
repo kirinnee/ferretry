@@ -1,7 +1,11 @@
 import { describe, it } from 'bun:test';
 import type { AutoResumeSummary } from '../../../../../daemon/lib/protocol/auto-resume.ts';
 import should from 'should';
-import { NoLongerOwed } from '../../../../../daemon/lib/session/auto-resume/policy.ts';
+import {
+  AnswerLost,
+  LOST_ANSWER_RETRY_MS,
+  NoLongerOwed,
+} from '../../../../../daemon/lib/session/auto-resume/policy.ts';
 import { AutoResumeService } from '../../../../../daemon/lib/session/auto-resume/service.ts';
 import {
   type AutoResumeCandidate,
@@ -460,5 +464,83 @@ describe('auto-resume service', () => {
     const actual = await h.service().run();
 
     should(actual?.resumed).equal(1);
+  });
+});
+
+describe('a ferret whose runtime answer was lost', () => {
+  /** Two workers, and a wait that lasts until the test ends it. */
+  const world = (lostFor: (id: string, ask: number) => boolean) => {
+    const h = new Harness();
+    const asked: string[] = [];
+    const waits: { readonly ms: number; readonly over: () => void; readonly fail: () => void }[] = [];
+    const ports: AutoResumePorts = {
+      ...h.ports(),
+      availability: {
+        unavailable: async id => {
+          asked.push(id);
+          if (lostFor(id, asked.filter(seen => seen === id).length)) throw new AnswerLost('no answer');
+          return undefined;
+        },
+      },
+      sleep: (ms, signal) =>
+        LOST_ANSWER_RETRY_MS.includes(ms)
+          ? new Promise((over, fail) => {
+              waits.push({ ms, over, fail: () => fail(new Error('stopped')) });
+              signal?.addEventListener('abort', () => over(), { once: true });
+            })
+          : Promise.resolve(),
+    };
+    const owe = (...ids: string[]): void => {
+      h.ledger = ids.map(id => candidate(id));
+      for (const id of ids) h.fail(id);
+    };
+    /** Runs until `done` holds: the pass is promise chains only, so a turn of the loop runs whatever is ready. */
+    const until = async (done: () => boolean): Promise<void> => {
+      for (let turn = 0; turn < 1_000 && !done(); turn += 1) await new Promise(resolve => setImmediate(resolve));
+      should(done()).equal(true);
+    };
+    return { h, asked, waits, owe, until, service: new AutoResumeService(ports, { ...SETTINGS, staggerMs: 0 }) };
+  };
+
+  it('should wait outside the worker slots: both slots lost, and the ferrets behind them still start', async () => {
+    const w = world((id, ask) => id.startsWith('lost') && ask === 1);
+    w.owe('lost-1', 'lost-2', 'b', 'c');
+
+    const pass = w.service.run();
+    await w.until(() => w.h.resumed.length === 2);
+
+    // Nobody has ended a wait yet: a wait inside a slot would have left b and c down.
+    should(w.h.resumed.map(one => one.id).sort()).deepEqual(['b', 'c']);
+    should(w.waits.map(wait => wait.ms)).deepEqual([LOST_ANSWER_RETRY_MS[0], LOST_ANSWER_RETRY_MS[0]]);
+    for (const wait of w.waits) wait.over();
+    await pass;
+    should(w.h.resumed.map(one => one.id).sort()).deepEqual(['b', 'c', 'lost-1', 'lost-2']);
+  });
+
+  it('should ask three times in all, then skip it with the reason', async () => {
+    const w = world(() => true);
+    w.owe('a');
+    const pass = w.service.run();
+    for (let ask = 1; ask <= LOST_ANSWER_RETRY_MS.length; ask += 1) {
+      await w.until(() => w.waits.length === ask);
+      w.waits[ask - 1]?.over();
+    }
+    const summary = await pass;
+    should(w.asked).deepEqual(['a', 'a', 'a']);
+    should(w.waits.map(wait => wait.ms)).deepEqual([...LOST_ANSWER_RETRY_MS]);
+    should(w.h.resumed).deepEqual([]);
+    should(JSON.stringify(summary)).containEql('no answer');
+  });
+
+  it('should end the pass on a stop while one waits, resuming it no more', async () => {
+    const w = world(() => true);
+    w.owe('a');
+    const stop = new AbortController();
+    const pass = w.service.run(stop.signal);
+    await w.until(() => w.waits.length === 1);
+    stop.abort();
+    await pass;
+    should(w.asked).deepEqual(['a']);
+    should(w.h.resumed).deepEqual([]);
   });
 });

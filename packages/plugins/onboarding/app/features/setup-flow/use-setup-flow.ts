@@ -29,11 +29,11 @@ import { daemonOfClient, useEveryDaemon } from '@ferretry/app';
 import { readPress } from '@ferretry/app/ui';
 import { forgetSetupScanAhead, readSetupScanAhead } from './machine-scan.ts';
 import { type RuntimesRead, useRuntimesRead, withRuntimesRead } from './runtimes-made.ts';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import type { StepSegmentMemory } from '@ferretry/kernel/contract';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { StepState } from '../../../contract/index.ts';
+import { isUnknownStep, OnboardingEndpoints, type StepState } from '../../../contract/index.ts';
 import {
   flattenFlow,
   type Flow,
@@ -45,7 +45,6 @@ import {
   recordClientStep,
   unaskedSteps,
 } from '../../lib/index.ts';
-import { onboardingScreen } from '../../onboarding-screen.ts';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater, rememberLater } from './client-later.ts';
 import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
@@ -263,8 +262,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     const read = async (): Promise<void> => {
       const landed = new Map<string, PairedDaemon>();
       const start = (row: (typeof rows)[number]): Promise<void> =>
-        onboardingScreen(row.client)
-          .load(row.daemon === target ? press : {})
+        endpointsClient(OnboardingEndpoints, row.client)
+          .view(row.daemon === target ? press : {})
           .then(view => {
             landed.set(row.daemon, {
               id: row.daemon,
@@ -350,8 +349,10 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
         }
         lane.queued = undefined;
         lane.inFlight = true;
-        void onboardingScreen(client)
-          .answer(step.plugin, step.id, { state: intent })
+        void endpointsClient(OnboardingEndpoints, client)
+          .answer({ params: { plugin: step.plugin, stepId: step.id }, body: { state: intent } })
+          // A step the daemon no longer knows (its plugin was turned off meanwhile) is as answered as it will ever be.
+          .catch((error: unknown) => (isUnknownStep(error) ? undefined : Promise.reject(error)))
           .then(
             () => {
               if (mine !== lanes.current) return;

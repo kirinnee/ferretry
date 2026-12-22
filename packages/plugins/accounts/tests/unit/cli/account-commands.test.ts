@@ -29,6 +29,10 @@ function rig(fail?: Error) {
       'edit',
       'rename',
       'generate',
+      'changePassword',
+      'changeUrl',
+      'promotePending',
+      'discardPending',
       'remove',
       'merge',
       'apart',
@@ -36,6 +40,7 @@ function rig(fail?: Error) {
       'hint',
       'defaultSet',
       'defaultRemove',
+      'importFile',
     ]),
     signIns: group('signIns', [
       'list',
@@ -90,6 +95,7 @@ describe('fy account verbs', () => {
     await run(verbs, 'account hint', ['github.com'], { json: true });
     await run(verbs, 'account default set', ['github.com', 'GITHUB_WORK'], { project: 'ferretry' });
     await run(verbs, 'account default rm', ['github.com'], { folder: '~/scratch' });
+    await run(verbs, 'account import', ['export.csv']);
 
     should(reached.map(entry => entry[0])).eql([
       'accounts.list',
@@ -103,6 +109,7 @@ describe('fy account verbs', () => {
       'accounts.hint',
       'accounts.defaultSet',
       'accounts.defaultRemove',
+      'accounts.importFile',
     ]);
     should(reached[0]?.[1]).eql({ json: true });
     should(reached[1]?.[1]).equal('SUDO_KIRIN_BOX');
@@ -142,6 +149,20 @@ describe('fy account verbs', () => {
     should(reached).eql([
       ['accounts.generate', 'GITHUB_WORK', { words: true, separator: '.', length: '5', yes: true }],
       ['accounts.generate', 'GITHUB_WORK', { maxlength: '12', rules: 'required: digit' }],
+    ]);
+  });
+
+  it('W4-1b should reach the change verbs with the account and their flags', async () => {
+    const { reached, verbs } = rig();
+    await run(verbs, 'account password change', ['GITHUB_WORK'], { ferret: 'lizzette', site: 'github.com', yes: true });
+    await run(verbs, 'account password change-url', ['GITHUB_WORK', 'https://github.com/x']);
+    await run(verbs, 'account password promote', ['GITHUB_WORK'], { yes: true });
+    await run(verbs, 'account password discard', ['GITHUB_WORK'], { yes: true });
+    should(reached).eql([
+      ['accounts.changePassword', 'GITHUB_WORK', { ferret: 'lizzette', site: 'github.com', yes: true }],
+      ['accounts.changeUrl', 'GITHUB_WORK', 'https://github.com/x'],
+      ['accounts.promotePending', 'GITHUB_WORK', { yes: true }],
+      ['accounts.discardPending', 'GITHUB_WORK', { yes: true }],
     ]);
   });
 
@@ -243,7 +264,10 @@ describe('fy account verbs', () => {
 
   it('should declare exactly the verbs the manifest declares under fy account', () => {
     const { verbs } = rig();
-    const declared = manifest.actions.cli.map(verb => verb.verb as string).filter(verb => verb.startsWith('account '));
+    // `account run` is the registry verb (W3-3a, cli/lib/registry-run.ts), not these controllers'.
+    const declared = manifest.actions.cli
+      .map(verb => verb.verb as string)
+      .filter(verb => verb.startsWith('account ') && !['account run'].includes(verb));
     should([...declared].sort()).eql(Object.keys(verbs).sort());
   });
 });

@@ -22,6 +22,7 @@ import {
   ProfileSecrets,
   SealedDocumentsPort,
   SecretResolverPort,
+  SecretCloneParts,
   SecretScopes,
   SecretsChanged,
   VaultConfigFile,
@@ -116,6 +117,17 @@ export default definePlugin({
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
+      }),
+      route('POST /v1/secrets/reveal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('secrets', 'configure', { boundProof: true }),
+        noStore: true,
+        audit: { skip: 'the reveal service records names, scope and outcome only' },
+        guard: {
+          none: 'the governed owner receives one value after its subject-bound passkey; every other caller is refused',
+        },
+        naturallyIdempotent: 'every reveal requires a fresh one-use passkey; no response or receipt is retained',
       }),
       route('GET /v1/secrets', {
         minimum: 'operator',
@@ -346,6 +358,7 @@ export default definePlugin({
       { hook: RedactionSources },
       { hook: ProfileSecrets },
       { hook: SecretScopes },
+      { hook: SecretCloneParts },
     ],
   },
 });

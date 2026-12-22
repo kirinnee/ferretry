@@ -31,7 +31,13 @@ export const waitsOf = (task: Task, index: BoardIndex): readonly Wait[] => [
         ...(index.isLocal(dependency.task) ? { on: dependency.task.id } : {}),
       }),
     ),
-  ...openNonCardBlocks(task).map((block): Wait => ({ kind: block.kind, note: block.note })),
+  ...openNonCardBlocks(task).map(
+    (block): Wait => ({
+      // Spec approval is stored as a decision block, but is ordinary approval progress on the topic.
+      kind: block.kind === 'decision' && block.freedBy === 'spec-approval' ? 'approval' : block.kind,
+      note: block.note,
+    }),
+  ),
 ];
 
 export interface TopicDrawing {

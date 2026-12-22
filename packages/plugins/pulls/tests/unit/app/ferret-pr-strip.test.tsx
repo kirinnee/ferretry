@@ -4,7 +4,7 @@ import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { createPanel } from '../../../app/features/ferret-pr/screen.tsx';
 import { FerretPrStrip } from '../../../app/features/ferret-pr/strip.tsx';
-import type { FerretPullClient } from '../../../app/features/ferret-pr/use-ferret-pull.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import type { FerretPull } from '../../../contract/index.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
@@ -139,15 +139,15 @@ function daemon(first: FerretPull) {
   let answer = first;
   const reads: unknown[] = [];
   const wake: Array<(change: { project: string }) => void> = [];
-  const client: FerretPullClient = {
+  const client: PullsClient = {
     call: (async (route: string, init: unknown) => {
       reads.push({ route, init });
       return answer;
-    }) as FerretPullClient['call'],
+    }) as PullsClient['call'],
     subscribe: ((_event: unknown, listener: (change: { project: string }) => void) => {
       wake.push(listener);
       return () => undefined;
-    }) as NonNullable<FerretPullClient['subscribe']>,
+    }) as NonNullable<PullsClient['subscribe']>,
   };
   return {
     client,
@@ -163,7 +163,7 @@ function daemon(first: FerretPull) {
 }
 
 describe('the panel above the composer', () => {
-  const Panel = (client: FerretPullClient) => {
+  const Panel = (client: PullsClient) => {
     const Component = createPanel(client) as unknown as (props: { readonly subject: string }) => ReactNode;
     return (
       <RouterProvider>

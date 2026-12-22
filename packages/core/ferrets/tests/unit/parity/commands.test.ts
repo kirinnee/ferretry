@@ -251,6 +251,8 @@ describe('commands parity', () => {
         { route: 'GET /v1/ferrets/:ferretId/live', init: { params: { ferretId: 'lead' }, quiet: true } },
         // Piece 39: the detail block also reads the ferret's last start/stop causes (quiet, like the live read).
         { route: 'GET /v1/ferrets/:ferretId/causes', init: { params: { ferretId: 'lead' }, quiet: true } },
+        // U-COST: and what it has spent lately (Usage's estimate), quiet, and silent when Usage cannot answer.
+        { route: 'GET /v1/usage/cost', init: { query: { under: 'lead' }, quiet: true } },
       ]);
       expect(one.out.join('\n')).toContain('wren');
       const json = run({ answers: { [FERRET_ROUTES.get]: lead } });
@@ -266,6 +268,7 @@ describe('commands parity', () => {
       expect(await tree.verb('status [id]', ['wren'], { subtree: true })).toBe(0);
       expect(tree.calls).toEqual([
         { route: 'GET /v1/ferrets/:ferretId/subtree', init: { params: { ferretId: 'wren' } } },
+        { route: 'GET /v1/usage/cost', init: { query: { under: 'lead' }, quiet: true } },
       ]);
       expect(tree.out.join('\n')).toContain('fern');
       // The shell cannot know `--subtree` is a switch, so `fy status --subtree wren` arrives as the option VALUE `wren`.
@@ -273,6 +276,7 @@ describe('commands parity', () => {
       expect(await spaced.verb('status [id]', [], { subtree: 'wren' })).toBe(0);
       expect(spaced.calls).toEqual([
         { route: 'GET /v1/ferrets/:ferretId/subtree', init: { params: { ferretId: 'wren' } } },
+        { route: 'GET /v1/usage/cost', init: { query: { under: 'lead' }, quiet: true } },
       ]);
       const none = run();
       expect(await none.verb('status [id]')).toBe(2);

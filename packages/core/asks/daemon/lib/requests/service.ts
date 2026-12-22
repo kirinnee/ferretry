@@ -158,7 +158,7 @@ export class RequestsService {
         (receipt === undefined ? undefined : await this.#topicOfReceipt(receipt.result)) ??
         (await this.#topicOf(caller, parsed, requestId));
       const agenda = this.#agendaOf(parsed, topic);
-      return (await this.#createLocked(caller, agenda, meta, undefined, parsed.waiting)) as RequestRaised;
+      return (await this.#createLocked(caller, agenda, meta, parsed.raiseKey, parsed.waiting)) as RequestRaised;
     });
   }
 

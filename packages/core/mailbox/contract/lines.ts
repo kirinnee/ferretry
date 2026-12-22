@@ -165,7 +165,7 @@ export const SendLineSchema = z.strictObject({
   queueProof: z.enum(['transcript', 'pane']).optional(),
   attempt: PositiveInteger.optional(),
   attemptAt: InstantSchema.optional(),
-  /** A person's Retry of an update-unconfirmed send: no transcript input before this instant is proof of delivery. */
+  /** A repair of text the harness took back: only a transcript input at or after this Enter proves delivery. */
   evidenceNotBefore: InstantSchema.optional(),
   deadlineAt: InstantSchema.optional(),
   retryable: z.boolean().optional(),

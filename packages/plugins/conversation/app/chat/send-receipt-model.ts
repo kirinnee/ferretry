@@ -17,8 +17,9 @@
  * after it in the loaded transcript — the agent has demonstrably handled the turn that carried it.
  */
 
+import { NOT_SURE_SENT, NOT_SURE_SENT_INLINE } from '../../contract/send-words.ts';
 import type { SendReceiptKind } from '@ferretry/app';
-import { isStuckSend, isUpdateUnconfirmed, sendBadge } from './send-badge.ts';
+import { isStuckSend, sendBadge } from './send-badge.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import { isSessionEndedTimeout, type LedgerSendRecord } from './send-ledger.ts';
 
@@ -33,12 +34,6 @@ export interface SendReceipt {
   readonly detail: string;
   /** A small word beside the mark, only for a state that needs the reader. */
   readonly chip?: string;
-  /**
-   * A plain sentence drawn under the message, always visible: the update marked this send, whatever else it is. It is
-   * the row's own context ("taken back …") followed by the migration sentence; a held marked row says it will not be sent. A chip and a mark
-   * cannot carry "go and look" for a message that may or may not have arrived.
-   */
-  readonly note?: string;
 }
 
 const ANSWERED_DETAIL = 'the agent has replied since this message arrived';
@@ -95,11 +90,11 @@ const queueReceipt = (record: LedgerSendRecord, detail: string): SendReceipt | u
     case 'unconfirmed':
       return record.fate === 'cancelled' || record.fate === 'delivered'
         ? undefined
-        : { kind: 'unconfirmed', name: 'Unconfirmed', detail, chip: 'unconfirmed' };
+        : { kind: 'unconfirmed', name: NOT_SURE_SENT, detail, chip: NOT_SURE_SENT_INLINE };
     case 'failed':
       if (record.fate === 'cancelled' || record.fate === 'delivered') return undefined;
       return record.fate === 'unaccounted'
-        ? { kind: 'unconfirmed', name: 'Unconfirmed', detail, chip: 'unconfirmed' }
+        ? { kind: 'unconfirmed', name: NOT_SURE_SENT, detail, chip: NOT_SURE_SENT_INLINE }
         : { kind: 'failed', name: 'Failed', detail, chip: 'failed' };
     default:
       return undefined;
@@ -117,26 +112,17 @@ const queueReceipt = (record: LedgerSendRecord, detail: string): SendReceipt | u
  * | `queued` (in the agent's queue)     | `queued`      | one grey tick   | —               |
  * | `delivered`                         | `delivered`   | two grey ticks  | —               |
  * | `delivered` + a reply after it      | `answered`    | two accent ticks| —               |
- * | `unaccounted`                       | `unconfirmed` | faint question  | "unconfirmed"   |
+ * | `unaccounted`                       | `unconfirmed` | faint question  | "not sure it arrived" |
  * | `timed_out`                         | `failed`      | small red !     | "not delivered" |
  * | `accepted`/`queued` + typed     | `typed`       | pencil          | "typed, not sent" |
  * | `cancelled`                       | `cancelled`   | struck circle   | "cancelled"     |
  * | queue `queued` / `typing`            | `queued`      | one grey tick   | —               |
  * | queue `read`                        | `read`        | three accent ticks | —            |
  * | queue `failed`                      | `failed`      | small red !     | "failed"        |
- * | queue `unconfirmed`                 | `unconfirmed` | faint question  | "unconfirmed"   |
+ * | queue `unconfirmed`                 | `unconfirmed` | faint question  | "not sure it arrived" |
  * | open, ledger unread (`unread`)     | `unconfirmed` | faint question  | "status unknown" |
  */
 export const sendReceipt = (record: LedgerSendRecord, answered = false): SendReceipt => {
-  const receipt = receiptOf(record, answered);
-  if (!isUpdateUnconfirmed(record)) return receipt;
-  // The note is the row's whole claim in words — its own context AND the migration sentence — so it is drawn in
-  // full. It already says "unconfirmed", so the grey chip that said the same is dropped.
-  const { chip, ...rest } = receipt;
-  return { ...(receipt.kind === 'unconfirmed' || chip === undefined ? rest : receipt), note: sendBadge(record).detail };
-};
-
-const receiptOf = (record: LedgerSendRecord, answered: boolean): SendReceipt => {
   const { detail } = sendBadge(record);
   const saved = outboxReceipt(record, detail);
   if (saved !== undefined) return saved;
@@ -153,10 +139,10 @@ const receiptOf = (record: LedgerSendRecord, answered: boolean): SendReceipt => 
       return { kind: 'cancelled', name: 'Cancelled', detail, chip: 'cancelled' };
     case 'timed_out':
       if (isSessionEndedTimeout(record))
-        return { kind: 'unconfirmed', name: 'Unconfirmed', detail, chip: 'unconfirmed' };
+        return { kind: 'unconfirmed', name: NOT_SURE_SENT, detail, chip: NOT_SURE_SENT_INLINE };
       return { kind: 'failed', name: 'Not delivered', detail, chip: 'not delivered' };
     case 'unaccounted':
-      return { kind: 'unconfirmed', name: 'Unconfirmed', detail, chip: 'unconfirmed' };
+      return { kind: 'unconfirmed', name: NOT_SURE_SENT, detail, chip: NOT_SURE_SENT_INLINE };
     default:
       if (record.unread !== undefined)
         return { kind: 'unconfirmed', name: 'Status unknown', detail, chip: 'status unknown' };
@@ -209,7 +195,12 @@ export const RECEIPT_LEGEND: readonly ReceiptLegendRow[] = [
     name: 'Read',
     meaning: 'Four ticks: the agent took a turn on it, and its transcript shows it as a message from you.',
   },
-  { kind: 'unconfirmed', name: 'Unconfirmed', meaning: 'It could not be proven either way.' },
+  {
+    kind: 'unconfirmed',
+    name: NOT_SURE_SENT,
+    meaning:
+      'It could not be proven either way. It turns to delivered by itself if the agent shows it; Send again is offered on the message.',
+  },
   { kind: 'failed', name: 'Not delivered', meaning: 'It never arrived. Retry is offered on the message.' },
   {
     kind: 'cancelled',

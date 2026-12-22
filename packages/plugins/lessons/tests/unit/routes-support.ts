@@ -1,5 +1,5 @@
 import type { ApiRequest, ApiResponse, CallContext } from '@ferretry/kernel/contract';
-import { ApiError, queryFrom } from '@ferretry/kernel/contract';
+import { ApiError, BodyTooLargeError, queryFrom } from '@ferretry/kernel/contract';
 import type { AuthenticatedCredential, CallerGovernance } from '@ferretry/core-gate/contract';
 import type { GrantRefusal } from '@ferretry/core-gate/contract';
 import type { RunManifest } from '../../contract/index.ts';
@@ -146,7 +146,10 @@ function requestOf(input: Call): ApiRequest {
     query: queryFrom(input.query ?? []),
     headers: new Map([['content-type', ['application/json']]]),
     arrival: {} as never,
-    text: async () => body,
+    text: async (limit: number) => {
+      if (Buffer.byteLength(body) > limit) throw new BodyTooLargeError(limit);
+      return body;
+    },
   } as unknown as ApiRequest;
 }
 

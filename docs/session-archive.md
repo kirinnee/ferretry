@@ -125,8 +125,22 @@ Three facts were derived from the live list, and would have changed silently whe
 - **Callsigns.** A name is held for five days after its session ends. The lineage index keeps the configuration times that
   hold is measured from, so an archived session keeps its name for the same five days and `fy send <name>` never meets
   a second session of that name.
-- **Analytics.** Ingestion forgets a stored row whose session is not in its candidate list. Archived sessions are named to
-  it, so the rows ingested when they ended stay; one that was never ingested (the store was rebuilt) is read on demand.
+- **Analytics.** Ingestion forgets a stored row only when the ferret's folder is really gone. Ferrets names the archived
+  ones to Usage (`archivedFerrets()` on the insights port: ids only, newest archived first, from the lineage index in memory, no
+  disk walk), so the rows ingested when they ended stay. A stored row whose ferret is in neither the live list nor the archive is
+  not simply dropped: Usage asks Ferrets (`foldersGone(ids)`, only for the ids about to go) and a row goes when the answer is a
+  finished purge, or an id this machine never held. A ferret whose record could not be loaded at boot is in neither list while its
+  folder is there, so its row stays. While the lineage index is still loading, or could not be read, both answers are `undefined`
+  ("not known", never "nobody") and a pass deletes nothing. Each pass reads the live list FIRST and the archived list after, so a
+  ferret archived between the two is in at least one. An archived session with no proven row (the store was rebuilt, an older
+  daemon swept it, or its transcript could not be read when it was brought back) is read on demand from its own documents and its
+  transcript, newest first, **48 a pass** (`ARCHIVED_READS_PER_PASS`; one pass a minute while any are owed, so 10,000 archived
+  ferrets take about 3.5 hours; the never-read go first and only they ask for the next pass in a minute). One read without a
+  proven row (nothing came back, the gate refused it, or its transcript was refused) is asked again after 15 minutes, as a live
+  session's is, with only what is left of the 48 after the never-read ones; after three such reads in a row it waits a day. Rows are keyed by session id, so a session brought back is
+  never counted twice. A **revive** is not a deletion of history: while it runs it is no ended session, so its row is dropped as
+  before, and the next pass writes it again when it ends for real. A row stored with "no price" for its model stays so: a stored,
+  proven row is never read again, so a price added later than the archive does not reach it.
 - **Session credentials** do not resolve for an archived session, because an archived ferret is a STOPPED one and a
   stopped ferret's token authenticates nobody (`bearers:ferret`). The archive itself cuts nothing: the token directory
   is not touched, and a resume issues the ferret a fresh credential.

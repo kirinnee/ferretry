@@ -42,10 +42,22 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { findFlagSecrets, looksSecret, rawTextHoldsSecret, unnamedSecretRanges } from '@ferretry/std/credential-words';
 import { WITHHELD_LINE } from '../../../daemon/lib/service/catalog.ts';
-import { redactTodayText } from './redact-today.ts';
+import { redactTodayText as readToday } from './redact-today.ts';
 import { referenceRedactText } from './redact-reference.ts';
 import { privateKeyShapes } from './redact-private-keys.ts';
-import { HIDDEN, shownFor } from './redact-support.ts';
+import { FULL_RUN } from '../../support/blocking-sample.ts';
+import { HIDDEN, shownForOnce as shownFor } from './redact-support.ts';
+
+/** Today's rule read once per text: the same text is read by the oracle, by the tightened count and by the second test. */
+const TODAYS = new Map<string, ReturnType<typeof readToday>>();
+function redactTodayText(text: string): ReturnType<typeof readToday> {
+  const known = TODAYS.get(text);
+  if (known !== undefined) return known;
+  if (TODAYS.size >= 200_000) TODAYS.clear();
+  const read = readToday(text);
+  TODAYS.set(text, read);
+  return read;
+}
 
 const SECRET_VALUES = [
   'hunter2hunter2xyz',
@@ -636,7 +648,9 @@ function referenceLeaks(shape: (next: () => number) => string, seed: number, cas
 
 // A review can re-run either with another seed and a larger count: `REDACT_FUZZ_SEED=7 REDACT_FUZZ_CASES=100000`.
 const SEED = Number(process.env.REDACT_FUZZ_SEED ?? 0x5eed);
-const CASES = Number(process.env.REDACT_FUZZ_CASES ?? 20_000);
+// The blocking run reads the first 2,000 texts of each sequence (the same seed, so a prefix of the full run); `FY_TEST_FULL=1` reads 20,000.
+const FULL_CASES = 20_000;
+const CASES = Number(process.env.REDACT_FUZZ_CASES ?? (FULL_RUN ? FULL_CASES : FULL_CASES / 10));
 // A run takes a few seconds per 20,000 texts, past bun's 5 s per-test default at a larger count: each run is given
 // a minute per 20,000, so a review at `REDACT_FUZZ_CASES=100000` never reads a timeout as a breach.
 const FUZZ_TIMEOUT = Math.max(60_000, Math.ceil(CASES / 20_000) * 60_000);
@@ -775,16 +789,16 @@ describe('component text redaction never hides less than today', () => {
 
 describe('redactText never hides less than the text rules of 4.291.5', () => {
   it(
-    'S26 should hide every secret value the reference hid, over 20,000 generated structured texts',
+    'S26 should hide every secret value the reference hid, over generated structured texts (20,000 when FY_TEST_FULL=1)',
     () => {
-      should(CASES).be.aboveOrEqual(20_000);
+      should(CASES).be.aboveOrEqual(FULL_RUN ? FULL_CASES : FULL_CASES / 10);
       should(referenceLeaks(generate, SEED, CASES)).deepEqual([]);
     },
     FUZZ_TIMEOUT,
   );
 
   it(
-    'S26 should hide every secret value the reference hid, over 20,000 generated texts with no structure',
+    'S26 should hide every secret value the reference hid, over generated texts with no structure (20,000 when FY_TEST_FULL=1)',
     () => {
       should(referenceLeaks(soup, SEED ^ 0x50f7, CASES)).deepEqual([]);
     },

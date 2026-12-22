@@ -77,14 +77,14 @@ for (const failedRecheck of [false, true])
       unblock();
       await recoverB(r);
       expect((await r.ledger.status('a'))?.state).toBe('awaiting-proof');
-      const group = r.store.putGroup.bind(r.store);
+      const put = r.store.put.bind(r.store);
       let fail = failedRecheck;
-      r.store.putGroup = async (...args) => {
-        if (fail && args[0].some(entry => entry.sendId === 'a' && entry.attempts.at(-1)?.phase === 'unconfirmed')) {
+      r.store.put = async entry => {
+        if (fail && entry.sendId === 'a' && entry.attempts.at(-1)?.phase === 'unconfirmed') {
           fail = false;
           throw new Error('invented second disk failure');
         }
-        await group(...args);
+        await put(entry);
       };
       await r.clock.advance(1_000);
       await flush();

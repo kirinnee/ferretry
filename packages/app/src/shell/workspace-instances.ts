@@ -1,4 +1,9 @@
-import type { PanelInstanceGlyph, PanelInstanceState, PanelInstanceStatus } from '@ferretry/kernel/manifest';
+import type {
+  PanelInstanceCloseOptions,
+  PanelInstanceGlyph,
+  PanelInstanceState,
+  PanelInstanceStatus,
+} from '@ferretry/kernel/manifest';
 
 /** One store belongs to one mounted ferret workspace, never to the module. */
 export interface WorkspaceInstance {
@@ -16,11 +21,18 @@ export interface WorkspaceInstance {
   readonly glyph?: PanelInstanceGlyph;
   /** A `data:image/…` URL for the page's own icon. */
   readonly favicon?: string;
+  /** Why the stand-in icon is drawn, for the tooltip. */
+  readonly iconNote?: string;
 }
 export interface InstanceActions {
   select(): void;
   /** Rejecting, or resolving `false` (the person declined), keeps the tab open. The plugin's close owns the ask (T3/T5). */
-  close(): unknown;
+  close(options?: PanelInstanceCloseOptions): unknown;
+}
+/** A tab a bulk close could not close, and the reason in words. */
+export interface CloseFailure {
+  readonly key: string;
+  readonly message: string;
 }
 const sameTab = (a: WorkspaceInstance, b: WorkspaceInstance): boolean =>
   a.label === b.label &&
@@ -30,7 +42,8 @@ const sameTab = (a: WorkspaceInstance, b: WorkspaceInstance): boolean =>
   (a.inUse ?? false) === (b.inUse ?? false) &&
   a.status === b.status &&
   a.glyph === b.glyph &&
-  a.favicon === b.favicon;
+  a.favicon === b.favicon &&
+  a.iconNote === b.iconNote;
 export class WorkspaceInstances {
   /** Panel snapshots live with this ferret and are released with its workspace. */
   readonly remembered = new Map<string, unknown>();
@@ -82,16 +95,37 @@ export class WorkspaceInstances {
     if (this.#active === key) this.select(this.#tabs[Math.min(index, this.#tabs.length - 1)]?.key ?? '');
     else this.#emit();
   }
-  close(key: string): Promise<void> {
+  close(key: string, options?: PanelInstanceCloseOptions): Promise<void> {
     const running = this.#closing.get(key);
     if (running !== undefined) return running;
     const run = (async (): Promise<void> => {
-      if ((await this.#actions.get(key)?.close()) === false) return;
+      if ((await this.#actions.get(key)?.close(options)) === false) return;
       this.remove(key);
     })().finally(() => {
       this.#closing.delete(key);
     });
     this.#closing.set(key, run);
     return run;
+  }
+  /**
+   * Closes `keys` one after another, so the person is asked at most what the plugins ask and the active tab does not flick through
+   * every closing tab: the active one goes last, and its close alone picks the nearest remaining tab (else Chat). `asked` names
+   * the tabs the host's one shared question already covered. A tab that cannot close stays, says why, and the rest still close.
+   */
+  async closeMany(keys: readonly string[], asked: ReadonlySet<string> = new Set()): Promise<readonly CloseFailure[]> {
+    const wanted = new Set(keys);
+    const order = this.#tabs.map(tab => tab.key).filter(key => wanted.has(key));
+    const failures: CloseFailure[] = [];
+    for (const key of [...order.filter(key => key !== this.#active), ...order.filter(key => key === this.#active)]) {
+      try {
+        await this.close(key, asked.has(key) ? { asked: true } : undefined);
+        // The person already said yes to this one, so a tab still here can only be a refusal.
+        if (asked.has(key) && this.#tabs.some(tab => tab.key === key))
+          failures.push({ key, message: 'It was not closed. Its panel says why.' });
+      } catch (error) {
+        failures.push({ key, message: error instanceof Error ? error.message : 'Could not close the tab.' });
+      }
+    }
+    return failures;
   }
 }

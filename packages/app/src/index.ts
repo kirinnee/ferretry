@@ -154,6 +154,10 @@ export {
   whileVisible,
 } from './poll/feed-aware-poll.ts';
 
+// ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
+export { type Action, useAction } from './hooks/use-action.ts';
+export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
 export { LAYOUTS_PLUGIN } from './layout/daemon-layout.ts';
@@ -494,6 +498,8 @@ export * from './compose/composer-keybinding.ts';
 export * from './compose/controls.ts';
 export * from './compose/device-controls.ts';
 export * from './compose/setting-row.tsx';
+// A panel that holds text a person typed and no Save has written reports it, so leaving the page asks first ('unsaved-guard.tsx').
+export { useReportUnsaved } from './compose/unsaved-guard.tsx';
 export * from './compose/setting-form.tsx';
 export * from './compose/setting-preview.tsx';
 export * from './compose/choice-cards.tsx';

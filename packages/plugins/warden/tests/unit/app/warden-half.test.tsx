@@ -1,6 +1,6 @@
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { DaemonCallError } from '@ferretry/app';
-import { interact, mount, must, RouterProvider } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, RouterProvider } from '@ferretry/app/testing';
 import type { AppHalf, PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
 import { type ReactNode, Suspense, useState } from 'react';
@@ -18,6 +18,16 @@ import { daemonConnection } from '../../../app/lib/machine.ts';
 import { DaemonReachContext } from '../../../app/lib/warden-client-context.tsx';
 import manifest from '../../../manifest.ts';
 import { wardenConfig, wardenStatus } from '../../support/app/warden.ts';
+
+// The views are lazy chunks and `settle` below waits a fixed number of turns for them: load them here, once, so a first load on
+// a busy machine, or in a process no other file warmed them in, is not what a test waits on.
+ensureDom();
+await Promise.all([
+  import('../../../app/views/warden-settings.tsx'),
+  import('../../../app/views/warden-screen.tsx'),
+  import('../../../app/views/warden-dashboard.tsx'),
+  import('../../../app/views/warden-ferret.tsx'),
+]);
 
 interface Fake extends PluginClient {
   readonly calls: string[];

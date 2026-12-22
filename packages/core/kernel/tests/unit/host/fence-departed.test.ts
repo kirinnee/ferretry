@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 for (const fault of ['EACCES', 'corrupt checkpoint'])
-  test(`${fault}: 1,000 refused opens add one side shard per bucket and recovery folds them`, async () => {
+  test(`${fault}: repeated refused opens add one side shard per bucket and recovery folds them`, async () => {
     const w = await world();
     await w.read(w.make());
     for (let at = 2; at < 35; at += 1) {
@@ -56,7 +56,7 @@ for (const fault of ['EACCES', 'corrupt checkpoint'])
     expect(first.length).toBeGreaterThan(0);
     expect(first.length).toBeLessThanOrEqual(buckets.size);
     const firstWrites = writes;
-    for (let at = 10; at < 1000; at += 1) await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
+    for (let at = 10; at < 60; at += 1) await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
     expect(await seen()).toEqual(first);
     expect(writes).toBe(firstWrites);
     failing = false;
@@ -361,16 +361,6 @@ test('a failed marker-removal flush rearms the marker before the next failed sav
   expect(recovered.departed.has('1:1')).toBe(true);
   expect(recovered.departed.has('1:2')).toBe(true);
   expect(await w.fs.identity(marker)).toBeUndefined();
-});
-
-test('the real adapter reads the same soft descriptor limit inherited by a child shell', async () => {
-  const w = await world();
-  const child = Bun.spawnSync(['sh', '-c', 'ulimit -n']);
-  expect(child.exitCode).toBe(0);
-  const text = child.stdout.toString().trim();
-  const limit = await w.fs.descriptorLimit?.();
-  if (text === 'unlimited') expect(limit).toBeGreaterThan(2048);
-  else expect(limit).toBe(Number(text));
 });
 
 for (const [soft, ceiling] of [

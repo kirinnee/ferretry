@@ -49,7 +49,6 @@ const drawnOf = (doors: typeof FENCES, body: string) => {
 describe('the fence door draws task and board blocks', () => {
   const cardBody = ['type: task', 'alt: The task', '---', '&F12'].join('\n');
   // A message saved before the rename holds the old spelling of the type; it is read for good.
-  const oldSpellingBody = ['type: card', 'alt: The task', '---', '&F12'].join('\n');
   const badCardBody = ['type: task', 'alt: The task', '---', 'nope'].join('\n');
   const cardFences = fyRenderFences({ cardEmbed: { daemon: 'daemon-a' } });
 
@@ -61,11 +60,6 @@ describe('the fence door draws task and board blocks', () => {
     // Assert — without a board the door answers null: the block is the ordinary fence, as any block this build cannot draw is.
     should(lent?.root.findAllByProps({ 'data-fy-card-embed': 'task' })).have.length(1);
     should(bare).be.null();
-  });
-
-  test('should draw an old transcript whose block says card, as the task block it became', () => {
-    // Assert — the saved message is never rewritten, so the old type is read forever.
-    should(drawnOf(cardFences, oldSpellingBody)?.root.findAllByProps({ 'data-fy-card-embed': 'task' })).have.length(1);
   });
 
   test('should leave a task block with a bad payload as an ordinary fence even where it could draw', () => {

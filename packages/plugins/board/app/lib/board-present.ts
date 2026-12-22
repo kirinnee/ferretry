@@ -92,6 +92,18 @@ export const ferretNamer =
     return callsign === '' ? fallbackFerretName(sessionId) : callsign;
   };
 
+/** Names recorded with acts survive a helper leaving the live roster. The current name still wins when known. */
+export const taskFerretNamer = (task: Pick<TaskView, 'history' | 'createdBy'>, names: FerretNames): FerretNames => {
+  const saved = new Map<string, string>();
+  for (const actor of [task.createdBy, ...task.history.map(event => event.actor)]) {
+    if (actor.kind === 'ferret' && actor.name !== actor.ferret) saved.set(actor.ferret, actor.name);
+  }
+  return id => {
+    const current = names(id);
+    return current === fallbackFerretName(id) ? displayCallsign(saved.get(id)) || current : current;
+  };
+};
+
 export const peopleLabel = (task: Pick<TaskView, 'owner' | 'assignee'>, names: FerretNames): string => {
   const owner = names(task.owner);
   return task.assignee === null || task.assignee === task.owner ? owner : `${owner}→${names(task.assignee)}`;

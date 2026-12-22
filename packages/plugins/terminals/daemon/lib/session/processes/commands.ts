@@ -1,4 +1,4 @@
-import type { SessionProcessOutputAvailability } from '../../protocol/session-processes.ts';
+import type { SessionProcessOutputAvailability } from '../../../../contract/index.ts';
 import type { ProcessStreamTarget } from './ports.ts';
 
 /** WHERE A PROCESS'S OUTPUT CAN BE READ. Pure: no IO, no clock. The harness-wrapper reading (`commandLabel`) lives in `@ferretry/std`. */

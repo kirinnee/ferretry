@@ -14,7 +14,7 @@ import {
   withAgentControl,
 } from '../../contract/index.ts';
 import type { RuntimesClient } from './client.ts';
-import { readConfigFile, writeConfigFile } from './config-files.ts';
+import { alreadySaid, readConfigFile, writeConfigFile } from './config-files.ts';
 
 /** What `limits.yaml` says now; `null` when it cannot be read. */
 export async function readAgentControl(client: RuntimesClient): Promise<AgentControl | null> {
@@ -28,7 +28,7 @@ export async function saveAgentControl(client: RuntimesClient, next: AgentContro
   const file = await readConfigFile(client, LIMITS_FILE);
   const edited = withAgentControl(file.text, next);
   if (edited === null) return 'broken';
-  if (sameAgentControl(agentControlOf(file.text), next)) return 'applied';
+  if (sameAgentControl(agentControlOf(file.text), next)) return alreadySaid(file);
   const written = await writeConfigFile(client, LIMITS_FILE, edited, file.etag);
   return written.outcome === 'pending' ? 'held' : 'applied';
 }

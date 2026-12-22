@@ -28,21 +28,21 @@ describe('the wait rules', () => {
 });
 
 describe('StepWait', () => {
-  const gate = { delay: 30, min: 80, fade: 10 };
+  const gate = { delay: 6, min: 16, fade: 2 };
 
   it('draws a loader that was never visible away at once, but holds one that was for its minimum', async () => {
     const quick = await mount(<StepWait active label="Looking…" gate={gate} />);
     expect(quick.container.querySelector('[data-step-wait]')).not.toBeNull();
     await quick.render(<StepWait active={false} label="Looking…" gate={gate} />);
-    await later(10);
+    await later(3);
     expect(quick.container.querySelector('[data-step-wait]')).toBeNull();
     await quick.unmount();
 
     const slow = await mount(<StepWait active label="Looking…" gate={gate} />);
-    await later(60);
+    await later(8);
     await slow.render(<StepWait active={false} label="Looking…" gate={gate} />);
     expect(slow.container.querySelector('[data-step-wait]')).not.toBeNull();
-    await later(200);
+    await later(40);
     expect(slow.container.querySelector('[data-step-wait]')).toBeNull();
     await slow.unmount();
   });

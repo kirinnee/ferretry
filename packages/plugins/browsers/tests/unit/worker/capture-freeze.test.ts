@@ -13,7 +13,11 @@ function twoTabs(
   const commands: [Tab, State][] = [];
   const lifecycle = new Map<Tab, State>();
   const sessions = new Map<Page, CDPSession>();
-  const context = { pages: () => [...sessions.keys()], on: () => undefined } as unknown as BrowserContext;
+  const context = {
+    pages: () => [...sessions.keys()],
+    on: () => undefined,
+    newCDPSession: async (page: Page) => sessions.get(page),
+  } as unknown as BrowserContext;
 
   const addTab = (name: Tab) => {
     const page = {
@@ -49,6 +53,7 @@ function twoTabs(
     },
     deadline,
     () => Date.now(),
+    milliseconds => Bun.sleep(milliseconds),
   );
   return {
     commands,
@@ -147,6 +152,7 @@ for (const failure of ['timeout', 'crash', 'navigation'] as const) {
       },
       work => work,
       () => Date.now(),
+      milliseconds => Bun.sleep(milliseconds),
     );
     const visited: Page[] = [];
     capture.of(target).scan = async () => {
@@ -206,6 +212,7 @@ it('a frozen live frame is withheld when a password field appears between the fi
     },
     work => work,
     () => Date.now(),
+    milliseconds => Bun.sleep(milliseconds),
   );
   const fields = capture.of(page);
   fields.captureSessions = async () => [];

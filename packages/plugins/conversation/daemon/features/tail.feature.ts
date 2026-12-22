@@ -19,6 +19,11 @@ export default {
     const source = conversationSource({
       tail: ferret => f.ferrets.tailView?.(ferret as FerretId),
       mayRead: (_ferret, request) => deviceAudience(request),
+      // Read at each use: until Ferrets has wired its mirror there is no standing, and no tail either.
+      host: {
+        down: () => f.ferrets.tailHost?.down() === true,
+        onDown: listener => f.ferrets.tailHost?.onDown(listener) ?? (() => undefined),
+      },
     });
     // Scroll back: the rows before the ones the chat holds, and one whole record, from the Tail's log. The ports are read at the
     // moment of use: until Ferrets has wired its mirror there is none, and the answer says the host is not answering.
@@ -35,6 +40,8 @@ export default {
         after: async (ferret, after, max) => (await f.ferrets.tailAfter?.(ferret as FerretId, after, max)) ?? absent,
         around: async (ferret, place, before, after) =>
           (await f.ferrets.tailAround?.(ferret as FerretId, place, before, after)) ?? absent,
+        // read-scoped: none — forwards the query to the Tail port and returns what it answers; reads no text
+        search: async (ferret, query) => (await f.ferrets.tailSearch?.(ferret as FerretId, query)) ?? absent,
       },
       exists: async ferret => {
         const id = tryParseSessionId(ferret);
@@ -47,11 +54,13 @@ export default {
       scrubsItsOwnBody: [
         'GET /v1/ferrets/:ferretId/conversation-rows',
         'GET /v1/ferrets/:ferretId/conversation-around',
+        'GET /v1/ferrets/:ferretId/conversation-search',
         'GET /v1/ferrets/:ferretId/conversation-rows/:recordId',
       ],
       routes: {
         'GET /v1/ferrets/:ferretId/conversation-rows': older.rows,
         'GET /v1/ferrets/:ferretId/conversation-around': older.around,
+        'GET /v1/ferrets/:ferretId/conversation-search': older.search,
         'GET /v1/ferrets/:ferretId/conversation-rows/:recordId': older.row,
       },
       hooks: () => ({ 'sync.objects': () => [{ id: 'conversation', item: source }] }),

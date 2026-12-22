@@ -12,7 +12,9 @@ import { TwoFactorSeedController } from './lib/factor-controller.ts';
 import { ProtocolTwoFactorSeedGateway } from './lib/factor-gateway.ts';
 import { FactorKeyController } from './lib/factor-keys-controller.ts';
 import { SignInController } from './lib/sign-in-controller.ts';
+import { registryVerbs } from './lib/registry-run.ts';
 import { rulesVerbs } from './rules.ts';
+import { sshPlanVerb } from './ssh-plan.ts';
 import { ExitStatus } from './shell.ts';
 
 /**
@@ -34,7 +36,7 @@ export default implementCli(manifest, {
       out,
       prompt,
       interactive: io.isTty,
-      readRecipe: recipeReader(ctx as typeof ctx & { readText?: (path: string) => Promise<string> }),
+      readRecipe: recipeReader(ctx),
     };
     const controllers = () => ({
       accounts: new AccountController(ports),
@@ -70,6 +72,8 @@ export default implementCli(manifest, {
       ...rulesVerbs({ client, io, clock: ctx.clock, sleep: ctx.sleep }),
       ...copyVerbs(copyControllers, io, exit),
       ...accountVerbs(controllers, io, exit),
+      'ssh-plan': sshPlanVerb(ctx),
+      ...registryVerbs({ client, io }),
     };
     return {
       verbs: Object.fromEntries(manifest.actions.cli.map(each => [each.verb, answered[each.verb] ?? notBuilt])),

@@ -16,7 +16,9 @@ type Fixture = {
   pulls: unknown;
   statuses: unknown;
   run: unknown;
-  /** Names of the calls (`pulls`, `statuses`, `run`) whose API answer is an error. */
+  jobs: unknown;
+  jobLog: string;
+  /** Names of the calls (`pulls`, `statuses`, `run`, `jobs`, `log`) whose API answer is an error. */
   failing: string[];
   tree: string | null;
   parents: string[] | null;
@@ -40,14 +42,48 @@ const status = (over: Record<string, unknown> = {}) => ({
 });
 const trainStatus = (over: Record<string, unknown> = {}) =>
   status({ id: 21, context: 'Train CI', description: 'train green', ...over });
+const verdictLog = (pr = 7, base = baseRef) =>
+  [
+    '##[group]Run ./scripts/ci/full-status.sh verdict',
+    '\u001b[36;1m./scripts/ci/full-status.sh verdict\u001b[0m',
+    'shell: /usr/bin/bash -e {0}',
+    'env:',
+    `  HEAD_SHA: ${head}`,
+    '  EVENT_NAME: pull_request',
+    `  PR_NUMBER: ${pr}`,
+    `  HEAD_REF: ${pull.head.ref}`,
+    `  BASE_REF: ${base}`,
+    '##[endgroup]',
+    'Full CI: success',
+  ]
+    .map(line => `2026-12-21T14:49:43.1234567Z ${line}`)
+    .join('\n');
 const base = (): Fixture => ({
   pulls: [pull],
-  statuses: [
-    status({ id: 10, state: 'pending', description: 'full set not run on this commit' }),
-    status(),
-    trainStatus(),
+  statuses: [status({ id: 10, state: 'pending', description: 'full set not run on this commit' }), status()],
+  run: {
+    path: '.github/workflows/ci.yaml',
+    event: 'pull_request',
+    head_sha: head,
+    head_branch: pull.head.ref,
+    head_repository: { full_name: repo },
+    pull_requests: [{ number: pull.number, head: { sha: head, ref: pull.head.ref }, base: { ref: baseRef } }],
+    conclusion: 'success',
+  },
+  jobs: [
+    {
+      jobs: [
+        {
+          id: 8181,
+          run_id: 4242,
+          name: 'Full CI',
+          conclusion: 'success',
+          steps: [{ name: 'Judge the full set on this exact head', conclusion: 'success' }],
+        },
+      ],
+    },
   ],
-  run: { path: '.github/workflows/ci.yaml', event: 'pull_request', head_sha: head, conclusion: 'success' },
+  jobLog: verdictLog(),
   failing: [],
   tree,
   parents: ['c'.repeat(40), head],
@@ -68,11 +104,17 @@ case "$2" in
 *"/commits/$FIXTURE_SHA/pulls") name=pulls ;;
 *"/commits/$FIXTURE_HEAD/statuses"*) name=statuses ;;
 *"/actions/runs/4242") name=run ;;
+*"/actions/runs/4242/jobs?filter=latest&per_page=100") name=jobs ;;
+*"/actions/jobs/8181/logs") name=log ;;
 *) echo "unexpected gh call: $*" >&2; exit 64 ;;
 esac
 printf '%s\\n' "$name" >>"$FIXTURE_CALLS"
 [[ ! -e "$FIXTURE_DIR/$name.fail" ]] || { echo "HTTP 500" >&2; exit 1; }
-cat "$FIXTURE_DIR/$name.json"
+if [[ $name == log ]]; then
+  # Modern gh refuses raw ANSI-containing runner logs unless explicitly allowed; the gate captures, never prints them.
+  [[ $* == *--allow-escape-sequences* ]] || { echo 'the response contains terminal escape sequences' >&2; exit 1; }
+  cat "$FIXTURE_DIR/log.txt"
+else cat "$FIXTURE_DIR/$name.json"; fi
 `,
 );
 writeFileSync(
@@ -101,8 +143,10 @@ const decide = (fixture: Fixture) => {
     ['pulls', fixture.pulls],
     ['statuses', fixture.statuses],
     ['run', fixture.run],
+    ['jobs', fixture.jobs],
   ];
   for (const [name, value] of files) writeFileSync(join(dir, `${name}.json`), JSON.stringify(value));
+  writeFileSync(join(dir, 'log.txt'), fixture.jobLog);
   for (const name of fixture.failing) writeFileSync(join(dir, `${name}.fail`), '');
   const output = join(dir, 'output');
   const summary = join(dir, 'summary');
@@ -194,8 +238,12 @@ try {
   const shallowYes = decide(
     mutate(f => {
       f.pulls = [{ ...pull, merge_commit_sha: realSha, head: { ...pull.head, sha: realHead } }];
-      f.statuses = [status({ description: `passed; tree ${realTree}` }), trainStatus()];
-      f.run = { ...(f.run as object), head_sha: realHead };
+      f.statuses = [status({ description: `passed; tree ${realTree}` })];
+      f.run = {
+        ...(f.run as object),
+        head_sha: realHead,
+        pull_requests: [{ number: pull.number, head: { sha: realHead, ref: pull.head.ref }, base: pull.base }],
+      };
       f.env = {
         GITHUB_SHA: realSha,
         FIXTURE_SHA: realSha,
@@ -207,15 +255,19 @@ try {
   );
   assert.equal(shallowYes.proved, 'true', shallowYes.stdout);
   assert.equal(shallowYes.proof, runUrl);
-  // Each context's newest status wins by id, whichever order the API lists them in.
+  // Full CI's newest status wins by id, whichever order the API lists them in.
   assert.equal(decide(mutate(f => (f.statuses = [...(f.statuses as unknown[])].reverse()))).proved, 'true');
   assert.equal(
     decide(mutate(f => (f.statuses = [trainStatus({ id: 30 }), status(), trainStatus({ id: 21, state: 'failure' })])))
       .proved,
     'true',
   );
-  // An open pull request that also holds the commit does not count against the merged train.
+  // An open pull request or an earlier merged member associated with the commit is not its landing.
   assert.equal(decide(mutate(f => (f.pulls = [pull, { ...pull, number: 9, merged_at: null }]))).proved, 'true');
+  assert.equal(
+    decide(mutate(f => (f.pulls = [pull, { ...pull, number: 9, merge_commit_sha: 'd'.repeat(40) }]))).proved,
+    'true',
+  );
 
   const no = (name: string, fixture: Fixture, reason: RegExp) => {
     const got = decide(fixture);
@@ -332,7 +384,7 @@ try {
   no(
     'c an associated commit that is not the landing commit',
     mutate(f => (f.pulls = [{ ...pull, merge_commit_sha: 'c'.repeat(40) }])),
-    /is not the merge commit of pull request #7/,
+    /belongs to 0 pull requests/,
   );
   // GitHub reports merge_commit_sha == push SHA for squash/rebase too; raw parents must reject those landings.
   for (const method of ['squash', 'rebase']) {
@@ -375,14 +427,14 @@ try {
   no(
     'c no merge commit sha',
     mutate(f => (f.pulls = [{ ...pull, merge_commit_sha: null }])),
-    /is not the merge commit/,
+    /belongs to 0 pull requests/,
   );
   no(
     'c not json',
     mutate(f => (f.pulls = 'oops')),
     /belongs to|could not be read/,
   );
-  // d. both newest statuses must be green, bot-authored, and cite the same run.
+  // d. the newest Full CI must be green, bot-authored, and name the push's tree.
   no(
     'd api error',
     mutate(f => f.failing.push('statuses')),
@@ -458,43 +510,126 @@ try {
     mutate(f => (f.statuses = [status({ description: `passed; tree ${'2'.repeat(40)}` })])),
     /tested tree 2{40} but this push is tree 1{40}/,
   );
-  no(
-    'd a red Train CI beside a green Full CI',
-    mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', state: 'failure' })])),
-    /Train CI status on b{40} is 'failure'/,
-  );
-  no(
-    'd a pending Train CI',
-    mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', state: 'pending' })])),
-    /Train CI status on b{40} is 'pending'/,
-  );
-  no(
-    'd missing Train CI',
-    mutate(f => (f.statuses = [status()])),
-    /has no Train CI status/,
-  );
-  for (const creator of [{ login: 'someone' }, null]) {
-    no(
-      'd untrusted Train CI creator',
-      mutate(f => (f.statuses = [status(), trainStatus({ creator })])),
-      /Train CI status .* was posted by .* not github-actions/,
-    );
-  }
-  for (const target of [`https://github.com/${repo}/actions/runs/4243`, null]) {
-    no(
-      'd Train CI cites another run or no run',
-      mutate(f => (f.statuses = [status(), trainStatus({ target_url: target })])),
-      /Train CI status target .* differs from Full CI target/,
-    );
+  // Train CI is not part of the proof, whether absent (the base fixture), stale or unrelated.
+  for (const extra of [
+    trainStatus(),
+    ...['failure', 'pending', 'error'].map(state => trainStatus({ state })),
+    trainStatus({ creator: { login: 'someone' } }),
+    trainStatus({ creator: null }),
+    trainStatus({ target_url: `https://github.com/${repo}/actions/runs/4243` }),
+    trainStatus({ target_url: null }),
+  ]) {
+    const got = decide(mutate(f => (f.statuses = [status(), extra])));
+    assert.equal(got.code, 0);
+    assert.equal(got.proved, 'true', 'only Full CI and its successful run prove the tree');
+    assert.equal(got.proof, runUrl);
   }
   for (const state of ['failure', 'pending', 'error']) {
     no(
-      `d older Train CI green, newer ${state}`,
-      mutate(f => (f.statuses = [trainStatus({ id: 30, state }), status(), trainStatus()])),
-      new RegExp(`Train CI status .* is '${state}', not success`),
+      `d green Train CI cannot rescue Full CI ${state}`,
+      mutate(f => (f.statuses = [status({ state }), trainStatus()])),
+      new RegExp(`Full CI status .* is '${state}', not success`),
     );
   }
   // e. the status must point at a successful pull_request run of ci.yaml on that head.
+  // Another PR can share the train head and tested tree while the landed root's own Full CI is missing or red.
+  no(
+    'e same SHA and tree, different PR',
+    mutate(f => {
+      f.run = {
+        ...(f.run as object),
+        head_branch: 'feature/shared-head',
+        pull_requests: [{ number: 8, head: { sha: head, ref: 'feature/shared-head' }, base: { ref: baseRef } }],
+      };
+    }),
+    /does not belong to landed train PR #7/,
+  );
+  no(
+    'e same SHA/ref/tree shared by different PRs with empty run associations',
+    mutate(f => {
+      f.pulls = [pull, { ...pull, number: 8, merged_at: null }];
+      f.run = { ...(f.run as object), pull_requests: [] };
+      f.jobLog = verdictLog(8);
+    }),
+    /does not belong to landed train PR #7/,
+  );
+  // A pre-retarget run from another base can match repo, train ref, SHA and tested tree. When GitHub clears its
+  // associations after landing (as for train 15), none of those surviving fields proves the event's PR or base.
+  no(
+    'e pre-retarget proof with matching repo/ref/SHA/tree and empty associations',
+    mutate(f => {
+      f.run = { ...(f.run as object), pull_requests: [] };
+      f.jobLog = verdictLog(7, 'main');
+    }),
+    /does not belong to landed train PR #7/,
+  );
+  // Historical train 15 loses associations after landing, but the runner's verdict-step env is a run-bound record
+  // of the event's PR and base. Only that record can rescue an empty association list.
+  const emptyAssociations = () => mutate(f => (f.run = { ...(f.run as object), pull_requests: [] }));
+  const loggedIdentity = decide(emptyAssociations());
+  assert.equal(loggedIdentity.proved, 'true', loggedIdentity.stdout);
+  assert.equal(loggedIdentity.proof, runUrl);
+  assert.deepEqual(loggedIdentity.calls, ['pulls', 'statuses', 'run', 'jobs', 'log']);
+  const colouredIdentity = emptyAssociations();
+  colouredIdentity.jobLog = colouredIdentity.jobLog
+    .split('\n')
+    .map(line => `\u001b[32m${line}\u001b[0m`)
+    .join('\n');
+  const colouredProof = decide(colouredIdentity);
+  assert.equal(colouredProof.proved, 'true', colouredProof.stdout);
+  const verdictJobs = (f: Fixture) =>
+    (f.jobs as [{ jobs: [{ run_id: number; conclusion: string; steps: unknown[] }] }])[0].jobs;
+  for (const [name, change] of [
+    ['missing Full CI job', (f: Fixture) => (f.jobs = [{ jobs: [] }])],
+    ['failed jobs read', (f: Fixture) => f.failing.push('jobs')],
+    ['failed log read', (f: Fixture) => f.failing.push('log')],
+    ['no log', (f: Fixture) => (f.jobLog = '')],
+    ['wrong head SHA', (f: Fixture) => (f.jobLog = f.jobLog.replace(head, 'c'.repeat(40)))],
+    ['wrong head ref', (f: Fixture) => (f.jobLog = f.jobLog.replace(pull.head.ref, 'train/another'))],
+    ['wrong event', (f: Fixture) => (f.jobLog = f.jobLog.replace('EVENT_NAME: pull_request', 'EVENT_NAME: push'))],
+    ['missing PR number', (f: Fixture) => (f.jobLog = f.jobLog.replace('  PR_NUMBER: 7', '  UNUSED: 7'))],
+    ['missing base', (f: Fixture) => (f.jobLog = f.jobLog.replace('  BASE_REF:', '  UNUSED:'))],
+    ['duplicate PR number', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', 'env:\n  PR_NUMBER: 7'))],
+    ['duplicate base', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', `env:\n  BASE_REF: ${baseRef}`))],
+    ['duplicate env block', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', 'env:\nenv:'))],
+    ['duplicate verdict group', (f: Fixture) => (f.jobLog += `\n${verdictLog()}`)],
+    ['unclosed verdict group', (f: Fixture) => (f.jobLog = f.jobLog.replace('##[endgroup]', ''))],
+    [
+      'identity outside verdict group',
+      (f: Fixture) => (f.jobLog = f.jobLog.replace('full-status.sh verdict', 'other.sh')),
+    ],
+    ['identity outside env', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', 'output:'))],
+    [
+      'env echoed after the step',
+      (f: Fixture) => (f.jobLog = `##[endgroup]\n${verdictLog().split('\n').slice(1).join('\n')}`),
+    ],
+    ['duplicate Full CI job', (f: Fixture) => verdictJobs(f).push(verdictJobs(f)[0])],
+    ['wrong job run', (f: Fixture) => (verdictJobs(f)[0].run_id = 9999)],
+    ['failed Full CI job', (f: Fixture) => (verdictJobs(f)[0].conclusion = 'failure')],
+    ['missing verdict step', (f: Fixture) => (verdictJobs(f)[0].steps = [])],
+  ] as const) {
+    const fixture = emptyAssociations();
+    change(fixture);
+    no(`e empty associations: ${name}`, fixture, /does not belong to landed train PR #7|identity|API error/);
+  }
+  for (const [name, fields] of [
+    ['different train after merge', { head_branch: 'train/another', pull_requests: [] }],
+    ['missing train ref', { head_branch: null, pull_requests: [] }],
+    ['fork with the same train ref', { head_repository: { full_name: 'other/repo' }, pull_requests: [] }],
+    ['missing head repository', { head_repository: null, pull_requests: [] }],
+    ['different PR on the same ref', { pull_requests: [{ number: 8, head: pull.head, base: pull.base }] }],
+    ['different PR head SHA', { pull_requests: [{ ...pull, head: { ...pull.head, sha: 'c'.repeat(40) } }] }],
+    ['different PR head ref', { pull_requests: [{ ...pull, head: { ...pull.head, ref: 'train/another' } }] }],
+    ['different PR base', { pull_requests: [{ ...pull, base: { ref: 'main' } }] }],
+    ['missing PR associations', { pull_requests: null }],
+    ['malformed PR associations', { pull_requests: {} }],
+  ] as const) {
+    no(
+      `e ${name}`,
+      mutate(f => (f.run = { ...(f.run as object), ...fields })),
+      /does not belong to landed train PR #7/,
+    );
+  }
   no(
     'e other repository',
     mutate(

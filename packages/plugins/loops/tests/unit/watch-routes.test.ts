@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type WatchRow } from '../../contract/index.ts';
+import type { WatchRow } from '../../contract/index.ts';
 import { ownerStanding, world } from '../support/world.ts';
 
 const SPEC = {
@@ -181,7 +181,7 @@ describe('a body that is not JSON', () => {
     const w = await world();
     const refused = await w.call<{ error: string }>('POST', '/v1/watches/F1', '{"spec": not json');
     expect(refused.status).toBe(400);
-    expect(refused.json.error).toBe('the request body is not JSON');
+    expect(refused.json).toMatchObject({ code: 'invalid_json' });
     expect((await w.call('GET', '/v1/watches/F1')).status).toBe(404);
     await w.host.stop();
   });

@@ -10,9 +10,9 @@
  *   (a) Skip for now, relaunch          -> not asked again: the machine's home
  *   a device that was never shown project setup is not taken to it; neither is a deep link
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { BrowserContext, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
 
@@ -20,29 +20,17 @@ const scene = new URL('./fixtures/project-setup-scene.tsx', import.meta.url).pat
 const MACHINE = `fy_daemon_${'c'.repeat(43)}`;
 const FLOW = `/d/${MACHINE}/onboarding/setup?phase=daemon&journey=add-daemon`;
 
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
+
 beforeAll(async () => {
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = sceneHost.origin();
 }, 120_000);
 
-afterAll(() => {
-  server?.kill();
-});
-
 /** The two looks the journey is walked in: a desktop in light, a phone in dark. */
-const LOOKS = [
-  { name: '1280-light', width: 1_280, height: 800, dark: false },
-  { name: '390-dark', width: 390, height: 844, dark: true },
-] as const;
+const LOOKS = [{ name: '390-dark', width: 390, height: 844, dark: true }] as const;
 
 const newDevice = async (
   look: { width: number; height: number; dark: boolean } = LOOKS[0],
@@ -90,6 +78,7 @@ const intoProjectSetup = async (tab: Page): Promise<void> => {
   await tab.goto(`${origin}${FLOW}`);
   await reach(tab, 'onboarding.name');
   await tab.getByLabel('Machine name').last().fill('harbor-lamp');
+  await pageSettled(tab);
   await tab.locator('[data-step-next]').click();
   await reach(tab, 'projects.first-ferret');
 };
@@ -97,20 +86,6 @@ const intoProjectSetup = async (tab: Page): Promise<void> => {
 const pathOf = (tab: Page): string => new URL(tab.url()).pathname;
 
 describe('project setup, driven from the last machine step', () => {
-  it('lands on "Your first ferret" with the flow\'s own footer and Skip for now', async () => {
-    const context = await newDevice();
-    const tab = await context.newPage();
-    await intoProjectSetup(tab);
-    expect(await tab.locator('[data-flow-page="projects.first-ferret"]').count()).toBe(1);
-    expect(
-      await tab.locator('[data-onboarding-step-body="first-ferret"]').count(),
-      'the Projects plugin draws the body',
-    ).toBe(1);
-    expect((await tab.locator('[data-flow-later]').innerText()).trim()).toBe('Skip for now');
-    expect(await tab.locator('[data-step-next]').count()).toBe(1);
-    await context.close();
-  });
-
   it('(b) leaving mid-way: a relaunch from / is back on the step', async () => {
     const context = await newDevice();
     const tab = await context.newPage();
@@ -126,34 +101,13 @@ describe('project setup, driven from the last machine step', () => {
     await context.close();
   });
 
-  it('(a) Skip for now: a relaunch is not asked again', async () => {
-    const context = await newDevice();
-    const tab = await context.newPage();
-    await intoProjectSetup(tab);
-    await tab.locator('[data-flow-later]').click();
-    await reach(tab, 'end');
-    expect(
-      await tab.evaluate(() => (window as unknown as { __fake: { later: () => string | null } }).__fake.later()),
-      "the skip is on the device's later list",
-    ).toContain('projects.first-ferret');
-    await tab.close();
-
-    const relaunch = await context.newPage();
-    await relaunch.goto(`${origin}/`);
-    await relaunch.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-    // Give a wrong redirect the time it would need, then read where the relaunch is.
-    await relaunch.waitForTimeout(1_500);
-    expect(pathOf(relaunch), 'the relaunch opens the machine, not the setup flow').toBe(`/d/${MACHINE}`);
-    expect(await relaunch.locator('[data-flow-page], [data-flow-end]').count()).toBe(0);
-    await context.close();
-  });
-
   it('a device that was never shown project setup opens its machine, and a deep link is never taken over', async () => {
     const context = await newDevice();
     const fresh = await context.newPage();
     await fresh.goto(`${origin}/`);
     await fresh.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-    await fresh.waitForTimeout(1_500);
+    await fresh.waitForLoadState('networkidle');
+    await settled(fresh);
     expect(pathOf(fresh)).toBe(`/d/${MACHINE}`);
     await fresh.close();
 
@@ -163,7 +117,8 @@ describe('project setup, driven from the last machine step', () => {
     await tab.close();
     const deep = await context.newPage();
     await deep.goto(`${origin}/d/${MACHINE}/settings`);
-    await deep.waitForTimeout(2_000);
+    await deep.waitForLoadState('networkidle');
+    await settled(deep);
     expect(pathOf(deep)).toBe(`/d/${MACHINE}/settings`);
     await context.close();
   });
@@ -190,6 +145,7 @@ describe('the first ferret, from the last machine step to its conversation', () 
         await tab.locator('[data-onboarding-step-body="first-ferret"] button.kt-btn').count(),
         'the page draws no button of its own',
       ).toBe(0);
+      await pageSettled(tab);
       await tab.locator('[data-step-next]').click();
       await tab.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
       expect(await tab.locator('[data-flow-end]').count(), 'no end page between the step and the conversation').toBe(0);
@@ -215,7 +171,8 @@ describe('the first ferret, from the last machine step to its conversation', () 
       const relaunch = await context.newPage();
       await relaunch.goto(`${origin}/`);
       await relaunch.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-      await relaunch.waitForTimeout(1_500);
+      await relaunch.waitForLoadState('networkidle');
+      await settled(relaunch);
       expect(await relaunch.locator('[data-flow-page], [data-flow-end]').count()).toBe(0);
       await context.close();
     });

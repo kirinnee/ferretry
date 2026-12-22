@@ -1,5 +1,7 @@
 import { expect, it } from 'bun:test';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
+import { readPairingScreen } from '../../../daemon/target/lib/pairing-screen.ts';
+import type { InputCdpSession } from '../../../daemon/target/lib/fields.ts';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 
 async function withCapture(work: (page: Page, session: CDPSession, capture: BrowserCapture) => Promise<void>) {
@@ -26,8 +28,16 @@ async function withCapture(work: (page: Page, session: CDPSession, capture: Brow
       async () => {
         throw new Error('a stale native frame must be withheld');
       },
-      work => work,
+      // The worker's own bound: a page that cannot be frozen, measured and drawn in time is withheld.
+      work =>
+        Promise.race([
+          work,
+          Bun.sleep(2_000).then(() => {
+            throw new Error('the page did not answer in time');
+          }),
+        ]),
       () => Date.now(),
+      milliseconds => Bun.sleep(milliseconds),
     );
     const session = await context.newCDPSession(page);
     sessions.set(page, session);
@@ -37,7 +47,7 @@ async function withCapture(work: (page: Page, session: CDPSession, capture: Brow
   }
 }
 
-it('withholds a rendered transient secret even after the field is cleared before receipt', async () => {
+it('withholds what a field that was a password for a moment may show, cleared before receipt or unseen by a scan', async () => {
   await withCapture(async (page, session, capture) => {
     // Prime a clean scan before the transient state, as a preceding screencast frame would.
     await capture.frame(page, 'preceding-frame', Date.now() / 1000).catch(() => undefined);
@@ -51,8 +61,32 @@ it('withholds a rendered transient secret even after the field is cleared before
     const image = await session.send('Page.captureScreenshot', { format: 'jpeg' });
     const renderedAt = Date.now() / 1000;
     await page.locator('input').fill('');
-    // The later selector scan is clean, but cannot authorize these earlier rendered pixels.
-    await expect(capture.frame(page, image.data, renderedAt)).rejects.toThrow();
+    // The later selector scan is clean, but cannot authorize these earlier rendered pixels: the field WAS a password, so the page is guarded
+    // now, and what may be sent is the guard's own later picture or nothing.
+    const answer = await capture.frame(page, image.data, renderedAt).catch(() => 'withheld');
+    expect(answer === image.data).toBe(false);
+    expect(capture.paintsOwnPixels(page)).toBe(true);
+  });
+  // Every description of a page starts with this read, over the page's shared session. Chrome's DOM.getDocument makes the session it is
+  // sent on forget every element it reported on, so the guard must be listening over another one.
+  await withCapture(async (page, session, capture) => {
+    await capture.prepareFrames(page);
+    await Bun.sleep(100);
+    expect(await capture.frame(page, 'before', Date.now() / 1000)).toBe('before');
+    expect(await readPairingScreen(session as unknown as InputCdpSession)).toEqual({ marked: false, seen: 0 });
+    await page.evaluate(() => {
+      const field = document.querySelector('input');
+      if (!field) throw new Error('fixture field missing');
+      field.type = 'password';
+      field.type = 'text';
+    });
+    // Long enough after it that no date margin covers the picture: only the events of the flip can tell.
+    await Bun.sleep(150);
+    const answer = await capture.frame(page, 'after', Date.now() / 1000).catch(() => 'withheld');
+    expect({ sent: answer === 'after', guarded: capture.paintsOwnPixels(page) }).toEqual({
+      sent: false,
+      guarded: true,
+    });
   });
 }, 15_000);
 

@@ -16,9 +16,11 @@
 
 import type { Clock } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
+import { z } from 'zod';
 import {
   MAX_SECRETS_PER_DAEMON,
   parseScopedKey,
+  SecretImportIdSchema,
   type SecretName,
   type SecretSummary,
 } from '../../../contract/index.ts';
@@ -26,12 +28,27 @@ import {
 import { KeyedMatcher } from './keyed-matcher.ts';
 import { sealedIdentity } from './sealed-identity.ts';
 import {
+  MAX_SEALED_SECRET_IMPORTS,
   type SealedSecret,
   type SecretCipherPort,
   type SecretDocumentStore,
   SecretStoreError,
   type SecretVaultDocument,
 } from './types.ts';
+
+/** Not a valid secret name: this seal can never be listed, exported or resolved as a credential. */
+const EXPORT_CLAIMS_CONTEXT = '!secret-copy-claims-v1';
+const ExportClaimsSchema = z
+  .record(SecretImportIdSchema, z.number().finite())
+  .refine(claims => Object.keys(claims).length <= MAX_SEALED_SECRET_IMPORTS);
+
+function parseExportClaims(text: string | undefined): Record<string, number> {
+  try {
+    return ExportClaimsSchema.parse(JSON.parse(text ?? ''));
+  } catch {
+    throw new SecretStoreError('unreadable', 'the vault holds an unreadable secret-copy claim ledger');
+  }
+}
 
 /** The document a store that has never been written stands in for. */
 function emptyDocument(cipher: string): SecretVaultDocument {
@@ -172,11 +189,17 @@ export class SecretDirectory {
   async putNewIdentified(
     name: SecretName,
     value: string,
+    record?: (write: string) => Promise<void>,
+    reuse?: (write: string) => Promise<boolean>,
   ): Promise<{ readonly kind: 'stored'; readonly write: string } | { readonly kind: 'exists' }> {
     return await this.inTurn(async () => {
       const document = await this.document();
-      if (document.entries[name] !== undefined) return { kind: 'exists' as const };
-      const written = await this.write(document, name, value);
+      const existing = document.entries[name];
+      if (existing !== undefined) {
+        if (reuse !== undefined && (await reuse(existing.iv))) return { kind: 'stored' as const, write: existing.iv };
+        return { kind: 'exists' as const };
+      }
+      const written = await this.write(document, name, value, record);
       return { kind: 'stored' as const, write: written.write };
     });
   }
@@ -260,10 +283,56 @@ export class SecretDirectory {
     });
   }
 
+  /**
+   * Whether these names would all fit: refuses (`full`, or the store's own failure) exactly as {@link putMissing} would, and
+   * writes nothing. A copy that carries accounts asks it BEFORE filing them, so a refusal here leaves the machine untouched.
+   */
+  async roomFor(names: readonly SecretName[]): Promise<void> {
+    await this.inTurn(async () => {
+      const document = await this.document();
+      const missing = new Set(names.filter(name => document.entries[name] === undefined));
+      if (Object.keys(document.entries).length + missing.size > MAX_SECRETS_PER_DAEMON)
+        throw new SecretStoreError('full', `this daemon already holds ${MAX_SECRETS_PER_DAEMON} secrets`);
+    });
+  }
+
+  /**
+   * Claims one source offer durably BEFORE sealing its bundle. The ledger is a separate authenticated seal, never
+   * a secret entry. It shares the directory's write turn so a concurrent secret change cannot erase a claim, and
+   * concurrent exports cannot both win. Only expired records are pruned; a full live ledger refuses new claims.
+   */
+  async claimExport(importId: string, acceptedUntilMs: number): Promise<'claimed' | 'spent' | 'expired' | 'full'> {
+    return await this.inTurn(async () => {
+      const document = await this.document();
+      const claims =
+        document.exportClaims === undefined
+          ? {}
+          : parseExportClaims(
+              (await this.cipher.openAll({ [EXPORT_CLAIMS_CONTEXT]: document.exportClaims })).get(
+                EXPORT_CLAIMS_CONTEXT,
+              ),
+            );
+      const nowMs = Date.parse(this.clock.now());
+      // Recheck INSIDE the write turn, after every read/open await: a request may have waited past its expiry.
+      if (acceptedUntilMs <= nowMs) return 'expired';
+      const live = Object.fromEntries(Object.entries(claims).filter(([, until]) => until > nowMs));
+      if (Object.hasOwn(live, importId)) return 'spent';
+      if (Object.keys(live).length >= MAX_SEALED_SECRET_IMPORTS) return 'full';
+      const exportClaims = await this.cipher.seal(
+        EXPORT_CLAIMS_CONTEXT,
+        JSON.stringify({ ...live, [importId]: acceptedUntilMs }),
+      );
+      if (acceptedUntilMs <= Date.parse(this.clock.now())) return 'expired';
+      await this.store.write({ ...document, exportClaims });
+      return 'claimed';
+    });
+  }
+
   private async write(
     document: SecretVaultDocument,
     name: SecretName,
     value: string,
+    record?: (write: string) => Promise<void>,
   ): Promise<{ readonly summary: SecretSummary; readonly write: string }> {
     const existing = document.entries[name];
     if (existing === undefined && Object.keys(document.entries).length >= MAX_SECRETS_PER_DAEMON)
@@ -276,6 +345,8 @@ export class SecretDirectory {
       // Replacing a kept ferret secret's value keeps it kept: Keep is the owner's word about the secret, not the value.
       ...(existing?.kept === true ? { kept: true as const } : {}),
     };
+    // The caller's ownership record commits first, while all value writers still share this same turn.
+    await record?.(sealed.iv);
     await this.store.write({ ...document, entries: { ...document.entries, [name]: sealed } });
     return {
       summary: { name, createdAt: sealed.createdAt as Instant, updatedAt: sealed.updatedAt as Instant },

@@ -72,11 +72,12 @@ describe('a signed-in machine MCP server, rendered for the harness that reads it
     });
   });
 
-  test('Codex gets its url and the variable the token is read from', async () => {
+  test('Codex gets its url and the variable the token is read from; a legacy /sse server is left out (Codex speaks no SSE, and reads the variable once)', async () => {
     const parts = await partsFor('codex', [NAMES.access, SSE_NAMES.access]);
 
     expect(configOf(parts, 'linear')).toEqual({ url: SERVER, bearer_token_env_var: NAMES.variable });
-    expect(configOf(parts, 'legacy')).toEqual({ url: SSE_SERVER, bearer_token_env_var: SSE_NAMES.variable });
+    expect(configOf(parts, 'legacy')).toBeUndefined();
+    expect(JSON.stringify(parts)).not.toContain(SSE_NAMES.variable);
   });
 
   test('neither harness is handed a key it does not read, and the variable is bound by reference only', async () => {
@@ -172,6 +173,10 @@ describe('a server reached at a url that nobody signed in to', () => {
 describe('bindings: the sign-in variables one ferret’s launch holds, by reference', () => {
   const launch = (held: readonly SecretName[], mcpFormat: 'json' | 'toml' | undefined = 'json') =>
     new McpLaunchParts({
+      tokenBindings: {
+        preparing: async () => async () => undefined,
+        committed: async () => new Map([[NAMES.variable, NAMES.access]]),
+      },
       client: 'fy',
       items: () => ITEMS,
       held: async () => new Set(held),

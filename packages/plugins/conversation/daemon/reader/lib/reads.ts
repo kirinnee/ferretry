@@ -1,6 +1,6 @@
 /**
  * The operator TRANSCRIPT reads for one ferret: the tail of its own harness transcript as text, a page of it with
- * where it sits, a search inside it, and the conversation as ADDRESSABLE ROWS. (The event history and the live screen are
+ * where it sits, and the conversation as ADDRESSABLE ROWS. (The event history and the live screen are
  * Ferrets' and Terminals' reads, not this service's.)
  *
  * DAMAGED STATE IS NOT EMPTY STATE, and that rule is the reason every method here can refuse:
@@ -25,7 +25,6 @@ import { type FerretId, transcriptSourceIdentity } from '@ferretry/core-ferrets/
 import type { Instant, JsonValue } from '@ferretry/std';
 import {
   formatTranscriptImageMarker,
-  type LogSearch,
   type TranscriptEvent as TranscriptEventView,
   type TranscriptEventTail,
   type TranscriptMessage,
@@ -40,14 +39,11 @@ import {
 } from './session/protocol.ts';
 import { markerMediaType, numberRecordImages, type RecordImage } from './transcript/images.ts';
 import { appMarkerOf, callMarkerOf } from './transcript/app-marker.ts';
-import { quietVoiceText } from '../../../contract/voice-markers.ts';
+import { type CodexTurnTag, codexTurnTags } from './transcript/codex-turns.ts';
 import { neutraliseAppMarkers } from '../../../contract/wire-app-marker.ts';
-import { isOwnerMessage } from './transcript/owner.ts';
-import { snippetAround } from './transcript/search.ts';
 import type { TranscriptEvent } from './transcript/types.ts';
 import type { TranscriptTailIntegrity } from './session/reader.ts';
 import { type PortableConversationRow, sameConversationMessagePoint } from './session/digest.ts';
-import { prefilterNeedle } from './session/log-search.ts';
 import {
   issueSessionTranscriptMessageToken,
   readSessionTranscriptMessageCursor,
@@ -120,8 +116,6 @@ export type TranscriptReadFailure =
   /** The selection is well formed and still holds, but it is not somewhere a fork can cut. */
   | 'not_a_turn';
 
-type LogSearchMatch = LogSearch['matches'][number];
-
 export class TranscriptReadError extends Error {
   constructor(
     readonly failure: TranscriptReadFailure,
@@ -155,35 +149,6 @@ export type TranscriptTailResult =
 export interface SessionTranscriptTail {
   tail(sessionId: string, limit: number, requireIntegrity?: boolean): Promise<TranscriptTailResult>;
 }
-
-/** What a transcript search asks the file for: a needle the raw records must hold, and the test for an event. */
-interface TranscriptSearchQuery {
-  readonly needle: string | undefined;
-  readonly accept: (event: TranscriptEvent) => Promise<boolean>;
-  readonly limit: number;
-}
-
-/** A search read reports resolution separately from its content. */
-export type TranscriptSearchReadResult =
-  | { readonly kind: 'unresolved' }
-  | { readonly kind: 'unreadable' }
-  | {
-      readonly kind: 'read';
-      readonly events: readonly TranscriptEvent[];
-      readonly truncated: boolean;
-      readonly file: string;
-    };
-
-/** The whole of one session's transcript, searched (`searchTranscriptRecords`). */
-export interface SessionTranscriptSearch {
-  search(sessionId: string, query: TranscriptSearchQuery): Promise<TranscriptSearchReadResult>;
-}
-
-/** The stand-in for a daemon that wired no search: an honest refusal, never "no matches". */
-const NO_SEARCH: SessionTranscriptSearch = {
-  // read-scoped: none — the port returns raw events to the service, which masks every snippet through the read-scoped redactor
-  search: async () => ({ kind: 'unreadable' }),
-};
 
 /**
  * ONE completed read of one session's addressable conversation.
@@ -268,13 +233,6 @@ export const DEFAULT_LOG_TAIL = 200;
 
 /** Largest transcript tail a single `logs` read will render. */
 export const MAX_LOG_TAIL = 2_000;
-
-/** Matches a `logSearch` answers when the caller names no limit, and the most it will. */
-const DEFAULT_LOG_SEARCH = 500;
-const MAX_LOG_SEARCH = 2_000;
-
-/** The longest query a search takes. */
-const MAX_LOG_SEARCH_QUERY = 200;
 
 /** Two digits, for a wall-clock stamp. */
 function pad(value: number): string {
@@ -497,7 +455,6 @@ export class TranscriptReadService {
      */
     private readonly messageTokens: SessionTranscriptMessageTokenCodec,
     private readonly redactor: TranscriptReadRedactor = UNREDACTED,
-    private readonly search: SessionTranscriptSearch = NO_SEARCH,
   ) {}
 
   /**
@@ -585,103 +542,18 @@ export class TranscriptReadService {
       );
     const events = await this.redactor.batch(async scrub => {
       const views: TranscriptEventView[] = [];
-      for (const event of result.events) views.push(...(await eventView(event, scrub)));
+      // Codex writes no turn on its calls: the turn each record belongs to is carried forward from its turn markers here, where
+      // the whole read is in view (the tail view itself carries no marker).
+      const turns = codexTurnTags(result.events);
+      for (const [at, event] of result.events.entries())
+        views.push(...(await eventView(event, scrub, turns[at] ?? {})));
       return views;
     });
-    return { v: 1, ferret: sessionId as FerretId, events };
-  }
-
-  /**
-   * Every place in the session's whole transcript that says `q`, newest first in the reading and
-   * answered oldest first — the chat's search, over what it has not loaded as much as what it has.
-   *
-   * WHAT IS SEARCHED is what the chat shows: a message's text, and with `tools` a reasoning block, a
-   * tool call (its name and input) and a tool's result. `who` narrows it to the owner's own messages
-   * (`me`, never text the harness wrote into the user channel) or to the agent's (`agent`).
-   *
-   * SECRETS STAY MASKED. An event is a match only if its SCRUBBED text holds the query, and its snippet
-   * is cut from that scrubbed text — so the search cannot be used to ask whether a secret value appears,
-   * and no snippet carries one. The raw text only chooses which records are worth scrubbing.
-   *
-   * `truncated` says older records were not read because `limit` matches were found first; both count scrubbed
-   * matches only.
-   */
-  async logSearch(
-    sessionId: string,
-    query: { readonly q: string; readonly who?: string; readonly tools?: boolean; readonly limit?: number },
-  ): Promise<LogSearch> {
-    const limit = boundedLimit(query.limit, DEFAULT_LOG_SEARCH, MAX_LOG_SEARCH, 'limit');
-    const text = query.q.trim();
-    if (text === '' || text.length > MAX_LOG_SEARCH_QUERY)
-      throw new TranscriptReadError('invalid_query', `q must be 1 to ${MAX_LOG_SEARCH_QUERY} characters`);
-    const who = query.who ?? 'all';
-    if (who !== 'all' && who !== 'me' && who !== 'agent')
-      throw new TranscriptReadError('invalid_query', 'who must be all, me or agent');
-    const needle = text.toLowerCase();
-    const shown = (event: TranscriptEvent): boolean =>
-      (who === 'me'
-        ? isOwnerMessage(event)
-        : who === 'agent'
-          ? event.role === 'assistant'
-          : event.role === 'user' || event.role === 'assistant' || event.role === 'tool') &&
-      (event.kind === 'message' ||
-        (query.tools === true &&
-          (event.kind === 'reasoning' || event.kind === 'tool-call' || event.kind === 'tool-result')));
-    // One redaction read for the whole search: an event is accepted, and counted against `limit` and `truncated`, only
-    // when its SCRUBBED text holds the query, so neither the matches nor `truncated` can say a secret appears. The raw
-    // needle only chooses which records are worth scrubbing.
-    const { result, matches } = await this.redactor.batch(async scrub => {
-      const scrubbed = new Map<TranscriptEvent, string>();
-      const scrubbedBody = async (event: TranscriptEvent): Promise<string> => {
-        let held = scrubbed.get(event);
-        if (held === undefined) {
-          const shownBody = body(await maskedEvent(event, scrub));
-          // A person's spoken turn is searched and quoted as its words (voice markers are typed parts, never text a match lands in).
-          held = await scrub.text(
-            event.kind === 'message' && event.role === 'user' ? quietVoiceText(shownBody) : shownBody,
-          );
-          scrubbed.set(event, held);
-        }
-        return held;
-      };
-      const found = await this.search.search(sessionId, {
-        needle: prefilterNeedle(text),
-        accept: async event => shown(event) && (await scrubbedBody(event)).toLowerCase().includes(needle),
-        limit,
-      });
-      if (found.kind !== 'read') return { result: found, matches: [] };
-      const matches: LogSearchMatch[] = [];
-      for (const event of found.events) {
-        const shownText = await scrubbedBody(event);
-        const at = shownText.toLowerCase().indexOf(needle);
-        if (at < 0) continue;
-        matches.push({
-          offset: event.byteOffset ?? 0,
-          role: event.role,
-          kind: event.kind,
-          snippet: snippetAround(shownText, at, needle.length),
-          ...(event.timestamp === undefined ? {} : { at: event.timestamp }),
-        });
-      }
-      return { result: found, matches };
-    });
-    if (result.kind === 'unresolved')
-      throw new TranscriptReadError(
-        'no_transcript',
-        `session ${sessionId} has no transcript this daemon can prove is its own`,
-      );
-    if (result.kind === 'unreadable')
-      throw new TranscriptReadError(
-        'transcript_unreadable',
-        `session ${sessionId} has a proved transcript, but this daemon could not read it`,
-      );
     return {
       v: 1,
       ferret: sessionId as FerretId,
-      query: text,
-      file: result.file,
-      matches,
-      truncated: result.truncated,
+      events,
+      ...(result.conversation === undefined ? {} : { conversation: result.conversation }),
     };
   }
 
@@ -1008,7 +880,11 @@ function servedRow(
 }
 
 /** One transcript event as the tail carries it, scrubbed; `[]` for a kind the tail does not carry. */
-async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Promise<TranscriptEventView[]> {
+async function eventView(
+  event: TranscriptEvent,
+  scrub: TranscriptReadScrub,
+  turn: CodexTurnTag,
+): Promise<TranscriptEventView[]> {
   const stamped = event.timestamp === undefined ? {} : { timestamp: event.timestamp as Instant };
   switch (event.kind) {
     case 'message':
@@ -1020,6 +896,7 @@ async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Pr
           ...stamped,
           ...(event.inputSource === undefined ? {} : { inputSource: event.inputSource }),
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
+          ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
         },
       ];
     case 'tool-call':
@@ -1029,6 +906,10 @@ async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Pr
           role: event.role,
           ...stamped,
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
+          ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
+          ...(turn.turnEnded === undefined ? {} : { turnEnded: turn.turnEnded }),
+          // A Codex call (it has a turn): where its record starts in the file.
+          ...(turn.turnId === undefined || event.byteOffset === undefined ? {} : { byteOffset: event.byteOffset }),
           call: {
             id: event.call.id,
             name: await scrub.text(event.call.name),

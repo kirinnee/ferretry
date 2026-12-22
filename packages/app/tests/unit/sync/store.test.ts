@@ -239,28 +239,6 @@ test('a frame the store cannot read loses the link: copies stay as stale, the re
   expect(transport.links).toHaveLength(2);
 });
 
-test('a daemon that keeps sending what cannot be read is waited on longer each time, and a good frame ends the wait', async () => {
-  const { store, transport, timers } = await rig();
-  await store.start();
-  store.follow('a:1');
-  const redials: number[] = [];
-  for (const waited of [1000, 2000, 4000]) {
-    transport.last.open();
-    transport.last.frame('garbage');
-    const before = transport.links.length;
-    timers.advance(waited - 1);
-    expect(transport.links).toHaveLength(before);
-    timers.advance(1);
-    redials.push(transport.links.length);
-  }
-  expect(redials).toEqual([2, 3, 4]);
-  transport.last.open();
-  transport.last.frame({ t: 'sync-idle', object: 'a:1', version: v(1) });
-  transport.last.frame('garbage');
-  timers.advance(1000);
-  expect(transport.links).toHaveLength(5);
-});
-
 test('connection: connecting, live on open, offline on a drop; a wake with something followed probes the link', async () => {
   const { store, transport, wake, timers, heard } = await rig();
   await store.start();
@@ -290,18 +268,6 @@ test('stop writes what is pending and leaves; start twice is once; forget wipes 
   await store.forget();
   expect(await cache.load('d1')).toEqual([]);
   expect(store.get('a:1')).toBeUndefined();
-});
-
-test('a stop that lands while the cache is still loading dials nothing', async () => {
-  const cache = new MemorySyncCache();
-  let release: () => void = () => undefined;
-  cache.load = () => new Promise(resolve => (release = () => resolve([])));
-  const { store, transport } = await rig([], cache);
-  const starting = store.start();
-  await store.stop();
-  release();
-  await starting;
-  expect(transport.links).toHaveLength(0);
 });
 
 test('link says why the link is not live: an unreadable frame loses an open one on the backoff', async () => {

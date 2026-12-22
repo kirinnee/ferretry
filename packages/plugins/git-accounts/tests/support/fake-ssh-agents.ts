@@ -91,12 +91,15 @@ function keygen(comment: string): ReturnType<SshAgentsApi['generateKey']> | unde
   }
 }
 
-/** The loan: real agent NAMES (so a path matches what Accounts would make), a real key when ssh-keygen exists, else a made-up well-formed one. */
-export function fakeSshAgents(): SshAgentsApi {
+/**
+ * The loan: real agent NAMES (so a path matches what Accounts would make) and a made-up well-formed key, so a unit test runs no
+ * `ssh-keygen`. `realKeys` (integration tests only) makes a real key when ssh-keygen exists.
+ */
+export function fakeSshAgents(options: { readonly realKeys?: boolean } = {}): SshAgentsApi {
   return {
     supervise,
     generateKey: comment => {
-      const real = keygen(comment);
+      const real = options.realKeys === true ? keygen(comment) : undefined;
       if (real !== undefined) return real;
       const blob = randomBytes(51);
       return {

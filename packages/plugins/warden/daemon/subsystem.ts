@@ -26,10 +26,12 @@ export function createWardenSubsystem(host: WardenHost): WardenApi {
         .slice()
         .sort((a, b) => (a.lifecycleOrder ?? 0) - (b.lifecycleOrder ?? 0))
         .map(feature => feature.arm?.(() => stopped) ?? { stop: feature.stop });
-      return () => {
+      return async () => {
         stopped = true;
         for (const { stopTick } of armed) stopTick?.();
         for (const { stop } of armed) stop?.();
+        // Nothing new starts now; an act already handed to another plugin is allowed to finish before teardown goes on.
+        await Promise.all(armed.map(({ drain }) => drain?.()));
       };
     },
   } as WardenApi;

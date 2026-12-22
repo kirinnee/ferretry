@@ -18,6 +18,7 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { CLEAN, PROFILE_A } from '../../../../../scripts/test/shaper/index.ts';
 import { readDropsSince, scrubbed } from './phone.ts';
 import { type World, startWorld } from './world.ts';
+import { pageSettled } from '../../support/browser/index.ts';
 
 setDefaultTimeout(60 * 60_000);
 
@@ -45,6 +46,7 @@ const pairedSettings = async (world: World): Promise<{ readonly context: Browser
     await page.evaluate(fragment => {
       window.location.hash = fragment;
     }, target.fragment);
+    await pageSettled(page);
     await page.getByRole('button', { name: 'Connect' }).click();
     // Paired: the app leaves the pair page (for the machine's setup, or after a passkey offer a person declines).
     const offer = page.locator('[data-first-passkey-offer]');

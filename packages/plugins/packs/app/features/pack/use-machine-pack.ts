@@ -8,7 +8,10 @@
  * applied. Clean up, its accept and its undo go through their own routes.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRead } from '@ferretry/app';
+import { waitingChangeWords } from '@ferretry/kernel/contract';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { useCallback, useMemo, useRef } from 'react';
 import {
   type PackCleanUpJob,
   type PackCleanUpJobResult,
@@ -16,12 +19,11 @@ import {
   type PackRoutingAcceptRequest,
   type PackRoutingWriteResult,
   type PackView,
-  PackViewSchema,
+  PacksEndpoints,
 } from '../../../contract/index.ts';
 import { type PacksClient, refusalSentence } from '../../lib/client.ts';
 import { type ConfigFiles, readPacksText, writePacksText } from '../../lib/pack-config.ts';
 import { type PackConfigPatch, packFiles } from '../../lib/pack/pack-files.ts';
-import { acceptRouting, readCleanUpJob, startCleanUp, undoRouting } from './routing-api.ts';
 
 export type PackSave =
   | { readonly kind: 'applied' }
@@ -62,49 +64,45 @@ export interface MachinePack {
 }
 
 export function useMachinePack(client: PacksClient, configFiles: ConfigFiles): MachinePack {
-  const [read, setRead] = useState<PackRead>({ kind: 'loading' });
-  const [reread, setReread] = useState(0);
+  const api = useMemo(() => endpointsClient(PacksEndpoints, client), [client]);
+  const { value, refresh } = useRead(
+    async (call): Promise<PackRead> => {
+      try {
+        return { kind: 'ready', view: await api.view(call) };
+      } catch (cause) {
+        return { kind: 'failed', message: refusalSentence(cause) };
+      }
+    },
+    [api],
+  );
+  const read: PackRead = value ?? { kind: 'loading' };
   const files = useRef(packFiles(configFiles.text));
   files.current = packFiles(configFiles.text);
   const store = useRef(configFiles);
   store.current = configFiles;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `reread` is the re-read trigger
-  useEffect(() => {
-    let live = true;
-    void client
-      .call('GET /v1/pack')
-      .then(
-        (answer): PackRead => ({ kind: 'ready', view: PackViewSchema.parse(answer) }),
-        (cause: unknown): PackRead => ({ kind: 'failed', message: refusalSentence(cause) }),
-      )
-      .then(next => {
-        if (live) setRead(next);
-      });
-    return () => {
-      live = false;
-    };
-  }, [client, reread]);
-
-  const write = useCallback(async (edit: (text: string) => string | null): Promise<PackSave> => {
-    try {
-      const file = await readPacksText(store.current);
-      const text = edit(file.text);
-      if (text === null)
-        return { kind: 'refused', message: 'packs.yaml has a problem; fix it in the Files panel first.' };
-      const written = await writePacksText(store.current, text, file.etag);
-      // What is in effect is the daemon's to say, so the view is read again rather than guessed.
-      setReread(count => count + 1);
-      return written.outcome === 'pending'
-        ? {
-            kind: 'pending',
-            message: `Saved, but not in effect until you confirm it: ${(written.changes ?? []).join('; ')}.`,
-          }
-        : { kind: 'applied' };
-    } catch (cause) {
-      return { kind: 'refused', message: refusalSentence(cause) };
-    }
-  }, []);
+  const write = useCallback(
+    async (edit: (text: string) => string | null): Promise<PackSave> => {
+      try {
+        const file = await readPacksText(store.current);
+        const text = edit(file.text);
+        if (text === null)
+          return { kind: 'refused', message: 'packs.yaml has a problem; fix it in the Files panel first.' };
+        const written = await writePacksText(store.current, text, file.etag);
+        // What is in effect is the daemon's to say, so the view is read again rather than guessed.
+        void refresh();
+        return written.outcome === 'pending'
+          ? {
+              kind: 'pending',
+              message: waitingChangeWords(written.changes ?? []),
+            }
+          : { kind: 'applied' };
+      } catch (cause) {
+        return { kind: 'refused', message: refusalSentence(cause) };
+      }
+    },
+    [refresh],
+  );
 
   const saveConfig = useCallback(
     async (patch: PackConfigPatch) => await write(text => files.current.withPackConfig(text, patch)),
@@ -118,9 +116,9 @@ export function useMachinePack(client: PacksClient, configFiles: ConfigFiles): M
   const cleanUp = useCallback(
     async (request: PackCleanUpRequest): Promise<CleanUpStart> => {
       try {
-        const started = await startCleanUp(client, request);
+        const started = await api.cleanUp({ body: request });
         // A started run is shown on the view as `cleanUp.job`, so the view is read again.
-        setReread(count => count + 1);
+        void refresh();
         return started.outcome === 'started'
           ? { kind: 'started', job: started.job }
           : { kind: 'refused', message: started.message };
@@ -128,35 +126,35 @@ export function useMachinePack(client: PacksClient, configFiles: ConfigFiles): M
         return { kind: 'refused', message: refusalSentence(cause) };
       }
     },
-    [client],
+    [api, refresh],
   );
   const readJob = useCallback(
     async (jobId: string): Promise<CleanUpJobRead> => {
       try {
-        return { kind: 'read', result: await readCleanUpJob(client, jobId) };
+        return { kind: 'read', result: await api.job({ params: { jobId } }) };
       } catch (cause) {
         return { kind: 'failed', message: refusalSentence(cause) };
       }
     },
-    [client],
+    [api],
   );
-  const routingWrite = useCallback(async (run: () => Promise<PackRoutingWriteResult>): Promise<RoutingWrite> => {
-    try {
-      const done = await run();
-      setReread(count => count + 1);
-      return { kind: done.outcome, message: done.message };
-    } catch (cause) {
-      return { kind: 'refused', message: refusalSentence(cause) };
-    }
-  }, []);
+  const routingWrite = useCallback(
+    async (run: () => Promise<PackRoutingWriteResult>): Promise<RoutingWrite> => {
+      try {
+        const done = await run();
+        void refresh();
+        return { kind: done.outcome, message: done.message };
+      } catch (cause) {
+        return { kind: 'refused', message: refusalSentence(cause) };
+      }
+    },
+    [refresh],
+  );
   const accept = useCallback(
-    async (request: PackRoutingAcceptRequest) => await routingWrite(async () => await acceptRouting(client, request)),
-    [client, routingWrite],
+    async (request: PackRoutingAcceptRequest) => await routingWrite(async () => await api.accept({ body: request })),
+    [api, routingWrite],
   );
-  const undo = useCallback(
-    async () => await routingWrite(async () => await undoRouting(client)),
-    [client, routingWrite],
-  );
+  const undo = useCallback(async () => await routingWrite(async () => await api.undo()), [api, routingWrite]);
 
   return { read, saveConfig, savePrompt, cleanUp, readJob, accept, undo };
 }

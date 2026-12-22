@@ -26,6 +26,8 @@ export * from './leftovers.ts';
 export * from './liveness.ts';
 export * from './ladder-steps.ts';
 export * from './liveness-monitor.ts';
+export * from './start-check.ts';
+export * from './steady-busy.ts';
 export * from './stop-check.ts';
 export * from './terminal-holds.ts';
 export * from './stuck-asker.ts';
@@ -66,6 +68,12 @@ export * from './input-stuck-list.ts';
 export * from './inbox-stuck-list.ts';
 export * from './save-options.ts';
 export * from './sweep.ts';
+export {
+  collapseUnwatchedFleet,
+  investigationsOffMessage,
+  STALLED_MONITOR_FLEET_KEY,
+  UNSUPERVISED_FLEET_KEY,
+} from './sweep-words.ts';
 export * from './time.ts';
 export * from './triage.ts';
 export * from './triggers.ts';

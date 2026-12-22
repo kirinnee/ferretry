@@ -1,3 +1,4 @@
+import { RevealedSecretValueSchema } from '../../../contract/index.ts';
 /**
  * The live, machine-bound secret surface (Settings › ‹machine› › Secrets).
  *
@@ -13,6 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { SecretList } from '../../../contract/index.ts';
 import type { VaultClient } from '../../shell.tsx';
 import { keepSecret, listSecrets, putSecret, putSecretLimits, removeSecret, setEveryTerminal } from './secrets-api.ts';
+import { CopyToAnotherMachine } from '../copy/copy-panel.tsx';
 import { SecretsCard } from './secrets-card.tsx';
 
 function message(cause: unknown): string {
@@ -92,19 +94,33 @@ export function SecretsSurface({ client }: { readonly client: VaultClient }) {
   if (list === null) return <Loading kind="page" label="Reading this daemon’s secret store…" />;
 
   return (
-    <SecretsCard
-      list={list}
-      busy={busy}
-      error={error}
-      onPut={(name, value) => write(name, () => putSecret(client, name, value))}
-      onRemove={key => write(key, () => removeSecret(client, key))}
-      onKeep={key => write(key, () => keepSecret(client, key))}
-      onEveryTerminal={(name, on) => write(name, () => setEveryTerminal(client, name, on))}
-      // `key` is the row's stored key: limits belong to the one scoped secret the row is.
-      onLimits={async (key, body) => {
-        await putSecretLimits(client, key, body);
-        setList(await listSecrets(client));
-      }}
-    />
+    <div className="flex min-w-0 flex-col gap-4">
+      <SecretsCard
+        list={list}
+        onReveal={async secret =>
+          RevealedSecretValueSchema.parse(
+            await client.call('POST /v1/secrets/reveal', {
+              body: {
+                name: secret.name,
+                scope: secret.scope === undefined ? { scope: 'machine' } : { scope: secret.scope, id: secret.scopeId },
+              },
+              quiet: false,
+            }),
+          ).value
+        }
+        busy={busy}
+        error={error}
+        onPut={(name, value) => write(name, () => putSecret(client, name, value))}
+        onRemove={key => write(key, () => removeSecret(client, key))}
+        onKeep={key => write(key, () => keepSecret(client, key))}
+        onEveryTerminal={(name, on) => write(name, () => setEveryTerminal(client, name, on))}
+        // `key` is the row's stored key: limits belong to the one scoped secret the row is.
+        onLimits={async (key, body) => {
+          await putSecretLimits(client, key, body);
+          setList(await listSecrets(client));
+        }}
+      />
+      <CopyToAnotherMachine client={client} list={list} />
+    </div>
   );
 }

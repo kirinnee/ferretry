@@ -318,6 +318,26 @@ describe('the words a row carries for its kind', () => {
     expect(kindLine(summary({ kind: 'api-key', fields: { password: false } }))).toEqual(['no key saved']);
   });
 
+  it('says an SSH key by whether it holds a key and how many servers it has', () => {
+    const ssh = (servers: number) => ({
+      publicKey: 'ssh-ed25519 AAAA',
+      fingerprint: `SHA256:${'A'.repeat(43)}`,
+      servers: Array.from({ length: servers }, (_, at) => ({
+        id: `ss_0000000${String(at)}`,
+        user: 'u',
+        host: `h${String(at)}.example`,
+        target: `u@h${String(at)}.example`,
+        pinned: [],
+      })),
+    });
+    expect(kindLine(summary({ kind: 'ssh-key', fields: { password: false } }))).toEqual(['no key yet', 'no servers']);
+    expect(kindLine(summary({ kind: 'ssh-key', fields: { password: false }, ssh: ssh(1) }))).toEqual([
+      'key held by this machine',
+      '1 server',
+    ]);
+    expect(kindLine(summary({ kind: 'ssh-key', fields: { password: false }, ssh: ssh(2) }))[1]).toBe('2 servers');
+  });
+
   it('says an authenticator by its keys, and recovery codes by how many are left or that none are saved', () => {
     expect(kindLine(summary({ kind: 'authenticator', fields: { password: false } }))).toHaveLength(1);
     expect(

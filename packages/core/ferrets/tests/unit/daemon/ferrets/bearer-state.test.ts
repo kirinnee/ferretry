@@ -60,7 +60,7 @@ test('a valid token is known the moment the daemon listens: boot waits for the t
           const member = target[key as string];
           return typeof member === 'function' && (key === 'read' || key === 'list')
             ? async (...args: unknown[]) => {
-                await new Promise(resolve => setTimeout(resolve, 5));
+                await new Promise(resolve => setImmediate(resolve));
                 return await (member as (...rest: unknown[]) => unknown).apply(target, args);
               }
             : member;

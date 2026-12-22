@@ -1,7 +1,7 @@
 import { DaemonCallError } from '@ferretry/app';
 import { daemonConnection, daemonSessionScope } from '../../../../../app/shell.ts';
-import { afterEach, describe, expect, it } from 'bun:test';
-import type { SessionProcess, SessionProcessOutput } from '../../../../../app/lib/protocol/session-processes.ts';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { SessionProcess, SessionProcessOutput } from '../../../../../contract/index.ts';
 import {
   ProcessesSurface,
   type ProcessesSurfaceProps,
@@ -20,7 +20,7 @@ import {
   PROCESSES_FORBIDDEN_TEXT,
   processForbiddenText,
 } from '../../../../../app/lib/session-processes.ts';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { installManualClock, interact, type ManualClock, mount, must } from '@ferretry/app/testing';
 import {
   ALL_PROCESSES,
   COLOURED_TEST_OUTPUT,
@@ -50,8 +50,14 @@ const recorder =
   };
 
 const mounted: { unmount: () => Promise<void> }[] = [];
+let clock: ManualClock | null = null;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   for (const view of mounted.splice(0)) await view.unmount();
+  clock?.restore();
+  clock = null;
 });
 
 const turns = async (count = 12): Promise<void> => {
@@ -69,7 +75,13 @@ const typeInto = async (field: HTMLInputElement, text: string): Promise<void> =>
 };
 
 const wait = async (ms: number): Promise<void> => {
-  await interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  await interact(async () => {
+    // In steps, because a poll arms its next timer only after the read it started has settled.
+    for (let spent = 0; spent < ms; spent += 5) {
+      clock?.advance(Math.min(5, ms - spent));
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  });
 };
 
 interface Options {

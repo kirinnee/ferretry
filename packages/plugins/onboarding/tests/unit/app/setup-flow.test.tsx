@@ -4,7 +4,7 @@
  * recorded: one page at a time, the loading cover, Back/Next/Later, a page that skips itself, the client ledger, and
  * that a plugin's segment memory (this run only) never reaches storage.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   deviceViewHarness,
   ensureDom,
@@ -17,6 +17,8 @@ import {
   type PlacedPanel,
   RouterProvider,
   WithSlotPanels,
+  installManualClock,
+  type ManualClock,
 } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -26,7 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createAgentsPanel } from '../../../app/features/agents/agents-panel.tsx';
 import { useScan } from '../../../app/features/setup-flow/machine-scan.ts';
 import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx';
-import { type HarnessView, sideOf } from '../../../contract/index.ts';
+import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
@@ -371,6 +373,8 @@ function setup(options: {
   readonly failAnswers?: boolean;
   /** Step ids whose answer the machine refuses (a test may empty it to let a retry through). */
   readonly failSteps?: Set<string>;
+  /** Step ids the machine no longer knows (their plugin was turned off meanwhile). */
+  readonly goneSteps?: ReadonlySet<string>;
   /** Machines whose steps read never answers (parked behind a passkey unlock). */
   readonly hangReads?: ReadonlySet<string>;
   /** Machines whose steps read is refused until the set is emptied. */
@@ -454,6 +458,8 @@ function setup(options: {
         await options.gate?.(request?.body?.state ?? '', request?.params?.stepId ?? '');
         if (options.failAnswers === true || options.failSteps?.has(request?.params?.stepId ?? '') === true)
           throw new Error('refused');
+        if (options.goneSteps?.has(request?.params?.stepId ?? '') === true)
+          throw Object.assign(new Error('There is no such step.'), { code: ONBOARDING_CODES.unknownStep });
         answers.push({
           daemon: machine.id,
           plugin: request?.params?.plugin ?? '',
@@ -522,13 +528,30 @@ afterEach(async () => {
   view = undefined;
 });
 
-const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+/** The page's timers are a manual clock in every test here: `later(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let pageClock: ManualClock | null = null;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
+afterEach(() => {
+  pageClock?.restore();
+  pageClock = null;
+});
+const later = (ms: number): Promise<void> =>
+  interact(async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      pageClock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  });
+const settle = (): Promise<void> => later(20);
 const press = (selector: string) => interact(() => view?.container.querySelector<HTMLElement>(selector)?.click());
 const next = () => press('[data-step-next]');
 const pageKey = (): string | null | undefined =>
   view?.container.querySelector('[data-flow-page]')?.getAttribute('data-flow-page');
 const progressText = (): string | null | undefined =>
-  view?.container.querySelector('.fy-sp-progress__text')?.textContent;
+  view?.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext');
 const buttonText = (label: string): HTMLElement | undefined =>
   [...(view?.container.querySelectorAll<HTMLElement>('button') ?? [])].find(
     button => button.textContent?.trim() === label,
@@ -556,6 +579,17 @@ describe('the setup flow', () => {
     await press('[data-step-back]');
     expect(pageKey()).toBe('fake-pack.welcome');
     expect(view.container.querySelector('[data-flow-page]')?.getAttribute('data-direction')).toBe('back');
+  });
+
+  it('the first page says which machine this is in the place of its line, and no later page does', async () => {
+    view = await mount(setup({}).tree);
+    await settle();
+    const lineOf = () => view?.container.querySelector('.fy-spf__line')?.textContent ?? null;
+    // The "Connected to <machine>" toast is not drawn on setup pages, so the first page says it: the machine's name as the app shows it.
+    expect(lineOf()).toBe('Connected to Studio.');
+    await next();
+    await settle();
+    expect(lineOf()).toBeNull();
   });
 
   it('draws no chrome of its own beyond the frame: no nav, no drawer', async () => {
@@ -601,7 +635,7 @@ describe('the setup flow', () => {
     await next(); // name: Next is "done"
     await settle();
     await next(); // welcome
-    await click('Finish later'); // choose: later
+    await click('Skip for now'); // choose: later
     await settle();
     expect(run.answers).toEqual([
       { daemon: A, plugin: 'onboarding', step: 'name', state: 'done' },
@@ -616,7 +650,7 @@ describe('the setup flow', () => {
     await settle();
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
-    await click('Finish later');
+    await click('Skip for now');
     await settle();
     expect(run.answers).toEqual([]); // client steps are never recorded on the machine
     const ledger = JSON.parse(run.store.get(CLIENT_LEDGER_KEY) ?? '{}') as { steps: Record<string, unknown> };
@@ -668,11 +702,22 @@ describe('the setup flow', () => {
     expect(view.container.querySelector('[data-flow-unsaved]')?.textContent).toContain('That answer was not saved');
   });
 
+  it('a step whose plugin was turned off meanwhile is as good as answered: it moves on, once, and says nothing', async () => {
+    const run = setup({ goneSteps: new Set(['name']) });
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.welcome');
+    expect(view.container.querySelector('[data-flow-unsaved]')).toBeNull();
+    expect(run.arrived.map(each => each.step)).toEqual(['name']);
+  });
+
   it('closes with what was set up, and a quiet Settings link for each segment left for later', async () => {
     view = await mount(setup({}).tree);
     await settle();
     await next(); // name: done
-    await click('Finish later'); // welcome: later
+    await click('Skip for now'); // welcome: later
     await next(); // choose (skips itself only with mode everything: here it shows) -> done via Next
     await next(); // finish
     await next(); // appearance
@@ -709,7 +754,7 @@ describe('the setup flow', () => {
   it('sends a skipped device page, and the closing Settings link of a device-only run, INSIDE the machine’s Settings', async () => {
     view = await mount(setup({ search: '?phase=client' }).tree);
     await settle();
-    await click('Finish later'); // appearance: later
+    await click('Skip for now'); // appearance: later
     await next(); // look
     await next(); // finish
     await settle();
@@ -748,7 +793,7 @@ describe('a page under its loading cover', () => {
   it('after a silence it offers to skip the step, and skipping moves on', async () => {
     view = await mount(slow('fake-pack.silent', 30).tree);
     await settle();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 60)));
+    await later(60);
     expect(view.container.querySelector('[data-flow-silent]')?.textContent).toContain('Still checking');
     await press('[data-flow-skip]');
     await settle();
@@ -770,7 +815,7 @@ describe('Later is not final', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later
+    await click('Skip for now'); // welcome: later
     await settle();
     expect(pageKey()).toBe('fake-pack.choose');
     await press('[data-step-back]');
@@ -790,7 +835,7 @@ describe('Later is not final', () => {
     const run = setup({ search: '?phase=client' });
     view = await mount(run.tree);
     await settle();
-    await click('Finish later'); // appearance: later
+    await click('Skip for now'); // appearance: later
     await settle();
     expect(pageKey()).toBe('fake-pack.look');
     expect(Object.keys((JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object }).steps)).toEqual([
@@ -995,7 +1040,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later is held in flight
+    await click('Skip for now'); // welcome: later is held in flight
     await settle();
     await press('[data-step-back]');
     await next(); // welcome: done is queued behind it
@@ -1018,7 +1063,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later is refused
+    await click('Skip for now'); // welcome: later is refused
     await settle();
     expect(view.container.querySelector('[data-flow-unsaved]')).not.toBeNull();
     failSteps.delete('welcome');
@@ -1706,7 +1751,7 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
     await walkTo('claude-code.ready');
     expect(headline()).toBe('Claude Code is ready');
     await walkTo('codex.sign-in');
-    await click('Finish later');
+    await click('Skip for now');
     await settle();
     await walkTo('codex.ready');
     expect(headline()).toBe('No runtime was made for Codex');
@@ -2035,12 +2080,18 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     }
   };
 
+  /** The ferret on the end page's ledge. */
+  const endPose = (): string | null | undefined =>
+    view?.container.querySelector('[data-flow-end] .fy-spf__ferret, .fy-spf__ferret')?.getAttribute('data-pose');
+
   it('the done page does not tick Runtimes when no runtime was made', async () => {
     view = await mount(setup({ machines: [withStart()] }).tree);
     await walkToEnd();
     expect(ended()).toBe(true);
     expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('later');
     expect(row('daemon:runtimes')?.querySelector('[data-mark="done"]')).toBeNull();
+    // Something is left: the ferret sits, it does not cheer.
+    expect(endPose()).toBe('sit');
   });
 
   it('and does not tick a page that was shown and left with nothing decided (Lessons, Shells), but ticks the rest', async () => {
@@ -2090,6 +2141,8 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     await walkToEnd();
     expect(ended()).toBe(true);
     expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('done');
+    // Everything is done: the ferret cheers (the deleted end-mascot test was the only one that named it).
+    expect(endPose()).toBe('cheer');
   });
 
   it('the same device whose project page was left for later (Skip for now) also ends', async () => {

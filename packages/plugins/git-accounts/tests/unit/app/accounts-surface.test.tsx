@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { AccountsSurface } from '../../../app/features/accounts/accounts-surface.tsx';
-import { buttonNamed, click, interact, mount, q, settle, settleUntil } from '../../support/app-dom.ts';
+import { buttonNamed, click, interact, mount, q, settle, settleUntil, useManualClock } from '../../support/app-dom.ts';
 import {
   EXPIRES,
   FAKE_USER_CODE,
@@ -34,6 +34,19 @@ async function open(options: ScriptOptions = {}) {
 const posted = (calls: readonly Call[]) => calls.filter(c => c.route === 'POST /v1/git-accounts/:provider/device');
 
 describe('the accounts list', () => {
+  it('says a stopped signing key still has cleanup pending, shows its fingerprint, and says "Signing with GPG" only while it is live', async () => {
+    const fingerprint = 'B'.repeat(40);
+    const key = { title: 'Ferretry signing', format: 'gpg', openpgpFingerprint: fingerprint } as const;
+    const stopped = await open({ accounts: [{ ...hubot, keys: { signing: { ...key, revoking: true } } }] });
+    expect(stopped.root.textContent).toContain('Signing stopped. Key cleanup is pending.');
+    expect(stopped.root.textContent).toContain(`Fingerprint: ${fingerprint}`);
+    expect(stopped.root.textContent).not.toContain('Signing with GPG');
+    const live = await open({ accounts: [{ ...hubot, keys: { signing: key } }] });
+    expect(live.root.textContent).toContain('Signing with GPG.');
+    expect(live.root.textContent).not.toContain('Key cleanup is pending');
+    expect(live.root.textContent).not.toContain('Fingerprint:');
+  });
+
   it('security 2: creates a GPG signing key and removes it through the account routes', async () => {
     const format = 'gpg';
     const { root, calls } = await open({ accounts: [{ ...hubot, scopes: ['admin:gpg_key'] }] });
@@ -151,6 +164,18 @@ describe('the accounts list', () => {
       },
     });
     expect(root.textContent).toContain('Confirm it’s you to see this');
+  });
+
+  it('reads the project keys again too once the person has confirmed', async () => {
+    const failures: Record<string, unknown> = {
+      'GET /v1/git-accounts': Object.assign(new Error('step up'), { status: 403, code: 'grant_step_up_required' }),
+      'GET /v1/git-accounts/project-keys': new Error('locked'),
+    };
+    const { root, calls } = await open({ failures });
+    for (const route of Object.keys(failures)) delete failures[route];
+    await click(buttonNamed(root, 'Confirm it’s you to see this'));
+    await settle();
+    expect(calls.filter(call => call.route === 'GET /v1/git-accounts/project-keys')).toHaveLength(2);
   });
 
   it('refuses a list that carries a token field rather than draw any of it', async () => {
@@ -453,6 +478,7 @@ describe('a daemon that wants the passkey for every step (per-action confirmatio
   });
 
   it('drops the code at its own expiry while the page waits for the press', async () => {
+    useManualClock();
     let clock = NOW;
     const script = scriptedGithub({ pollNeedsPress: true });
     const mounted = await mount(<AccountsSurface client={script.client} pollDelay={() => 5} now={() => clock} />);

@@ -135,18 +135,21 @@ it('clean native frames take one selector scan per page, no snapshots and no ren
   for (const page of context.pages()) await page.setContent('<!doctype html><p>Clean page</p>');
   const commands: string[] = [];
   const sessions = new Map<Page, Awaited<ReturnType<BrowserContext['newCDPSession']>>>();
+  // Counted on EVERY session: the guard scans over one of its own, pictures and freezes go over the page's shared one
+  const attach = context.newCDPSession.bind(context);
+  context.newCDPSession = async subject => {
+    const session = await attach(subject);
+    const send = session.send.bind(session);
+    session.send = ((method: string, params: never) => {
+      commands.push(method);
+      return send(method as never, params);
+    }) as typeof session.send;
+    return session;
+  };
   const capture = new BrowserCapture(
     async page => {
-      let session = sessions.get(page);
-      if (!session) {
-        session = await context.newCDPSession(page);
-        sessions.set(page, session);
-        const send = session.send.bind(session);
-        session.send = ((method: string, params: never) => {
-          commands.push(method);
-          return send(method as never, params);
-        }) as typeof session.send;
-      }
+      const session = sessions.get(page) ?? (await context.newCDPSession(page));
+      sessions.set(page, session);
       return session;
     },
     async () => {
@@ -155,6 +158,7 @@ it('clean native frames take one selector scan per page, no snapshots and no ren
     // Bounded like the worker's own: an unbounded capture outlives this test's timeout and Bun waits on it for good.
     work => Promise.race([work, Bun.sleep(5_000).then(() => Promise.reject(new Error('capture did not answer')))]),
     () => Date.now(),
+    milliseconds => Bun.sleep(milliseconds),
   );
   await expect(capture.frame(target, 'unprimed-native-pixels', Date.now() / 1000)).rejects.toThrow();
   // The setup above leaves page and DOM events in flight, and each one rightly voids a clean scan (a frame is only trusted

@@ -478,15 +478,18 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
         ]),
     );
 
-  test('every crash point leaves the invariant true and the same tasks held as the run that never crashed', async () => {
-    const clean = await run(undefined, 'none');
-    expect(clean.calls).toBeGreaterThan(20);
-    for (let point = 1; point <= clean.calls; point += 1)
-      for (const mode of ['before', 'after'] as const) {
-        const crashed = await run(point, mode);
-        expect(shape(crashed.world)).toBe(shape(clean.world));
-      }
-  });
+  // Every point in both modes, dealt over eight tests: as one test the sweep passed the 5 s limit on a busy server.
+  const SHARES = 4;
+  for (const mode of ['before', 'after'] as const)
+    for (let share = 1; share <= SHARES; share += 1)
+      test(`every crash point leaves the invariant true and the same tasks held as the run that never crashed (${mode}, share ${String(share)} of ${String(SHARES)})`, async () => {
+        const clean = await run(undefined, 'none');
+        expect(clean.calls).toBeGreaterThan(20);
+        for (let point = share; point <= clean.calls; point += SHARES) {
+          const crashed = await run(point, mode);
+          expect(shape(crashed.world)).toBe(shape(clean.world));
+        }
+      });
 });
 
 describe('4059 r1 GPT 4: the quiescence cap oracle counts a start that holds its place by its key before any ferret exists', () => {

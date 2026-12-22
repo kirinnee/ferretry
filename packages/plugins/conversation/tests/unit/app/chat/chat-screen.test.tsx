@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { pageClock } from '../../../support/app/page-clock.ts';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import {
   ensureDom,
@@ -14,6 +15,7 @@ import { useContext } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
+import { GONE_RETRY_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
@@ -49,6 +51,7 @@ const withEvents = (client: FakeClient) => {
   };
 };
 
+const follows: string[] = [];
 const synced = new WeakMap<FakeClient, { readonly sync: DeviceSync; readonly publish: () => void }>();
 const daemon = (log: () => string, gone = false) => {
   const client = fakeClient(
@@ -95,7 +98,10 @@ const daemon = (log: () => string, gone = false) => {
     acquire: () => () => {},
     store: {
       get: () => value,
-      follow: () => () => {},
+      follow: (id: string) => {
+        follows.push(id);
+        return () => {};
+      },
       subscribe: (listener: () => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -140,7 +146,7 @@ function SyncedChatScreen({
 const waitFor = async (ready: () => boolean, what: string, seen: () => string = () => ''): Promise<void> => {
   for (let waited = 0; !ready(); waited += 10) {
     if (waited >= 2_000) throw new Error(`waited 2s for ${what}; the screen said: ${seen()}`);
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 10)));
+    await clock.wait(10);
   }
 };
 
@@ -158,6 +164,8 @@ const open = async (client: FakeClient, ferret: string | undefined) => {
   views.push(view);
   return view;
 };
+
+const clock = pageClock();
 
 describe('the chat screen', () => {
   test('opens an ended ferret from the log when it has no live window', async () => {
@@ -184,7 +192,33 @@ describe('the chat screen', () => {
     );
     expect(client.callsTo('GET /v1/ferrets/:ferretId/conversation-rows')).toHaveLength(1);
     expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
-    expect(view.container.textContent).not.toContain('this conversation log is unavailable');
+    expect(view.container.textContent).not.toContain('no replies can be read');
+  });
+
+  test('a running ferret whose log cannot be read says so instead of an empty conversation, and asks again', async () => {
+    const real = globalThis.setInterval;
+    const asks: (() => void)[] = [];
+    const spy = spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, ms?: number) => {
+      if (ms === GONE_RETRY_MS) asks.push(tick);
+      return real(tick, ms);
+    }) as typeof setInterval);
+    try {
+      const view = await open(
+        daemon(() => '', true),
+        'shared',
+      );
+      await waitFor(
+        () => view.container.textContent?.includes('no replies can be read for this ferret right now') === true,
+        'the notice',
+        () => view.container.textContent ?? '',
+      );
+      expect(view.container.textContent).not.toContain('Beginning of the conversation');
+      const before = follows.length;
+      asks.at(-1)?.();
+      expect(follows.slice(before)).toEqual(['conversation:shared']);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('says the link names no ferret when it has none, and reads nothing', async () => {
@@ -312,7 +346,7 @@ describe('a question read that failed once', () => {
       'the refresh',
       () => view.container.textContent ?? '',
     );
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+    await clock.wait(50);
 
     expect(client.callsTo(QUESTION)).toHaveLength(1);
   });
@@ -431,7 +465,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
     emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
     await waitFor(() => client.callsTo(PROMPT).length >= 3, 'the third read');
     await said(null, 'no turn word again');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 30)));
+    await clock.wait(30);
     return client.callsTo(PROMPT).length;
   };
 
@@ -481,7 +515,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
       'the newer read',
       () => view.container.textContent ?? '',
     );
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+    await clock.wait(50);
     expect(word(view)).toBeNull();
   });
 
@@ -491,7 +525,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
     client.on(PROMPT, () => ({ turnState: 'working' }));
     const view = await openWithTurnPanel(client);
     await waitFor(() => client.callsTo(PROMPT).length > 0, 'the read');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    await clock.wait(20);
     expect(word(view)).toBeNull();
   });
 });
@@ -624,7 +658,7 @@ describe('the live event stream, as the screen wires it', () => {
           JSON.stringify({ kind: 'idle', idleSeconds: 30, scope: { kind: 'session', sessionId: 'shared', after: 3 } }),
         );
       });
-      await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+      await clock.wait(60);
       expect(client.callsTo(LOG_PAGE).length).toBe(reads);
       expect(view.container.querySelector('[data-compaction]')).toBeNull();
 
@@ -683,7 +717,7 @@ describe('the live event stream, as the screen wires it', () => {
       opened[0]?.listeners.onFrame('not json');
       opened[0]?.listeners.onFrame(JSON.stringify({ kind: 'transcript', transcript: { nope: true } }));
     });
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+    await clock.wait(60);
     expect(client.callsTo(VIEW).length).toBe(before);
 
     await runAsync(async () => opened[0]?.listeners.onFrame(moved('shared')));
@@ -806,7 +840,7 @@ describe('the live event stream, as the screen wires it', () => {
     const reads = client.callsTo(VIEW).length;
     emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
     await waitFor(() => client.callsTo(VIEW).length > reads, 'the read that fails');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+    await clock.wait(60);
     expect(issue()).toBe('');
     expect(state()).toBe('connected');
     expect(view.container.textContent).toContain('Still on screen.');

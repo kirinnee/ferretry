@@ -20,6 +20,7 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpokenWord } from '../../../app/lib/voice-chat/ports.ts';
 import { readingMark } from '../../../app/lib/voice-chat/reading-mark.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
 import { replyUnit, unitOf } from '../../support/app/stream-wire.ts';
 
 /**
@@ -185,7 +186,7 @@ const tree = (r: ReturnType<typeof rig>, client = r.client): ReactElement => (
 );
 
 const settle = async (): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 const talk = async (r: ReturnType<typeof rig>, pcm: Int16Array, count: number): Promise<void> => {
   await interact(() => {
@@ -494,7 +495,8 @@ const timedFrame = (samples: number, text: string | null): Uint8Array =>
   });
 /** A mark is read off the player on a tick of 100 ms. */
 const TEXT = 'Fix the build';
-const tick = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 160)));
+const clockOf = pageClock();
+const tick = (): Promise<void> => clockOf.wait(160);
 
 describe('S5: the words said are marked on the page, whichever voice says them', () => {
   test('a live line in the machine voice marks each word, in order, from the S4 timings, and clears when it ends', async () => {

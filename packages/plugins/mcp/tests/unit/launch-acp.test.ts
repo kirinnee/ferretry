@@ -109,7 +109,7 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
         hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
-        config: { collection: () => ITEMS },
+        config: { collection: () => ITEMS, file: () => undefined },
         clock: { nowMs: () => 0 },
         lifecycle: { onStop: () => undefined },
         state: { read: async () => ({ ok: true, value: undefined }), write: async () => undefined },

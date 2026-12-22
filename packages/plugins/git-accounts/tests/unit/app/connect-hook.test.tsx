@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import appHalf from '../../../app/index.ts';
-import { buttonNamed, click, mount, q, settle, settleUntil } from '../../support/app-dom.ts';
+import { buttonNamed, click, mount, q, settle, settleUntil, useManualClock } from '../../support/app-dom.ts';
 import { hubot, NOW, scriptedGithub } from '../../support/scripted-github.ts';
 import type { ProjectsConnectAccount } from '@ferretry/plugin-projects/contract';
 
@@ -80,6 +80,7 @@ describe('the connect card given to Projects', () => {
     const Panel = given.panel as (props: { connected: number; onConnected: (id: string) => void }) => never;
     // The scripted code runs out at a fixed instant; the card reads the real clock, so the clock is pinned before it.
     setSystemTime(new Date(NOW));
+    useManualClock();
     const told: string[] = [];
     const mounted = await mount(<Panel connected={0} onConnected={id => told.push(id)} />);
     mounts.push(mounted);
@@ -104,6 +105,7 @@ describe('the connect card for one login (B5-19 S7)', () => {
     const { client, calls } = scriptedGithub({ connects: hubot });
     const Panel = panelOf(client);
     setSystemTime(new Date(NOW));
+    useManualClock();
     const mounted = await mount(<Panel connected={0} expectedLogin="adelphi-liong" onConnected={() => undefined} />);
     mounts.push(mounted);
     await settle();
@@ -126,6 +128,7 @@ describe('the connect card for one login (B5-19 S7)', () => {
     });
     const Panel = panelOf(client);
     setSystemTime(new Date(NOW));
+    useManualClock();
     const told: string[] = [];
     const mounted = await mount(
       <Panel connected={0} expectedLogin="adelphi-liong" onConnected={id => told.push(id)} />,

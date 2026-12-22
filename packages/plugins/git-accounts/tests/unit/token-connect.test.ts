@@ -80,6 +80,15 @@ function expectNoTokenAnywhere(
   for (const token of tokens) expect(readable).not.toContain(token);
 }
 
+/** Waits for a write the daemon makes without being waited on. */
+async function until(done: () => Promise<boolean>): Promise<void> {
+  for (let look = 0; look < 200; look += 1) {
+    if (await done()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error('the daemon never wrote it');
+}
+
 const classic = (github: FakeGithub, scopes = ALL_SCOPES) => {
   github.scopesHeader = scopes;
 };
@@ -124,7 +133,7 @@ describe('connecting with a token', () => {
     const github = new FakeGithub();
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.host.clock.advance(5000);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     const list = (await world.request('GET', '/v1/git-accounts')).json<Array<{ connectedBy?: string }>>();
@@ -174,9 +183,11 @@ describe('what the route refuses, with a sentence and nothing stored', () => {
       { token: 5 },
       { token: CLASSIC, extra: 1 },
       { token: CLASSIC, replace: 'yes' },
+      { [CLASSIC]: true },
     ]) {
       const answer = await world.connect(body);
       expect([answer.status, answer.json<{ code: string }>().code]).toEqual([400, 'invalid_request']);
+      expect(JSON.stringify(answer.json())).not.toContain(CLASSIC);
     }
     const huge = await world.connect({ token: 'x'.repeat(5000) });
     expect(huge.status).toBeGreaterThanOrEqual(400);
@@ -277,7 +288,7 @@ describe('an account that is already connected', () => {
     const github = new FakeGithub();
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.host.clock.advance(5000);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     classic(github);
@@ -352,6 +363,16 @@ describe('when GitHub stops accepting the token', () => {
     expect((await port.api('github-4242' as never, { method: 'GET', path: '/user' })).status).toBe(401);
     const [flagged] = (await world.request('GET', '/v1/git-accounts')).json<Array<{ needsReconnect?: boolean }>>();
     expect(flagged?.needsReconnect).toBe(true);
+    // The sign-out is written on the account, and said to the person.
+    const recorded = async () =>
+      (await world.request('GET', '/v1/git-accounts')).json<Array<{ signedOut?: { at: string } }>>()[0]?.signedOut;
+    await until(async () => (await recorded()) !== undefined);
+    github.userStatus = 200;
+    await port.api('github-4242' as never, { method: 'GET', path: '/user' });
+    await until(async () => (await recorded()) === undefined);
+    github.userStatus = 401;
+    await port.api('github-4242' as never, { method: 'GET', path: '/user' });
+    await until(async () => (await recorded()) !== undefined);
     github.userStatus = 200;
     await world.connect({ token: NEWER, replace: true });
     const [fixed] = (await world.request('GET', '/v1/git-accounts')).json<Array<{ needsReconnect?: boolean }>>();

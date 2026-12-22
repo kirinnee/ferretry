@@ -2,7 +2,7 @@
 //
 // Reads `GET /v1/ferrets/:ferretId/queue` plus this device's outbox, and draws one row per message with the sentence
 // for why it waits. Edit and cancel go through the same `queueActions` the chat bubble uses: the outbox first (local),
-// the daemon's PATCH/DELETE after.
+// the daemon's PATCH/DELETE after. A message nothing proves arrived offers the chat's "Send again", behind its warning.
 
 import type { ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -12,6 +12,8 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
 import type { SendOutbox } from '../composer/send-outbox.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
+import { RESEND_RISK_COPY } from '../chat/ledger-message.tsx';
+import { NOT_SURE_SENT } from '../../contract/send-words.ts';
 import {
   DUE_NOW_COPY,
   ferretRows,
@@ -50,7 +52,7 @@ const STATE_LABEL: Readonly<Record<QueueRow['state'], string>> = {
   typing: 'Typing',
   delivered: 'Typed',
   read: 'Read',
-  unconfirmed: 'Typed, unconfirmed',
+  unconfirmed: NOT_SURE_SENT,
   cancelled: 'Cancelled',
   failed: 'Failed',
 };
@@ -84,6 +86,56 @@ const sendKey = (send: RowSend): string => ('due' in send ? 'due' : 'turn' in se
 export interface QueueRowHandlers {
   readonly edit: (row: QueueRow, text: string) => Promise<void>;
   readonly cancel: (row: QueueRow) => Promise<void>;
+  /** Sends a message nothing proves arrived once more, after its warning; only the All-queues page lists such a message. */
+  readonly sendAgain?: (row: QueueRow) => Promise<void>;
+}
+
+/** "Send again" on a message nothing proves arrived: the warning first, and nothing is sent until its own button is pressed. */
+function QueueResend({
+  onSend,
+  pending,
+  spinner,
+}: {
+  readonly onSend: () => Promise<void>;
+  readonly pending: boolean;
+  readonly spinner: boolean;
+}) {
+  const [asking, setAsking] = useState(false);
+  const keep = useRef<HTMLButtonElement | null>(null);
+  // The warning is a new place to be, so focus goes to its safe button: a stray Enter sends nothing.
+  useEffect(() => {
+    if (asking) keep.current?.focus();
+  }, [asking]);
+  if (!asking)
+    return (
+      <div className="fy-queue-actions">
+        <button className="fy-queue-action" data-queue-resend="" onClick={() => setAsking(true)} type="button">
+          Send again
+        </button>
+      </div>
+    );
+  return (
+    <div data-queue-resend-confirm="">
+      <p className="fy-queue-note">{RESEND_RISK_COPY}</p>
+      <div className="fy-queue-actions">
+        <Button
+          aria-busy={pending ? true : undefined}
+          busy={spinner}
+          busyLabel="Sending…"
+          className="kt-btn"
+          data-variant="danger"
+          disabled={pending}
+          onClick={() => void onSend()}
+          type="button"
+        >
+          Send again anyway
+        </Button>
+        <button className="kt-btn" disabled={pending} onClick={() => setAsking(false)} ref={keep} type="button">
+          Not now
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** A message's words, drawn as the chat draws them, folded behind "Show more" when they run long. */
@@ -132,6 +184,8 @@ function QueueRowView({
   const send = rowSend(row, now);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(row.text);
+  const [resent, setResent] = useState(false);
+  const { sendAgain } = handlers;
   const {
     run: act,
     pending,
@@ -216,6 +270,15 @@ function QueueRowView({
           {note}
         </p>
       )}
+      {row.resendable === true && sendAgain !== undefined && !resent ? (
+        <QueueResend
+          onSend={async () => {
+            if (await act(() => sendAgain(row))) setResent(true);
+          }}
+          pending={pending}
+          spinner={spinner}
+        />
+      ) : null}
       {row.editable && !editing ? (
         <div className="fy-queue-actions">
           <button
@@ -433,7 +496,7 @@ export function QueuePageView({
 
 export const POLL_MS = 5000;
 
-export interface QueueTabViewProps {
+interface QueueTabViewProps {
   readonly sections: QueueSections;
   readonly handlers: QueueRowHandlers;
   /** The first read of the machine's queue has not answered yet. */
@@ -499,13 +562,7 @@ function QueueSection({
  * THE QUEUE TAB: exactly two sections, the browser's Outbox and the ferret's Inbox (`queueSections`). A message that has
  * been typed, read, failed or cancelled is a send's history and is in the chat, so nothing here lists it.
  */
-export function QueueTabView({
-  sections,
-  handlers,
-  loading,
-  inboxUnread = false,
-  now = Date.now(),
-}: QueueTabViewProps) {
+function QueueTabView({ sections, handlers, loading, inboxUnread = false, now = Date.now() }: QueueTabViewProps) {
   return (
     <section aria-label="Queue" className="fy-queue-page scroll-thin" data-queue-page="" data-queue-tab="">
       <div className="fy-queue-column">

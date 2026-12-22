@@ -15,6 +15,8 @@
 
 import { type ComponentType, useEffect, useMemo, useState } from 'react';
 
+import { DataViewSwitch } from '@ferretry/app/ui';
+
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import {
   browserClock,
@@ -30,6 +32,8 @@ import { Segmented } from '../../shell/segmented.tsx';
 import { fetchAnalytics } from './analytics-api.ts';
 import type { AnalyticsRequest } from './analytics-custom-query.tsx';
 import { type AnalyticsMachine, askEveryMachine } from './analytics-fanout.ts';
+import { fetchCommandInsights } from '../commands/command-insights-api.ts';
+import type { CommandRequest } from '../commands/command-insights-section.tsx';
 import { AnalyticsOverviewPage } from './analytics-overview-page.tsx';
 import { AnalyticsQueryPage, type AnalyticsQueryPageProps } from './analytics-query-page.tsx';
 import { InsightsTimeZonePicker } from './insights-time-zone-picker.tsx';
@@ -57,6 +61,8 @@ export interface GlobalAnalyticsPageProps {
   readonly onQueryChange?: (query: string) => void;
   /** Injectable for deterministic render and screenshot harnesses. */
   readonly requestAnalytics?: AnalyticsRequest;
+  /** Injectable reader of one machine's command costs; defaults to this daemon's client. */
+  readonly requestCommands?: CommandRequest;
   /** The clock the window ends on. */
   readonly now?: () => Date;
   /** A query handed in by a link; defaults to this page's own `?q=`. */
@@ -73,6 +79,7 @@ export function GlobalAnalyticsPage({
   onNavigate,
   onQueryChange,
   requestAnalytics: injected,
+  requestCommands: injectedCommands,
   now,
   initialQuery,
   QueryPage = AnalyticsQueryPage,
@@ -84,6 +91,10 @@ export function GlobalAnalyticsPage({
   const requestAnalytics = useMemo<AnalyticsRequest>(
     () => injected ?? ((_daemon, query) => fetchAnalytics(client, query, zone)),
     [client, injected, zone],
+  );
+  const requestCommands = useMemo<CommandRequest>(
+    () => injectedCommands ?? ((_daemon, from, to) => fetchCommandInsights(client, { from, to, timeZone: zone })),
+    [client, injectedCommands, zone],
   );
   const machines = useMemo<readonly AnalyticsMachine[]>(
     () => given ?? [{ connection, name: THIS_MACHINE_NAME }],
@@ -121,6 +132,7 @@ export function GlobalAnalyticsPage({
         <h2 className="m-0 text-title font-semibold leading-tight text-fg">Insights</h2>
         <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-sm">
           <InsightsTimeZonePicker choice={zoneChoice} onChoose={chooseZone} />
+          <DataViewSwitch />
           <div className="w-48">
             <Segmented<InsightsView>
               label="Insights page"
@@ -149,6 +161,7 @@ export function GlobalAnalyticsPage({
               key={machineKey}
               machines={machines}
               requestAnalytics={requestAnalytics}
+              requestCommands={requestCommands}
               now={now ?? browserClock.now}
               timeZone={zone}
             />

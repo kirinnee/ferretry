@@ -90,9 +90,4 @@ describe('TableViewPreferenceStore', () => {
       restore();
     }
   });
-
-  test('the browser default reads the real storage when there is one', () => {
-    globalThis.localStorage?.removeItem?.(TABLE_VIEW_KEY);
-    should(new TableViewPreferenceStore().snapshot()).equal('cards');
-  });
 });

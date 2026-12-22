@@ -1,42 +1,14 @@
-/** Moves and forks (ferrets-c): fork, handover, conversion preview, move. */
+/** Moves and forks (ferrets-c): fork, conversion preview, move. */
 import { audit } from '@ferretry/core-gate/contract';
 import { route, verb } from '@ferretry/kernel/manifest';
 import { ferretRead, FLEET_CONFIGURE, fragment } from '../kit.ts';
 
 export default fragment({
   routes: [
-    // ── moves and forks (ferrets-c): today's descriptors from mounts/session-{fork,handover,migrate}.ts, field for
+    // ── moves and forks (ferrets-c): today's descriptors from mounts/session-{fork,migrate}.ts, field for
     // field; paths /v1/sessions/:sessionId/… → /v1/ferrets/:ferretId/…, migrate → move (§1.4).
     // R-0344 (the fork route) is Conversation's: it owns the message selection, the attachments and the form
     // (`plugins/conversation/manifest/actions/52-fork.actions.ts`).
-    // R-0345
-    route('POST /v1/ferrets/:ferretId/handover', {
-      naturallyIdempotent:
-        'the handler requires x-fy-request-id and keys the handover plan on (ferret, request id): a repeat follows the same handover',
-      minimum: 'operator',
-      caller: 'any',
-      capability: FLEET_CONFIGURE,
-      noStore: true,
-      audit: { skip: 'drives an existing session; its journal records it' },
-      guard: { none: 'the handover receipt: ids, phases and accounts, no transcript text' },
-    }),
-    // R-0154
-    ferretRead('GET /v1/ferrets/:ferretId/handover', {
-      minimum: 'authenticated',
-      audit: { skip: 'a read of the handover receipt records nothing' },
-      guard: { none: 'the handover receipt: ids, phases and accounts, no transcript text' },
-    }),
-    // R-0346
-    route('POST /v1/ferrets/:ferretId/handover/cancel', {
-      naturallyIdempotent:
-        'the cancel is keyed on its request id: a repeat drives the same handover receipt, never a second cancel',
-      minimum: 'operator',
-      caller: 'any',
-      capability: FLEET_CONFIGURE,
-      noStore: true,
-      audit: { skip: 'drives an existing session; its journal records it' },
-      guard: { none: 'the handover receipt: ids, phases and accounts, no transcript text' },
-    }),
     // R-0169
     ferretRead('GET /v1/ferrets/:ferretId/relaunch-settings', {
       audit: { skip: 'a read records nothing' },
