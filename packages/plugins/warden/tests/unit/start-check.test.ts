@@ -159,3 +159,37 @@ describe('the started check: a ferret that never becomes ready', () => {
     should(w.told).have.length(0);
   });
 });
+
+describe('the started check: what the lead teller is asked to read again at delivery', () => {
+  it('should send the ferret and the instant it entered `starting`, so the teller can read them again when it delivers', async () => {
+    // Arrange
+    const { w, look } = world([ferret('a', T0 - 6 * MIN)]);
+
+    // Act
+    await look();
+
+    // Assert
+    should(w.told[0]?.still).eql({ ferret: 'a', stateAt: at(T0 - 6 * MIN) });
+  });
+});
+
+describe('the started check: a message that was not stored', () => {
+  it('should ask again at the next look when the teller stored nothing, and stop asking once it did', async () => {
+    // Arrange
+    const { w, look } = world([ferret('a', T0 - 6 * MIN)]);
+    w.outcome = 'unsent';
+
+    // Act
+    await look();
+    await look();
+    await look();
+    const whileUnsent = w.told.length;
+    w.outcome = 'lead';
+    await look();
+    await look();
+
+    // Assert
+    should(whileUnsent).equal(3);
+    should(w.told).have.length(4);
+  });
+});

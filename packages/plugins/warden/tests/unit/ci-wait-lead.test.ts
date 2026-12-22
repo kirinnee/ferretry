@@ -258,3 +258,87 @@ describe('a CI report that must still be true when it is delivered', () => {
       should(parseLeadToldMemory(record(damaged)).k?.payload).be.undefined();
   });
 });
+
+describe('a slow-start report that must still be true when it is delivered', () => {
+  const FERRET_STILL = { ferret: 'child', stateAt: '2026-12-21T17:50:00.000Z' };
+  const slow = {
+    cause: { kind: 'slow_start', startingMin: 10 } satisfies LeadCause,
+    causeKey: 'starting:child@2026-12-21T17:50:00.000Z',
+    still: FERRET_STILL,
+  };
+
+  it('should be kept with the report and sent when the ferret is still starting at delivery', async () => {
+    const t = teller([view('child', 'boss'), view('boss')], false, true);
+
+    await t.tell(slow);
+    await t.reconcile();
+
+    should(t.nudges.map(sent => sent.lead)).eql(['boss']);
+    should(t.records()[0]?.payload?.still).eql(FERRET_STILL);
+  });
+
+  it('should be dropped, and never sent or put on the owner list, when the ferret is not starting at delivery, or cannot be read', async () => {
+    for (const still of [false, 'throws', 'none'] as const) {
+      const t = teller([view('child', 'boss'), view('boss')], false, still);
+
+      await t.tell(slow);
+      await t.reconcile();
+
+      should(t.nudges).eql([]);
+      should(t.notes).eql([]);
+      should(t.journal).containEql('fleet.warden_lead_dropped');
+      should(t.records()[0]).containDeep({ to: 'unsent' });
+      should(t.records()[0]?.pending).be.undefined();
+    }
+  });
+
+  it('should hand the ferret and instant to the delivery-time read exactly as written', async () => {
+    const asked: unknown[] = [];
+    const instance = new WardenLeadTeller({
+      mask: async text => text,
+      fleet: async () => [view('child', 'boss'), view('boss')],
+      nudge: async () => {},
+      noteOwner: async () => 'created',
+      memory: { read: async () => ({}), write: async () => {} },
+      journal: { record: () => {} },
+      nowMs: () => NOW,
+      stillTrue: async still => {
+        asked.push(still);
+        return true;
+      },
+    });
+
+    await instance.tell({ sessionId: 'child', ...slow });
+    await instance.reconcile();
+
+    should(asked).eql([FERRET_STILL]);
+  });
+
+  it('should read a stored report with a damaged ferret or instant as no report at all', () => {
+    const record = (still: unknown) => ({
+      k: {
+        at: '2026-12-21T18:00:00.000Z',
+        to: 'unsent',
+        payload: {
+          sessionId: 's',
+          message: 'm',
+          subject: 's',
+          why: 'w',
+          sourceRef: 'r',
+          anomalyKind: 'lead_slow_start',
+          unresolved: false,
+          still,
+        },
+      },
+    });
+    should(parseLeadToldMemory(record(FERRET_STILL)).k?.payload?.still).eql(FERRET_STILL);
+    for (const damaged of [
+      'x',
+      { ferret: 'child' },
+      { stateAt: FERRET_STILL.stateAt },
+      { ferret: 1, stateAt: FERRET_STILL.stateAt },
+      { ferret: 'child', stateAt: 1 },
+    ])
+      should(parseLeadToldMemory(record(damaged)).k?.payload).be.undefined();
+  });
+});
