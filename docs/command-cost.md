@@ -7,7 +7,7 @@ count is `packages/plugins/usage/daemon/lib/context/command-cost.ts`.
 
 It **rides on Context's fold**: the transcript is read once, each request is priced once, and repeated records, forks and
 compactions are handled where Context handles them. It adds a small bounded state to the fold (14 groups, the pending-call
-table, at most 64 commands left running and 64 remembered requests).
+table, at most 64 runs left running, 16 handles each and 16 remembered requests).
 
 ## What is measured
 
@@ -34,6 +34,11 @@ table, at most 64 commands left running and 64 remembered requests).
 - Output the model wrote (the price of output is not in `inputUsdMicros`).
 - A request with no price gives its groups `unpricedRequests` and no dollars (`null` when none of the group's requests had
   one); the answer is `partial`, as it is when a transcript was not read to its end or a table of running commands was full.
-- A request reported again replaces its earlier share; one no longer remembered (more than 64 requests ago) leaves the
+- A request reported again replaces its earlier share; one no longer remembered (more than 16 requests ago) leaves the
   difference in `other`, never in a group twice.
+- A call that only asks a person (a question, a plan to approve) is **not a command**: no run, no time, no row; the answer's
+  tokens stay in `other`.
+- A script that starts several commands is **one run**: it ends with the last of them and failed if any command did. A poll
+  that is answered with another handle (a cell that became a session) is the same command going on, not an end. A result cut
+  short never records an end (the run counts in `endUnknown`); see the reader's `scriptOutcome`.
 - No command line, path or tool name leaves the daemon: only the fixed group words and numbers.
