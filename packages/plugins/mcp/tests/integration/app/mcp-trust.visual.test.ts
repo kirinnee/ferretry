@@ -76,7 +76,7 @@ describe('Repository trust (REG-W1c)', () => {
   for (const viewport of VIEWPORTS_RUN)
     for (const theme of valuesFor(viewport))
       for (const view of ['ask', 'ask-org', 'settings'] as const)
-        it(`${view === 'ask' ? 'the ask names the three scopes' : view === 'ask-org' ? 'an organization-covered repository offers this repository only, and a file-running server says it is good only here' : 'the list shows each approval’s scope'} (${viewport.name}, ${theme})`, async () => {
+        it.concurrent(`${view === 'ask' ? 'the ask names the three scopes' : view === 'ask-org' ? 'an organization-covered repository offers this repository only, and a file-running server says it is good only here' : 'the list shows each approval’s scope'} (${viewport.name}, ${theme})`, async () => {
           const context = await browser.newContext({
             viewport: { width: viewport.width, height: viewport.height },
             deviceScaleFactor: viewport.phone ? 2 : 1,

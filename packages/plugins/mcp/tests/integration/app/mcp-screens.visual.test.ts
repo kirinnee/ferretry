@@ -74,7 +74,7 @@ for (const { width, theme } of cells(
   ),
 ))
   for (const view of ['review', 'refused', 'approved'])
-    test(`screen ${view} at ${width} in ${theme}`, async () => {
+    test.concurrent(`screen ${view} at ${width} in ${theme}`, async () => {
       const context = await browser.newContext({
         viewport: { width, height: 1000 },
         colorScheme: theme.endsWith('dark') ? 'dark' : 'light',
@@ -208,7 +208,7 @@ for (const { width, theme } of cells(
       }
     });
 
-test('the shipped sealed preview blocks computed HTTPS, data and blob imports and importScripts', async () => {
+test.concurrent('the shipped sealed preview blocks computed HTTPS, data and blob imports and importScripts', async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
   const page = await context.newPage();
   const requests: string[] = [];

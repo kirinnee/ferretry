@@ -100,7 +100,7 @@ const GRID = LOOKS.flatMap(look =>
 for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
   describe(`the accounts list and kinds: ${look.name} ${viewport.name} ${scheme}`, () => {
     for (const state of ['list', 'archived', 'api-key', 'codes-replace', 'archived-page'] as const)
-      it(state, async () => {
+      it.concurrent(state, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,

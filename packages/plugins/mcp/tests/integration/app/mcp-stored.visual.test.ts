@@ -98,7 +98,7 @@ const checkScreen = async (tab: Page): Promise<void> => {
 describe('Settings › MCP servers: stored, not on', () => {
   for (const viewport of VIEWPORTS_RUN)
     for (const theme of valuesFor(viewport))
-      it(`always loads a server's tools where the harness can, and names the one that cannot (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`always loads a server's tools where the harness can, and names the one that cannot (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -145,7 +145,7 @@ describe('Settings › MCP servers: stored, not on', () => {
 
   for (const viewport of VIEWPORTS_RUN)
     for (const theme of valuesFor(viewport))
-      it(`shows it, asks who, and says when (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`shows it, asks who, and says when (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,

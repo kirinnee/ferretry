@@ -55,7 +55,7 @@ for (const { width, mode } of CELLS)
     'rate-limited',
     'review-button',
   ]) {
-    test(`open download ${scene} (${width}, ${mode})`, async () => {
+    test.concurrent(`open download ${scene} (${width}, ${mode})`, async () => {
       const origin = server?.url.origin;
       if (origin === undefined) throw Error('no scene server');
       const context = await browser.newContext({

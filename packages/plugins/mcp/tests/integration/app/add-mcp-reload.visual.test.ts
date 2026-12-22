@@ -108,7 +108,7 @@ const insideTheScreen = async (tab: Page, selector: string, width: number): Prom
 
 describe('Add MCP server: reload now or when each ferret is idle', () => {
   for (const { viewport, mode } of CELLS)
-    it(`shows the choice, then the question before restarting now, at ${viewport.name}, ${mode}`, async () => {
+    it.concurrent(`shows the choice, then the question before restarting now, at ${viewport.name}, ${mode}`, async () => {
       const context = await newContext(viewport, mode);
       const tab = await added(context, mode);
       expect(await tab.locator('input[value="now"]').isChecked()).toBe(true);
@@ -123,7 +123,7 @@ describe('Add MCP server: reload now or when each ferret is idle', () => {
       await context.close();
     }, 60_000);
 
-  it('when idle there is no question', async () => {
+  it.concurrent('when idle there is no question', async () => {
     const context = await newContext(VIEWPORTS[0], 'light');
     const tab = await added(context, 'light');
     await tab.locator('input[value="idle"]').check();
@@ -136,7 +136,7 @@ describe('Add MCP server: reload now or when each ferret is idle', () => {
 
 describe('Add MCP server: the login preview speaks in names (L231a)', () => {
   for (const { viewport, mode } of CELLS)
-    it(`names the runtime and the profile, not their ids, at ${viewport.name}, ${mode}`, async () => {
+    it.concurrent(`names the runtime and the profile, not their ids, at ${viewport.name}, ${mode}`, async () => {
       const context = await newContext(viewport, mode);
       const tab = await context.newPage();
       await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${mode}`);

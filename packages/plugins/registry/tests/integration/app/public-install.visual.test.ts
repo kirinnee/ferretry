@@ -41,7 +41,7 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { recursive: true, force: true });
 });
 
-test('the installed MCP link opens the exact stored row through the registered Settings surface, without turning it on', async () => {
+test.concurrent('the installed MCP link opens the exact stored row through the registered Settings surface, without turning it on', async () => {
   const origin = server?.url.origin;
   if (origin === undefined) throw new Error('The scene server did not start.');
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -76,7 +76,7 @@ const GRID = [390, 1280].flatMap(width => (['light', 'dark'] as const).map(mode 
 // Every kind (a review, a refusal, an address) runs; only the width x scheme grid is sampled (FY_VISUAL_GRID=full: all four).
 for (const { width, mode } of cells(GRID))
   for (const kind of ['mcp', 'update', 'skill', 'signed', 'address', 'error']) {
-    test(`public ${kind} (${width}, ${mode})`, async () => {
+    test.concurrent(`public ${kind} (${width}, ${mode})`, async () => {
       const origin = server?.url.origin;
       if (origin === undefined) throw new Error('The scene server did not start.');
       const context = await browser.newContext({

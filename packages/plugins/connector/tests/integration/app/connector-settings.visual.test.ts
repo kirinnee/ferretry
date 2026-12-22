@@ -231,7 +231,7 @@ const overflowing = async (page: Page): Promise<readonly string[]> =>
 describe('Settings › Claude connector, in the real settings shell', () => {
   for (const { viewport, scheme, style } of CELLS)
     for (const state of STATES)
-      it(`${state}: nothing sticks out and no content meets a rounded corner (${viewport.name}, ${scheme}, ${style})`, async () => {
+      it.concurrent(`${state}: nothing sticks out and no content meets a rounded corner (${viewport.name}, ${scheme}, ${style})`, async () => {
         const { page, problems, close } = await open(viewport, scheme, style, state);
         try {
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -262,7 +262,7 @@ describe('Settings › Claude connector, in the real settings shell', () => {
       });
 
   for (const { viewport, scheme, style } of CELLS)
-    it(`the revoke dialog keeps its words off its corners (${viewport.name}, ${scheme}, ${style})`, async () => {
+    it.concurrent(`the revoke dialog keeps its words off its corners (${viewport.name}, ${scheme}, ${style})`, async () => {
       const { page, problems, close } = await open(viewport, scheme, style, 'apps');
       try {
         await page.click('[data-connector-revoke="cg_abcde23456"]');
@@ -283,7 +283,7 @@ describe('Settings › Claude connector, in the real settings shell', () => {
   // A daemon built BEFORE the connector existed lists no connector, so the shell's inventory gate blocks the tab before the
   // tab can ask the daemon anything. The shell's own line must then say what is true and what to run.
   for (const { viewport, scheme, style } of CELLS)
-    it(`a daemon older than the connector says to update it, with the command (${viewport.name}, ${scheme}, ${style})`, async () => {
+    it.concurrent(`a daemon older than the connector says to update it, with the command (${viewport.name}, ${scheme}, ${style})`, async () => {
       const { page, problems, close } = await open(viewport, scheme, style, 'predates', '', '.fy-shell-line');
       try {
         const line = page.locator('.fy-shell-line').first();
@@ -304,7 +304,7 @@ describe('Settings › Claude connector, in the real settings shell', () => {
       }
     });
 
-  it('the corner probe really sees content that meets a rounded corner (so a pass means something)', async () => {
+  it.concurrent('the corner probe really sees content that meets a rounded corner (so a pass means something)', async () => {
     const { page, close } = await open(VIEWPORTS[1], 'light', 'studio', 'off');
     try {
       await page.evaluate(() => {
@@ -325,7 +325,7 @@ describe('Settings › Claude connector, in the real settings shell', () => {
     }
   });
 
-  it('puts the sign-in the waiting page’s link named in view (a link with ?request=)', async () => {
+  it.concurrent('puts the sign-in the waiting page’s link named in view (a link with ?request=)', async () => {
     const { page, close } = await open(VIEWPORTS[0], 'light', 'studio', 'pending', '&request=cr_abcde23456');
     try {
       expect(await page.locator('[data-connector-pending="cr_abcde23456"][data-focused]').count()).toBe(1);

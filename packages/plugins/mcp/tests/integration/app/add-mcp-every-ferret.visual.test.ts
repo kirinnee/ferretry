@@ -113,7 +113,7 @@ const shoot = async (tab: Page, name: string): Promise<void> => {
 describe('Add MCP server: Every ferret', () => {
   for (const viewport of VIEWPORTS_RUN)
     for (const mode of modesFor(viewport)) {
-      it(`default scope, a command server, at ${viewport.name}, ${mode}`, async () => {
+      it.concurrent(`default scope, a command server, at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, mode, 'default');
         expect(await tab.locator('[data-choice="machine"] input').isChecked()).toBe(true);
@@ -129,7 +129,7 @@ describe('Add MCP server: Every ferret', () => {
         await context.close();
       }, 60_000);
 
-      it(`every field of the form is one even width, at ${viewport.name}, ${mode}`, async () => {
+      it.concurrent(`every field of the form is one even width, at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, mode, 'default');
         await tab.waitForSelector('[data-add-mcp] .fy-choice-card');
@@ -167,7 +167,7 @@ describe('Add MCP server: Every ferret', () => {
         await context.close();
       }, 60_000);
 
-      it(`says you'll sign in next, at ${viewport.name}, ${mode}`, async () => {
+      it.concurrent(`says you'll sign in next, at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, mode, 'oauth');
         await fillUrl(tab);
@@ -178,7 +178,7 @@ describe('Add MCP server: Every ferret', () => {
         await context.close();
       }, 60_000);
 
-      it(`warns on This project when the address answers 401, at ${viewport.name}, ${mode}`, async () => {
+      it.concurrent(`warns on This project when the address answers 401, at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, mode, 'project');
         await fillUrl(tab);
@@ -188,7 +188,7 @@ describe('Add MCP server: Every ferret', () => {
         await context.close();
       }, 60_000);
 
-      it(`Settings › MCP servers › Add is Every ferret only, at ${viewport.name}, ${mode}`, async () => {
+      it.concurrent(`Settings › MCP servers › Add is Every ferret only, at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, mode, 'settings');
         expect(await tab.locator('[data-choice]').count()).toBe(0);

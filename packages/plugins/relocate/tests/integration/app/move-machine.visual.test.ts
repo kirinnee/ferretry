@@ -358,7 +358,7 @@ async function states(width: number, scheme: string, style: string): Promise<voi
 
 describe('the move dialog', () => {
   for (const { width, scheme, style } of CELLS)
-    it(`${String(width)} ${scheme} ${style}: pick, review, refused, moving and done each fit their box`, async () => {
+    it.concurrent(`${String(width)} ${scheme} ${style}: pick, review, refused, moving and done each fit their box`, async () => {
       await states(width, scheme, style);
     });
 });
@@ -372,7 +372,7 @@ const countsOf = (tab: Page) =>
 describe('recovery from real Actions', () => {
   // No other machine to move to (offline, or not paired at all): the entry only opens the recovery check, and says so.
   for (const variant of ['offline', 'alone'] as const)
-    it(`keeps recovery reachable with no target (${variant}), at every size and rounding`, async () => {
+    it.concurrent(`keeps recovery reachable with no target (${variant}), at every size and rounding`, async () => {
       for (const { width, scheme, style } of CELLS) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
         try {
@@ -411,7 +411,7 @@ describe('recovery from real Actions', () => {
       }
     });
 
-  it('asks only on an explicit recovery check in a fresh session; Cancel says why, retry steps up then Releases', async () => {
+  it.concurrent('asks only on an explicit recovery check in a fresh session; Cancel says why, retry steps up then Releases', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
     try {
       const tab = await context.newPage();
@@ -441,7 +441,7 @@ describe('recovery from real Actions', () => {
     }
   });
 
-  it('shows a denied recovery read, and never Releases another ferret’s hold', async () => {
+  it.concurrent('shows a denied recovery read, and never Releases another ferret’s hold', async () => {
     for (const query of ['deny=1', 'other=1']) {
       const context = await browser.newContext();
       try {

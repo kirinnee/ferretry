@@ -98,7 +98,7 @@ const GRID = LOOKS.flatMap(look =>
 for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
   describe(`the password sheet: ${look.name} ${viewport.name} ${scheme}`, () => {
     for (const state of ['closed', 'sheet', 'made'] as const)
-      it(state, async () => {
+      it.concurrent(state, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,

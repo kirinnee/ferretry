@@ -102,7 +102,7 @@ for (const look of LOOKS)
   for (const viewport of VIEWPORTS_RUN)
     for (const scheme of valuesFor(viewport))
       describe(`sign-in tree: ${look.name} ${viewport.name} ${scheme}`, () => {
-        it('draws the tree root first, with status and elsewhere, and fits', async () => {
+        it.concurrent('draws the tree root first, with status and elsewhere, and fits', async () => {
           const context = await browser.newContext({
             viewport: { width: viewport.width, height: viewport.height },
             deviceScaleFactor: viewport.phone ? 2 : 1,

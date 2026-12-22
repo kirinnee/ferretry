@@ -76,7 +76,7 @@ describe('A ferret’s repository files wait for approval (REG-W1d)', () => {
   for (const viewport of VIEWPORTS_RUN)
     for (const theme of valuesFor(viewport))
       for (const view of ['line', 'review', 'changed'] as const)
-        it(`${view === 'line' ? 'one line says what is off' : view === 'review' ? 'the review shows each command in full beside the approve button' : 'a change shows what changed first'} (${viewport.name}, ${theme})`, async () => {
+        it.concurrent(`${view === 'line' ? 'one line says what is off' : view === 'review' ? 'the review shows each command in full beside the approve button' : 'a change shows what changed first'} (${viewport.name}, ${theme})`, async () => {
           const context = await browser.newContext({
             viewport: { width: viewport.width, height: viewport.height },
             deviceScaleFactor: viewport.phone ? 2 : 1,

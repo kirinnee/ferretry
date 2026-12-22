@@ -64,6 +64,7 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+const THEMES = ['light', 'dark'] as const;
 /** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
 const SAMPLED = cells(
   VIEWPORTS.flatMap(viewport =>
@@ -78,7 +79,6 @@ const SAMPLED = cells(
 const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
 const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
   SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
-const THEMES = ['light', 'dark'] as const;
 
 const openScene = async (
   scene: 'add' | 'share',

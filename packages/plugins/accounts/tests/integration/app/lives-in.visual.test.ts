@@ -109,7 +109,7 @@ const GRID = LOOKS.flatMap(look =>
 for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
   describe(`lives in on an account page: ${look.name} ${viewport.name} ${scheme}`, () => {
     for (const state of ['lives', 'forgotten'] as const)
-      it(state, async () => {
+      it.concurrent(state, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -166,7 +166,7 @@ for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
  * the pane, so the pane is never wider than the screen and the distinguishing word is on screen.
  */
 describe('lives in on an account page: forgotten links with long site names at 320', () => {
-  it('should wrap the row and the Link again button so both sites stay in the pane and readable', async () => {
+  it.concurrent('should wrap the row and the Link again button so both sites stay in the pane and readable', async () => {
     const context = await browser.newContext({
       viewport: { width: 320, height: 800 },
       deviceScaleFactor: 2,

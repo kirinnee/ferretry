@@ -84,7 +84,7 @@ const FIND_CELLS = cells(GRID, { sample: ['rounding', 'style'] });
 describe('Find', () => {
   for (const { name: kind, ready } of CASES)
     for (const { name, width, height, scale, mode, rounding, style } of FIND_CELLS)
-      it(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
+      it.concurrent(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
         const context = await browser.newContext({
           viewport: { width, height },
           colorScheme: mode,
@@ -134,7 +134,7 @@ describe('Find', () => {
       });
 
   for (const { name, width, height } of SIZES)
-    it(`loading more pages moves nothing, and thousands of rows stay quick (${name})`, async () => {
+    it.concurrent(`loading more pages moves nothing, and thousands of rows stay quick (${name})`, async () => {
       const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
       try {
         const origin = server?.url.origin ?? '';

@@ -79,7 +79,7 @@ const CELLS = cells(
 describe('Add a login: the Antigravity tile with its sign-in panel, in a browser', () => {
   for (const { viewport, theme } of CELLS)
     for (const item of CASES)
-      it(`${item.name} (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`${item.name} (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -111,7 +111,7 @@ describe('Add a login: the Antigravity tile with its sign-in panel, in a browser
         }
       });
 
-  it('draws no panel when none is placed (the runtime link stays)', async () => {
+  it.concurrent('draws no panel when none is placed (the runtime link stays)', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const origin = server?.url.origin ?? '';
     await context.route('**/*', async route =>

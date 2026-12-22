@@ -97,7 +97,7 @@ for (const viewport of VIEWPORTS_RUN) {
   for (const scheme of valuesFor(viewport)) {
     describe(`copy-save card: ${viewport.name} ${scheme}`, () => {
       for (const state of STATES) {
-        it(state.name, async () => {
+        it.concurrent(state.name, async () => {
           const context = await browser.newContext({
             viewport: { width: viewport.width, height: viewport.height },
             deviceScaleFactor: viewport.phone ? 2 : 1,

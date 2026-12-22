@@ -75,7 +75,7 @@ const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
 describe('Settings › MCP servers: "Seen by" names runtimes in words (Q8a)', () => {
   for (const viewport of VIEWPORTS_RUN) {
     for (const theme of valuesFor(viewport)) {
-      it(`says the login, not the stored name (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`says the login, not the stored name (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -138,7 +138,7 @@ const withScene = async (
 describe('Settings › MCP servers: the Needs attention chip with nothing to attend to (E204)', () => {
   for (const viewport of VIEWPORTS_RUN)
     for (const theme of valuesFor(viewport))
-      it(`says no server needs attention, not that there is no server (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`says no server needs attention, not that there is no server (${viewport.name}, ${theme})`, async () => {
         await withScene(viewport, theme, 'healthy', 'needs-attention-empty', async tab => {
           await tab.getByRole('button', { name: /Needs attention/u }).click();
           const note = await tab.locator('[data-context-note]').innerText();
@@ -151,7 +151,7 @@ describe('Settings › MCP servers: the Needs attention chip with nothing to att
 describe('Settings › MCP servers: two built-in servers named ferretry (L278)', () => {
   for (const viewport of VIEWPORTS_RUN)
     for (const theme of valuesFor(viewport))
-      it(`names the harness on each row (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`names the harness on each row (${viewport.name}, ${theme})`, async () => {
         await withScene(viewport, theme, 'builtins', 'builtins', async tab => {
           const titles = await tab.locator('[data-mcp-row] [data-mcp-title]').allInnerTexts();
           expect(titles.map(title => title.replaceAll('\n', ' ').trim()).sort()).toEqual([
@@ -165,7 +165,7 @@ describe('Settings › MCP servers: two built-in servers named ferretry (L278)',
 describe('Settings › MCP servers: two runtimes on one profile (L231b)', () => {
   for (const viewport of VIEWPORTS_RUN)
     for (const theme of valuesFor(viewport))
-      it(`tells them apart by account, never a stored id (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`tells them apart by account, never a stored id (${viewport.name}, ${theme})`, async () => {
         await withScene(viewport, theme, 'twins', 'seen-by-twins', async tab => {
           await tab.locator('[data-mcp-details="notion"]').waitFor({ state: 'visible' });
           const seen = (await tab.locator('[data-mcp-details="notion"]').innerText()).replaceAll('\n', ' ');
@@ -193,7 +193,7 @@ describe('Settings › MCP servers: a parked wrapper (REG-W2)', () => {
       })),
     ),
   ))
-    it(`reads "Wrapper stopped" with its reason and Sign in again, inside the screen (${viewport.name}, ${theme})`, async () => {
+    it.concurrent(`reads "Wrapper stopped" with its reason and Sign in again, inside the screen (${viewport.name}, ${theme})`, async () => {
       await withScene(viewport, theme, 'parked', 'wrapper-stopped', async tab => {
         const row = tab.locator('[data-mcp-row]').first();
         const text = (await row.innerText()).replaceAll('\n', ' ');

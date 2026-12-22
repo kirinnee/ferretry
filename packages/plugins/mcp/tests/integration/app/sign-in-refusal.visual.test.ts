@@ -97,7 +97,7 @@ describe('MCP sign-in: an address that is not the callback', () => {
     ),
   ))
     for (const [view, { pasted, says }] of Object.entries(VIEWS))
-      it(`${view} says whose page it is and what to do (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`${view} says whose page it is and what to do (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,

@@ -55,7 +55,7 @@ async function expectWhole(page: Page, selector: string): Promise<void> {
 
 for (const { width, mode } of CELLS)
   for (const kind of ['new', 'unknown', 'flags', 'offers', 'join', 'joined']) {
-    test(`safety ${kind} (${width}, ${mode})`, async () => {
+    test.concurrent(`safety ${kind} (${width}, ${mode})`, async () => {
       const origin = server?.url.origin;
       if (origin === undefined) throw new Error('The scene server did not start.');
       const context = await browser.newContext({

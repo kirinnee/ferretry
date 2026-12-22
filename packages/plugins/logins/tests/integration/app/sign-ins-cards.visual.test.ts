@@ -77,7 +77,7 @@ const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
 describe('the Logins list: a long login name never runs under the switch', () => {
   for (const viewport of VIEWPORTS_RUN) {
     for (const theme of valuesFor(viewport)) {
-      it(`keeps the name clear of the switch and Open (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`keeps the name clear of the switch and Open (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -149,7 +149,7 @@ const renewalThemesFor = (viewport: (typeof RENEWAL_VIEWPORTS)[number]) =>
 describe('the refresher’s renewal line on a card', () => {
   for (const viewport of RENEWAL_VIEWPORTS_RUN) {
     for (const theme of renewalThemesFor(viewport)) {
-      it(`shows the next renewal and the last result inside its card, nothing clipped or overflowing (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`shows the next renewal and the last result inside its card, nothing clipped or overflowing (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -193,7 +193,7 @@ describe('the refresher’s renewal line on a card', () => {
 describe('L277: a login name reads in the body font and breaks only at a word break', () => {
   for (const viewport of VIEWPORTS_RUN) {
     for (const theme of valuesFor(viewport)) {
-      it(`names are not monospace and no line breaks inside a word (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`names are not monospace and no line breaks inside a word (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -255,7 +255,7 @@ describe('L277: a login name reads in the body font and breaks only at a word br
 describe('the Logins list: each card has its switch and its Remove', () => {
   for (const viewport of VIEWPORTS_RUN) {
     for (const theme of valuesFor(viewport)) {
-      it(`shows them, inside the card and clear of the text (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`shows them, inside the card and clear of the text (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -309,7 +309,7 @@ describe('the Logins list: each card has its switch and its Remove', () => {
 describe('the Logins list names every login in words, never by its stored id (Q8a)', () => {
   for (const viewport of VIEWPORTS_RUN) {
     for (const theme of valuesFor(viewport)) {
-      it(`shows plain names and keeps ids off the cards (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`shows plain names and keeps ids off the cards (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,

@@ -169,7 +169,7 @@ const CASES: readonly Case[] = [
 describe('the Logins settings tab, in a browser', () => {
   for (const { theme, ...viewport } of CELLS)
     for (const item of CASES)
-      it(`${item.name} (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`${item.name} (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -236,7 +236,7 @@ const distinct = async (tab: Page, selector: string, edge: 'left' | 'top'): Prom
   );
 
 describe('the Logins tab keeps the settings rules', () => {
-  it('draws no box inside a box, anywhere in the tab', async () => {
+  it.concurrent('draws no box inside a box, anywhere in the tab', async () => {
     for (const [query, ready, act] of [
       ['view=list', '[data-login-card-wrap]', undefined],
       ['view=page', '[data-login-page]', undefined],
@@ -275,7 +275,7 @@ describe('the Logins tab keeps the settings rules', () => {
       );
   });
 
-  it('puts the login cards two across when the panel is wide, one when it is narrow, whatever the window', async () => {
+  it.concurrent('puts the login cards two across when the panel is wide, one when it is narrow, whatever the window', async () => {
     await inPage({ width: 1_280, height: 900 }, 'view=list', '[data-login-card-wrap]', async tab => {
       expect(await distinct(tab, '[data-logins-group="claude-code"] [data-login-card-wrap]', 'left')).toBe(2);
     });
@@ -288,7 +288,7 @@ describe('the Logins tab keeps the settings rules', () => {
     });
   });
 
-  it('keeps 32px between the groups and 12px inside one', async () => {
+  it.concurrent('keeps 32px between the groups and 12px inside one', async () => {
     await inPage({ width: 1_280, height: 900 }, 'view=list', '[data-login-card-wrap]', async tab => {
       const gaps = await tab.$$eval('[data-logins-group]', nodes =>
         nodes
@@ -310,7 +310,7 @@ describe('the Logins tab keeps the settings rules', () => {
     });
   });
 
-  it('never stretches a single input across the panel, and lines the labels up', async () => {
+  it.concurrent('never stretches a single input across the panel, and lines the labels up', async () => {
     await inPage({ width: 1_280, height: 900 }, 'view=page', '[data-login-label]', async tab => {
       const widths = await tab.$$eval('[data-login-page] input.kt-input', nodes =>
         nodes.map(node => Math.round(node.getBoundingClientRect().width)),
@@ -322,7 +322,7 @@ describe('the Logins tab keeps the settings rules', () => {
     });
   });
 
-  it('puts the CLI choice in a row of cards and the provider tiles by the PANEL width', async () => {
+  it.concurrent('puts the CLI choice in a row of cards and the provider tiles by the PANEL width', async () => {
     const open = async (tab: Page): Promise<void> => {
       await tab.locator('[data-add-login]').first().click();
       // The other tools and API keys sit behind one fold.
@@ -350,7 +350,7 @@ describe('the Logins tab keeps the settings rules', () => {
     );
   });
 
-  it('lets a card’s details use the card’s whole width on a phone, the switch sitting on the name’s line', async () => {
+  it.concurrent('lets a card’s details use the card’s whole width on a phone, the switch sitting on the name’s line', async () => {
     await inPage({ width: 390, height: 844, phone: true }, 'view=list', '[data-login-card-wrap]', async tab => {
       const measured = await tab.evaluate(() => {
         const card = document.querySelector('[data-login-card-wrap="claude-personal"]');
@@ -368,7 +368,7 @@ describe('the Logins tab keeps the settings rules', () => {
     });
   });
 
-  it('keeps Edit variables and Test on one line, the same height', async () => {
+  it.concurrent('keeps Edit variables and Test on one line, the same height', async () => {
     await inPage({ width: 1_280, height: 900 }, 'view=env', '[data-login-env-edit]', async tab => {
       const boxes = await tab.$$eval('[data-login-env-edit], [data-login-test-run]', nodes =>
         nodes.map(node => {
@@ -390,7 +390,7 @@ describe('C59 O8-1 review: the shared answer row fits the PANEL it is in, not th
   for (const { theme } of cells(
     THEMES.map(theme => ({ theme, width: 1_280, scheme: theme === 'studio-dark' ? 'dark' : 'light' })),
   ))
-    it(`the Codex link sign-in in a 604px panel at 1280 (${theme}): every action is whole, inside its row and the panel`, async () => {
+    it.concurrent(`the Codex link sign-in in a 604px panel at 1280 (${theme}): every action is whole, inside its row and the panel`, async () => {
       await inPage(
         { width: 1_280, height: 900 },
         `theme=${theme}&view=needs-codex&panel=604`,
@@ -476,7 +476,7 @@ describe('L195: a login no installed CLI can drive says what to install', () => 
       ['codex login, no CLI on the machine', 'view=needs-codex&tools=none', 'Install Codex on box to use this login.'],
       ['claude login, its CLI is installed', 'view=needs', null],
     ] as const)
-      it(`${name} (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`${name} (${viewport.name}, ${theme})`, async () => {
         await inPage(
           viewport,
           `theme=${theme}&${query}`,

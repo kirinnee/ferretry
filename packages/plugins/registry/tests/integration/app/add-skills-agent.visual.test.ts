@@ -74,7 +74,7 @@ const CELLS = cells(GRID, { sample: ['rounding', 'style'] });
 describe('the agent an Add skills install is for', () => {
   for (const kind of CASES)
     for (const { name, width, height, scale, mode, rounding, style } of CELLS)
-      it(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
+      it.concurrent(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
         const context = await browser.newContext({
           viewport: { width, height },
           colorScheme: mode,

@@ -104,7 +104,7 @@ for (const look of LOOKS)
     for (const scheme of valuesFor(viewport))
       describe(`the import panel: ${look.name} ${viewport.name} ${scheme}`, () => {
         for (const state of ['door', 'chooser', 'preview', 'resumed'] as const)
-          it(state, async () => {
+          it.concurrent(state, async () => {
             const context = await browser.newContext({
               viewport: { width: viewport.width, height: viewport.height },
               deviceScaleFactor: viewport.phone ? 2 : 1,

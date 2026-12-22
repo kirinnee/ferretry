@@ -75,7 +75,7 @@ const stateOf = (kind: (typeof CASES)[number]): string => (kind === 'unavailable
 describe('the MCP Registry row', () => {
   for (const kind of CASES)
     for (const { name, width, height, scale, mode, rounding, style } of CELLS)
-      it(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
+      it.concurrent(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
         const context = await browser.newContext({
           viewport: { width, height },
           colorScheme: mode,

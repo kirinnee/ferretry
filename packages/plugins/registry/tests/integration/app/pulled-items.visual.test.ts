@@ -183,7 +183,7 @@ const CELLS = cells(GRID);
 describe('pulled items in a browser', () => {
   for (const one of SCENES)
     for (const { width, mode } of CELLS)
-      it(`${one.name}: ${width}px ${mode}`, async () => {
+      it.concurrent(`${one.name}: ${width}px ${mode}`, async () => {
         const context = await browser.newContext({
           viewport: { width, height: 900 },
           timezoneId: 'America/Los_Angeles',

@@ -63,7 +63,7 @@ const CELLS = cells(
 
 describe('MCP callback page: the provider refused the app address and no sheet answers', () => {
   for (const { viewport, scheme } of CELLS)
-    it(`says to use the paste method on the page itself (${viewport.name}, ${scheme})`, async () => {
+    it.concurrent(`says to use the paste method on the page itself (${viewport.name}, ${scheme})`, async () => {
       const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
         deviceScaleFactor: viewport.phone ? 2 : 1,

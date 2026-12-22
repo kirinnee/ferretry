@@ -128,7 +128,7 @@ const GRID = LOOKS.flatMap(look =>
 for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] })) {
   describe(`round-safe recipe proposal card: ${look.style} ${viewport.name} ${scheme}`, () => {
     for (const state of STATES) {
-      it(state.name, async () => {
+      it.concurrent(state.name, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,

@@ -139,7 +139,7 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
         ['codex-add', 'Codex', /claude/iu],
         ['claude-add', 'Claude Code', /codex/iu],
       ] as const) {
-        it(`${scene}: no tool picker, never says ${other.source}, name and other ways are folded (${viewport.name}, ${theme})`, async () => {
+        it.concurrent(`${scene}: no tool picker, never says ${other.source}, name and other ways are folded (${viewport.name}, ${theme})`, async () => {
           const { tab, problems, close } = await open(viewport, theme, scene);
           try {
             await tab.locator('[data-add-login-locked]').waitFor({ state: 'visible' });
@@ -183,7 +183,7 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
     }
   }
 
-  it('opening the folds shows the name field and ONLY this tool’s providers; the typed name goes on the login it makes', async () => {
+  it.concurrent('opening the folds shows the name field and ONLY this tool’s providers; the typed name goes on the login it makes', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', 'codex-add');
     try {
       await tab.locator('[data-add-login-name] summary').click();
@@ -220,7 +220,7 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
   ] as const) {
     for (const viewport of VIEWPORTS_RUN) {
       for (const theme of themesFor(viewport)) {
-        it(`${scene}: a SHARED provider (OpenRouter) shows and sends only ${name}'s half, in the tile, the form and the request (${viewport.name}, ${theme})`, async () => {
+        it.concurrent(`${scene}: a SHARED provider (OpenRouter) shows and sends only ${name}'s half, in the tile, the form and the request (${viewport.name}, ${theme})`, async () => {
           const { tab, problems, close } = await open(viewport, theme, scene);
           try {
             await tab.locator('[data-add-login-other-ways] summary').click();
@@ -286,7 +286,7 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
 
   for (const viewport of VIEWPORTS_RUN) {
     for (const theme of themesFor(viewport)) {
-      it(`Settings › Logins (no subject) keeps its full chooser and provider grid (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`Settings › Logins (no subject) keeps its full chooser and provider grid (${viewport.name}, ${theme})`, async () => {
         const { tab, problems, close } = await open(viewport, theme, 'settings-add');
         try {
           // The Add page folds the provider grid under "Other tools and API keys" (#3240); the grid is there
@@ -320,7 +320,7 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
 });
 
 describe('Codex: a link is the default, and the device code stays a way back', () => {
-  it('starts with a link on the very first press, and says so on the button', async () => {
+  it.concurrent('starts with a link on the very first press, and says so on the button', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', 'codex-start');
     try {
       const button = tab.locator('[data-change-submit]');
@@ -340,7 +340,7 @@ describe('Codex: a link is the default, and the device code stays a way back', (
 
   for (const viewport of VIEWPORTS_RUN) {
     for (const theme of themesFor(viewport)) {
-      it(`a made login auto-starts with a link; when that FAILS, a device code is offered and its request is sent (${viewport.name}, ${theme})`, async () => {
+      it.concurrent(`a made login auto-starts with a link; when that FAILS, a device code is offered and its request is sent (${viewport.name}, ${theme})`, async () => {
         const { tab, problems, close } = await open(viewport, theme, 'codex-made');
         try {
           const make = tab.locator('[data-harness-sign-in] [data-change-submit]');
@@ -378,7 +378,7 @@ describe('Codex: a link is the default, and the device code stays a way back', (
 });
 
 describe('the link on screen is the daemon’s, and what is pasted back is kept nowhere', () => {
-  it('shows exactly the link the fake daemon sent; the app bundle holds no stand-in client id', async () => {
+  it.concurrent('shows exactly the link the fake daemon sent; the app bundle holds no stand-in client id', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', 'codex-link');
     try {
       await tab.locator('[data-codex-login-callback]').waitFor({ state: 'visible' });
@@ -394,7 +394,7 @@ describe('the link on screen is the daemon’s, and what is pasted back is kept 
     }
   });
 
-  it('a submitted address is cleared the moment it is sent, and is in neither storage, the page nor the console', async () => {
+  it.concurrent('a submitted address is cleared the moment it is sent, and is in neither storage, the page nor the console', async () => {
     const { tab, consoleLines, close } = await open(VIEWPORTS[0], 'studio-light', 'codex-link');
     try {
       const field = tab.locator('[data-codex-login-callback] input[type="password"]');
@@ -497,7 +497,7 @@ describe('a waiting sign-in shows what to do instead of explaining it', () => {
   for (const { scene, host, kind } of SCENES) {
     for (const viewport of VIEWPORTS_RUN) {
       for (const theme of themesFor(viewport)) {
-        it(`${scene}: four frames, once; the picture is before the paste field (${viewport.name}, ${theme})`, async () => {
+        it.concurrent(`${scene}: four frames, once; the picture is before the paste field (${viewport.name}, ${theme})`, async () => {
           const { tab, problems, close } = await open(viewport, theme, scene);
           try {
             await tab.locator(`${host} [data-sign-in-demo="${kind}"]`).waitFor({ state: 'visible' });
@@ -605,7 +605,7 @@ describe('a waiting sign-in shows what to do instead of explaining it', () => {
     }
   }
 
-  it('left alone, the animation plays once and stays on its last frame (real time)', async () => {
+  it.concurrent('left alone, the animation plays once and stays on its last frame (real time)', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', 'codex-link');
     try {
       await tab.locator('[data-sign-in-demo]').waitFor({ state: 'visible' });
@@ -638,7 +638,7 @@ describe('a waiting sign-in shows what to do instead of explaining it', () => {
   for (const { scene, host, kind } of SCENES) {
     for (const viewport of VIEWPORTS_RUN) {
       for (const theme of themesFor(viewport)) {
-        it(`${scene}: under reduced motion the four frames are four stills and nothing moves (${viewport.name}, ${theme})`, async () => {
+        it.concurrent(`${scene}: under reduced motion the four frames are four stills and nothing moves (${viewport.name}, ${theme})`, async () => {
           const { tab, close } = await open(viewport, theme, scene, 'reduce');
           try {
             await tab.locator(`${host} [data-sign-in-demo="${kind}"]`).waitFor({ state: 'visible' });

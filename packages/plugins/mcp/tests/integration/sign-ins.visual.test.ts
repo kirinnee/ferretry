@@ -77,7 +77,7 @@ const STATES = ['default', 'long', 'empty'] as const;
 for (const variant of cells(VARIANTS))
   for (const state of STATES)
     describe(`Settings › Sign-ins at ${variant.name}, ${state}`, () => {
-      it('draws on the shared design system, fits the screen, and keeps its touch targets', async () => {
+      it.concurrent('draws on the shared design system, fits the screen, and keeps its touch targets', async () => {
         const context = await browser.newContext({
           viewport: { width: variant.width, height: variant.height },
           deviceScaleFactor: variant.phone ? 2 : 1,
