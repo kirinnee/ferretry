@@ -162,6 +162,9 @@ describe('the logins above 80 % of the week (limits, case 7)', () => {
   it('should say a share just above 80 as it is, not as 80', () => {
     const line = dailyLine({ ...day, weekly: [read('a', 80.4), read('b', 86.97), read('c', 91)] });
     should(line?.why).equal('Above 80 % of the week used: c 91 %, b 86.9 %, a 80.4 %.');
+    should(dailyLine({ ...day, weekly: [read('d', 80.05)] })?.why).equal(
+      'Above 80 % of the week used: d just over 80 %.',
+    );
   });
 
   it('should say nothing for exactly 80 %, an unknown number, a missing, old or future reading', () => {

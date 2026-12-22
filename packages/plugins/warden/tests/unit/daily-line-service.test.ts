@@ -108,6 +108,22 @@ describe('the daily line service', () => {
 });
 
 describe('the daily line service and the weekly readings', () => {
+  it('should say nothing when the look spans Pacific midnight, and say that day at the next look', async () => {
+    const before = Date.parse('2026-12-20T07:59:59.000Z');
+    const w1 = world([NUDGE, nudgeAt('2026-12-19T23:59:58.000Z')]);
+    w1.state.now = before;
+    const original = w.weekly;
+    w.weekly = async () => {
+      w1.state.now = Date.parse('2026-12-20T08:00:01.000Z');
+      return await original();
+    };
+    const service = w1.make();
+    should(await service.say()).equal('nothing');
+    should(w1.raised).eql([]);
+    w.weekly = original;
+    should(await service.say()).equal('said');
+  });
+
   it('should judge a reading by the clock after the reads: one that ages past two hours while Logins is read is not said', async () => {
     const stamp = NOW - 2 * 3_600_000 + 1_000;
     weekly.rows = [{ login: 'codex-1', usedPercent: 91, readAtMs: stamp }];

@@ -97,6 +97,7 @@ export function weeklyReadings(rows: readonly Pick<FleetCredentialView, 'id' | '
 /** A share said as it is: whole when whole, else one decimal cut off (never more than it is: 80.4 is not 81, and is not 80 either). */
 const share = (percent: number): string => {
   const cut = Math.floor(percent * 10) / 10;
+  if (cut <= WEEKLY_NAMED_ABOVE_PERCENT) return `just over ${WEEKLY_NAMED_ABOVE_PERCENT}`;
   return Number.isInteger(cut) ? String(cut) : cut.toFixed(1);
 };
 

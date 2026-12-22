@@ -24,14 +24,17 @@ export class DailyLineService {
   constructor(private readonly ports: DailyLinePorts) {}
 
   async say(): Promise<'said' | 'nothing'> {
+    // The day is fixed BEFORE the reads, and checked again after them: a look that spans midnight read the actions of a day
+    // that had not ended and says nothing (the next look says it), because the day's key is kept for life.
+    const day = previousDay(this.ports.nowMs());
     const actions = await this.ports.actions();
     const outages = await this.ports.outages();
     const weekly = await this.ports.weekly().catch(() => []);
-    // The clock is read AFTER the reads: a reading is as old as it is when it is said, not when the look began.
+    // The clock for the readings is read AFTER the reads: a reading is as old as it is when it is said, not when the look began.
     const now = this.ports.nowMs();
-    const day = previousDay(now);
+    if (previousDay(now).day !== day.day) return 'nothing';
     const line = dailyLine({ ...day, actions, outages, weekly, nowMs: now });
-    if (line === undefined || previousDay(this.ports.nowMs()).day !== day.day || !this.ports.armed()) return 'nothing';
+    if (line === undefined || !this.ports.armed()) return 'nothing';
     await this.ports.notices.raiseOnce(dailyLineRef(day.day), line);
     return 'said';
   }
