@@ -117,7 +117,10 @@ describe('Permissions under the real frame', () => {
     await interact(async () => next().dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 })));
     await wait(200);
     expect(went).toBe(0);
-    expect(q('[data-flow-commit-error]')?.textContent).toBe(HELD_SAVE_WORDS);
+    expect(q('[data-flow-commit-error]'), 'a held save is no error').toBeNull();
+    expect(q('[data-flow-held]')?.textContent).toBe(
+      `${HELD_SAVE_WORDS} Next goes on; until then your ferrets keep the limits they had.`,
+    );
     expect(q<HTMLInputElement>('input[value="auto"]')?.checked).toBe(true);
     expect(next().disabled).toBe(false);
     await interact(async () => next().dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 })));

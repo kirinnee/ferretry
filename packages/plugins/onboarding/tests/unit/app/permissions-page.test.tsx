@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { HELD_SAVE_WORDS, type StepHost } from '@ferretry/kernel/contract';
+import { HeldSave } from '../../../app/features/setup-flow/held-save.ts';
 import { coveredBy, modeOf, withMode } from '../../../app/features/permissions/permissions-model.ts';
 import {
   type PermissionsFiles,
@@ -237,12 +238,35 @@ describe('Permissions: one question, two choices for every picked harness, and a
     };
     await mountPage(files);
     await interact(async () => radio('auto').click());
-    await expect(held.save?.()).rejects.toThrow('did not answer');
+    await expect(held.save?.()).rejects.toThrow('did not answer. Nothing was changed. Try Next again.');
     expect(radio('auto').checked).toBe(true);
     expect(nextIsOff()).toBe(false);
     fail = false;
     await interact(async () => held.save?.());
     expect(base.writes.length).toBe(2);
+  });
+
+  it('a save that stopped after one of two files names which was changed and which was not', async () => {
+    const base = machine({});
+    const files: PermissionsFiles = {
+      read: base.files.read,
+      write: async (...args) => {
+        if (args[0] === 'harness-codex.yaml') throw new Error('This machine did not answer.');
+        return await base.files.write(...args);
+      },
+    };
+    await mountPage(files);
+    await interact(async () => radio('auto').click());
+    await expect(held.save?.()).rejects.toThrow(
+      'This machine did not answer. Claude Code was changed, Codex was not. Try Next again.',
+    );
+  });
+
+  it('a held save is told as HeldSave (a note, not an error)', async () => {
+    const { files } = machine({}, 'held');
+    await mountPage(files);
+    await interact(async () => radio('auto').click());
+    await expect(held.save?.()).rejects.toBeInstanceOf(HeldSave);
   });
 
   it('passes itself over (notNeeded) when none of the picked tools has a permission mode', async () => {

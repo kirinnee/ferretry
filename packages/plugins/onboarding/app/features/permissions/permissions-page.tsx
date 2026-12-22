@@ -9,10 +9,10 @@
  * A file the page cannot read safely (its text is withheld, it does not parse, or a change to it waits for the owner) shows its
  * harness as unknown, writes nothing and says where to change it. The dangerous-rm waiver is a separate Settings switch.
  */
-import { ChoiceList, StepDemo } from '@ferretry/app';
+import { ChoiceList } from '@ferretry/app';
 import { HELD_SAVE_WORDS, type StepHost } from '@ferretry/kernel/contract';
-import { PermissionDemo } from '@ferretry/plugin-runtimes/import-kit';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { HeldSave } from '../setup-flow/held-save.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import { type Mode, type PermissionHarness, modeOf, optionsOf, withMode } from './permissions-model.ts';
 
@@ -33,6 +33,22 @@ export interface ReadFile {
   /** An earlier change to the file waits for the owner: a write from here would overwrite it. */
   readonly pending: boolean;
 }
+
+/** A held save: the shared words, then what this page does about it (a held change keeps the file's old, tighter mode in effect). */
+const HELD_WORDS = `${HELD_SAVE_WORDS} Next goes on; until then your ferrets keep the limits they had.`;
+
+/** What a save that did not finish says: why, then what was and was not changed, and what to do. */
+const failedWords = (reason: string, written: readonly string[], all: readonly string[]): string => {
+  const why =
+    reason.trim() === ''
+      ? 'This machine did not answer.'
+      : /[.!?]$/u.test(reason.trim())
+        ? reason.trim()
+        : `${reason.trim()}.`;
+  if (written.length === 0) return `${why} Nothing was changed. Try Next again.`;
+  const left = all.filter(label => !written.includes(label));
+  return `${why} ${written.join(' and ')} was changed, ${left.join(' and ')} was not. Try Next again.`;
+};
 
 const WAITING = 'A change to this file is waiting for your OK. Confirm or discard it in Settings › Files first.';
 
@@ -139,29 +155,42 @@ export function PermissionsPage({
       if (waited.current) return;
       let held = false;
       const waiting: string[] = [];
-      for (const harness of changed) {
-        const fresh = savedOf(
-          await files.read(harness.file).catch((cause: unknown) => {
-            throw new Error(sentenceOf(cause));
-          }),
-        );
-        if (fresh.kind !== 'mode') throw new Error(fresh.kind === 'unknown' ? WAITING : fresh.words);
-        const outcome = await files
-          .write(harness.file, withMode(fresh.file.text, picked as Mode), fresh.file.etag)
-          .catch((cause: unknown) => {
-            throw new Error(sentenceOf(cause));
-          });
-        if (outcome === 'held') {
-          held = true;
-          waiting.push(harness.key);
+      /** The tools whose file was written so far (a refusal says which). */
+      const written: string[] = [];
+      try {
+        for (const harness of changed) {
+          const fresh = savedOf(
+            await files.read(harness.file).catch((cause: unknown) => {
+              throw new Error(sentenceOf(cause));
+            }),
+          );
+          if (fresh.kind !== 'mode') throw new Error(fresh.kind === 'unknown' ? WAITING : fresh.words);
+          const outcome = await files
+            .write(harness.file, withMode(fresh.file.text, picked as Mode), fresh.file.etag)
+            .catch((cause: unknown) => {
+              throw new Error(sentenceOf(cause));
+            });
+          written.push(harness.label);
+          if (outcome === 'held') {
+            held = true;
+            waiting.push(harness.key);
+          }
         }
+      } catch (cause) {
+        throw new Error(
+          failedWords(
+            cause instanceof Error ? cause.message : '',
+            written,
+            changed.map(harness => harness.label),
+          ),
+        );
       }
       waited.current = held;
       setSaved(await load());
       if (held) {
         // The pick stays shown and Next stays on: the change waits for the owner, and the next Next goes on without writing again.
         setHeldFiles(current => [...current, ...waiting]);
-        throw new Error(HELD_SAVE_WORDS);
+        throw new HeldSave(HELD_WORDS);
       }
       setPicked(null);
       setKept(picked);
@@ -171,7 +200,6 @@ export function PermissionsPage({
   if (none) return null;
   if (saved === null)
     return <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>;
-  const first = harnesses.find(harness => saved[harness.key]?.kind === 'mode');
   const skipping = shown === 'skip' ? writable : [];
   const unreadable = harnesses.filter(
     harness => saved[harness.key]?.kind !== 'mode' && !heldFiles.includes(harness.key),
@@ -231,11 +259,6 @@ export function PermissionsPage({
           </p>
         );
       })}
-      {first === undefined || shown === null ? null : (
-        <StepDemo>
-          <PermissionDemo tool={first.label} mode={shown} />
-        </StepDemo>
-      )}
     </div>
   );
 }

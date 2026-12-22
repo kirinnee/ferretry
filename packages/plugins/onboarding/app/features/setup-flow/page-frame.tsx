@@ -27,6 +27,7 @@ import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
 import type { FlowStep } from '../../lib/index.ts';
 import { canSkip, type ProgressRead } from './flow-model.ts';
+import { HeldSave } from './held-save.ts';
 import './flow.css';
 
 export interface FlowPageProps {
@@ -121,6 +122,8 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   const loaderHeld = useHeldLoading(loaderDue && !ready, { delay: 0 });
   const covered = !ready || loaderHeld;
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** A save the machine took but held for the owner: said quietly (a note, not an error); the next Next goes on. */
+  const [heldNote, setHeldNote] = useState<string | null>(null);
   // What Next must save (contract rule 8), the act in flight, and whether the page is still on screen.
   const commit = useRef<(() => Promise<void>) | null>(null);
   const saving = useRef(false);
@@ -188,6 +191,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         commit.current = save;
         // A page registers its save again when its pick changes: a refusal of the old pick must not linger over the new one.
         setSaveError(null);
+        setHeldNote(null);
       },
       holdNext: on => {
         flagless('holdNext');
@@ -237,6 +241,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
     saving.current = true;
     shown.current = true;
     setSaveError(null);
+    setHeldNote(null);
     setBusy('Saving…');
     // A save may throw while it is being prepared, before it hands back its promise: that is a failed save too.
     new Promise<void>(resolve => resolve(save()))
@@ -247,7 +252,9 @@ export function FlowPage(props: FlowPageProps): ReactNode {
           latest.current.onNext();
         },
         (error: unknown) => {
-          if (alive.current) setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
+          if (!alive.current) return;
+          if (error instanceof HeldSave) setHeldNote(error.message);
+          else setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
         },
       )
       .finally(() => {
@@ -299,7 +306,15 @@ export function FlowPage(props: FlowPageProps): ReactNode {
             },
           })}
       {...(saveError === null
-        ? {}
+        ? heldNote === null
+          ? {}
+          : {
+              note: (
+                <p role="status" className="fy-sf-note" data-flow-held="">
+                  {heldNote}
+                </p>
+              ),
+            }
         : {
             note: (
               <p role="alert" className="fy-sf-note" data-flow-commit-error="">
