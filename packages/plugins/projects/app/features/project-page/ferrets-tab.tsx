@@ -36,7 +36,7 @@ export function FerretsTab({
       <section className="kt-panel grid gap-sm p-panel" aria-label="Active ferrets">
         <h2 className="m-0 text-title font-semibold text-fg">Active ferrets</h2>
         {phase === 'unread' ? (
-          <Loading kind="bar" label="Loading this daemon’s ferrets…" />
+          <Loading kind="panel" label="Loading this daemon’s ferrets…" />
         ) : phase === 'failed' ? (
           <p className="m-0 text-meta text-warn" role="status" data-project-agents="failed">
             Could not read this daemon’s ferrets: {failure ?? 'the read failed'}.

@@ -122,6 +122,19 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
       expect(deep.scrolls).toBe(false);
       await page.waitForTimeout(700);
       await run.shot(page, `${look.name}-deep-loading`);
+
+      // page: a scrolling `main` with a header row and the loader's row under it, as the pull request and issue pages draw it.
+      await run.goto(url('page'));
+      await page.waitForSelector('[data-loading="panel"]');
+      const whole = await measure(page);
+      const wholeMiddle = middleOf(whole.orb, whole.words);
+      expect(Math.abs(wholeMiddle.y - (whole.loader.y + whole.loader.h / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(Math.abs(wholeMiddle.x - (whole.loader.x + whole.loader.w / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      // It takes what the header leaves: its bottom is the page's bottom (less the page's own padding).
+      expect(whole.loader.y + whole.loader.h).toBeGreaterThan(whole.box.y + whole.box.h - 24);
+      expect(whole.scrolls).toBe(false);
+      await page.waitForTimeout(700);
+      await run.shot(page, `${look.name}-page-loading`);
     });
   }
 });

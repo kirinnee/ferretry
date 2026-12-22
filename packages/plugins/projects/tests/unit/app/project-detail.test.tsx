@@ -258,7 +258,7 @@ describe('ProjectDetailPage', () => {
     const mounted = await mount(detail(client([], { [FERRETS]: () => pending }), PROJECT.id, 'workstation', 'ferrets'));
     await shown(mounted);
 
-    expect(mounted.container.querySelector('[data-loading="background"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-loading="panel"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-project-agents="empty"]')).toBeNull();
     await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
