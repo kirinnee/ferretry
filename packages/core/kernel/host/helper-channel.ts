@@ -14,7 +14,14 @@ import type {
 import { holdProgram, sealedMemory, type HeldDescriptor } from './adapters/held-descriptors.ts';
 import { closeConnection, listenPeerSocket, readNow, writeNow, type PeerConnection } from './adapters/peer-socket.ts';
 import type { ProcessFactsReader } from './adapters/process-facts.ts';
-import { judgePeer, judgeRequest, parseRequest, type ProcessFacts } from './lib/helper-attest.ts';
+import {
+  judgePeer,
+  judgeRequest,
+  parseRequest,
+  type FactDepth,
+  type PeerEvidence,
+  type ProcessFacts,
+} from './lib/helper-attest.ts';
 
 const MAX_DEADLINE_MS = 10 * 60_000;
 const POLL_MS = 10;
@@ -44,7 +51,7 @@ export interface HelperChannelHost {
 }
 
 /** What the platform refusal says: the sentence a person reads, with a code a caller can test. */
-export class LinuxOnly extends Error {
+class LinuxOnly extends Error {
   readonly code = 'linux_only';
   constructor() {
     super(
@@ -68,10 +75,12 @@ const ancestors = (rel: string): readonly string[] => {
 interface Connection {
   readonly peer: PeerConnection;
   ended: boolean;
-  expired: boolean;
-  readonly expiry: Promise<'expired'>;
+  /** Settles with whichever came first: its time ran out (`expired`) or the channel ended it (`closed`). */
+  readonly stopped: Promise<'expired' | 'closed'>;
+  /** That first reason, once there is one. */
+  why: 'expired' | 'closed' | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
-  expire(): void;
+  stop(why: 'expired' | 'closed'): void;
 }
 
 /**
@@ -142,41 +151,60 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         }
       };
 
-      /** One judgement of a peer: fresh facts of the parent, the folder against its seal, and the bound program still bound. */
-      const verdict = async (
+      /**
+       * One look at a peer, in STAGES, each judged before the next is read: the uid (which the socket itself names) before any
+       * read; then its parent and start time (`stat` only); then the file it runs and the folder's seal; and only for a peer that
+       * passed those, its arguments and environment (`cmdline` and `environ` are the peer's own memory, and a read of another
+       * process's memory can wait on what backs it, so a peer that will be refused never costs one).
+       */
+      const look = async (
         peer: PeerConnection,
-        looks: readonly (ProcessFacts | undefined)[],
-      ): Promise<HelperRefusal | undefined> => {
+        earlier: readonly ProcessFacts[],
+      ): Promise<{ readonly refusal: HelperRefusal } | { readonly facts: ProcessFacts }> => {
+        if (peer.uid !== host.uid) return { refusal: 'uid' };
         const parent = await parentRecord();
-        const [parentNow, folderNow, bound] = await Promise.all([
-          parent === undefined ? undefined : host.facts.read(parent.pid),
+        const parentNow = parent === undefined ? undefined : await host.facts.read(parent.pid, 'stat');
+        const judge = (current: ProcessFacts | undefined, upTo: FactDepth, folder?: PeerEvidence['folder']) =>
+          judgePeer(
+            {
+              me: { uid: host.uid },
+              peer,
+              parent,
+              parentNow,
+              looks: [...earlier, current],
+              expect: {
+                helper: { dev: identity.device, ino: identity.inode },
+                arguments: spec.arguments,
+                environment: spec.environment,
+              },
+              ...(folder === undefined ? {} : { folder }),
+            },
+            upTo,
+          );
+        const early = await host.facts.read(peer.pid, 'stat');
+        const first = judge(early, 'stat');
+        if (first !== undefined) return { refusal: first };
+        const [filed, folderNow, bound] = await Promise.all([
+          host.facts.read(peer.pid, 'executable'),
           folderState(),
           spec.helper.verify().catch(() => false),
         ]);
-        const refusal = judgePeer({
-          me: { uid: host.uid },
-          peer,
-          parent,
-          parentNow,
-          looks,
-          expect: {
-            helper: { dev: identity.device, ino: identity.inode },
-            arguments: spec.arguments,
-            environment: spec.environment,
-          },
-          folder: folderNow,
-        });
-        if (refusal !== undefined) return refusal;
-        return bound ? undefined : 'executable';
+        const second = judge(filed, 'executable', folderNow);
+        if (second !== undefined) return { refusal: second };
+        if (!bound) return { refusal: 'executable' };
+        const whole = await host.facts.read(peer.pid, 'full');
+        const third = judge(whole, 'full', folderNow);
+        return third === undefined ? { facts: whole as ProcessFacts } : { refusal: third };
       };
 
+      /** Ends a connection, once: its descriptor closes, its slot is free and the time it was given stops. */
       const end = (connection: Connection): void => {
         if (connection.ended) return;
         connection.ended = true;
         clearTimeout(connection.timer);
         connections.delete(connection);
         closeConnection(connection.peer.fd);
-        connection.expire();
+        connection.stop('closed');
       };
 
       /** The first line a peer sends, read without ever waiting in the kernel; `undefined` when it is silent, too long or ends first. */
@@ -211,18 +239,23 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         return true;
       };
 
-      const run = async (connection: Connection): Promise<void> => {
+      /**
+       * One connection from accept to its end: the refusal it earned (`undefined`: it was served, or asked for nothing). It is
+       * raced against the connection's own limit by `handle`, so a wait inside it (a fact read, the caller's answer) never
+       * outlives the limit; once the connection ended it takes no further step.
+       */
+      const run = async (connection: Connection): Promise<HelperRefusal | undefined> => {
         const { peer } = connection;
         // 1. Judged BEFORE a byte is read: a wrong peer is closed at once and costs one look, not a wait.
-        const first = await host.facts.read(peer.pid);
-        const early = await verdict(peer, [first]);
-        if (early !== undefined) return refuse(early);
+        const early = await look(peer, []);
+        if ('refusal' in early) return early.refusal;
+        const first = early.facts;
         const line = await readLine(connection);
-        if (connection.expired) return refuse('timeout');
+        if (connection.ended) return undefined;
         // 2. Looked at again after its request.
-        const second = await host.facts.read(peer.pid);
-        const middle = await verdict(peer, [first, second]);
-        if (middle !== undefined) return refuse(middle);
+        const again = await look(peer, [first]);
+        if ('refusal' in again) return again.refusal;
+        const second = again.facts;
         const request = judgeRequest(line === undefined ? undefined : parseRequest(line), {
           server: spec.server,
           delivered,
@@ -230,54 +263,61 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
           closed,
           served: answer !== undefined,
         });
-        if (request.kind === 'refuse') return refuse(request.reason);
-        if (request.kind === 'empty') return;
+        if (request.kind === 'refuse') return request.reason;
+        if (request.kind === 'empty') return undefined;
         // Reserved before the answer is awaited, so two connections cannot both take the last delivery.
         delivered += 1;
         const asked = answer?.({ verb: 'get', server: request.server });
-        const given = await Promise.race([asked, connection.expiry]);
-        if (given === 'expired') {
+        const given = await Promise.race([asked, connection.stopped]);
+        if (given === 'expired' || given === 'closed') {
           // The answer settles later, and what it holds is wiped, never written.
           void asked?.then(late => late?.fill(0)).catch(() => undefined);
-          return refuse('timeout');
+          return undefined;
         }
-        if (given === undefined) return;
+        if (given === undefined) return undefined;
         try {
           // 3. Looked at a third time, right before the write: the peer, its parent, the folder seal and the channel.
-          const third = await host.facts.read(peer.pid);
-          const last = closed ? 'closed' : await verdict(peer, [first, second, third]);
-          if (last !== undefined) return refuse(last);
-          if (!(await writeAll(connection, given))) refuse('timeout');
+          const last = closed ? undefined : await look(peer, [first, second]);
+          if (last === undefined) return 'closed';
+          if ('refusal' in last) return last.refusal;
+          // Nothing is written to a connection that ended while it was looked at: its descriptor number may be another's now.
+          return (await writeAll(connection, given)) ? undefined : 'timeout';
         } finally {
           given.fill(0);
         }
       };
 
       const handle = async (peer: PeerConnection): Promise<void> => {
-        let expire: () => void = () => undefined;
-        const expiry = new Promise<'expired'>(resolve => {
-          expire = () => resolve('expired');
+        let stop: (why: 'expired' | 'closed') => void = () => undefined;
+        const stopped = new Promise<'expired' | 'closed'>(resolve => {
+          stop = resolve;
         });
         const connection: Connection = {
           peer,
           ended: false,
-          expired: false,
-          expiry,
+          stopped,
+          why: undefined,
           timer: undefined,
-          expire: () => {
-            connection.expired = true;
-            expire();
+          stop: why => {
+            connection.why ??= why;
+            stop(why);
           },
         };
-        connection.timer = setTimeout(() => connection.expire(), host.connectionMs ?? CONNECTION_MS);
-        connections.add(connection);
-        try {
-          await run(connection);
-        } catch {
-          refuse(connection.expired ? 'timeout' : 'unreadable');
-        } finally {
+        // The limit ENDS the connection: its descriptor closes and its slot is free whatever a read or the caller is waiting on.
+        connection.timer = setTimeout(() => {
+          connection.stop('expired');
           end(connection);
-        }
+        }, host.connectionMs ?? CONNECTION_MS);
+        connections.add(connection);
+        const work = run(connection).then(
+          refusal => ({ refusal }),
+          () => ({ refusal: 'unreadable' as HelperRefusal }),
+        );
+        const outcome = await Promise.race([work, stopped]);
+        if (connection.why === 'expired') refuse('timeout');
+        else if (connection.why === 'closed') refuse('closed');
+        else if (typeof outcome === 'object' && outcome.refusal !== undefined) refuse(outcome.refusal);
+        end(connection);
       };
 
       const tryAccept = (): PeerConnection | undefined => {
@@ -406,7 +446,9 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
           if (named === undefined) throw new Error('the helper channel already has its parent');
           const settle = named;
           named = undefined;
-          settle(host.facts.read(child.pid).then(facts => ({ pid: child.pid, startedAt: facts?.startedAt ?? -1 })));
+          settle(
+            host.facts.read(child.pid, 'stat').then(facts => ({ pid: child.pid, startedAt: facts?.startedAt ?? -1 })),
+          );
         },
         serve: callback => {
           answer = callback;
