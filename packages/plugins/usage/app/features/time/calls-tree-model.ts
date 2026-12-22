@@ -398,7 +398,6 @@ export function treeTable(
       const moreId = `${parent}#more`;
       const isMoreOpen = openAll || open.has(moreId);
       const total = { self: sum(folded.map(item => item.selfMs)), cpu: sum(folded.map(item => item.cpuMs)) };
-      const seen = Math.max(...folded.map(item => item.seenMs));
       rows.push({
         id: moreId,
         kind: 'more',
