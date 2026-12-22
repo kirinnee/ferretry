@@ -133,3 +133,19 @@ describe('condition 6: exactly `get`, for the approved server', () => {
     expect(judgeRequest(undefined, open_)).toEqual({ kind: 'refuse', reason: 'request' });
   });
 });
+
+describe('condition 7: the approval still holds at delivery — the channel is open and under its cap', () => {
+  test('the delivery after the cap is refused', () => {
+    expect(judgeRequest(parseRequest(`get ${APPROVED}`), { ...open_, delivered: 1, max: 1 })).toEqual({
+      kind: 'refuse',
+      reason: 'deliveries',
+    });
+    expect(judgeRequest(parseRequest(`get ${APPROVED}`), { ...open_, delivered: 3, max: 4 }).kind).toBe('serve');
+  });
+  test('a closed channel refuses everything, before it even reads the request', () => {
+    const closed = { ...open_, closed: true };
+    expect(judgeRequest(parseRequest(`get ${APPROVED}`), closed)).toEqual({ kind: 'refuse', reason: 'closed' });
+    expect(judgeRequest(parseRequest('list'), closed)).toEqual({ kind: 'refuse', reason: 'closed' });
+    expect(judgeRequest(undefined, closed)).toEqual({ kind: 'refuse', reason: 'closed' });
+  });
+});
