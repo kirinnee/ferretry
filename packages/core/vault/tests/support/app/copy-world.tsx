@@ -3,6 +3,7 @@
  * The shell is a stand-in that gives exactly what the panel reads (the paired list and the app hooks); each machine is a scripted
  * client, and a test says what each route answers.
  */
+import { afterEach, beforeEach, spyOn } from 'bun:test';
 import type { DaemonReach, PairedDaemon } from '@ferretry/app';
 import {
   deviceViewHarness,
@@ -15,7 +16,7 @@ import {
 import type { ReactNode } from 'react';
 import { CopyPanel, CopyToAnotherMachine } from '../../../app/features/copy/copy-panel.tsx';
 import type { SecretList } from '../../../contract/index.ts';
-import { DESK, HERE, LIST, listOf, scripted } from './copy-fixtures.ts';
+import { DESK, HERE, LIST, listOf, NOW, scripted } from './copy-fixtures.ts';
 
 export const paired = (daemon: string, machine: string, patch: Partial<PairedDaemon> = {}): PairedDaemon =>
   ({
@@ -144,3 +145,17 @@ export const buttonByText = (label: string | RegExp): HTMLButtonElement | null =
   (qa('button, a').find(node =>
     typeof label === 'string' ? (node.textContent ?? '').trim() === label : label.test((node.textContent ?? '').trim()),
   ) ?? null) as HTMLButtonElement | null;
+
+/**
+ * The panel reads the page's clock, and the fixtures' offer ends five minutes after `NOW`, a fixed day. Called once at the top of
+ * a file: in every test the clock starts at `NOW` and runs on, so the file passes on any day.
+ */
+export function onFixtureClock(): void {
+  const real = Date.now.bind(Date);
+  let clock: { mockRestore(): void } | undefined;
+  beforeEach(() => {
+    const start = real();
+    clock = spyOn(Date, 'now').mockImplementation(() => NOW + (real() - start));
+  });
+  afterEach(() => clock?.mockRestore());
+}
