@@ -3132,9 +3132,9 @@ export class WardenSweepService {
         },
         { sessionId: input.sessionId, lead, message: input.message, anomalyKind: input.anomalyKind },
       );
-    } catch (error) {
-      if (error instanceof OfflineRefusedError) return { state: input.state, told: false, refused: true };
-      throw error;
+    } catch {
+      // Only a refusal at the call escapes sendToLead (it answers every other failure with false): nothing was sent.
+      return { state: input.state, told: false, refused: true };
     }
     if (!typed) return { state: input.state, told: false };
     return {
