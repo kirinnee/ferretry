@@ -3,20 +3,14 @@
  * given comes from here: its shell and `sleep` from fixed system folders, its environment from the kernel, and the
  * child's start time from the host's own process table.
  */
-import { accessSync, constants, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { TIED_SHELL, watcherArguments, WATCHER_ENVIRONMENT } from '../tied-start.ts';
 
 /** Where `sleep` is looked for, in order. Never a `PATH`: the child's is the caller's to choose. */
 const HELPER_FOLDERS = ['/usr/bin', '/bin', '/run/current-system/sw/bin', '/nix/var/nix/profiles/default/bin'] as const;
 
-const runs = (path: string): boolean => {
-  try {
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
+/** Whether a file is there and anybody may run it. */
+const runs = (path: string): boolean => ((statSync(path, { throwIfNoEntry: false })?.mode ?? 0) & 0o111) !== 0;
 
 /** The `sleep` a watcher waits with. A host that has no shell or no `sleep` where one belongs starts no tied child. */
 export function tieHelper(exists: (path: string) => boolean = runs): string {
@@ -31,15 +25,48 @@ export function tieHelper(exists: (path: string) => boolean = runs): string {
 /** A child as the process table has it: its parent and start time, or that it has already ended. */
 type ChildRead = { readonly parent: number; readonly start: string } | 'ended';
 
+/** What the host's process table says, so that each way it can answer is tried on its own (the real ones are the defaults). */
+export interface ProcessReads {
+  /** `/proc` is there: Linux. Otherwise `/bin/ps` is asked. */
+  readonly proc: boolean;
+  /** `/proc/<pid>/stat`, whole; throws with a `code` when it cannot be read. */
+  readonly stat: (pid: number) => string;
+  /** `ps -o ppid= -o stat= -o lstart= -p <pid>` with the watcher's environment. */
+  readonly ps: (pid: number) => { readonly out: string; readonly code: number };
+  /** Starts the watcher: a shell of its own, in a session of its own, that outlives nothing it should not. */
+  readonly start: (command: readonly string[]) => void;
+}
+
+const REAL_READS: ProcessReads = {
+  proc: process.platform === 'linux',
+  stat: pid => readFileSync(`/proc/${pid}/stat`, 'latin1'),
+  ps: pid => {
+    const listed = Bun.spawnSync(['/bin/ps', '-o', 'ppid=', '-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
+      env: { ...WATCHER_ENVIRONMENT },
+    });
+    return { out: listed.stdout.toString(), code: listed.exitCode ?? 1 };
+  },
+  start: command => {
+    // A session of its own, so a signal to the daemon's process group does not take the watcher with it.
+    Bun.spawn([...command], {
+      cwd: '/',
+      env: { ...WATCHER_ENVIRONMENT },
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+      detached: true,
+    }).unref();
+  },
+};
+
 /** Read at once after the start, in the same turn, so the daemon has not yet reaped the child. Throws when unreadable. */
-function childIdentity(pid: number): ChildRead {
-  if (process.platform === 'linux') {
+function childIdentity(pid: number, reads: ProcessReads): ChildRead {
+  if (reads.proc) {
     let stat: string;
     try {
-      stat = readFileSync(`/proc/${pid}/stat`, 'latin1');
+      stat = reads.stat(pid);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'ESRCH') return 'ended';
+      if (['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) return 'ended';
       throw error;
     }
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
@@ -48,13 +75,10 @@ function childIdentity(pid: number): ChildRead {
     if (start === undefined || start === '') throw new Error(`the start time of process ${pid} cannot be read`);
     return { parent: Number(fields[1]), start };
   }
-  const listed = Bun.spawnSync(['/bin/ps', '-o', 'ppid=', '-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
-    env: { ...WATCHER_ENVIRONMENT },
-  });
-  const words = listed.stdout.toString().trim().split(/\s+/u).filter(Boolean);
-  if (words.length === 0 && listed.exitCode === 1) return 'ended';
-  if ((words[1] ?? '').startsWith('Z')) return 'ended';
-  if (listed.exitCode !== 0 || words.length < 3) throw new Error(`the start time of process ${pid} cannot be read`);
+  const listed = reads.ps(pid);
+  const words = listed.out.trim().split(/\s+/u).filter(Boolean);
+  if ((words.length === 0 && listed.code === 1) || (words[1] ?? '').startsWith('Z')) return 'ended';
+  if (listed.code !== 0 || words.length < 3) throw new Error(`the start time of process ${pid} cannot be read`);
   // As the watcher's own shell joins them.
   return { parent: Number(words[0]), start: words.slice(2).join(' ') };
 }
@@ -63,17 +87,14 @@ function childIdentity(pid: number): ChildRead {
  * Watches the child `pid` this daemon has just started. A child that already ended needs no watcher. Anything that leaves
  * a LIVE child unwatched throws, and the caller ends the child: tied or not at all.
  */
-export function watchTiedChild(pid: number, sleep: string): void {
-  const child = childIdentity(pid);
+export function watchTiedChild(
+  pid: number,
+  sleep: string,
+  reads: ProcessReads = REAL_READS,
+  owner: number = process.pid,
+): void {
+  const child = childIdentity(pid, reads);
   if (child === 'ended') return;
-  if (child.parent !== process.pid) throw new Error(`process ${pid} is not this daemon's child; it cannot be tied`);
-  // A session of its own, so a signal to the daemon's process group does not take the watcher with it.
-  Bun.spawn([...watcherArguments({ pid, owner: process.pid, start: child.start }, sleep)], {
-    cwd: '/',
-    env: { ...WATCHER_ENVIRONMENT },
-    stdin: 'ignore',
-    stdout: 'ignore',
-    stderr: 'ignore',
-    detached: true,
-  }).unref();
+  if (child.parent !== owner) throw new Error(`process ${pid} is not this daemon's child; it cannot be tied`);
+  reads.start(watcherArguments({ pid, owner, start: child.start }, sleep));
 }

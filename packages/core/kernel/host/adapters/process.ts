@@ -271,6 +271,11 @@ export function bunSpawn(
   managers: Readonly<Record<string, string>> = {},
   /** The deadline and byte cap a caller that names none is given. */
   defaults: SpawnLimits = DEFAULT_SPAWN_LIMITS,
+  /** How a tied start finds its helper and watches its child; the real ones, unless a test makes one fail. */
+  tie: { readonly helper: () => string; readonly watch: (pid: number, sleep: string) => void } = {
+    helper: tieHelper,
+    watch: watchTiedChild,
+  },
 ): SpawnPort {
   // Fixed when the kernel builds the adapter. Loader/runtime options must not run code before --plugin-child dispatch.
   const daemonEnv: Record<string, string> = {};
@@ -370,10 +375,10 @@ export function bunSpawn(
     if (!tiedAsked(options)) return spawnChild(program, args, options).handle;
     // The helper is resolved BEFORE anything runs; the child itself is started exactly as an untied one is, and its
     // watcher right after it. A child that cannot be watched is ended: tied or not at all.
-    const sleep = tieHelper();
+    const sleep = tie.helper();
     const { handle } = spawnChild(program, args, options);
     try {
-      watchTiedChild(handle.pid, sleep);
+      tie.watch(handle.pid, sleep);
     } catch (error) {
       handle.kill('SIGKILL');
       throw error;
