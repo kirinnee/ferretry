@@ -46,6 +46,8 @@ let origin = '';
 const ledger: string[] = [];
 /** The Durian worker as the app builds it. */
 let workerCode = '';
+/** The same worker with a parse that never returns (`fixtures/slow-durian-worker.ts`), given to one page only so tests may overlap. */
+let slowWorkerCode = '';
 /** Every input of the split build, relative to `BUILD_CWD`: what the bundle holds. */
 let bundleInputs: readonly string[] = [];
 const FIXTURES: { readonly name: string; readonly file: string }[] = [];
@@ -89,6 +91,7 @@ beforeAll(async () => {
       .trim() ?? '';
   if (!policy.includes("require-trusted-types-for 'script'")) throw new Error('the real policy lost Trusted Types');
   workerCode = await buildWorkerChunk(resolve(packageRoot, '../../../app/hypermedia/durian-worker.ts'));
+  slowWorkerCode = await buildWorkerChunk(resolve(packageRoot, 'fixtures/slow-durian-worker.ts'));
   directory = await mkdtemp(join(tmpdir(), 'ferretry-hypermedia-parts-'));
   const built = await spawnJson<{ chunks: string[]; inputs: string[] }>([
     resolve(packageRoot, 'fixtures/hypermedia-split-build.ts'),
@@ -204,11 +207,14 @@ const until = async (page: Page, expression: string, timeoutMs: number): Promise
   return false;
 };
 
-const open = async (query: string): Promise<Visit> => {
+/** `slow` gives this page alone the worker whose parse never returns, and `init` runs before the page's own script. */
+const open = async (query: string, options: { readonly slow?: true; readonly init?: string } = {}): Promise<Visit> => {
   const context: BrowserContext = await browser.newContext({ ...PHONE, colorScheme: 'light' });
   const foreign: string[] = [];
   await context.route('**/*', async route => {
     const url = route.request().url();
+    if (options.slow === true && new URL(url).pathname === '/assets/durian-worker-test.js')
+      return await route.fulfill({ response: await route.fetch(), body: slowWorkerCode });
     if (new URL(url).origin === origin || url.startsWith('data:') || url.startsWith('blob:'))
       return await route.continue();
     foreign.push(url);
@@ -218,6 +224,7 @@ const open = async (query: string): Promise<Visit> => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(String(error.message).slice(0, 200)));
   await page.addInitScript(COLLECT);
+  if (options.init !== undefined) await page.addInitScript(options.init);
   await page.goto(`${origin}/?${query}&theme=studio-light`);
   await until(page, 'window.fyPartsReady === true', 20_000);
   // The message is read in the Durian worker, so the page has the plain text first: wait until it is a document or says why not.
@@ -388,4 +395,77 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
     expect({ scanned: scan.scanned, inMetafile: own.length }).toEqual({ scanned: own.length, inMetafile: own.length });
     expect(scan.hits).toEqual([]);
   });
+});
+
+describe('a message is read in the Durian worker, under the real policy', () => {
+  /** Records every animation frame and a 10 ms timer on the MAIN thread, from before the page's own script. */
+  const PROBE = `(() => {
+    const frames = [];
+    let last = performance.now();
+    const tick = () => { const now = performance.now(); frames.push(now - last); last = now; requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    const timers = [];
+    setInterval(() => timers.push(performance.now()), 10);
+    window.__probe = { frames, timers };
+  })();`;
+
+  const SLOW_TEXT = '# Slow\n\nFY-SLOW-PARSE and some words.';
+
+  // `it.serial`: it reads the page's own frame and timer gaps, which other pages drawing at the same time would stretch.
+  it.serial(
+    'ends a parse that never returns: the message is plain text with a note within the budget, and the page never stops',
+    async () => {
+      const visit = await open('text=', { slow: true, init: PROBE });
+      try {
+        const outcome = await visit.page.evaluate(
+          text =>
+            new Promise<{ ms: number; reason: string | null; plain: string | null; note: string | null }>(resolve => {
+              // What is measured is what happens from here: the page's own start-up is not the parse's.
+              const probe = (window as unknown as { __probe: { frames: number[]; timers: number[] } }).__probe;
+              probe.frames.length = 0;
+              probe.timers.length = 0;
+              const started = performance.now();
+              (window as unknown as { fyStream: (text: string) => void }).fyStream(text);
+              const look = (): void => {
+                const note = document.querySelector<HTMLElement>('[data-fy-plain-note]');
+                if (note === null) {
+                  setTimeout(look, 5);
+                  return;
+                }
+                resolve({
+                  ms: performance.now() - started,
+                  reason: note.getAttribute('data-fy-plain-note'),
+                  plain: document.querySelector('pre.fy-hm-plain')?.textContent ?? null,
+                  note: note.textContent,
+                });
+              };
+              look();
+            }),
+          SLOW_TEXT,
+        );
+        // The worker starts, says ready, is asked, and is ended at the 500 ms budget: ~500 ms plus the worker's start.
+        expect(outcome.ms).toBeLessThan(1000);
+        expect(outcome.ms).toBeGreaterThan(450);
+        expect(outcome).toMatchObject({ reason: 'slow', plain: SLOW_TEXT, note: 'shown as plain text' });
+        // The main thread never stopped: no frame, and no 10 ms timer, waited a long time for the thread.
+        const probe = await visit.page.evaluate(() => {
+          const { frames, timers } = (window as unknown as { __probe: { frames: number[]; timers: number[] } }).__probe;
+          const gaps = timers.slice(1).map((time, index) => time - (timers[index] ?? time));
+          return {
+            frames: frames.length,
+            worstFrame: Math.max(...frames),
+            timers: timers.length,
+            worstTimer: Math.max(...gaps),
+          };
+        });
+        expect(probe.frames).toBeGreaterThan(5);
+        expect(probe.worstFrame).toBeLessThan(250);
+        expect(probe.worstTimer).toBeLessThan(250);
+        expect(await visit.report()).toEqual({ csp: [], trustedTypes: [], errors: [], foreign: [] });
+      } finally {
+        await visit.close();
+      }
+    },
+    60_000,
+  );
 });
