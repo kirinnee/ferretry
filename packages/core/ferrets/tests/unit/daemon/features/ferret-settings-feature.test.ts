@@ -223,3 +223,70 @@ for (const boundary of ['admission', 'waiting', 'step'] as const) {
     if (boundary === 'waiting') expect(rows).toContain('control.settings_discarded');
   }, 300);
 }
+
+/**
+ * THE LOGIN'S BUDGET STILL STOPS A FERRET (docs/budgets.md): a spend budget is keyed on the login, never on the model or effort,
+ * so changing either moves nothing. Past the hard limit Usage's budget service stops every live ferret on the login with
+ * `FerretsApi.stop(id, 'polite')` (`plugins/usage/daemon/adapters/budget/ports.ts`), which the registry publishes as
+ * `ferret.changed { state: 'stopped' }` — the one event a settings request reads as a stop. Usage's own side is
+ * `tests/unit/budget/service.test.ts` "should stop every live ferret on the login past its hard limit"; this is the settings side.
+ */
+test('a ferret that has just switched model and effort is still stopped by the budget stop, and what waits is discarded, never typed', async () => {
+  const { default: feature } = await import('../../../../daemon/features/ferret-settings.feature.ts');
+  let state: string | undefined = 'idle';
+  const typed: string[] = [];
+  const rows: string[] = [];
+  const late: Record<string, unknown> = {
+    runtimeControl: {
+      check: async () => undefined,
+      requestUsed: async () => false,
+      takesEffortWithModel: async () => true,
+      modelConfirmOpen: async () => false,
+      control: async (
+        _caller: unknown,
+        _target: unknown,
+        request: { action: string; model?: string; effort?: string },
+      ) => {
+        typed.push(`${request.action}:${request.model ?? ''}:${request.effort ?? ''}`);
+      },
+    },
+  };
+  feature.register({
+    kernel: {
+      identity: { binaries: { client: 'fy' } },
+      clock: {
+        // The look at a confirmation after a model switch is instant; any other wait is for a wake.
+        sleep: async (ms: number) => (ms === 500 ? undefined : await new Promise<void>(() => undefined)),
+      },
+    },
+    log: { warn: () => undefined },
+    late,
+    ready: async () => undefined,
+    resolveFerret: () => ferretId('f1'),
+    appendHistory: async (_ferret: unknown, event: string) => {
+      rows.push(event);
+    },
+    registry: { get: () => (state === undefined ? undefined : { state, handle: 'pane-1' }) },
+  } as never);
+  const tool = late.settingsTool as (call: unknown, input: unknown) => Promise<{ text: string; isError?: boolean }>;
+  const changed = late.ferretChanged as (payload: { ferret: string; state?: string }) => void;
+
+  // The change goes through: the ferret is on the new model and effort, on the same login.
+  expect((await tool({}, { model: 'haiku', effort: 'low', ferret: 'f1' })).text).toContain('Applied');
+  expect(typed).toEqual(['model:haiku:low']);
+
+  // A second change waits behind a running turn; the login then crosses its hard limit and the budget stops the ferret.
+  state = 'working';
+  expect((await tool({}, { effort: 'high', ferret: 'f1' })).text).toContain('Queued');
+  state = 'stopped';
+  changed({ ferret: 'f1', state: 'stopped' });
+  await new Promise(resolve => setImmediate(resolve));
+
+  // The stop wins: nothing more is typed, and the history says what never applied.
+  expect(typed).toEqual(['model:haiku:low']);
+  expect(rows).toContain('control.settings_discarded');
+  // A stopped ferret takes no new change either (nothing is typed into a ferret that is not there).
+  state = undefined;
+  expect((await tool({}, { effort: 'low', ferret: 'f1' })).isError).toBe(true);
+  expect(typed).toEqual(['model:haiku:low']);
+});

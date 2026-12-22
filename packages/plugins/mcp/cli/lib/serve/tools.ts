@@ -929,7 +929,7 @@ const FERRET_SETTINGS_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'ferret_settings',
     description:
-      'Change your own model or thinking effort. Name at least one. Asked mid-turn (the usual case) it is queued and applies when your terminal is ready for your next message (normally right after this turn); the answer says which. Refused, in the harness’s own words, if your model cannot do it. ferret: a helper’s id instead of yourself.',
+      'Change your own model or thinking effort. Name at least one. Asked mid-turn (the usual case) it is queued and applies when your terminal is ready for your next message (normally right after this turn); the answer says which. Refused, in the harness’s own words, if your model cannot do it. There is no owner ceiling yet: you may pick any model your runtime serves, at any effort the model takes. ferret: a helper’s id instead of yourself.',
     inputSchema: object({
       model: {
         type: 'string',

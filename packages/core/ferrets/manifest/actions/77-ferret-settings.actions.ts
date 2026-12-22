@@ -38,13 +38,13 @@ export default fragment({
       guard: { none: 'the ferret id, a model name and an effort level; no pane text' },
       input: FerretSettingsToolInputSchema,
       summary:
-        'Change your own model or thinking effort (or a helper’s, with ferret). Mid-turn it is queued and applies when your terminal is ready for your next message (normally right after this turn).',
+        'Change your own model or thinking effort (or a helper’s, with ferret). Mid-turn it is queued and applies when your terminal is ready for your next message (normally right after this turn). There is no owner ceiling yet: you may pick any model your runtime serves, at any effort the model takes.',
     }),
   ],
   cli: [
     verb('ferret model <model>', {
       summary:
-        'change the model a ferret runs on (applies when its terminal is ready for your next message (normally right after this turn))',
+        'change the model a ferret runs on, to any model its runtime serves (no owner ceiling yet); applies when its terminal is ready for your next message (normally right after this turn)',
       args: [{ name: 'model', help: 'a model id its harness lists' }],
       options: [
         { flag: '--effort <level>', help: 'the reasoning effort to run it at, in the same change' },
@@ -54,7 +54,7 @@ export default fragment({
     }),
     verb('ferret effort <level>', {
       summary:
-        'change how hard a ferret thinks (its reasoning effort); applies when its terminal is ready for your next message (normally right after this turn)',
+        'change how hard a ferret thinks (its reasoning effort), at any level its model takes (no owner ceiling yet); applies when its terminal is ready for your next message (normally right after this turn)',
       args: [{ name: 'level', help: 'a level the model takes, e.g. low, medium, high' }],
       options: [FERRET_OPTION, JSON_OPTION],
     }),

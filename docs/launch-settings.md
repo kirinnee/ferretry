@@ -43,6 +43,18 @@ ferret reaches itself and its helpers, never its lead; a person reaches any. The
 The `ferret_settings` tool takes `{ model?, effort?, ferret? }` and runs the very same change, so a ferret and a person get one
 behaviour. "Thinking" is the effort: the levels a model takes are its harness's own catalog's.
 
+**There is no owner ceiling yet.** A ferret may pick **any model its runtime serves, at any effort the model takes**, including the
+most capable one at the highest level; nothing ranks models or caps effort. A cap is the first follow-up after 5.0. What a ferret
+cannot do: pick a model the runtime does not serve, a level the model does not take, or reach a ferret that is not itself or its
+helper. **The login's spend budget still applies exactly as before** ([budgets.md](budgets.md)): it is keyed on the login, not on
+the model or effort, so a change here does not move a ferret off it — a login past its trigger starts nothing new, and past its
+hard limit Usage stops every ferret on it through Ferrets' own stop (a waiting change is then discarded, never typed).
+
+**Where the owner sees it.** In the ferret's own runtime controls (the model and effort the harness reports, read from the
+ferret's state as for any switch), in the ferret's history (`control.settings_requested`, `_applied`, `_failed`, `_discarded`)
+and in the audit log (`fleet.configured:ferret-settings`). **There is no line in the ferret's chat and no Asks notice**: the
+change shows in the controls, the history and the audit log only.
+
 **What is allowed is what the owner's runtime allows.** The change is judged by the runtime control's own plan (`check`) before
 anything waits: a model the ferret's runtime does not serve, or a level the model does not take, is refused `422
 runtime_control_unsupported` in the harness's own words, `fy` exits non-zero and the tool answers an error. Nothing is queued
