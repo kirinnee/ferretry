@@ -112,7 +112,8 @@ export type TimeTurn = z.infer<typeof TimeTurnSchema>;
 /**
  * One cell of the exact sum: the time and the number of stretches the ferret spent on (kind, waiting, command word, tool, masked
  * target), kept BEFORE any folding, so the cells add up to the totals. At most TIME_LIMITS.breakdown cells: what a ferret touched
- * beyond its 200 largest names is poured into one `other` cell per (kind, waiting), exact in time and count and said so.
+ * beyond its 200 largest names is poured into one `other` cell per (kind, waiting), exact in time and count and said so. The sum is exact; a
+ * named cell is "at least this much" once an `other` cell of its kind exists (what was poured never comes back).
  */
 export const TimeBreakdownRowSchema = z.strictObject({
   kind: TimeKindSchema,
@@ -120,7 +121,7 @@ export const TimeBreakdownRowSchema = z.strictObject({
   command: TimeCommandSchema.optional(),
   tool: z.string().max(96).optional(),
   target: z.string().max(80).optional(),
-  /** Stands for every name beyond the largest 200 of this kind: no tool, no target, no command. */
+  /** Stands for every name beyond the largest 200 over all kinds: no tool, no target, no command. */
   other: z.literal(true).optional(),
   ms: Ms,
   /** How many stretches were written down (a call that went on across a seam counts once). */
