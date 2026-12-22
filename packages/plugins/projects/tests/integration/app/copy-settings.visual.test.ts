@@ -10,54 +10,20 @@
  *
  * Set `FY_COPY_SETTINGS_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<state>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import type { Page } from 'playwright-core';
+import { cells, describeRoundMisses, roundSafeMisses, settled, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
-const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_COPY_SETTINGS_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-copy-settings-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/copy-settings-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      return new Response(page, { headers: { 'content-type': 'text/html' } });
-    },
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
+if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
+const scene = visualScene({
+  entry: 'fixtures/copy-settings-scene.tsx',
+  from: import.meta.dir,
+  context: { reducedMotion: 'reduce' },
 });
 
 const LOOKS = [
@@ -174,47 +140,49 @@ const STATES: readonly {
   },
 ];
 
-for (const look of LOOKS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`copy settings: ${look.style} ${viewport.name} ${scheme}`, () => {
-        for (const state of STATES)
-          it(state.name, async () => {
-            const context = await browser.newContext({
-              viewport: { width: viewport.width, height: viewport.height },
-              deviceScaleFactor: viewport.phone ? 2 : 1,
-              hasTouch: viewport.phone,
-              isMobile: viewport.phone,
-              colorScheme: scheme,
-              reducedMotion: 'reduce',
+/**
+ * One row per look x viewport x scheme. The sample (`cells`) takes the FIRST phone-light and the FIRST desktop-dark row: the two
+ * roundest looks lead, one each (Gen Z on the phone, Neumorphism on the desktop); `FY_VISUAL_GRID=full` (nightly) runs every look.
+ * Every STATE runs in every sampled cell.
+ */
+const roundest = (style: string) => LOOKS.find(look => look.style === style) as (typeof LOOKS)[number];
+const GRID = [
+  { look: roundest('genz'), viewport: VIEWPORTS[0], scheme: 'light' as const },
+  { look: roundest('neumorphism'), viewport: VIEWPORTS[1], scheme: 'dark' as const },
+  ...LOOKS.flatMap(look =>
+    VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ look, viewport, scheme }))),
+  ),
+]
+  .filter(
+    (row, at, all) =>
+      all.findIndex(o => o.look === row.look && o.viewport === row.viewport && o.scheme === row.scheme) === at,
+  )
+  .map(row => ({ ...row, width: row.viewport.width }));
+
+for (const { look, viewport, scheme } of cells(GRID))
+  describe(`copy settings: ${look.style} ${viewport.name} ${scheme}`, () => {
+    for (const state of STATES)
+      it(state.name, () =>
+        scene.open({ width: viewport.width, height: viewport.height, scheme }, async (page, run) => {
+          await run.goto(`/?theme=${look.palette}-${scheme}&${state.query}`);
+          await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
+          await page.waitForSelector('[data-scene-ready]');
+          await page.evaluate(async () => await document.fonts.ready);
+          await state.act?.(page);
+          await page.waitForSelector(state.waitFor);
+          await settled(page);
+          if (shotsDir !== '')
+            await page.screenshot({
+              path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
+              fullPage: true,
             });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const page = await context.newPage();
-              await page.goto(`${origin}/?theme=${look.palette}-${scheme}&${state.query}`);
-              await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
-              await page.waitForSelector('[data-scene-ready]');
-              await page.evaluate(async () => await document.fonts.ready);
-              await state.act?.(page);
-              await page.waitForSelector(state.waitFor);
-              await page.waitForTimeout(400);
-              if (shotsDir !== '')
-                await page.screenshot({
-                  path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
-                  fullPage: true,
-                });
-              await state.check(page);
-              const misses = await roundSafeMisses(page);
-              expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-              const overflow = await page.evaluate(
-                () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              );
-              expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
-            } finally {
-              await context.close();
-            }
-          });
-      });
+          await state.check(page);
+          const misses = await roundSafeMisses(page);
+          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
+        }),
+      );
+  });
