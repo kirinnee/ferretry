@@ -1,6 +1,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import type { FerretChangedPayload } from '@ferretry/core-ferrets/contract';
 import type { AgentControlKind, AgentControlReader, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon, type Needer } from '@ferretry/kernel/manifest';
 import { ferret, type TestCaller, type TestHost, testHost } from '@ferretry/kernel/testing';
