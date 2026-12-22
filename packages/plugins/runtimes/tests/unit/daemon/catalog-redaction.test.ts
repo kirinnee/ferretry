@@ -9,7 +9,8 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { AFTER_KEY, KEY_BODY_MARK, privateKeyShapes } from './redact-private-keys.ts';
 import { s25Shapes } from '../../support/s25-shapes.ts';
-import { HIDDEN, shownFor } from './redact-support.ts';
+import { blockingSample } from '../../support/blocking-sample.ts';
+import { HIDDEN, shownForOnce as shownFor } from './redact-support.ts';
 
 describe('component text redaction', () => {
   it('keeps Git SHA-1/SHA-256 ids readable, while a credential name still masks the same value', () => {
@@ -590,7 +591,7 @@ describe('component text redaction', () => {
         ],
       },
     };
-    const family = Object.entries(POSITIONS).flatMap(([position, { gapped, shallow, tagged, lines }]) =>
+    const fullFamily = Object.entries(POSITIONS).flatMap(([position, { gapped, shallow, tagged, lines }]) =>
       BASES.filter(base => !shallow || base !== '').flatMap(base =>
         (gapped ? GAPS : [' ']).flatMap(gap =>
           SEPARATORS.flatMap(separator =>
@@ -601,6 +602,7 @@ describe('component text redaction', () => {
                     ENDINGS.flatMap(ending =>
                       WRAPPED.map(wrapped => ({
                         position,
+                        key: `${position}|${separator}|${gap}|${indicator}|${comment}|${properties}`,
                         opener: (name: string) =>
                           lines({ name, separator, gap, indicator: indicator + comment, properties, base, indent }),
                         base,
@@ -617,6 +619,8 @@ describe('component text redaction', () => {
         ),
       ),
     );
+    // The blocking run reads a sample of each family (every key once, every third shape); `FY_TEST_FULL=1` reads all.
+    const family = blockingSample(fullFamily, shape => shape.key);
     /**
      * A line as written, or with the `!!binary` tag today hides as a value (eight characters under a secret name)
      * hidden. {@link asWrittenOrHidden}: or hidden whole after its indent.
@@ -777,7 +781,7 @@ describe('component text redaction', () => {
         ],
       },
     };
-    const valueFamily = Object.entries(VALUE_POSITIONS).flatMap(([position, { gapped, shallow, lines }]) =>
+    const fullValueFamily = Object.entries(VALUE_POSITIONS).flatMap(([position, { gapped, shallow, lines }]) =>
       BASES.filter(base => !shallow || base !== '').flatMap(base =>
         (gapped ? GAPS : [' ']).flatMap(gap =>
           SEPARATORS.flatMap(separator =>
@@ -787,6 +791,7 @@ describe('component text redaction', () => {
                   ENDINGS.flatMap(ending =>
                     WRAPPED.map(wrapped => ({
                       position,
+                      key: `${position}|${separator}|${gap}|${properties}|${comment}`,
                       head: (name: string, value: string) =>
                         lines({ name, separator, gap, properties, value: value + comment, base, indent }),
                       base,
@@ -802,6 +807,7 @@ describe('component text redaction', () => {
       ),
     );
 
+    const valueFamily = blockingSample(fullValueFamily, shape => shape.key);
     it(
       `S26 should hide the value after node properties in every place a value is read (${valueFamily.length} shapes), and nothing else`,
       () => {
@@ -965,7 +971,7 @@ describe('component text redaction', () => {
       readonly note: string;
       readonly base: string;
     }
-    const noteFamily = Object.entries(NOTE_LEADS).flatMap(([lead, leadLines]) =>
+    const fullNoteFamily = Object.entries(NOTE_LEADS).flatMap(([lead, leadLines]) =>
       BASES.flatMap(base =>
         SEPARATORS.flatMap(separator =>
           [{ gap: ' ', note: '' }, ...NOTE_GAPS.map(gap => ({ gap, note: NOTE }))].flatMap(({ gap, note }) =>
@@ -978,6 +984,7 @@ describe('component text redaction', () => {
                       ENDINGS.flatMap(ending =>
                         WRAPPED.map(wrapped => ({
                           shape: `${lead}, layout ${String(layout)}, ${JSON.stringify(target.opener)}`,
+                          key: `${lead}|${String(layout)}|${target.opener}|${separator}|${gap}|${note}|${properties}|${base}`,
                           target,
                           base,
                           indent,
@@ -1002,6 +1009,7 @@ describe('component text redaction', () => {
       ),
     );
 
+    const noteFamily = blockingSample(fullNoteFamily, shape => shape.key);
     it(
       `S26 should hide the value past every comment in the family (${noteFamily.length} shapes), and nothing else`,
       () => {
@@ -1201,7 +1209,7 @@ describe('component text redaction', () => {
     const ENDINGS_OF_LINES = ['\n', '\r\n'];
     /** Tens of thousands of shapes take a few seconds, past bun's 5 s per-test default on a slow box. */
     const CONTINUED_TIMEOUT = 60_000;
-    const continuedFamily = LEADS.flatMap(lead =>
+    const fullContinuedFamily = LEADS.flatMap(lead =>
       VALUE_SEPARATORS.flatMap(separator =>
         OPENERS.flatMap(opener =>
           [1, 2, 3].flatMap(count =>
@@ -1218,6 +1226,7 @@ describe('component text redaction', () => {
                       );
                       return {
                         shape: `${JSON.stringify(lead)}, ${JSON.stringify(separator)}, ${JSON.stringify(opener)}, ${String(count)} line(s) ${depth}, ${JSON.stringify(style)}, ${end}`,
+                        group: `${lead}|${separator}|${opener}|${depth}|${end}`,
                         wrap: wrapped ? ['notes: |'] : [],
                         key: (name: string, value: string) => `${base}${lead}${name}${separator}${opener}${value}`,
                         continued: LINES.slice(0, count).map(line => `${indent}${line}`),
@@ -1235,6 +1244,7 @@ describe('component text redaction', () => {
       ),
     );
 
+    const continuedFamily = blockingSample(fullContinuedFamily, shape => shape.group);
     it(
       `S26 should hide every line that continues a value in the family (${continuedFamily.length} shapes), and nothing else`,
       () => {
