@@ -7,7 +7,7 @@ import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { WARDEN_STATE } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { wardenAsks } from '../support/asks.ts';
-import { waitFor } from '../support/wait-for.ts';
+import { waitForTurns as waitFor } from '../support/wait-for.ts';
 
 /**
  * A harness hook's report (`ferret.signal`) brings the next sweep forward, the way a turn ending does: after the
@@ -50,10 +50,10 @@ async function world(config?: unknown) {
     const before = swept();
     signal(kind);
     // The report reads the owner's settings before it schedules the debounce: let that finish, then wait the debounce out.
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await new Promise(resolve => setImmediate(resolve));
     await clock.advance(6_000);
-    for (let look = 0; look < 40 && swept() === before; look += 1)
-      await new Promise(resolve => setTimeout(resolve, 25));
+    for (let look = 0; look < 4000 && swept() === before; look += 1)
+      await new Promise(resolve => setImmediate(resolve));
     return swept() !== before;
   };
   return { signal, sweptAfter, hooked: () => built.hook !== undefined };

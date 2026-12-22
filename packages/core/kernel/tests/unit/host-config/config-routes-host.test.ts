@@ -28,6 +28,7 @@ import { localArrival } from '../../../host/listener.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
+import { noWorkers } from '../host/no-workers.ts';
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -132,6 +133,7 @@ async function boot(existing?: string) {
     version: '5.0.0',
     adapters: {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
+      workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
     },

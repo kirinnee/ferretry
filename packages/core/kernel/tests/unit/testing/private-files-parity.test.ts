@@ -154,6 +154,9 @@ test('PF-parity the real host looks at the private places again: a file made aft
     implementations: halves(seen, SOUND),
   });
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
+  const realNow = performance.now.bind(performance);
+  let skewed = 0;
+  performance.now = () => realNow() + skewed;
   try {
     const roots = (seen.stranger as KernelPorts).roots;
     const agentHome = roots.root('agent-homes', { subfolder: 'F1' });
@@ -169,8 +172,9 @@ test('PF-parity the real host looks at the private places again: a file made aft
     await mkdir(`${home}/state/holder`, { recursive: true });
     await writeFile(key, 'signing-fixture', { mode: 0o600 });
     await link(key, `${home}/state/stranger/agent-homes/F1/borrowed.json`);
-    // The host's look interval is 250 ms: past it, the next read looks again and finds the file.
-    await new Promise(done => setTimeout(done, 400));
+    // The host's look interval is 250 ms of the monotonic clock: move that clock past it (no sleep), so the next read looks
+    // again and finds the file.
+    skewed += 400;
     const refusal = async (): Promise<string> => {
       try {
         await agentHome.readText(at('borrowed.json'));
@@ -181,6 +185,7 @@ test('PF-parity the real host looks at the private places again: a file made aft
     };
     expect(await refusal()).toBe('fenced');
   } finally {
+    performance.now = realNow;
     await outcome.host.stop();
   }
 });

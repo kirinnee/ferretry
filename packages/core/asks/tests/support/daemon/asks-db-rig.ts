@@ -49,6 +49,20 @@ export interface RigOptions {
   readonly reach?: AsksServiceDeps['reach'];
 }
 
+/** A timer that fires after a few turns of the event loop; the returned function cancels it. */
+const turns = (fn: () => void, count = 25): (() => void) => {
+  let live = true;
+  const step = (left: number): void => {
+    if (!live) return;
+    if (left === 0) fn();
+    else setImmediate(() => step(left - 1));
+  };
+  setImmediate(() => step(count));
+  return () => {
+    live = false;
+  };
+};
+
 export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   const home = options.home ?? (await mkdtemp(`${tmpdir()}/fy-asks-db-`));
   const port = state.createStatePort({ home, pluginId: 'asks', fs: state.createMemoryHostFs(), files: [AsksDbFile] });
@@ -88,7 +102,9 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
       clock: {
         now,
         nowMs: () => clock.nowMs(),
-        after: (ms, fn) => clock.after(milliseconds(ms), fn),
+        // A rig that names a short apply deadline wants it to RUN OUT: a few turns of the loop stand for it (a raiser that
+        // answers settles in microtasks, so only a raiser that is held ever reaches it). Nothing waits on a real clock.
+        after: (ms, fn) => (options.applyDeadlineMs === undefined ? clock.after(milliseconds(ms), fn) : turns(fn)),
         yieldToLoop: () => clock.sleep(milliseconds(0)),
       },
       publish: {

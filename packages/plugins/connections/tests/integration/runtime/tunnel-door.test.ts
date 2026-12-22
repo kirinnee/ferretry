@@ -73,31 +73,15 @@ async function tunnel(serving: () => boolean) {
   const listeners: Awaited<ReturnType<CarrierListenerPort['open']>>[] = [];
   const carrierListener: CarrierListenerPort = {
     open: async input => {
-      // The kernel binds :0; every fixture bind stays inside the test range 7480-7499.
-      const serve = Bun.serve;
-      (Bun as { serve: unknown }).serve = (options: Record<string, unknown>) => {
-        for (let port = 7480; port <= 7499; port++) {
-          try {
-            return serve({ ...options, port } as never);
-          } catch (error) {
-            if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
-          }
-        }
-        throw new Error('no fixture port available');
-      };
-      try {
-        const handle = await carrierListenerPort({
-          manifest: manifest as never,
-          dispatcher: () => dispatcher,
-          daemonId: 'fy_daemon_door_fixture',
-          onStop: () => {},
-          stopping: () => false,
-        }).open(input);
-        listeners.push(handle);
-        return handle;
-      } finally {
-        (Bun as { serve: unknown }).serve = serve;
-      }
+      const handle = await carrierListenerPort({
+        manifest: manifest as never,
+        dispatcher: () => dispatcher,
+        daemonId: 'fy_daemon_door_fixture',
+        onStop: () => {},
+        stopping: () => false,
+      }).open(input);
+      listeners.push(handle);
+      return handle;
     },
   };
   let half: ReturnType<typeof buildConnections> | undefined;

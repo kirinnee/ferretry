@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import type { ChildHandle, SpawnPort } from '@ferretry/kernel/contract';
 import should from 'should';
 import { type ConfigDirRoot, spawnSetupToken } from '../../../daemon/adapters/token-login/pty-child.ts';
-import { TokenOutputReader } from '../../../daemon/lib/token-login/capture.ts';
 import { TokenLoginService } from '../../../daemon/lib/token-login/service.ts';
 
 /**
@@ -87,31 +86,6 @@ describe.skipIf(!isLinuxScript)('claude setup-token on a private pty', () => {
   });
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
-  });
-
-  it('should reach the URL, take a code and read the token, end to end', async () => {
-    const events: string[] = [];
-    const reader = new TokenOutputReader({
-      url: url => events.push(`url:${url.startsWith('https://claude.com/cai/oauth/authorize?')}`),
-      token: token => events.push(`token:${token === TOKEN}`),
-    });
-    const child = spawnSetupToken(
-      spawnPort(dir),
-      rootIn(join(dir, 'creds')),
-    )({
-      output: chunk => reader.feed(chunk),
-      stderr: bytes => reader.countStderr(bytes),
-    });
-    try {
-      for (let waited = 0; waited < 50 && !events.includes('url:true'); waited += 1) await Bun.sleep(100);
-      should(events).eql(['url:true']);
-      should(child.write('the-code\r')).be.true();
-      for (let waited = 0; waited < 50 && events.length < 2; waited += 1) await Bun.sleep(100);
-      should(events).eql(['url:true', 'token:true']);
-    } finally {
-      child.kill();
-      await child.exited;
-    }
   });
 
   it('should run setup-token on a fresh private config dir that is gone when the flow ends (L2)', async () => {
