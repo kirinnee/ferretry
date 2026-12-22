@@ -99,6 +99,7 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
       );
       expect([listed?.width, listed?.height]).toEqual([Number(size?.[1]), Number(size?.[2])]);
 
+      console.log('step: open');
       expect((await w.host.request('POST', `${base}/open`, { as: VIEWER })).status).toBe(200);
       const stream = await w.host.socket(`${base}/stream`, { as: SEER });
       const shots = () => pictures(stream.frames);
@@ -108,6 +109,7 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
           return ready();
         });
       await pump('a picture arrives', () => shots().length >= 1);
+      console.log('step: first picture');
       const first = shots()[0];
       expect(first?.jpeg.subarray(0, 3)).toEqual(new Uint8Array([0xff, 0xd8, 0xff]));
       expect([first?.width, first?.height]).toEqual([listed?.width, listed?.height]);
