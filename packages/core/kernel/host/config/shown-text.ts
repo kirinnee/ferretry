@@ -182,6 +182,22 @@ function removedParts(original: string, shown: string): readonly string[] {
   return parts;
 }
 
+/** Every string a value holds, its keys included, apart from each other: the text as it reads, with nothing escaped. */
+function stringsIn(value: unknown): string {
+  const strings: string[] = [];
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (typeof node === 'string') strings.push(node);
+    else if (node !== null && typeof node === 'object')
+      for (const [name, item] of Object.entries(node)) {
+        if (!Array.isArray(node)) strings.push(name);
+        pending.push(item);
+      }
+  }
+  return strings.join('\u0000');
+}
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -193,7 +209,8 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
  * does not parse and holds a word the cutter would cut, or a credential after a secret-named key, is withheld too
  * (`unparsed`); any other text that does not parse is shown as it is. 3. Otherwise each string is cut where it
  * looks like a credential, and the text is rebuilt around the cut values. 4. If any cut part is still anywhere in the
- * shown text (an alias, a comment, a quoting quirk) the text is withheld too: a mask that may have missed something
+ * shown text (an alias, a comment, a quoting quirk), or in a string it means (where no quote or escape breaks it up), the
+ * text is withheld too: a mask that may have missed something
  * shows nothing at all.
  */
 export function shownConfigText(def: ConfigDef, path: string, text: string, binary: string): ShownConfigText {
@@ -234,7 +251,8 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
       .flatMap(cut => removedParts(cut.original, cut.shown))
       .filter(part => part.length >= MIN_SEARCHED_LENGTH && !part.includes(HIDDEN_VALUE_TEXT)),
   );
-  if (searched.size > MAX_SEARCHED_PARTS || [...searched].some(part => shown.includes(part)))
+  const meant = stringsIn(value);
+  if (searched.size > MAX_SEARCHED_PARTS || [...searched].some(part => shown.includes(part) || meant.includes(part)))
     return { kind: 'withheld', reason: 'unmaskable' };
   const located = readConfigText(shown);
   return {

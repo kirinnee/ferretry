@@ -584,6 +584,18 @@ describe('an edit through a YAML alias changes the named key alone', () => {
     should(() => editConfigText(text, { ...now, b: 1 }, now, undefined)).throw();
   });
 
+  it('should cost about the same for a long text over many lines, aliased or written far down', () => {
+    const nest = Array.from({ length: 240 }, (_, level) => `${' '.repeat(level + 1)}k:\n`).join('');
+    const at = ' '.repeat(241);
+    const block = `a: &x |\n${'  x\n'.repeat(5_000)}q:\n${nest}${at}l: *x\n${at}m: *x\n`;
+    const quoted = `z: 1\nq:\n${nest}${at}l: "${'x\\n'.repeat(5_000)}"\n`;
+    const now = meaningOf(block) as { q: unknown };
+    const through = edited(block, { a: 1 });
+    should(meaningOf(through)).deepEqual({ a: 1, q: now.q });
+    should(through.length).be.below(4 * block.length);
+    should(edited(quoted, { z: 2 }).length).be.below(4 * quoted.length);
+  });
+
   it('should cost about what the edit costs in a file that aliases a long list far down (it once took seconds)', () => {
     // Arrange: 5,000 items aliased twice, 240 levels down; written out in block style that was 5 MB of indentation.
     const nest = Array.from({ length: 240 }, (_, level) => `${' '.repeat(level + 1)}k:\n`).join('');

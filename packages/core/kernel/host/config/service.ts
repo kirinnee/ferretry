@@ -914,7 +914,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     try {
       return editConfigText(existing === undefined ? undefined : base, target, current, schemaModeline(def, slot.path));
     } catch {
-      // A text the editor cannot write (aliases nested past every bound): it cannot carry the patch, as a list cannot.
+      // A text the editor cannot write (aliases nested past every bound): it cannot carry the patch, as a list cannot. The
+      // error is not repeated: it may quote the file.
+      log.warn(`config ${slot.path}: its text could not be edited, so it was left as it is`);
       return undefined;
     }
   };

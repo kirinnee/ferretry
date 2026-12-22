@@ -232,6 +232,13 @@ const PARSE_OPTIONS = {
   logLevel: 'error',
 } as const;
 
+/**
+ * How an edited document is written. No line is folded, and a double-quoted text keeps its line breaks as `\n` on one line:
+ * spread over lines, each would start with the indentation of its place, so a long text far down once took seconds and
+ * gigabytes to write.
+ */
+const WRITE_OPTIONS = { lineWidth: 0, doubleQuotedMinMultiLineLength: Number.MAX_SAFE_INTEGER } as const;
+
 /** What an alias that cannot be read is, in words that never name the alias: a name can be anything a person typed. */
 const ALIAS_UNRESOLVED = 'an alias (*name) names an anchor (&name) that is not set before it';
 const ALIAS_LOOP = 'an alias (*name) sits inside the anchor (&name) it names, so its value never ends';
@@ -773,6 +780,8 @@ function writtenOut(node: Node, targets: ReadonlyMap<Alias, Node>, depth: number
   delete copy.comment;
   delete copy.commentBefore;
   delete copy.spaceBefore;
+  // Block style (`|`) would start every line of it with the indentation of the place it is copied to.
+  if (isScalar(copy) && typeof copy.value === 'string' && copy.value.includes('\n')) copy.type = 'QUOTE_DOUBLE';
   if (!isCollection(node) || !isCollection(copy)) return copy;
   const inner = (item: unknown): unknown => (isNode(item) ? writtenOut(item, targets, depth + 1) : item);
   copy.flow = true;
@@ -826,7 +835,7 @@ export function editConfigText(
   // The parser attaches a comment directly above the first key to that key, not to the document, so
   // the text itself is what says whether the file starts with a modeline — the EDITED text, because
   // an edit that removes that first key removes the comment with it.
-  const edited = document.toString({ lineWidth: 0 });
+  const edited = document.toString(WRITE_OPTIONS);
   if (modeline === undefined) return edited;
   const lines = edited.split('\n');
   const at = lines.slice(0, 5).findIndex(line => line.includes(MODELINE_MARK));
@@ -840,7 +849,7 @@ export function editConfigText(
   const header = document.commentBefore ?? '';
   const line = modeline.replace(/^#/u, '');
   document.commentBefore = header === '' ? line : `${line}\n${header}`;
-  return document.toString({ lineWidth: 0 });
+  return document.toString(WRITE_OPTIONS);
 }
 
 /**
@@ -868,7 +877,7 @@ export function setConfigKey(text: string, key: string, value: unknown): string 
   aliases.leaving(value === undefined ? pair : pair?.value);
   if (value === undefined) document.delete(key);
   else document.set(key, document.createNode(value));
-  return document.toString({ lineWidth: 0 });
+  return document.toString(WRITE_OPTIONS);
 }
 
 /**
