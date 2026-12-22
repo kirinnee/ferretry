@@ -298,13 +298,15 @@ export class FakeRunner implements Runner {
     handle: RunnerHandle,
     key: FormKey,
     ferret?: FerretId,
-    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+    options?: Pick<RunnerStop, 'refuseOverPrompt'> & { readonly last?: () => boolean },
   ): Promise<void> {
     this.#named('formKey', ferret);
     this.#fail();
     if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
     // This fake has no live screen to prove safe for an unattended stop.
     if (options?.refuseOverPrompt === true) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'dialog' });
+    // The caller's synchronous last look, right before the key lands.
+    if (options?.last?.() === false) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'busy' });
     this.formKeys.push({ handle, key });
     this.onFormWrite({ key });
   }
