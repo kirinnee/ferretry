@@ -2,3 +2,4 @@
 wait	packages/core/ferrets/tests/unit/app/files/file-edit-ui.test.tsx
 wait	packages/core/vault/tests/unit/app/copy-panel.test.tsx
 wait	packages/plugins/conversation/tests/unit/daemon/harness-seam.test.ts
+wait	packages/plugins/warden/tests/unit/app/warden-lib.test.tsx
