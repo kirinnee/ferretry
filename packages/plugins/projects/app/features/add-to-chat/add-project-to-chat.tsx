@@ -17,7 +17,7 @@ export const NO_ADD_TO_CHAT = 'Adding to the chat needs Conversation on this mac
 export const NO_FERRET_TO_ADD_TO = 'No ferret is working in this project, so there is no message box to add it to.';
 
 /** The sentence for adding `reference` to `ferret`, from the hook's value (or its absence). */
-export const addProjectMessage = (hook: unknown, ferret: string, reference: string): string =>
+const addProjectMessage = (hook: unknown, ferret: string, reference: string): string =>
   CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_ADD_TO_CHAT_HOOK](hook)
     ? (hook as ConversationAddToChat).add(ferret, reference).message
     : NO_ADD_TO_CHAT;
