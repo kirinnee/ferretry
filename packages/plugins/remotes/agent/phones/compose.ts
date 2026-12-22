@@ -20,12 +20,16 @@ export interface PhoneLanePorts {
  * The calls in flight are counted in ONE place for the worker's whole life (`Flights`), not per link: a redial starts over the old
  * children, never fresh.
  */
-export function phoneLane(ports: PhoneLanePorts): (lane: ByteLink, offers: readonly RemoteCapability[]) => () => void {
+export function phoneLane(
+  ports: PhoneLanePorts,
+  /** The lane server: a TEST SEAM, a test passes a spy to see what every link is given; nothing in the product passes it. */
+  serve: typeof servePhones = servePhones,
+): (lane: ByteLink, offers: readonly RemoteCapability[]) => () => void {
   const flights = new Flights();
   return (lane, offers) => {
     const backends: PhoneBackend[] = [];
     if (offers.includes('android'))
       backends.push(androidBackend(createAndroidDriver(androidSystem(ports.environment))));
-    return servePhones({ backends, offers, flights, timer: ports.timer, now: ports.now, say: ports.say }, lane);
+    return serve({ backends, offers, flights, timer: ports.timer, now: ports.now, say: ports.say }, lane);
   };
 }

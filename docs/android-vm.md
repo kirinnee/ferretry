@@ -122,8 +122,8 @@ connects; if neither is there the worker says "Not offering android" and does no
 
 The phone tab then lists `fy-phone` (named by `adb`, for an emulator "Emulator 5554" when adb gives no model), opens it, shows its
 screen and takes taps, swipes, long presses, typed text and Back / Home / Recents. **No emulator running means an empty list**: the
-empty panel says to start one. Rotate and Shake are greyed with a reason. **Not yet proved on a real phone or emulator** (see the
-proof run in [remotes.md](remotes.md#the-phones-lane-on-the-worker)).
+empty panel says to start one. Rotate and Shake are greyed with a reason. **Proved on a real emulator on GitHub's Linux runner (the
+real `fyw` process and the phones lane), not on a real phone** (see the proof in [remotes.md](remotes.md#the-phones-lane-on-the-worker)).
 
 `fyw install` carries `FYW_HOME`, `FYW_NAME`, `ANDROID_HOME` and `ANDROID_SDK_ROOT` from the shell you run it in into the service (a service does not read `~/.profile`), so run it after `. ~/.config/ferretry/android-vm.env`.
 

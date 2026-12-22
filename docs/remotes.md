@@ -275,8 +275,11 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
   is a link fault (the loop dials again), exactly as for the `processes` lane. **Tool calls are counted outside any open phone**: at most
   4 `adb` calls run for one phone and 24 for the whole worker, a call counts until its child process has **ended**, a new `open` of a
   phone whose last calls are still ending is refused with a sentence, and the count belongs to the worker, not to a link, so a redial
-  starts over the old children, never fresh. A close and the end of the link **kill** the children made for them (so nothing half-done
-  lands on a phone afterwards). Every message the worker sends is parsed with the channel's own table first; one that does not parse is
+  starts over the old children, never fresh. A close and the end of the link **kill** the `adb` children made for them (SIGKILL), and a call counts until its child has ended.
+  **That does not call back what the phone already has**: a tap or a key already handed to the phone may still happen, and a screen dump
+  already started on the phone may keep running there for a moment, so a text-tree read straight after can be refused by the phone ("could
+  not get idle state") and a second try some seconds later works. A tree read is given up after 9 s, before the daemon's own 10 s wait, so
+  a second try is never told "already being read" by a read the daemon has stopped waiting for. Every message the worker sends is parsed with the channel's own table first; one that does not parse is
   dropped with a log line that names its kind only, and a request is still answered. A late timer or answer acts on the screen it was
   made for, never on whatever holds that phone's id by then.
 - **Pictures.** A driver returns a PNG (at most 16 MiB). The worker reads the PNG's own header first (signature, then width and height) and
@@ -303,8 +306,10 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
   can see it (`ps`); use a machine nobody else uses, and never type a secret into a phone from here.
 - **Proof.** Unit tests of the worker's parts and a **real-daemon integration test** (`packages/plugins/devices/tests/integration/worker-phones.test.ts`:
   the real Remotes and Devices plugins, the real phones lane of the worker, `androidSystem` running real programs, only `adb` a small shell
-  script that records its argv). **Not proved on a real emulator or phone** until the proof run on GitHub's runner (below); **Apple is
-  not proved on a Mac**.
+  script that records its argv). **Proved on a real emulator on GitHub's standard Linux runner, not on a real phone**: a workflow that exists only
+  on the branch `proof/worker-phones` (the PR head plus that one file, never in a PR) runs the real `fyw` process (`agent/main.ts`) and
+  the in-process lane against an emulator and real `adb`, and checks that no `adb` child of the worker is left after a close and after
+  the worker stops. **Apple is not proved on a Mac.**
 
 ## Key rotation
 

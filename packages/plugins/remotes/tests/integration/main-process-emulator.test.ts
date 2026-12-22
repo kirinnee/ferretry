@@ -32,6 +32,8 @@ const adbChildren = (parent: number): string[] => {
 describe.skipIf(!REAL)('the real fyw process over a real emulator', () => {
   test('listed, opened, a picture, a tap, text, the tree and a close: and no adb child of the worker is left', async () => {
     mkdirSync(proof, { recursive: true });
+    let failure: unknown;
+    let stopFailure: string | undefined;
     const w = await realWorker({ androidHome: sdk, home: process.env.HOME, extraEnv: { ANDROID_SDK_ROOT: sdk } });
     try {
       await until('a phone is listed', () => (w.last('phones')?.phones.length ?? 0) >= 1, 120_000);
@@ -77,12 +79,101 @@ describe.skipIf(!REAL)('the real fyw process over a real emulator', () => {
       w.say({ t: 'open', req: 4, phone: phone.id });
       await until('open answered again', () => w.answer(4) !== undefined, 30_000);
       await pause(800);
-    } finally {
-      const pid = w.child.pid ?? 0;
-      await w.stop();
-      await pause(1500);
-      // The process is gone; whatever it started must be gone too.
-      expect(adbChildren(pid)).toEqual([]);
+    } catch (error) {
+      failure = error;
     }
+    {
+      // A stop that does not end in 10 s is SAID, and fails the test when nothing else failed; when something did, both are printed.
+      const pid = w.child.pid ?? 0;
+      const began = Date.now();
+      const stopped = await Promise.race([
+        w.stop().then(() => 'stopped' as const),
+        pause(10_000).then(() => 'late' as const),
+      ]);
+      if (stopped === 'late') {
+        const said = 'THE STOP DID NOT END IN 10 s: the worker process or its rendezvous was still waiting.';
+        console.error(`${said}${failure === undefined ? '' : ` The test had already failed: ${String(failure)}`}`);
+        if (failure === undefined) stopFailure = said;
+      } else {
+        console.log(`stop: ended in ${String(Date.now() - began)} ms`);
+        await pause(1500);
+        // The process is gone; whatever it started must be gone too.
+        if (failure === undefined) expect(adbChildren(pid)).toEqual([]);
+        else console.error(`adb children left: ${String(adbChildren(pid).length)}`);
+      }
+    }
+    if (failure !== undefined) throw failure;
+    if (stopFailure !== undefined) throw new Error(stopFailure);
   }, 600_000);
+
+  test('two tree reads close together, the first killed by a close: every request gets an answer, and a later read works', async () => {
+    const w = await realWorker({ androidHome: sdk, home: process.env.HOME, extraEnv: { ANDROID_SDK_ROOT: sdk } });
+    let failure: unknown;
+    const t0 = Date.now();
+    const log = (line: string) => console.log(`[dumps +${String(Date.now() - t0)} ms] ${line}`);
+    try {
+      await until('a phone is listed', () => (w.last('phones')?.phones.length ?? 0) >= 1, 120_000);
+      const phone = w.last('phones')?.phones[0];
+      if (phone === undefined) throw new Error('no phone');
+      let req = 100;
+      const ask = async (message: 'open' | 'tree' | 'close'): Promise<number> => {
+        req += 1;
+        w.say({ t: message, req, phone: phone.id });
+        return req;
+      };
+      const answer = async (id: number, seconds: number): Promise<string> => {
+        await until(
+          `request ${String(id)} is answered`,
+          () => w.answer(id) !== undefined || w.last('tree')?.req === id,
+          seconds * 1000,
+        );
+        const tree = w.last('tree');
+        if (tree?.req === id) return `tree of ${String(tree.nodes.length)} rows`;
+        const result = w.answer(id);
+        return `${result?.ok === true ? 'ok' : 'refused'}: ${result?.ok === false ? result.sentence : ''}`;
+      };
+      // Open until it is allowed (an open is refused with a sentence while the last calls still end).
+      const openIt = async (): Promise<void> => {
+        for (let turn = 0; turn < 30; turn += 1) {
+          const id = await ask('open');
+          const how = await answer(id, 30);
+          log(`open: ${how}`);
+          if (how === 'ok: ') return;
+          await pause(1000);
+        }
+        throw new Error('the phone could not be opened again in 30 tries');
+      };
+      await openIt();
+      await pause(1500);
+      const first = await ask('tree');
+      const closing = await ask('close'); // kills the first read at once
+      log(`first read: ${await answer(first, 40)}`);
+      await answer(closing, 30);
+      await openIt();
+      const second = await ask('tree'); // straight after: the phone may still be dumping for the killed first read
+      const secondAnswer = await answer(second, 40); // NEVER silence: a tree or a sentence inside the worker's own limit
+      log(`second read, straight after: ${secondAnswer}`);
+      expect(secondAnswer.length).toBeGreaterThan(0);
+      // A working try some seconds later.
+      await pause(6000);
+      let worked = false;
+      for (let turn = 0; turn < 3 && !worked; turn += 1) {
+        const later = await ask('tree');
+        const laterAnswer = await answer(later, 40);
+        log(`a later read: ${laterAnswer}`);
+        worked = laterAnswer.startsWith('tree');
+        if (!worked) await pause(6000);
+      }
+      expect(worked, 'a read some seconds later works').toBe(true);
+    } catch (error) {
+      failure = error;
+    }
+    const stopped = await Promise.race([
+      w.stop().then(() => 'stopped' as const),
+      pause(10_000).then(() => 'late' as const),
+    ]);
+    if (stopped === 'late') console.error('THE STOP DID NOT END IN 10 s');
+    if (failure !== undefined) throw failure;
+    if (stopped === 'late') throw new Error('THE STOP DID NOT END IN 10 s');
+  }, 300_000);
 });

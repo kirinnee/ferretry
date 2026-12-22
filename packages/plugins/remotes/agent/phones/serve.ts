@@ -18,7 +18,7 @@ import {
 } from '../../contract/index.ts';
 import type { Listed, PhoneBackend, Result } from './backend.ts';
 import { clean, treeRows } from './clean.ts';
-import { Flights } from './flights.ts';
+import type { Flights } from './flights.ts';
 import { FingerTracker, type Gesture } from './gesture.ts';
 import { checked } from './outgoing.ts';
 import { toJpeg } from './picture.ts';
@@ -374,7 +374,9 @@ export function servePhones(config: ServePhonesConfig, lane: ByteLink): () => vo
     cancelLate();
     if (answered) return;
     answered = true;
-    if (over || !state.alive) return;
+    if (over) return;
+    // Closed (or ended) while the phone was answering: the daemon is still told, as a tree is.
+    if (!state.alive) return refuse(req, 'The phone was closed before it answered.');
     if (!ready.ok) {
       stopPhone(state);
       return refuse(req, ready.sentence);

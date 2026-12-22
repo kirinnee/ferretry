@@ -156,6 +156,14 @@ describe('seeing and driving the screen', () => {
     expect(tree).toMatchObject({ ok: true, value: [{ text: 'Hi', kind: 'B' }] });
     expect(calls[0]?.args).toEqual(['-s', 'emulator-5554', 'exec-out', 'uiautomator', 'dump', '/dev/tty']);
   });
+
+  test('the tree is given up on before the daemon gives up on its own wait (10 s), and the caller’s signal goes along', async () => {
+    const { ports, limitsOf } = fakeAndroid(() => ok('<hierarchy></hierarchy>'));
+    const stop = new AbortController();
+    await createAndroidDriver(ports).tree('emulator-5554', stop.signal);
+    expect(limitsOf[0]?.timeoutMs).toBeLessThanOrEqual(9_000);
+    expect(limitsOf[0]?.signal).toBe(stop.signal);
+  });
 });
 
 describe('installing an app the daemon sent', () => {

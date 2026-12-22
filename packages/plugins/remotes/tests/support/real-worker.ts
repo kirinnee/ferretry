@@ -131,7 +131,10 @@ export async function realWorker(options: {
     },
     last: <T extends WorkerMessage['t']>(kind: T) =>
       heard.filter((message): message is Extract<WorkerMessage, { t: T }> => message.t === kind).at(-1),
-    answer: (req: number) => heard.find(message => message.t === 'result' && message.req === req),
+    answer: (req: number) =>
+      heard.find(
+        (message): message is Extract<WorkerMessage, { t: 'result' }> => message.t === 'result' && message.req === req,
+      ),
     stop,
   };
 }
