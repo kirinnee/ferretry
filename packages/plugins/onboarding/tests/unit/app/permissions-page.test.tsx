@@ -65,6 +65,16 @@ const machine = (texts: Record<string, ReadFile>, behave: Record<string, Behavio
   return { files, writes, reads, texts, behave };
 };
 
+/** The same machine, with something happening to a file right after one of this press's writes. */
+const after = (files: PermissionsFiles, then: (name: string, text: string) => void): PermissionsFiles => ({
+  ...files,
+  write: async (name, text, etag) => {
+    const outcome = await files.write(name, text, etag);
+    then(name, text);
+    return outcome;
+  },
+});
+
 const held: { save: (() => Promise<void>) | null } = { save: null };
 const footer: { act: { label: string; disabled?: boolean } | null } = { act: null };
 const remembered: Record<string, unknown> = {};
@@ -230,17 +240,14 @@ describe('Next: write what is not in effect, read everything again, say only wha
   ] as const)(
     'does not name an old setting when this press APPLIED the change and an outside change then waits (%s over %s)',
     async (pick, was) => {
-      const { files, texts } = machine({
+      const { files: plain, texts } = machine({
         [CLAUDE]: file(`permissionMode: ${was}\n`),
         [CODEX]: file(`permissionMode: ${was}\n`),
       });
-      const write = files.write;
       // Claude's write is applied; before the read that follows, an outside edit of the same file waits for the owner.
-      files.write = async (name, text, etag) => {
-        const outcome = await write(name, text, etag);
+      const files = after(plain, (name, text) => {
         if (name === CLAUDE) texts[CLAUDE] = file(text, { pending: true, etag: 'etag-outside' });
-        return outcome;
-      };
+      });
       await mountPage(files);
       await choose(pick);
       const first = await pressNext();
@@ -254,13 +261,10 @@ describe('Next: write what is not in effect, read everything again, say only wha
   );
 
   it('does not name the old setting when this press held the change, it was confirmed elsewhere and another edit then waits', async () => {
-    const { files, texts } = machine({ [CLAUDE]: file('permissionMode: auto\n') }, { [CLAUDE]: 'held' });
-    const write = files.write;
-    files.write = async (name, text, etag) => {
-      const outcome = await write(name, text, etag);
+    const { files: plain, texts } = machine({ [CLAUDE]: file('permissionMode: auto\n') }, { [CLAUDE]: 'held' });
+    const files = after(plain, name => {
       if (name === CLAUDE) texts[CLAUDE] = file('permissionMode: auto\n', { pending: true, etag: 'etag-another' });
-      return outcome;
-    };
+    });
     await mountPage(files);
     await choose('skip');
     const first = await pressNext();
@@ -270,9 +274,11 @@ describe('Next: write what is not in effect, read everything again, say only wha
   });
 
   it('does not name the old setting when the answer of the held write carries no etag', async () => {
-    const { files } = machine({ [CLAUDE]: file('permissionMode: auto\n') }, { [CLAUDE]: 'held' });
-    const write = files.write;
-    files.write = async (name, text, etag) => ((await write(name, text, etag)) === 'applied' ? 'applied' : 'held');
+    const { files: plain } = machine({ [CLAUDE]: file('permissionMode: auto\n') }, { [CLAUDE]: 'held' });
+    const files: PermissionsFiles = {
+      ...plain,
+      write: async (name, text, etag) => ((await plain.write(name, text, etag)) === 'applied' ? 'applied' : 'held'),
+    };
     await mountPage(files);
     await choose('skip');
     const first = await pressNext();
