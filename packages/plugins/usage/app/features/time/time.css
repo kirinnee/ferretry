@@ -396,3 +396,24 @@
 .tm-all {
   margin-top: var(--gap-sm);
 }
+/* Both call lists line their columns up with each other: a fixed layout with the first column taking what is left. */
+.tm-pt[data-calls-list] {
+  table-layout: fixed;
+}
+.tm-pt[data-calls-list] th:nth-child(2) {
+  width: 6rem;
+}
+.tm-pt[data-calls-list] th:nth-child(n + 3) {
+  width: 11rem;
+}
+@container (max-width: 559px) {
+  .tm-pt[data-calls-list] th:nth-child(n) {
+    width: auto;
+  }
+}
+@container (max-width: 559px) {
+  .tm-pt td {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

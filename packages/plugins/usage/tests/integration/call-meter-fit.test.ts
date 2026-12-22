@@ -240,7 +240,6 @@ describe('a call goes in through the Tail and its CPU and memory come out of Cal
         identity: async () => '%1:1:5',
         shed: () => false,
         live: async () => ['lead'],
-        all: async () => ['lead'],
         warn: () => undefined,
       });
       const give = async (record: TailRecord | undefined) => {

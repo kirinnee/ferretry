@@ -4,7 +4,7 @@
  * Every CPU and memory number says "at least".
  */
 import { Button, SegmentedChoice } from '@ferretry/app/ui';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import type { CallRow, TimeCalls } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
@@ -32,7 +32,7 @@ function Capped<T>({
   children,
 }: {
   readonly rows: readonly T[];
-  readonly children: (shown: readonly T[]) => JSX.Element;
+  readonly children: (shown: readonly T[]) => ReactNode;
 }) {
   const [all, setAll] = useState(false);
   return (

@@ -11,6 +11,7 @@ import {
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { fakeClient, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
+import type { CallRow } from '../../../contract/index.ts';
 import { RUNS, timeCalls } from './support/time-calls.ts';
 
 const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
@@ -51,11 +52,11 @@ describe('usage#0 Time: the calls', () => {
     const calls = timeCalls();
     expect(heaviestList(calls, 'cpu').map(row => row.group)).toEqual(['test', 'typecheck']);
     expect(heaviestList(calls, 'memory').map(row => row.group)).toEqual(['typecheck', 'test']);
-    const by = (group: string) => calls.slowest.find(row => row.group === group) as never;
+    const by = (group: string) => calls.slowest.find(row => row.group === group) as CallRow;
     expect(callCells(by('test'))).toEqual({ cpu: 'at least 40 min', memory: 'at least 1.2 GB' });
     expect(callCells(by('build'))).toEqual({ cpu: 'shared', memory: 'shared' });
     expect(callCells(by('mcp')).cpu).toBe('–');
-    const none = { how: 'none', cpuMs: null, peakBytes: null, why: 'short' };
+    const none = { how: 'none', cpuMs: null, peakBytes: null, why: 'short' } as const;
     expect(callCells({ ...by('build'), reading: none }).cpu).toBe('too short');
     expect(callCells({ ...by('build'), reading: null }).cpu).toBe('not measured');
     const bash = calls.tools.find(row => row.tool === 'Bash') as never as Parameters<typeof toolCells>[0];
