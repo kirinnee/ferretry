@@ -104,10 +104,10 @@ describe('the hard spend cap, end to end', () => {
     await waitFor(() => toLeads.some(sent => sent.to === 'boss'), 'the lead was told');
 
     // Every ferret on `work` was stopped, politely, with the cap as the reason; the ferret on another login runs on.
-    expect(ferrets.stops.map(stop => [stop.ferret, stop.how]).toSorted()).toEqual([
-      ['h1', 'polite'],
-      ['h2', 'polite'],
-      ['solo', 'polite'],
+    expect(ferrets.stops.map(stop => `${stop.ferret}:${stop.how}`).toSorted()).toEqual([
+      'h1:polite',
+      'h2:polite',
+      'solo:polite',
     ]);
     for (const stop of ferrets.stops)
       expect(stop.reason).toBe(
