@@ -28,7 +28,8 @@ test('the feature timers preserve their order, including the wait list, each can
     usage: () => undefined,
     board: () => undefined,
   }).arm();
-  const order = [30, 30, 15, 5, 10, 60, 120, 60, 30, 30, 30, 3600, 15, 600, 15, 10, 30];
+  // The fourth 30 before the hourly one is the stray-login catcher's.
+  const order = [30, 30, 15, 5, 10, 60, 120, 60, 30, 30, 30, 30, 3600, 15, 600, 15, 10, 30];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
   const settled = disarm();
