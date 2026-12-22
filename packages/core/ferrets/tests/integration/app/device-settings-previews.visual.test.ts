@@ -149,11 +149,15 @@ const nudge = async (tab: Page): Promise<void> => {
  * so the covered share is 1 - (1 - before) * (1 - after), and below 1 the frame shows its bare background (an empty frame).
  */
 const expectNeverEmpty = async (tab: Page): Promise<void> => {
-  let lowest = 1;
-  for (let at = 0; at <= 1_400; at += 16) {
-    await seek(tab, at);
-    const covered = await tab.evaluate(() =>
-      Math.min(
+  // The same 16 ms sweep, run inside the page in ONE call (88 round trips of seek + read were most of this file's time).
+  const lowest = await tab.evaluate(() => {
+    let lowest = 1;
+    for (let at = 0; at <= 1_400; at += 16) {
+      for (const animation of document.getAnimations()) {
+        animation.pause();
+        animation.currentTime = at;
+      }
+      const covered = Math.min(
         ...[...document.querySelectorAll('[data-setting-preview]')].map(frame => {
           const opacity = (kind: string) => {
             const layer = frame.querySelector(`.fy-sp__layer--${kind}`);
@@ -161,10 +165,11 @@ const expectNeverEmpty = async (tab: Page): Promise<void> => {
           };
           return 1 - (1 - opacity('before')) * (1 - opacity('after'));
         }),
-      ),
-    );
-    lowest = Math.min(lowest, covered);
-  }
+      );
+      lowest = Math.min(lowest, covered);
+    }
+    return lowest;
+  });
   expect(lowest, 'no frame is ever empty during the play').toBe(1);
 };
 
