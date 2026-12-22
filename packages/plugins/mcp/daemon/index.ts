@@ -60,6 +60,7 @@ import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
+import { runningWrapperLaunches } from './adapters/wrapper-launches.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
@@ -316,8 +317,22 @@ export default implementDaemon(manifest, {
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
-      wrappers,
+      wrappers: wrapping.launch,
       log: kernel.log,
+    });
+
+    // What the grants are checked against: who runs, what a launch would carry now, and what each server is configured as.
+    wrapping.keep({
+      running: async () => await runningWrapperLaunches(ferrets),
+      wrappedBy: async subject => await launch.wrappedServers(subject),
+      resolve: async server => {
+        const found = (await servers.list()).find(
+          candidate => candidate.component === server && candidate.url !== undefined && candidate.auth === 'oauth',
+        );
+        return found?.url === undefined
+          ? undefined
+          : { url: found.url, access: mcpOAuthSecretNames(server, found.url).access };
+      },
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
@@ -575,7 +590,7 @@ export default implementDaemon(manifest, {
           start: (component, request) => oauth.start(component, request),
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
-            wrapping.signInChanged(done.component);
+            wrapping.signInFinished(done.component);
             return done;
           },
           cancel: async flow => oauth.cancel(flow),
@@ -613,18 +628,19 @@ export default implementDaemon(manifest, {
         }),
       },
       provides: { mcp: api },
-      beforeListen: async () =>
-        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id)))),
+      beforeListen: async () => {
+        // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
+        await wrapping.boot();
+        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));
+      },
       subscribers: {
         // A ferret that ended holds no wrapper credential any more (a stopped one is given a new one when it starts again).
-        'ferrets.changed': payload => {
-          const { ferret, state, gone } = payload as { ferret: string; state?: string; gone?: true };
-          if (gone === true || state === 'stopped') wrappers.revokeFerret(ferret);
-        },
+        'ferrets.changed': wrapping.ferretChanged,
       },
       hooks: {
         'ferret.changed': async ({ ferret, change }) => {
           if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
+          else await wrapping.committed(ferret);
         },
         // Registry shares and installs MCP servers through this one provider (its `registry.items` hook, key `mcp`).
         'registry.items:mcp': catalogItems,

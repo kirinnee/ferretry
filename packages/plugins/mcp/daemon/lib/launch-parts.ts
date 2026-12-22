@@ -78,13 +78,17 @@ export function mcpParts(
  * server's token, which the wrapper holds and adds to each call.
  */
 export interface McpLaunchWrappers {
+  preparing?(subject: McpLaunchSubject): Promise<string>;
   /** `undefined` when the wrapper is parked or cannot start: the server is then left out, never written with a token. */
   endpoint(request: {
     readonly server: string;
     readonly url: string;
     readonly access: SecretName;
     readonly ferret: string;
+    readonly attempt?: string;
   }): Promise<string | undefined>;
+  /** Preparation finished; these grants remain pending until Ferrets confirms the replacement launch's durable commit. */
+  launched?(ferret: string, servers: ReadonlySet<string>, attempt?: string): void;
 }
 
 /** The launch's share of the sign-in service: make due tokens current. Never throws (`McpOAuthService.refreshForLaunch`). */
@@ -174,7 +178,8 @@ export class McpLaunchParts implements LaunchPartSource {
 
   async parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]> {
     try {
-      return await this.compose(spec, true);
+      const attempt = await this.deps.wrappers?.preparing?.(spec);
+      return await this.compose(spec, true, undefined, attempt);
     } catch (error) {
       // A refusal carries its own plain sentence; any other error is the catalog's or a port's, whose text can carry launch
       // values, so the sentence names MCP and no error text.
@@ -206,12 +211,29 @@ export class McpLaunchParts implements LaunchPartSource {
     return bound;
   }
 
+  /**
+   * The wrapper servers (by wrapper name) a launch for this ferret would be given an address for NOW, as the launch would choose
+   * them and WITHOUT starting or renewing anything. What the sweep asks to see whether a grant still belongs to its launch.
+   */
+  async wrappedServers(subject: McpLaunchSubject): Promise<ReadonlySet<string>> {
+    const wrapped = new Set<string>();
+    await this.compose(subject, false, wrapped);
+    return wrapped;
+  }
+
   /** Whether a signed-in server at this address goes through a wrapper: it speaks streamable HTTP (a legacy `/sse` address does not). */
   private wrapped(url: string): boolean {
     return this.deps.wrappers !== undefined && !isSseAddress(url);
   }
 
-  private async compose(spec: McpLaunchSubject, renew: boolean): Promise<readonly LaunchPart[]> {
+  private async compose(
+    spec: McpLaunchSubject,
+    renew: boolean,
+    wrapped?: Set<string>,
+    attempt?: string,
+  ): Promise<readonly LaunchPart[]> {
+    // Servers handed to this preparation; the running launch's older grants end only after the replacement commits.
+    const given = renew ? new Set<string>() : wrapped;
     const live = await this.deps.catalog?.live({
       id: spec.ferret,
       harness: spec.harness,
@@ -291,8 +313,10 @@ export class McpLaunchParts implements LaunchPartSource {
               url: server.url,
               access: server.names.access,
               ferret: spec.ferret,
+              ...(attempt === undefined ? {} : { attempt }),
             })
           : undefined;
+        if (address !== undefined || !renew) given?.add(part.name);
         if (address !== undefined) parts.push({ ...part, config: wrappedConfig(part.config, address) });
         continue;
       }
@@ -326,8 +350,10 @@ export class McpLaunchParts implements LaunchPartSource {
               url: server.url,
               access: server.names.access,
               ferret: spec.ferret,
+              ...(attempt === undefined ? {} : { attempt }),
             })
           : undefined;
+        if (address !== undefined || !renew) given?.add(entry.subject ?? entry.name);
         if (address !== undefined)
           parts.push({
             kind: 'mcp',
@@ -368,6 +394,7 @@ export class McpLaunchParts implements LaunchPartSource {
         });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, repoServers));
+    if (renew) this.deps.wrappers?.launched?.(spec.ferret, given ?? new Set(), attempt);
     return parts;
   }
 }

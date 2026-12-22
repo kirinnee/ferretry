@@ -493,16 +493,18 @@ ferret ──(its own credential, in the address)──▶ wrapper:linear ──
 **What the ferret is given.** The server's entry, under the server's own name, at the wrapper's address —
 `http://<host>:<port>/w/<credential>` — and nothing else: no `Authorization` header, no `headersHelper`, no
 `bearer_token_env_var`, no `FY_MCP_…_TOKEN` variable, no `${secret…}` binding. Claude, Codex and the ACP writers all read
-it as the plain address it is. The credential is 32 random bytes, **minted per ferret and per server**, is not the server's
-token and opens nothing but that wrapper, and is revoked when the ferret ends (a stopped ferret that starts again is
-given a new one).
+it as the plain address it is. The credential is 32 random bytes, **minted per launch and per server**, is not the server's
+token and opens nothing but that wrapper. A new launch of the same ferret is given a new credential and its earlier one stops
+opening anything at once; a server the new launch does not hold ends that ferret's grant on it; and every grant ends when its ferret
+stops ([below](#grants-that-last-and-end-on-time)).
 
 **What the wrapper does.** It is its own process (`fyd --plugin-child mcp-wrapper`, a declared worker of this plugin), **outside the daemon's loop**,
 started **in this machine's Tail host** when it is up (a child of the host, which ends it when the host ends) and otherwise by
 the daemon's own launcher through the kernel's spawn port. The daemon chooses at every start; a wrapper lives out its life where it
 started, and a host that goes away has exited every wrapper it started, so the lane's own restart rule starts the next one on the
 fallback. A call to `/w/<credential>` is accepted only for
-a credential the daemon granted (kept as SHA-256 digests and looked up by digest); it is sent to the server's own address
+a credential the daemon granted: the daemon hands the wrapper only the SHA-256 **digest** of each credential (the credential itself
+exists only in the ferret's own launch config), and the wrapper hashes the one in the call and looks it up; it is sent to the server's own address
 with `Authorization: Bearer <token>`. Only MCP's transport headers (`accept`, `content-type`, `mcp-session-id`,
 `mcp-protocol-version`, `last-event-id`, `user-agent`) cross, so a ferret cannot choose its own `Authorization`. A
 redirect is never followed (the token must not follow one), a call over 8 MiB is refused, and the server's `set-cookie` and
@@ -524,7 +526,7 @@ inside that process, and nothing in the daemon's request path awaits it.
    (`McpOAuthService.renewAhead`, which renews NOW rather than waiting for the one-minute margin of a launch) and hands the
    result back the same way. Renewal never leaves the daemon's sign-in service and the Vault; the wrapper never holds a refresh token.
 5. A sign-in the provider rejected (or one with no token held) is passed on as `unavailable`: the wrapper forgets the token
-   and answers every call with a sentence telling the owner to sign in again.
+   and answers every call with a sentence telling the owner to sign in again ([as a 503, not a 401](#the-sign-in-again-answer)).
 
 **Where it listens.** `config/mcp-wrappers.yaml` — `host` (default `127.0.0.1`), `port` (default `0`: the system picks one
 and the daemon remembers it, so a restarted wrapper keeps the address a ferret already holds) and `advertise` (the host a
@@ -538,6 +540,9 @@ ten minutes park it**: nothing more is started, the server's row reads **Wrapper
 sign-in connection, `GET /v1/mcp/auth`), and the server is left out of new launches rather than ever being written with a
 token instead. Signing in to the server again tries once more. A wrapper that does not say it is listening within 10 s is
 stopped and counts as one of the three. A wrapper leaves by itself when its stdin closes, so it cannot outlive the daemon or its host.
+**A parked wrapper heals itself once:** when the ten-minute crash window has passed, the next sweep gives it ONE more start (at most once
+per window). If it listens, it is running again and the ferrets that missed it are named ([below](#grants-that-last-and-end-on-time));
+if it stops again it stays parked with the same words, and is tried again after another window. Signing in again still unparks it at once.
 
 **Ending a wrapper.** A sign-out does not tell the wrapper to forget its token: it **ends** the wrapper (kills it and waits until it is
 gone), then starts a new one on the same port with no token, which answers "sign in again". A token the daemon was fetching for the old
@@ -545,9 +550,9 @@ sign-in when the sign-out happened is dropped. The sign-out answer is not given 
 cannot be confirmed gone within 5 s the answer says so and the ending is retried until it is. A kill is never taken for an exit: a
 launcher's `exited` settles with a real exit code when the process is gone (in the Tail host, the host's own word or the host going
 away), so a replacement does not start beside the old wrapper. A ferret that asks for an address while the old wrapper is being ended
-waits for the end. **The one exception, as it is:** a Tail host that does not answer within 5 s settles `exited` with `'unconfirmed'`
-("I do not know"), which a sign-out answers as not confirmed, and the new wrapper then starts at once, possibly **beside a hung old
-one** (the host is told again and again to end it; a host that hangs is ended by its missing beats, and its wrappers with it).
+waits for the end. A Tail host that does not answer within 5 s settles `exited` with `'unconfirmed'` ("I do not know"). The server
+stays parked with that reason until the host confirms the old wrapper's exit or the host itself has exited; neither a sign-in nor a
+scheduled retry starts a replacement beside it. Boot cleanup runs even when no grants were restored, and a refused reset is retried.
 
 **What this does not cover — declared.**
 
@@ -555,9 +560,9 @@ one** (the host is told again and again to end it; a host that hangs is ended by
   rewrite): it keeps the token variable, the header and the helper above, with the GAP they carry.
 - **A project server** (`.mcp.json` at a project root) keeps the same path for now.
 - **stdio servers** (a program Ferretry starts) are a follow-up: their secrets are still the child's environment.
-- **A daemon restart** starts new wrappers, with new credentials and, unless `port` is set, new ports. A ferret that was
-  already running keeps the old address and has to be restarted to reach its wrapped servers. (Setting `port` keeps the
-  address; the credentials are not persisted.)
+- **A daemon restart** is [closed](#grants-that-last-and-end-on-time): the wrapper comes back on its port with the running ferret's grant. What
+  it does not cover: a ferret that stopped while the daemon was down gets nothing back (by design), and a server signed out while the daemon
+  was down is restored without a token and answers "sign in again".
 - **A daemon run from source** cannot start a wrapper through its own launcher (the spawn guard allows `$daemon` only as
   `--plugin-child`, which a compiled `fyd` runs): that wrapper parks and says so. In the Tail host a wrapper started from source runs the
   module by path, with the host's own executable: trust is whoever can replace that executable, as for the daemon. The same limit as the voice host.
@@ -566,6 +571,93 @@ one** (the host is told again and again to end it; a host that hangs is ended by
 - **Anything that can read the wrapper's memory or its stdin pipe** (the same user, `ptrace`) can read the token, as it could
   read the daemon's. What the wrapper removes is the agent's reach: a ferret's shell inherits its own environment, and the
   token is no longer in it.
+
+### Grants that last and end on time
+
+A **grant** is one launch's right to call one server's wrapper: the digest of the credential that launch was given. (Piece 20 of the
+Warden plan; the design is limits.mdx cases 10 to 12.)
+
+- **One committed launch, one credential.** Preparing a launch adds a fresh credential per wrapped server while the running launch's
+  credential keeps working. Only the replacement's durable commit ends the earlier grants, including servers it was **not** given.
+  A refused or failed replacement leaves the running ferret's access intact. The committed identity binds the runner handle and
+  durable launch-record instant. Commit also checks the prepared harness, runtime and folder; the sweep compares the committed identity
+  and current server bindings and revokes only when both the digest and inspected launch identity still match. A `stopped` event for
+  the old pane preserves the live prepared attempt. A late stopped event cannot revoke a newer launch proved to be running.
+- **The sweep.** Every 30 seconds (a kernel job, never on a call path) the daemon ends every grant whose ferret is not running and every
+  grant on a server its launch no longer holds, even when the `ferrets.changed` event that said so was dropped. A grant ends **within 60
+  seconds** (two sweeps) of its ferret stopping, moving or the server being signed out; a sign-out still ends the wrapper at once. A grant
+  younger than one sweep is kept (its launch may not be recorded as running yet), and a launch the sweep could not read ends nothing (a failed read
+  never takes a working ferret's access away).
+  Before judging grants, the sweep reconciles any matching durable launch receipt whose commit hook was missed. An in-flight
+  preparation is kept for at most five minutes; a superseded or expired attempt loses its grants, and removal abandons it at once.
+- **Saved, as digests only.** `state/mcp/wrapper-grants.json` (`0600`, written atomically, never reachable by a ferret) holds, per grant, the
+  server's name, the SHA-256 of its address, the ferret, the committed launch identity, the digest of the credential and when it was given, and, per server, the port its
+  wrapper listens on. **No credential, no token and no server address is in it**, so a leaked file opens nothing (a credential is 32 random
+  bytes; its digest cannot be walked back). A file that will not read is treated as **no grants at all** (fail closed: nothing is restored
+  that nobody can vouch for), said once in the log, and the ferrets that held one need a restart. This narrow refusal leaves MCP's
+  launch hooks, routes and sweep available and restores no remembered ports. Uncommitted grants are never saved.
+- **A daemon restart no longer strands a running ferret.** At boot the daemon reads the file, drops every grant whose ferret is not running
+  (or whose committed launch changed, no longer binds that server, or whose server is gone or answers at another address), ends any wrapper a Tail host still runs from the daemon it replaced
+  (`mcp.wrapper.reset`, before the first start, so nothing holds a port or a token the daemon does not know about), and starts a wrapper for
+  each server that still has a running ferret behind it, **on the port it had, holding that ferret's grant**, and hands it the token. The ferret's
+  address works again within seconds, with no restart of the ferret. While initial grant replay is incomplete, every call answers
+  503 with a JSON-RPC error, never 401: a listening wrapper cannot yet judge credentials. The daemon sends `granted` after replay;
+  only then can an unknown or revoked credential get 401. If the daemon ended between preparation and commit, the pending
+  credential is not restored: that running ferret is listed in `McpFerretsBehind` (`moved`) for catch-up instead of silently losing the server.
+- **A port someone else took.** A wrapper that cannot listen on its remembered port (another process holds it) says so and exits **without
+  having been handed anything**; the daemon starts it on a new port (a port the owner fixed in `mcp-wrappers.yaml` cannot move, so that one is
+  a crash like any other), ends the credentials that used the old address, and publishes `McpFerretsBehind` listing the running ferrets
+  whose launch would carry the server but who cannot reach it. It is never two wrappers for one server, and the token is never sent to a
+  process the daemon did not start. The old digest is never installed on the replacement; the affected ferret ids remain until catch-up is published.
+- **Sign-out and refusal differ.** Explicit sign-out ends and persists the end of every grant for that server. A later sign-in lists
+  its running ferrets in `McpFerretsBehind` (`signed-in`). A provider refusal keeps the grants and their addresses; after re-sign-in
+  the fresh token flows to the running wrapper. Refusal evidence stays until publication so a harness that dropped the server is caught up too.
+- **A changed upstream address.** The old lane is retired and its grants cleared. A replacement starts only after confirmed exit.
+  A Tail timeout or an unconfirmed exit leaves the server out of that launch; a later request can retry after the old process really ends.
+- **`McpFerretsBehind { server, reason, ferrets }`** (reason `signed-in`, `unparked` or `moved`) is MCP's whole part of the catch-up: a finished
+  sign-in (not a renewal), a parked wrapper that came back, or a wrapper that moved. The ferrets are ids (no token, credential or address). What
+  to do about them (a restart at a quiet moment, never for an interactive ferret) is Warden's, in its own plan; with no Warden the ferret keeps running
+  without that one server until its next start.
+
+### The sign-in-again answer
+
+When a wrapper holds no token it can use (the sign-in was refused, or none is held), it answers a call with **503 and a JSON-RPC error whose
+message tells the owner to sign in again** (`retry-after: 30`). It does **not** answer 401. Measured with the real `claude` CLI 2.1.353
+(`tests/integration/wrapper-claude-sign-in-again.test.ts`, one fake server per answer, a scrubbed home, nothing else configured):
+
+| The wrapper answers      | What Claude does                                                                                                               | What the wrapper sees                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| **401**                  | reports `Failed to connect — Dynamic Client Registration rejected (HTTP 401)`: it starts **its own OAuth** against the wrapper | `GET /.well-known/oauth-protected-resource…`, `oauth-authorization-server`, `openid-configuration`, `POST /register` (twice) |
+| **503** + JSON-RPC error | reports `Failed to connect — HTTP 503`; opens no OAuth                                                                         | only the MCP call itself (`POST /w/<credential>`)                                                                            |
+
+After the token is back (the same address, the same Claude config) a fresh `claude mcp list` shows the server **Connected** and the wrapper sees no
+OAuth path. A 401 would have Claude register itself with an authorization server that does not exist and mark the server as needing its own sign-in,
+which nothing in Ferretry can complete. A 401 is still the answer for an address Ferretry never gave this ferret (a revoked or unknown credential): nothing
+can heal that one. **Not measured:** how a LONG-RUNNING interactive Claude session retries a server that failed while its token was missing (this needs a
+logged-in session); the catch-up restart (`McpFerretsBehind`) is what covers a harness that gave the server up.
+
+### What the wrapper protects against
+
+Protects against:
+
+- **An agent reading the server token** — it is never in the ferret's environment, argument list, files or config; the ferret holds one per-launch
+  credential that opens one wrapper.
+- **An agent using another ferret's, or an ended launch's, access** — credentials are per launch and per server, revoked on the next launch, stop,
+  move or sign-out; the sweep bounds a missed event to 60 seconds; the wrapper and the saved file hold digests only.
+- **An agent steering the token elsewhere** — one fixed upstream, no sub-path, no redirect followed, no client `Authorization`, `Cookie` or `Host`.
+- **A slow or hostile server stalling the daemon** — every call to the server is in the wrapper's own process.
+- **A stolen grant file** — digests of 32 random bytes; it opens nothing.
+- **Burning the refresh token** — renewal is single-flight in the sign-in service; the wrapper never holds a refresh token.
+
+Does **not** protect against (declared):
+
+- **Same-user processes** — they can read the wrapper's memory or stdin pipe, or the ferret's config file (and so its credential), as they can the daemon's.
+- **A local process taking over a remembered port** during the one-second restart window of a multi-user host: it sees call bodies and the ferret's
+  credential, never the server's token.
+- **A bind beyond loopback** (an owner-held loosening): the credential in the address is then the only gate, over plain HTTP.
+- **The gateway switched off or a server it does not wrap** — a `/sse` address and a stdio server's `env` secrets keep their own paths.
+- **Account substitution by whoever holds `fleet.configure`** — re-sign-in after a provider refusal can serve the surviving grants under
+  the new account. Explicit sign-out ends those grants; a sign-in after it needs a fresh launch credential.
 
 ## Governance
 
@@ -615,6 +707,11 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 | A sign-out (or a new sign-in elsewhere) during an in-flight refresh is not undone by it                                                                    | `unit/mcp-oauth/service.test.ts` › "M-A: …", "L-A: …"                                                                                                     |
 | The registration cap never evicts the live sign-in's registration                                                                                          | `unit/mcp-oauth/service.test.ts` › "L-B: …"                                                                                                               |
 | No token in any response, console line, audit entry or state file, end to end on loopback                                                                  | `integration/mcp-oauth/mcp-oauth-routes.test.ts` › "…and leak no token anywhere"                                                                          |
+| A ferret's earlier launch credential is refused and the server never contacted; the wrapper and the grant file hold digests only                           | `packages/plugins/mcp/tests/unit/wrapper-grants.test.ts`                                                                                                  |
+| A grant ends within 60 s of its ferret stopping or the server leaving its launch, even with the event dropped                                              | `packages/plugins/mcp/tests/unit/wrapper-keep.test.ts`, `wrapper-feature.test.ts`                                                                         |
+| A restart keeps a running ferret's address working; a stopped ferret's grant is not restored; a taken port moves the wrapper without handing it the token  | `packages/plugins/mcp/tests/integration/wrapper-restart.test.ts`                                                                                          |
+| A parked wrapper gets exactly one more start per window; a Tail host is cleared of an earlier daemon's wrappers before the first start                     | `packages/plugins/mcp/tests/unit/wrapper-grants.test.ts`, `tail-link-wrapper.test.ts`, `tail-wrapper-host.test.ts`                                        |
+| "Sign in again" is a 503 that leaves Claude no OAuth of its own and the server reconnectable (a 401 does the opposite)                                     | `packages/plugins/mcp/tests/integration/wrapper-claude-sign-in-again.test.ts` (real `claude`)                                                             |
 | Every act needs the unlock from a remote device and never reaches the service before it                                                                    | `unit/runtime/mounts/unlock-gate.test.ts` › "the MCP sign-in behind the unlock"                                                                           |
 | The materialised runtime config holds a variable name, never a value                                                                                       | `packages/fleet/tests/unit/account-adapt.test.ts`                                                                                                         |
 | Registration asks the way Claude Code does, retries a 4xx at most four ways, never a 5xx                                                                   | `unit/mcp-oauth/registration.test.ts`, `unit/mcp-oauth/service.test.ts` › "registering the way real clients do"                                           |
@@ -628,6 +725,8 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 
 - **Keeping the access token out of the agent's environment — GAP.** See the threat model.
 - **A Codex ferret's token past its lifetime — GAP.** No `headersHelper` equivalent ([above](#a-ferret-that-outlives-its-token)).
+- **Project servers across a daemon restart — GAP.** A server declared in a project file is restored only when it can still be resolved at boot
+  (it is found through the sign-in service's own server list); one that cannot is not restarted and its ferrets are behind until they restart.
 - **A local process taking over a wrapper's remembered port — GAP.** During the one-second restart window a process on the same host that grabs the loopback port the wrapper remembered could read the ferret tool-call bodies and the per-ferret credential sent to it, and answer as the server (the upstream token is never exposed to it). It matters on a multi-user host; a single-user machine has no such process.
 - **A project server's hand-registered client SECRET — GAP.** Claude Code keeps it in its own keychain,
   out of `.mcp.json`, where Ferretry cannot read it; a project server's `oauth.clientId` works as a public
