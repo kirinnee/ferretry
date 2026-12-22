@@ -193,6 +193,12 @@ export class BrowserEnd {
   end: SessionEnd | undefined;
   carrierEnd: SessionEnd | undefined;
   #channel: session.ChannelState | undefined;
+  /**
+   * The channel state carries BOTH directions' sequence numbers, and sealing (`send`) and opening (`#read`) each read it, await
+   * real WebCrypto, then write it back. Run side by side (a request sent while the daemon's `authenticated` is being opened),
+   * the later write erases the earlier one's step and the next record fails "record sequence is not the next one". One turn at a time.
+   */
+  #turn: Promise<unknown> = Promise.resolve();
   #transcript: Uint8Array | undefined;
   #hello: session.SessionFrame | undefined;
   #sessionId: session.SessionId | undefined;
@@ -294,13 +300,21 @@ export class BrowserEnd {
     return true;
   }
 
+  #oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.#turn.then(run, run);
+    this.#turn = result.catch(() => undefined);
+    return result;
+  }
+
   async send(record: Record<string, unknown>): Promise<void> {
-    const channel = this.#channel;
-    if (channel === undefined) throw new Error('not keyed');
-    const sealed = await session.sealRecord(kernelCrypto, channel, session.utf8Bytes(JSON.stringify(record)));
-    if (!sealed.ok) throw new Error(sealed.reason);
-    this.#channel = sealed.state;
-    this.deliver(session.encodeFrame(sealed.frame));
+    await this.#oneAtATime(async () => {
+      const channel = this.#channel;
+      if (channel === undefined) throw new Error('not keyed');
+      const sealed = await session.sealRecord(kernelCrypto, channel, session.utf8Bytes(JSON.stringify(record)));
+      if (!sealed.ok) throw new Error(sealed.reason);
+      this.#channel = sealed.state;
+      this.deliver(session.encodeFrame(sealed.frame));
+    });
   }
 
   async auth(device: PairedTestDevice): Promise<void> {
@@ -359,11 +373,14 @@ export class BrowserEnd {
       return;
     }
     if (frame.kind === session.FRAME_KINDS.credit) return;
-    const channel = this.#channel;
-    if (channel === undefined || this.#sessionId === undefined) throw new Error('record before keys');
-    const opened = await session.openRecord(kernelCrypto, channel, frame);
+    const opened = await this.#oneAtATime(async () => {
+      const channel = this.#channel;
+      if (channel === undefined || this.#sessionId === undefined) throw new Error('record before keys');
+      const answer = await session.openRecord(kernelCrypto, channel, frame);
+      if (answer.ok) this.#channel = answer.state;
+      return answer;
+    });
     if (!opened.ok) throw new Error(opened.reason);
-    this.#channel = opened.state;
     const record = JSON.parse(session.utf8Text(opened.plaintext) ?? '') as Record<string, unknown>;
     if (
       record.t === 'session-end' &&
