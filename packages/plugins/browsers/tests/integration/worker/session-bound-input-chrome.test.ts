@@ -12,7 +12,8 @@ import {
 let browser: Browser;
 let site: ReturnType<typeof Bun.serve>;
 const fixture =
-  '<nav aria-label="Account"><p>Signed in as <span id="identity">octo</span></p><a href="/logout">Sign out</a></nav><form><input id="next" type="password" autocomplete="new-password"><input id="other"><button>Save</button></form>';
+  '<nav aria-label="Account"><p>Signed in as <span id="identity">octo</span></p><a href="/logout">Sign out</a></nav><form action="/change"><input id="next" name="next" type="password" autocomplete="new-password"><input id="other" name="other"><button>Save</button></form>';
+const requests: string[] = [];
 
 beforeAll(async () => {
   const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
@@ -25,7 +26,11 @@ beforeAll(async () => {
   site = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
-    fetch: () => new Response(fixture, { headers: { 'content-type': 'text/html' } }),
+    fetch: async request => {
+      const url = new URL(request.url);
+      if (url.pathname !== '/') requests.push(`${request.method} ${url.pathname}${url.search} ${await request.text()}`);
+      return new Response(fixture, { headers: { 'content-type': 'text/html' } });
+    },
   });
 });
 afterAll(async () => {
@@ -33,34 +38,39 @@ afterAll(async () => {
   site?.stop(true);
 });
 
-async function prepare(page: Page, controlled = false): Promise<void> {
+async function prepare(page: Page, controlled = false, handler = true): Promise<void> {
+  requests.length = 0;
   await page.goto(`http://127.0.0.1:${String(site.port)}`);
-  await page.evaluate(controlled => {
-    const input = document.querySelector<HTMLInputElement>('#next')!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    let state = '';
-    if (controlled)
-      Object.defineProperty(input, 'value', {
-        get: () => state,
-        set: value => {
-          state = value;
-          setter.call(input, value);
-        },
+  await page.evaluate(
+    ([controlled, handler]) => {
+      const input = document.querySelector<HTMLInputElement>('#next')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      let state = '';
+      if (controlled)
+        Object.defineProperty(input, 'value', {
+          get: () => state,
+          set: value => {
+            state = value;
+            setter.call(input, value);
+          },
+        });
+      input.addEventListener('input', () => {
+        document.body.dataset.inputSeen = 'yes';
+        if (controlled) {
+          state = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.get!.call(input);
+          setter.call(input, state);
+          document.body.dataset.state = state;
+        }
       });
-    input.addEventListener('input', () => {
-      document.body.dataset.inputSeen = 'yes';
-      if (controlled) {
-        state = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.get!.call(input);
-        setter.call(input, state);
-        document.body.dataset.state = state;
-      }
-    });
-    document.querySelector('form')!.addEventListener('submit', event => {
-      event.preventDefault();
-      document.body.dataset.submitted = 'yes';
-      document.body.dataset.submitter = (event as SubmitEvent).submitter?.id ?? '';
-    });
-  }, controlled);
+      if (handler)
+        document.querySelector('form')!.addEventListener('submit', event => {
+          event.preventDefault();
+          document.body.dataset.submitted = 'yes';
+          document.body.dataset.submitter = (event as SubmitEvent).submitter?.id ?? '';
+        });
+    },
+    [controlled, handler] as const,
+  );
 }
 
 function subjectOf(page: Page, cdp: InputCdpSession): InputSubject {
@@ -83,7 +93,6 @@ function subjectOf(page: Page, cdp: InputCdpSession): InputSubject {
 for (const scenario of [
   'plain',
   'controlled',
-  'no-button',
   'image-button',
   'no-form',
   'readonly',
@@ -94,7 +103,6 @@ for (const scenario of [
     const page = await browser.newPage();
     try {
       await prepare(page, scenario === 'controlled');
-      if (scenario === 'no-button') await page.locator('button').evaluate(node => node.remove());
       if (scenario === 'image-button')
         await page.locator('button').evaluate(node => {
           node.outerHTML = '<input type="image" id="image-submit">';
@@ -133,7 +141,7 @@ for (const scenario of [
         [{ field: 'next', text: 'fixture-value' }],
         true,
       );
-      const accepted = ['plain', 'controlled', 'no-button', 'image-button'].includes(scenario);
+      const accepted = ['plain', 'controlled', 'image-button'].includes(scenario);
       const input = framed ? page.frameLocator('iframe').locator('#next') : page.locator('#next');
       expect(await input.inputValue()).toBe(accepted ? 'fixture-value' : '');
       expect(result).toBe(accepted ? 'typed' : 'target_changed');
@@ -230,3 +238,50 @@ for (const action of ['insert', 'submit'] as const)
         await page.close();
       }
     });
+
+// The browser's own Enter does nothing here, so nothing may submit: a native GET would carry the passwords in the URL.
+const unsubmittable = {
+  'only-button-type': (page: Page) => page.locator('button').evaluate(node => node.setAttribute('type', 'button')),
+  'disabled-submit': (page: Page) => page.locator('button').evaluate(node => node.setAttribute('disabled', '')),
+  'disabled-fieldset': (page: Page) =>
+    page.locator('form').evaluate(form => {
+      const set = document.createElement('fieldset');
+      set.disabled = true;
+      set.append(...form.childNodes);
+      form.append(set);
+    }),
+  'no-button': (page: Page) => page.locator('button').evaluate(node => node.remove()),
+  'formmethod-get': (page: Page) =>
+    page.locator('button').evaluate(node => {
+      node.setAttribute('formmethod', 'get');
+      node.closest('form')!.setAttribute('method', 'post');
+    }),
+  'method-get': (page: Page) => page.locator('form').evaluate(form => form.setAttribute('method', 'get')),
+} as const;
+
+for (const [name, change] of Object.entries(unsubmittable))
+  it(`refuses ${name} before typing, and no request carries a password`, async () => {
+    const page = await browser.newPage();
+    try {
+      await prepare(page, false, false);
+      await change(page);
+      const raw = await page.context().newCDPSession(page);
+      const cdp: InputCdpSession = { send: async (method, params) => await raw.send(method as never, params as never) };
+      const subject = subjectOf(page, cdp);
+      const seen = await observeInputFields(subject, [{ id: 'next', target: { kind: 'selector', selector: '#next' } }]);
+      if (!seen.ok) throw new Error('fixture field not observed');
+      const result = await typeInputFields(
+        subject,
+        { ...seen.facts, sessionAccount: 'octo' },
+        [{ field: 'next', text: 'fixture-value' }],
+        true,
+      );
+      await Bun.sleep(150);
+      expect(result).toBe('target_changed');
+      expect(await page.locator('#next').inputValue()).toBe('');
+      expect(requests.filter(request => request.includes('fixture-value'))).toEqual([]);
+      expect(requests).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
