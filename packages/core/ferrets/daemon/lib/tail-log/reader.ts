@@ -12,7 +12,7 @@
 import type { WorkerDb, DbResult } from '@ferretry/kernel/worker-db';
 import { err, ok } from '@ferretry/std';
 import { z } from 'zod';
-import type { FerretId, TailRecordKind, TailVersion } from '../../../contract/index.ts';
+import type { FerretId, TailRecordKind, TailSearchQuery, TailVersion } from '../../../contract/index.ts';
 import { PAGE_RECORDS, TAIL_LOG_FORMAT } from './schema.ts';
 
 export interface TailLogRow {
@@ -71,6 +71,55 @@ export interface TailLogLater {
   readonly above: 'more' | 'head';
 }
 
+/** One bounded look through a ferret's log for rows that may hold some words: newest first. */
+export interface TailLogSearch {
+  /** The rows of the look that may hold the words (a cheap text test only: the caller decides), NEWEST first, at most {@link SEARCH_HITS}. */
+  readonly rows: readonly TailLogRow[];
+  /** The version the next look starts below; `null`: the log's start (or what retention kept) was reached. */
+  readonly more: TailVersion | null;
+  /** How many rows the look went through. */
+  readonly scanned: number;
+}
+
+/** The most rows one look goes through, the most body bytes it weighs (the first row is always taken) and the most rows it gives back. */
+export const SEARCH_ROWS = 2_000;
+export const SEARCH_BYTES = 8 * 1024 * 1024;
+export const SEARCH_HITS = 50;
+
+/**
+ * A mask in a query is not in the raw stored body, so it breaks a run: a run of `*`, any bracket piece (`[` to its `]` or the query's end,
+ * or the start up to an unopened `]`: Vault's markers are `[redacted:NAME]`, `[sealed:NAME]`, …). Breaking only WIDENS the prefilter, never narrows it.
+ */
+const MASKS = /\*+|\[[^\]]*(?:\]|$)|^[^[\]]*\]/gu;
+
+/**
+ * The text a row's body must hold for the row to MAY hold `text`: the body is JSON text, so the needle is the query lower-cased
+ * and JSON-escaped. SQLite folds ASCII case only, so a query with other letters is narrowed by its longest run of 3 or more ASCII
+ * characters, or by nothing; a mask in the query ends a run the same way. It can only keep too many rows, never drop a real hit: the caller's matcher folds an ASCII letter by
+ * its ASCII case only (the Conversation daemon's `searchPattern`: no Unicode fold of `k`/`s` to the Kelvin sign or long s), so a row
+ * it accepts always holds the ASCII run as SQLite folds it. A caller that matched more than that would lose hits here.
+ */
+// read-scoped: none — a pure narrowing of the query to a prefilter string; it reads no stored text
+export function searchNeedle(text: string): string | undefined {
+  // `\u0080` stands for a mask: it ends a run like a letter beyond ASCII does.
+  const broken = text.replace(MASKS, '\u0080');
+  // The runs of ASCII characters of the query, in order (a code unit above 127 ends one).
+  const runs: string[] = [];
+  let run = '';
+  for (const unit of broken) {
+    if (unit.charCodeAt(0) <= 0x7f && unit.length === 1) run += unit;
+    else {
+      runs.push(run);
+      run = '';
+    }
+  }
+  runs.push(run);
+  const ascii = runs.length === 1;
+  const part = ascii ? broken : runs.reduce((best, each) => (each.length > best.length ? each : best), '');
+  if (part === '' || (!ascii && part.length < 3)) return undefined;
+  return JSON.stringify(part.toLowerCase()).slice(1, -1);
+}
+
 export interface TailLogReader {
   /** Up to 50 records of `epoch` after version `after` (0 = from the start). */
   page(ferret: FerretId, epoch: number, after: number): Promise<DbResult<TailLogPage>>;
@@ -95,6 +144,17 @@ export interface TailLogReader {
    * on the same index. `above`: `more` when newer rows exist beyond the ones given.
    */
   after(ferret: FerretId, after: TailVersion, max: number): Promise<DbResult<TailLogLater>>;
+  /**
+   * One bounded look through the ferret's rows BELOW a version (none: from the newest), newest first: at most {@link SEARCH_ROWS} rows
+   * or {@link SEARCH_BYTES} of bodies, whichever comes first, at most {@link SEARCH_HITS} rows given back (those that may hold the words
+   * and are of one of the kinds). Sized by the `size` column: no body is read to size the look.
+   */
+  search(ferret: FerretId, query: TailSearchQuery): Promise<DbResult<TailLogSearch>>;
+  /**
+   * The record `recordId` with up to `before` rows below it and `after` above: `hit` is its id, or `undefined` (and no rows) when that
+   * id was never stored for this ferret: never the nearest row.
+   */
+  aroundRecord(ferret: FerretId, recordId: string, before: number, after: number): Promise<DbResult<TailLogAround>>;
   /** Where one record sits (its version), without its body; `undefined` when that id was never stored for this ferret. */
   placeOf(ferret: FerretId, recordId: string): Promise<DbResult<TailVersion | undefined>>;
   /** The stored row of one record id; `undefined` when that id was never stored for this ferret. */
@@ -156,6 +216,23 @@ const BELOW_SQL = `SELECT 1 AS one FROM tail_log WHERE ferret = ? AND (epoch, v)
 const OLDEST_SQL = `SELECT epoch, v FROM tail_log WHERE ferret = ? AND ${FORMAT_OK} ORDER BY epoch, v LIMIT 1`;
 const BY_ID_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log WHERE ferret = ? AND record_id = ? AND ${FORMAT_OK}`;
 const BY_ID_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log WHERE ferret = ? AND record_id = ? AND ${FORMAT_OK}`;
+/** The oldest row of the look below a version (2,000 rows, 8 MiB: the first row is always in) and how many rows the look holds. */
+const WINDOW_SQL = `SELECT epoch, v, n FROM (
+    SELECT epoch, v, size, ROW_NUMBER() OVER (ORDER BY epoch DESC, v DESC) AS n,
+      SUM(size) OVER (ORDER BY epoch DESC, v DESC) AS acc
+    FROM (SELECT epoch, v, size FROM tail_log WHERE ferret = ? AND (epoch, v) < (?, ?) AND ${FORMAT_OK}
+      ORDER BY epoch DESC, v DESC LIMIT ${SEARCH_ROWS}))
+  WHERE acc <= ${SEARCH_BYTES} OR n = 1 ORDER BY n DESC LIMIT 1`;
+/** How many rows lie from a version up to (not including) another: what a look that stopped at its last hit went through. */
+const SCANNED_SQL = `SELECT COUNT(*) AS c FROM tail_log WHERE ferret = ? AND (epoch, v) >= (?, ?) AND (epoch, v) < (?, ?) AND ${FORMAT_OK}`;
+const CountShape = z.object({ c: count });
+const WindowShape = z.object({ epoch: count, v: count, n: count });
+/** The rows of a look that may hold the words, newest first; the body is the last column asked for, `?` of the limit is the last parameter. */
+const hitSql = (kinds: number, needled: boolean, body: string, limit: string): string =>
+  `SELECT ${COLUMNS}, ${body} AS body FROM tail_log
+  WHERE ferret = ? AND (epoch, v) >= (?, ?) AND (epoch, v) < (?, ?) AND kind IN (${Array.from({ length: kinds }, () => '?').join(', ')})
+  ${needled ? 'AND instr(lower(CAST(body AS TEXT)), ?) > 0' : ''} AND ${FORMAT_OK}
+  ORDER BY epoch DESC, v DESC LIMIT ${limit}`;
 /** No version at all: above every epoch and every sequence the log can hold. */
 const TOP = Number.MAX_SAFE_INTEGER;
 
@@ -182,6 +259,76 @@ export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLo
     after: async (ferret, after, max) => {
       const limit = Math.max(1, Math.min(PAGE_RECORDS, Math.floor(max)));
       return await rowsAbove(db, ferret, after, limit);
+    },
+    // read-scoped: none — hands raw rows to the Conversation daemon, which masks every one before it matches or shows text; the host reader never shows text
+    search: async (ferret, query) => {
+      const at = query.before ?? { epoch: TOP, seq: TOP };
+      const window = await db.read<unknown>(WINDOW_SQL, [ferret, at.epoch, at.seq]);
+      if (!window.ok) return window;
+      const [edge] = window.value;
+      if (edge === undefined) return ok({ rows: [], more: null, scanned: 0 });
+      const oldest = WindowShape.safeParse(edge);
+      if (!oldest.success) return unreadable('row');
+      const needle = searchNeedle(query.text);
+      const kinds = [...query.kinds];
+      const params = [
+        ferret,
+        oldest.data.epoch,
+        oldest.data.v,
+        at.epoch,
+        at.seq,
+        ...kinds,
+        ...(needle === undefined ? [] : [needle]),
+      ];
+      const found = await carried(
+        db,
+        hitSql(kinds.length, needle !== undefined, 'CAST(body AS TEXT)', '?'),
+        hitSql(kinds.length, needle !== undefined, "''", '1'),
+        params,
+        SEARCH_HITS + 1,
+      );
+      if (!found.ok) return found;
+      const capped = found.value.rows.length > SEARCH_HITS;
+      const rows = found.value.rows.slice(0, SEARCH_HITS);
+      const last = rows.at(-1);
+      // Rows the look did not give back (too many hits, or too much to carry) are the next look's: it starts below the last row given.
+      if ((capped || found.value.limited) && last !== undefined) {
+        // The scan got as far as the last hit: what was scanned is the rows from the newest down to it.
+        const scanned = await db.read<unknown>(SCANNED_SQL, [
+          ferret,
+          last.version.epoch,
+          last.version.seq,
+          at.epoch,
+          at.seq,
+        ]);
+        if (!scanned.ok) return scanned;
+        const counted = CountShape.safeParse(scanned.value[0]);
+        if (!counted.success) return unreadable('row');
+        return ok({ rows, more: last.version, scanned: Math.min(oldest.data.n, counted.data.c) });
+      }
+      const probe = await db.read<unknown>(BELOW_SQL, [ferret, oldest.data.epoch, oldest.data.v]);
+      if (!probe.ok) return probe;
+      return ok({
+        rows,
+        more: probe.value.length > 0 ? { epoch: oldest.data.epoch, seq: oldest.data.v } : null,
+        scanned: oldest.data.n,
+      });
+    },
+    aroundRecord: async (ferret, recordId, before, after) => {
+      const found = await reader.byId(ferret, recordId);
+      if (!found.ok) return found;
+      const row = found.value;
+      if (row === undefined) return ok({ rows: [], hit: undefined, below: 'start' as const, above: 'head' as const });
+      const earlier = await reader.before(ferret, row.version, Math.max(0, before));
+      if (!earlier.ok) return earlier;
+      const later = await rowsAbove(db, ferret, row.version, Math.max(0, Math.min(PAGE_RECORDS, Math.floor(after))));
+      if (!later.ok) return later;
+      return ok({
+        rows: [...earlier.value.rows, row, ...later.value.rows],
+        hit: row.recordId,
+        below: earlier.value.below,
+        above: later.value.above,
+      });
     },
     around: async (ferret, identity, start, before, after) => {
       const found = await carried(db, GROUP_SQL, GROUP_PLACE_SQL, [ferret, identity, start], GROUP_MAX + 1);
@@ -279,7 +426,9 @@ async function rowsAbove(
   return ok({ rows, above: newer.value.length > 0 ? ('more' as const) : ('head' as const) });
 }
 
-function build(db: Pick<WorkerDb, 'page' | 'read'>): Omit<TailLogReader, 'around' | 'after'> {
+function build(
+  db: Pick<WorkerDb, 'page' | 'read'>,
+): Omit<TailLogReader, 'around' | 'after' | 'search' | 'aroundRecord'> {
   /**
    * A page the worker will not carry in one answer is asked for again with half the rows, down to one. The answer is the
    * rows, or `too-large` for ONE row (the caller tells it as an oversize row); any other failure is the store's own.

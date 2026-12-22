@@ -7774,7 +7774,7 @@ scripts	10.8	scripts/validate/vocabulary.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	3.3	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	11.0	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts
-int	149.5	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
+int	27.0	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
 int	4.0	packages/plugins/browsers/tests/integration/worker/secure-copy-origin-chrome.test.ts
 int	1.1	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
 int	0.6	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
