@@ -199,12 +199,6 @@ describe('where the file may live and who may have it (review round 1)', () => {
     ).toContain('changed while');
   });
 
-  test('something that is not a plain file at the path is refused', () => {
-    const dir = folder();
-    const made = Bun.spawnSync(['mkfifo', join(dir, 'pipe.sqlite')]);
-    expect(made.exitCode).toBe(0);
-    expect(refusal(openLocalWorkerDb({ file: join(dir, 'pipe.sqlite'), schema: SCHEMA, clock }))).toContain(
-      'not a plain file',
-    );
-  });
+  // "Something that is not a plain file at the path is refused" needs a named pipe, which only a process makes:
+  // `tests/integration/host/worker-db-local-pipe.test.ts`.
 });

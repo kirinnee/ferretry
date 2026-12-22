@@ -513,7 +513,10 @@ describe('ProjectSettings (B5-19 S11)', () => {
       'the empty answer',
       interact,
     );
-    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
+    // Long enough for a loop to show itself: turns of the event loop, not a clock.
+    await interact(async () => {
+      for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    });
     expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
     await mounted.unmount();
   });

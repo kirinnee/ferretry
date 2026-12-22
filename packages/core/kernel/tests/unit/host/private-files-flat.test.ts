@@ -27,11 +27,11 @@ afterEach(async () => {
 });
 
 const REAL = nodeFs(() => 'r');
-/** The wall clock of the real one's reading at its start, that moves only when a test passes time: no case waits for it. */
+/** The real wall clock, plus the time a test passes: no case waits, and what the disk stamps stays in step with it. */
 const steppedWall = (): { readonly wall: () => bigint; readonly pass: (ms: number) => void } => {
-  let ms = Date.now();
+  let ms = 0;
   return {
-    wall: () => BigInt(ms) * 1_000_000n,
+    wall: () => BigInt(Date.now() + ms) * 1_000_000n,
     pass: by => {
       ms += by;
     },

@@ -88,8 +88,8 @@ const replacements = (result: { readonly candidates: readonly { readonly replace
 const clock = pageClock({ dom: false });
 
 /** Awaits `pending` while the pause before a search runs out on the page clock. */
-const answered = async <T>(pending: Promise<T>): Promise<T> => {
-  const outcome = pending.then(
+const answered = async <T>(pending: T | Promise<T>): Promise<T> => {
+  const outcome = Promise.resolve(pending).then(
     value => ({ value }) as const,
     (error: unknown) => ({ error }) as const,
   );

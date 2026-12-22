@@ -21,6 +21,7 @@ import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import kernelManifest from '../../../plugin.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission, request } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -126,6 +127,7 @@ async function boot(rules: Rules) {
     enabled: () => true,
     adapters: {
       ...realAdapters(home, record => void records.push(record), { binary: 'fy' }),
+      workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
     },

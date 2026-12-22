@@ -8,7 +8,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { findFlagSecrets, rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import { rawTextHoldsSecret } from '@ferretry/std/credential-words';
 import { WITHHELD_LINE } from '../../../daemon/lib/service/catalog.ts';
 import { shownFor } from './redact-support.ts';
 

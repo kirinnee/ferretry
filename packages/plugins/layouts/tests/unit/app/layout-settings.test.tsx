@@ -6,7 +6,7 @@ import { LayoutSettings } from '../../../app/features/layout/layout-settings.tsx
 import { compactRead, listOf, readOf, refusal, scriptedLayouts } from '../../support/layouts-app.ts';
 
 const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 6; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let turn = 0; turn < 6; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 /** Types into a React-controlled input the way a browser does: through the native setter, then an input event. */
