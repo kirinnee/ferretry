@@ -51,7 +51,6 @@ process	packages/core/ferrets/tests/unit/daemon/session/filesystem/redacted-diff
 wait	packages/core/ferrets/tests/unit/parity/jobs.test.ts
 process	packages/core/ferrets/tests/unit/parity/routes-write.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
-process	packages/core/kernel/tests/unit/contract/test-build-skips-passkey.test.ts
 wait	packages/core/kernel/tests/unit/host-session/guest.test.ts
 wait	packages/core/kernel/tests/unit/host-session/kernel-rows.test.ts
 wait	packages/core/kernel/tests/unit/host-session/layer.test.ts
@@ -62,7 +61,6 @@ process,wait	packages/core/kernel/tests/unit/host/check-run.test.ts
 process,wait	packages/core/kernel/tests/unit/host/fence-departed.test.ts
 process	packages/core/kernel/tests/unit/host/fence-rows.test.ts
 process	packages/core/kernel/tests/unit/host/harness-file.test.ts
-process	packages/core/kernel/tests/unit/host/log-exit-drain.test.ts
 wait	packages/core/kernel/tests/unit/host/private-files-flat.test.ts
 process	packages/core/kernel/tests/unit/host/private-files-move-out.test.ts
 wait	packages/core/kernel/tests/unit/host/root-copytree-link.test.ts
