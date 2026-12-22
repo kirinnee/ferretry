@@ -487,7 +487,13 @@ async function realKernelPaths(pkg: string): Promise<PathsPort> {
       },
     },
   );
-  await testHost({ plugins: [probe], searchPath: `${pkg}/bin`, executables: [`${pkg}/bin/docker`] });
+  // A real, empty state home: the lookup asks whether a folder lies inside it.
+  await testHost({
+    plugins: [probe],
+    searchPath: `${pkg}/bin`,
+    executables: [`${pkg}/bin/docker`],
+    stateHome: mkdtempSync(join(tmpdir(), 'fy-statehome-')),
+  });
   if (paths === undefined) throw new Error('the stub plugin was not built');
   return paths;
 }

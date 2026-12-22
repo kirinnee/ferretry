@@ -15,7 +15,7 @@ export type ProgramPorts = Pick<PathsPort, 'which' | 'bindProgram' | 'stateHomeH
 /** The kernel's lookup and binding as the program lookups take them, the daemon's own search path included. */
 export function programPorts(kernel: {
   readonly paths: Pick<PathsPort, 'which' | 'bindProgram' | 'stateHomeHolding'>;
-  readonly hostFacts: { launchGuard(): { readonly searchPath: string | undefined } };
+  readonly hostFacts: { launchGuard(): { readonly searchPath?: string } };
 }): ProgramPorts {
   return {
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
@@ -26,7 +26,7 @@ export function programPorts(kernel: {
 }
 
 /** The words when the plain docker client behind a Nix wrapper is there but cannot be trusted: no fallback to the wrapper. */
-export const plainClientRefusal = (client: string): string =>
+const plainClientRefusal = (client: string): string =>
   `The plain docker client in this Nix package (${client}) is not a root-owned file in root-owned folders, so nothing ran, and Ferretry does not fall back to the package's wrapper. Install your system's docker client package (on Ubuntu: docker.io) and put it first on Ferretry’s path.`;
 
 /** `/nix/store/<one package folder>/bin/docker`, the package folder being a Nix hash and a name: nothing else is a Nix wrapper's place. */
