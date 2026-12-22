@@ -235,7 +235,7 @@ export async function bootRealDaemon(
             attempt: handle,
             at: Date.parse(at) - 1,
             subject: createHash('sha256')
-              .update(JSON.stringify([ferret, record.harness, record.runtime, record.folder]))
+              .update(JSON.stringify([ferret, record.harness, record.folder]))
               .digest('hex'),
             bindings,
           },
