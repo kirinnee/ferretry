@@ -7203,7 +7203,6 @@ int	293.4	packages/plugins/onboarding/tests/integration/app/end-page-defaults.vi
 int	19.4	packages/plugins/onboarding/tests/integration/app/end-page.visual.test.ts
 int	16.1	packages/plugins/onboarding/tests/integration/app/living-background.visual.test.ts
 int	5.2	packages/plugins/onboarding/tests/integration/app/mcp-step.visual.test.ts
-int	0.7	packages/plugins/onboarding/tests/integration/app/permissions-step.visual.test.ts
 int	1.1	packages/plugins/onboarding/tests/integration/app/setup-finished.visual.test.ts
 int	5.0	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts
 int	2.2	packages/plugins/onboarding/tests/integration/app/sign-in-step.visual.test.ts
