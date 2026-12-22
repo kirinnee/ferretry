@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type HandoffDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
@@ -91,6 +92,8 @@ const inSession = (handoffs: HandoffSource | null, entries: readonly TranscriptE
 const bubbleOf = (view: Mounted): HTMLElement =>
   must(view.container.querySelector<HTMLElement>('[data-send-id="send-1"]'), 'the send’s bubble');
 
+const clock = pageClock();
+
 describe('the reader’s own send', () => {
   it('is ONE element from the moment it is sent until it is answered: only its mark moves', async () => {
     const view = await mount(inSession(null, [travelling(record())]));
@@ -126,7 +129,7 @@ describe('the reader’s own send', () => {
       ]),
     );
     expect(view.container.querySelector('[data-ledger-more]')).toBeNull();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 120)));
+    await clock.wait(120);
     const more = must(view.container.querySelector<HTMLElement>('[data-ledger-more]'), 'the actions button');
     await interact(() => more.click());
     expect(

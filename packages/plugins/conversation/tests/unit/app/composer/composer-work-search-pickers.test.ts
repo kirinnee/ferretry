@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { describe, expect, it } from 'bun:test';
 import type { ReferenceCatalogEntry, WorkHit } from '../../../../contract/index.ts';
 import type { ComposerProviderContext, ComposerTrigger } from '../../../../app/composer/composer-autocomplete.ts';
@@ -84,10 +85,24 @@ const ladder = (port?: WorkSearchPort) =>
 const replacements = (result: { readonly candidates: readonly { readonly replacement: string }[] }): string[] =>
   result.candidates.map(candidate => candidate.replacement);
 
+const clock = pageClock({ dom: false });
+
+/** Awaits `pending` while the pause before a search runs out on the page clock. */
+const answered = async <T>(pending: Promise<T>): Promise<T> => {
+  const outcome = pending.then(
+    value => ({ value }) as const,
+    (error: unknown) => ({ error }) as const,
+  );
+  await clock.wait(1_000);
+  const done = await outcome;
+  if ('error' in done) throw done.error;
+  return done.value;
+};
+
 describe("the composer pickers over the daemon's work search", () => {
   it('adds a card found by words under the @@@@ rows, as the same row with its lane as the chip', async () => {
     const { port, asked } = fakePort([task('F77')]);
-    const result = await ladder(port).candidates(context('@', 'relay', 4));
+    const result = await answered(ladder(port).candidates(context('@', 'relay', 4)));
     expect(result.candidates).toMatchObject([
       { replacement: '&F77', badge: 'Doing', detail: 'Relay handshake · Relay' },
     ]);
@@ -101,7 +116,7 @@ describe("the composer pickers over the daemon's work search", () => {
       task('F2', { project: stranger }),
       task('F3', { project: RELAY_PROJECT }),
     ]);
-    const result = await ladder(port).candidates(context('@', 'relay', 4));
+    const result = await answered(ladder(port).candidates(context('@', 'relay', 4)));
     const details = Object.fromEntries(result.candidates.map(c => [c.replacement, c.detail]));
     expect(details).toEqual({
       '&F1': 'Relay handshake · Unfiled',
@@ -112,7 +127,7 @@ describe("the composer pickers over the daemon's work search", () => {
 
   it('adds an ask found by words under the @@@ rows, keeping catalog rows first and not repeating one', async () => {
     const { port } = fakePort([askHit('A3'), askHit('A9')]);
-    const found = replacements(await ladder(port).candidates(context('@', 'relay', 3)));
+    const found = replacements(await answered(ladder(port).candidates(context('@', 'relay', 3))));
     expect(found).toContain('^A9');
     expect(found.filter(replacement => replacement === '^A3')).toHaveLength(1);
     expect(found[0]).toBe('^A3');
@@ -120,7 +135,7 @@ describe("the composer pickers over the daemon's work search", () => {
 
   it('shows a snoozed or replied ask with its standing as the chip, asking for open work only', async () => {
     const { port, asked } = fakePort([askHit('A9', { standing: 'snoozed' }), askHit('A8', { standing: 'replied' })]);
-    const result = await ladder(port).candidates(context('@', 'region', 3));
+    const result = await answered(ladder(port).candidates(context('@', 'region', 3)));
     const chips = result.candidates.map(candidate => [candidate.replacement, candidate.badge]);
     expect(chips).toEqual(
       expect.arrayContaining([
@@ -133,21 +148,21 @@ describe("the composer pickers over the daemon's work search", () => {
 
   it("offers only this ferret's asks, since an id of another ferret would not prove", async () => {
     const { port } = fakePort([askHit('A5', { ferret: 'another/ferret' })]);
-    expect(replacements(await ladder(port).candidates(context('@', 'region', 3)))).not.toContain('^A5');
+    expect(replacements(await answered(ladder(port).candidates(context('@', 'region', 3))))).not.toContain('^A5');
   });
 
   it('keeps the instant list for an empty query or an id prefix, and never asks', async () => {
     const { port, asked } = fakePort([askHit('A9')]);
     const provider = ladder(port);
-    await provider.candidates(context('@', '', 3));
-    await provider.candidates(context('@', 'A3', 3));
-    await provider.candidates(context('@', 'a', 3));
+    await answered(provider.candidates(context('@', '', 3)));
+    await answered(provider.candidates(context('@', 'A3', 3)));
+    await answered(provider.candidates(context('@', 'a', 3)));
     expect(asked).toEqual([]);
   });
 
   it('leaves the files and agents tiers alone', async () => {
     const { port, asked } = fakePort([task('F77')]);
-    await ladder(port).candidates(context('@', 'relay', 2));
+    await answered(ladder(port).candidates(context('@', 'relay', 2)));
     expect(asked).toEqual([]);
   });
 
@@ -157,8 +172,8 @@ describe("the composer pickers over the daemon's work search", () => {
         throw new Error('offline');
       },
     };
-    const expected = (await ladder().candidates(context('@', 'relay', 3))).candidates;
-    expect((await ladder(failing).candidates(context('@', 'relay', 3))).candidates).toEqual(expected);
+    const expected = (await answered(ladder().candidates(context('@', 'relay', 3)))).candidates;
+    expect((await answered(ladder(failing).candidates(context('@', 'relay', 3)))).candidates).toEqual(expected);
   });
 });
 
@@ -185,10 +200,10 @@ describe('abandoning a picker search', () => {
     const { port, asked } = fakePort([task('F77')]);
     const controller = new AbortController();
     const pending = ladder(port).candidates({ ...context('@', 'relay', 4), signal: controller.signal });
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await clock.wait(10);
     controller.abort(new Error('closed'));
     await expect(pending).rejects.toThrow('closed');
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await clock.wait(300);
     expect(asked).toEqual([]);
   });
 });
