@@ -158,12 +158,22 @@ describe('Insights keep an archived ferret', () => {
     await again.stop();
   });
 
-  test('its launch history is still readable: an archived ferret is not "history could not be read"', async () => {
+  test('its launch history is read as before the archive, and a purged or an unknown ferret has none', async () => {
     const h = await world();
-    const id = await archivedLater(h, 'aniya', false);
-    // Usage's port is the one Insights and the Context reader ask; `undefined` would mark every figure of the ferret "at least".
-    const timeline = await h.provided(FerretsPort, 'usage').loginTimeline?.(id);
-    expect(timeline).toMatchObject({ transcripts: 1 });
+    const id = await endedFerret(h, 'aniya');
+    // Usage's port is the one Insights and the Context reader ask; `undefined` marks every figure of the ferret "at least".
+    const timeline = (ferret: string) => h.provided(FerretsPort, 'usage').loginTimeline?.(ferret as FerretId);
+    const live = await timeline(id);
+    expect(live).toMatchObject({ transcripts: 1 });
+
+    await h.clock.advance(73 * HOUR_MS);
+    await archiveOlderThan(h, 72);
+    expect(await timeline(id)).toEqual(live);
+    expect(await timeline('mw0-unknown')).toBeUndefined();
+
+    expect(await h.retention.remove('ferret', id)).toEqual({ done: true });
+    await settle(h);
+    expect(await timeline(id)).toBeUndefined();
     await h.stop();
   });
 });
