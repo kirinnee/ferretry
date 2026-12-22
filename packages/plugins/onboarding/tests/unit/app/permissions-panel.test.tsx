@@ -9,6 +9,7 @@ import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/te
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createPermissionsPanel, readStandingWithin } from '../../../app/features/permissions/permissions-panel.tsx';
+import { DecideLaterContext, HoldClock } from '../../../app/features/setup-flow/decide-later.tsx';
 import { GoOnLater, HeldSave } from '../../../app/features/setup-flow/held-save.ts';
 
 ensureDom();
@@ -119,7 +120,13 @@ const open = async (w: World, picked?: string | null, recheckMs?: number): Promi
   calls.length = 0;
   acts.length = 0;
   const Panel = createPermissionsPanel(clientOf(w), recheckMs === undefined ? {} : { recheckMs });
-  view = await mount(<Panel step={stepOf(picked)} {...({} as object)} />);
+  view = await mount(
+    <DecideLaterContext.Provider
+      value={{ later: () => calls.push('later'), passOver: () => calls.push('passOver'), hold: new HoldClock() }}
+    >
+      <Panel step={stepOf(picked)} {...({} as object)} />
+    </DecideLaterContext.Provider>,
+  );
   await interact(() => new Promise(resolve => setTimeout(resolve, 30)));
 };
 const radio = (mode: string): HTMLInputElement =>
@@ -280,7 +287,7 @@ describe('what the panel puts on the wire', () => {
     expect(await press()).toBe('went');
   });
 
-  it('a known list with no tool that has a mode goes on (skip, as the cover is already up), also after a failed read', async () => {
+  it('a known list with no tool that has a mode, after a failed read, says so and skips nothing itself (the frame offers Go on)', async () => {
     const w = world({ listFails: true });
     await open(w, null);
     expect(view?.container.querySelector('[data-permissions-list-failed]')).not.toBeNull();
@@ -290,8 +297,15 @@ describe('what the panel puts on the wire', () => {
       must(view?.container.querySelector<HTMLButtonElement>('[data-permissions-retry="list"]'), 'Try again').click(),
     );
     await interact(() => new Promise(resolve => setTimeout(resolve, 30)));
-    expect(calls).toContain('skip:not-needed');
+    expect(calls).not.toContain('skip:not-needed');
+    expect(calls).not.toContain('notNeeded');
+    expect(view?.container.querySelector('[data-permissions-nothing]')).not.toBeNull();
     expect(view?.container.querySelector('[data-permissions-list-failed]')).toBeNull();
+    // The person passes it over (the frame's own pass over, never a skip of the page's).
+    await interact(async () =>
+      must(view?.container.querySelector<HTMLButtonElement>('[data-permissions-pass-over]'), 'Go on').click(),
+    );
+    expect(calls).toContain('passOver');
   });
 
   it('a known empty list on a first visit passes the page over with notNeeded (the cover is not up yet)', async () => {

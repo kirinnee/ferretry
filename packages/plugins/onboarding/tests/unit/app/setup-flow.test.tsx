@@ -2595,6 +2595,131 @@ describe('Permissions through the real flow: time and the last answer', () => {
     return run;
   };
 
+  /** A one-tool fake machine whose WRITE is slow, so a test can say what happens while it is out. */
+  const slowWrite = (ms: number) => {
+    const file = { mode: 'skip', etag: 1 };
+    const chaos = async (route: string, request: unknown): Promise<unknown> => {
+      if (route === 'GET /v1/onboarding') return [CL];
+      if (route === 'GET /v1/config/file')
+        return {
+          text: `permissionMode: ${file.mode}\n`,
+          etag: `e${file.etag}`,
+          absolutePath: '/fy/config/harness-claude-code.yaml',
+        };
+      const body = (request as { body: { text: string } }).body;
+      await new Promise(resolve => setTimeout(resolve, ms));
+      file.mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
+      file.etag += 1;
+      return { outcome: 'applied' };
+    };
+    return { file, chaos };
+  };
+  const beginSlow = async (ms: number) => {
+    const world = slowWrite(ms);
+    const base = fakeDaemon(A, 'Studio');
+    const steps = base.steps.map(step => ({ ...step, state: 'done' as const }));
+    const permissions = {
+      plugin: 'onboarding',
+      id: 'permissions',
+      title: 'permissions',
+      order: 6,
+      side: 'daemon' as const,
+      group: 'This machine',
+      stepHost: true as const,
+      state: 'pending' as const,
+    };
+    const run = setup({
+      machines: [{ ...base, steps: [...steps, permissions], harnesses: [CL] } as unknown as Machine],
+      configFiles: {},
+      chaos: world.chaos,
+    });
+    view = await mount(run.tree);
+    await later(500);
+    return { run, world };
+  };
+  const decideLater = (): HTMLButtonElement | null =>
+    view?.container.querySelector<HTMLButtonElement>('[data-permissions-decide-later]') ?? null;
+
+  it('a write has no timer: one that takes 12 s keeps Next and the choice off, never says it did not answer, and ends done when it lands', async () => {
+    const { run, world } = await beginSlow(12_000);
+    await pick('auto');
+    await next();
+    await later(9_000);
+    expect(view?.container.querySelector('[data-permissions-checking]')).not.toBeNull();
+    expect(view?.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(true);
+    expect(view?.container.querySelector<HTMLInputElement>('input[value="skip"]')?.disabled).toBe(true);
+    expect(view?.container.textContent).not.toContain('did not answer');
+    expect(decideLater()).toBeNull(); // not yet: 10 s of holding Next
+    await later(1_500);
+    expect(decideLater()).not.toBeNull(); // 10 s of holding Next: the way out
+    await later(2_500);
+    expect(world.file.mode).toBe('auto');
+    await later(500);
+    expect(states(run)).toEqual(['done']);
+  });
+
+  it('Decide later while a write is out: recorded later, and the closing row reads again only when the write has ended', async () => {
+    const { run, world } = await beginSlow(25_000);
+    await pick('auto');
+    await next();
+    await later(10_500);
+    await press('[data-permissions-decide-later]');
+    await later(300);
+    expect(states(run)).toEqual(['later']);
+    await toEnd();
+    expect(row()).toBe('Checking what applies…'); // the write has not ended: nothing is said yet
+    await later(26_000);
+    expect(world.file.mode).toBe('auto');
+    expect(row()).toBe('Claude Code stays within limits.');
+  });
+
+  it('a write that broke off with no answer says so, then what the file says', async () => {
+    const file = { mode: 'skip' };
+    const base = fakeDaemon(A, 'Studio');
+    const steps = base.steps.map(step => ({ ...step, state: 'done' as const }));
+    const run = setup({
+      machines: [
+        {
+          ...base,
+          steps: [
+            ...steps,
+            {
+              plugin: 'onboarding',
+              id: 'permissions',
+              title: 'permissions',
+              order: 6,
+              side: 'daemon' as const,
+              group: 'This machine',
+              stepHost: true as const,
+              state: 'pending' as const,
+            },
+          ],
+          harnesses: [CL],
+        } as unknown as Machine,
+      ],
+      configFiles: {},
+      chaos: async (route: string) => {
+        if (route === 'GET /v1/onboarding') return [CL];
+        if (route === 'GET /v1/config/file')
+          return {
+            text: `permissionMode: ${file.mode}\n`,
+            etag: 'e',
+            absolutePath: '/fy/config/harness-claude-code.yaml',
+          };
+        throw new Error('The connection was lost.');
+      },
+    });
+    view = await mount(run.tree);
+    await later(500);
+    await pick('auto');
+    await next();
+    await later(500);
+    const said = view?.container.textContent ?? '';
+    expect(said).toContain('No answer for Claude Code.');
+    expect(said).not.toContain('Nothing was changed');
+    expect(states(run)).toEqual([]);
+  });
+
   it('J: a tool whose install fact has not arrived is never "no tools": the question waits, Next is off, and the cover says Decide later (recorded later, never skipped)', async () => {
     const run = await begin({ 'harness-claude-code.yaml': '' }, [{ key: 'claude-code', label: 'Claude Code' }]);
     expect(pageKey()).toBe('onboarding.permissions');
@@ -2761,11 +2886,14 @@ describe('Permissions: one way out for every state', () => {
     view = await mount(run.tree);
     await later(500);
     expect(decideLater()).toBeNull();
-    await later(9000); // the read gives up: the page says it did not answer, with Try again
+    await later(30_000); // the read gives up after 30 s: the page says it did not answer, with Try again
     expect(view.container.querySelector('[data-permissions-retry]')).not.toBeNull();
     expect(decideLater()).toBeNull(); // failed once only
+    await later(50); // a person takes a moment to press it
     await press('[data-permissions-retry]');
-    await later(9000);
+    await later(500);
+    expect(decideLater()).toBeNull(); // not in the first second of a new read (a double tap on Try again)
+    await later(30_000);
     expect(view.container.querySelector('[data-permissions-retry]')).not.toBeNull();
     expect(decideLater()).not.toBeNull(); // failed twice
     expect(view.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(true);
@@ -2801,8 +2929,7 @@ describe('Permissions: one way out for every state', () => {
     expect(view.container.querySelector('[data-permissions-reading]')).not.toBeNull();
     expect(view.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(true);
     await later(9_700);
-    expect(decideLater()).not.toBeNull();
-    // The read gives up at 8 s and fails again: still a way out.
+    expect(decideLater()).not.toBeNull(); // held for 10 s: a way out, while the read is still out
     await press('[data-permissions-decide-later]');
     await later(300);
     expect(run.answers.filter(answer => answer.step === 'permissions').map(answer => answer.state)).toEqual(['later']);
@@ -2811,18 +2938,24 @@ describe('Permissions: one way out for every state', () => {
 
 /**
  * A RANDOM WALK over the real Permissions panel, page and flow (as the Merging walk did). A fake daemon answers every read and write at
- * random: fast, slow, never, 500, a 403, the passkey step-up, held, a file that does not check, an install fact that is not there yet. A
- * person's steps are random too: pick, Next, Back, Try again, Decide later, wait. Fixed seeds, the page's fake clock. After EVERY step:
- *   a) within 10 s of fake time there is an enabled way on (a choice, Next, Decide later, Try again that is not running) or the page left;
- *   b) the step is recorded `done` only if every covered tool's file really has the last pick in effect;
- *   c) no line says "within limits" for a tool whose mode in effect is not auto, and nothing is said while it is read;
- *   d) nothing is written that was not the last pick at the press of Next.
- * A seed that fails is a finding: it is fixed and kept below as its own test.
+ * random: fast, slow (up to 40 s), never, 500, a 403, the passkey step-up, held, a file that does not check, an install fact that is not
+ * there yet, a write that lands 8 to 40 s late, a write that never answers, a write whose answer is lost, a file that really changes
+ * under a real etag (a write against an old etag is refused, 409). A person's steps are random too: pick, Next, Back, Try again, Decide
+ * later, tick or untick a tool on the agents page, wait. Fixed seeds, the page's fake clock. After EVERY step:
+ *   a) within 10 s of fake time there is an enabled way on (a choice, Next, Decide later, Go on, Try again) or the page left;
+ *   b) the step is recorded `done` only if every covered tool's file really has the last pick in effect (Back after a pick that did not
+ *      take records later, so the record follows the machine);
+ *   c) no line says "within limits" for a tool whose mode in effect is not auto, nor "acts without asking" for one that is not skip,
+ *      once its last read has landed (a file a late write changed after its last read is not judged); nothing is said while it reads;
+ *   d) nothing is written that was not the last pick at the press of Next, and only to a tool that is ticked.
+ * A seed that fails is a finding: it is fixed and kept as its own test. By hand: WALK_SEEDS=101-120 WALK_STEPS=1000.
  */
 describe('Permissions: a random walk keeps four rules', () => {
   const CL = { key: 'claude-code', label: 'Claude Code', install: { found: true as const, version: '2.1.0' } };
   const CX = { key: 'codex', label: 'Codex', install: { found: true as const, version: '1.0.0' } };
   const PATH = { 'claude-code': 'harness-claude-code.yaml', codex: 'harness-codex.yaml' } as const;
+  const KEYS = ['claude-code', 'codex'] as const;
+  const LABEL = { 'claude-code': 'Claude Code', codex: 'Codex' } as const;
 
   /** A small seeded generator, so a failing walk can be replayed from its seed. */
   const generator = (seed: number): (() => number) => {
@@ -2839,28 +2972,54 @@ describe('Permissions: a random walk keeps four rules', () => {
   interface WorldFile {
     mode: 'auto' | 'skip';
     pending: boolean;
+    /** Changes whenever the file changes: what a read hands out as its etag and a write must hand back. */
+    etag: number;
+    /** The file was changed by someone else since it was last read (nothing here could have seen it): not judged until read. */
+    outside: boolean;
   }
 
   const walk = async (seed: number, steps: number, agents = true): Promise<string[]> => {
     const rnd = generator(seed);
     const world: Record<string, WorldFile> = {
-      [PATH['claude-code']]: { mode: 'skip', pending: false },
-      [PATH.codex]: { mode: 'skip', pending: false },
+      [PATH['claude-code']]: { mode: 'skip', pending: false, etag: 1, outside: false },
+      [PATH.codex]: { mode: 'skip', pending: false, etag: 1, outside: false },
     };
     const found: string[] = [];
     const say = (text: string): number => found.push(`seed ${seed}: ${text}`);
     /** The pick that was ticked at the last press of Next (d, b). */
     const press = { pick: null as 'auto' | 'skip' | null };
-    const slow = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 100 + Math.floor(rnd() * 3900)));
+    /** The tools ticked on the agents page now (both by default). */
+    let ticked = new Set<string>(KEYS);
+    const slow = (min = 100, span = 3900): Promise<void> =>
+      new Promise(resolve => setTimeout(resolve, min + Math.floor(rnd() * span)));
     const fail = (status: number, code: string, message: string): Error =>
       Object.assign(new Error(message), { status, code });
+    const fileAt = (path: string): WorldFile => world[path] as WorldFile;
+    /** Writes that will answer (one that never answers is not counted: it never lands). */
+    let inflight = 0;
+    /** What the last recorded done was for. */
+    let doneFor: 'auto' | 'skip' | null = null;
+    let doneTools = new Set<string>();
+
+    /** A write lands (or is refused for an old etag) at the moment it reaches the file. */
+    const land = (path: string, mode: 'auto' | 'skip', sentEtag: string, held: boolean): void => {
+      const file = fileAt(path);
+      if (sentEtag !== `e${file.etag}`) throw fail(409, 'conflict', 'The file changed since it was read.');
+      file.etag += 1;
+      if (held) file.pending = true;
+      else {
+        file.mode = mode;
+        file.pending = false;
+      }
+    };
 
     const chaos = async (route: string, request: unknown): Promise<unknown> => {
       const roll = rnd();
       if (route === 'GET /v1/onboarding') {
-        if (roll < 0.05) return new Promise(() => undefined);
-        if (roll < 0.12) throw new Error('The daemon answered 500.');
-        if (roll < 0.22) await slow();
+        if (roll < 0.04) return new Promise(() => undefined);
+        if (roll < 0.1) throw new Error('The daemon answered 500.');
+        if (roll < 0.2) await slow();
+        if (roll > 0.97) await slow(25_000, 15_000);
         return roll > 0.9
           ? [
               { key: 'claude-code', label: 'Claude Code' },
@@ -2870,39 +3029,50 @@ describe('Permissions: a random walk keeps four rules', () => {
       }
       if (route === 'GET /v1/config/file') {
         const path = (request as { query: { path: string } }).query.path;
-        const file = world[path] as WorldFile;
-        if (roll < 0.04) return new Promise(() => undefined);
-        if (roll < 0.1) throw new Error('The daemon answered 500.');
-        if (roll < 0.25) await slow();
-        const text = `permissionMode: ${file.mode}\n`;
-        const body = { text, etag: 'e', absolutePath: `/fy/config/${path}` };
+        const file = fileAt(path);
+        if (roll < 0.03) return new Promise(() => undefined);
+        if (roll < 0.08) throw new Error('The daemon answered 500.');
+        if (roll < 0.22) await slow();
+        if (roll > 0.97) await slow(25_000, 15_000);
+        // The read says what the file is at the moment it answers.
+        file.outside = false;
+        const body = {
+          text: `permissionMode: ${file.mode}\n`,
+          etag: `e${file.etag}`,
+          absolutePath: `/fy/config/${path}`,
+        };
         if (file.pending) return { ...body, state: 'pending' };
-        return roll > 0.94 ? { ...body, state: 'invalid' } : body;
+        return roll > 0.94 && roll <= 0.97 ? { ...body, state: 'invalid' } : body;
       }
-      const body = (request as { body: { path: string; text: string } }).body;
+      const body = (request as { body: { path: string; text: string; etag: string } }).body;
       const mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
-      // d) only the pick that was ticked when Next was pressed is ever written.
-      const ticked = (view?.container.querySelector<HTMLInputElement>('[data-permissions-defaults] input:checked')
-        ?.value ?? null) as string | null;
-      if (ticked !== null && ticked !== mode)
-        say(`wrote ${mode} to ${body.path} while ${ticked} is ticked on the page`);
+      // d) only the pick that was ticked when Next was pressed is ever written, and only to a tool that is ticked.
+      const on = (view?.container.querySelector<HTMLInputElement>('[data-permissions-defaults] input:checked')?.value ??
+        null) as string | null;
+      if (on !== null && on !== mode) say(`wrote ${mode} to ${body.path} while ${on} is ticked on the page`);
       if (press.pick === null || mode !== press.pick)
         say(`wrote ${mode} to ${body.path} but the pick at Next was ${press.pick}`);
-      if (roll < 0.08) throw fail(500, 'internal', 'The daemon answered 500.');
-      if (roll < 0.14) throw fail(403, 'forbidden', 'The daemon answered 403.');
-      if (roll < 0.2) throw fail(403, STEP_UP_REFUSAL_CODE, 'The daemon answered 403.');
-      if (roll < 0.3) await slow();
-      const file = world[body.path] as WorldFile;
-      if (roll >= 0.3 && roll < 0.45) {
-        // held: the owner has to confirm it; the file in effect stays as it was
-        file.pending = true;
-        return { outcome: 'pending' };
+      const tool = KEYS.find(key => PATH[key] === body.path);
+      if (tool === undefined || !ticked.has(tool)) say(`wrote to ${body.path} but that tool is not ticked`);
+      if (roll < 0.07) throw fail(500, 'internal', 'The daemon answered 500.');
+      if (roll < 0.12) throw fail(403, 'forbidden', 'The daemon answered 403.');
+      if (roll < 0.17) throw fail(403, STEP_UP_REFUSAL_CODE, 'The daemon answered 403.');
+      if (roll >= 0.37 && roll < 0.41) return new Promise(() => undefined); // never answers, never lands
+      inflight += 1;
+      try {
+        if (roll < 0.27) await slow();
+        else if (roll < 0.37) await slow(8_000, 32_000); // lands 8 to 40 s late
+        if (roll >= 0.41 && roll < 0.51) {
+          land(body.path, mode, body.etag, true);
+          return { outcome: 'pending' };
+        }
+        land(body.path, mode, body.etag, false);
+        // a lost answer: the write landed and the call broke off with no answer from the machine
+        if (roll > 0.95) throw new Error('The connection was lost.');
+        return { outcome: 'applied' };
+      } finally {
+        inflight -= 1;
       }
-      file.mode = mode;
-      file.pending = false;
-      // a lost answer: the write landed and the answer did not
-      if (roll > 0.95) throw fail(500, 'internal', 'The daemon answered 500.');
-      return { outcome: 'applied' };
     };
 
     const base = fakeDaemon(A, 'Studio');
@@ -2941,18 +3111,46 @@ describe('Permissions: a random walk keeps four rules', () => {
       pageKey() !== 'onboarding.permissions' ||
       enabled(q<HTMLButtonElement>('[data-step-next]')) ||
       q('[data-permissions-decide-later]') !== null ||
+      q('[data-permissions-pass-over]') !== null ||
       q('[data-flow-decide-later]') !== null ||
       q('[data-flow-skip]') !== null ||
       q('[data-permissions-retry]') !== null ||
       [...(view?.container.querySelectorAll<HTMLInputElement>('[data-permissions-defaults] input') ?? [])].some(
         input => !input.disabled,
       );
-    const actions = ['pick-auto', 'pick-skip', 'next', 'next', 'back', 'retry', 'later', 'wait'] as const;
+    const actions = [
+      'pick-auto',
+      'pick-skip',
+      'next',
+      'next',
+      'next',
+      'back',
+      'back',
+      'retry',
+      'later',
+      'wait',
+      'tick-claude-code',
+      'tick-codex',
+    ] as const;
+    const readTicked = (): void => {
+      // Only once the list has been drawn (before that the default pick, both tools, stands).
+      if (pageKey() === 'onboarding.agents' && q('[data-choice]') !== null)
+        ticked = new Set(KEYS.filter(key => q<HTMLInputElement>(`[data-choice="${key}"] input`)?.checked === true));
+    };
+    readTicked();
     let recorded = 0;
     let wasOn = true;
 
     for (let n = 0; n < steps; n += 1) {
+      readTicked();
       const action = actions[Math.floor(rnd() * actions.length)] as (typeof actions)[number];
+      // A file really changes under the machine's feet (only where no page of ours speaks about it: the agents page).
+      if (pageKey() === 'onboarding.agents' && rnd() < 0.08) {
+        const file = fileAt(PATH[KEYS[Math.floor(rnd() * 2)] as (typeof KEYS)[number]]);
+        file.mode = file.mode === 'auto' ? 'skip' : 'auto';
+        file.etag += 1;
+        file.outside = true;
+      }
       if (action === 'pick-auto' || action === 'pick-skip') {
         const input = q<HTMLInputElement>(`[data-permissions-defaults] input[value="${action.slice(5)}"]`);
         if (enabled(input)) await press_(input as HTMLInputElement);
@@ -2971,53 +3169,83 @@ describe('Permissions: a random walk keeps four rules', () => {
       } else if (action === 'later') {
         const button =
           q<HTMLButtonElement>('[data-permissions-decide-later]') ??
+          q<HTMLButtonElement>('[data-permissions-pass-over]') ??
           q<HTMLButtonElement>('[data-flow-decide-later]') ??
           q<HTMLButtonElement>('[data-flow-skip]');
         if (button !== null) await press_(button);
+      } else if (action === 'tick-claude-code' || action === 'tick-codex') {
+        const input = q<HTMLInputElement>(`[data-choice="${action.slice(5)}"] input`);
+        if (pageKey() === 'onboarding.agents' && enabled(input)) await press_(input as HTMLInputElement);
       }
-      const waited = action === 'wait' || rnd() < 0.3 ? 10_000 : 30 + Math.floor(rnd() * 600);
+      readTicked();
+      if (process.env.WALK_TRACE !== undefined && n >= Number(process.env.WALK_TRACE))
+        console.log(
+          `[${seed}] step ${n} ${action} page=${pageKey()} ticked=${[...ticked]} pick=${press.pick} files=${KEYS.map(k => fileAt(PATH[k]).mode + (fileAt(PATH[k]).pending ? '*' : '')).join(',')} states=${states().join(',')}`,
+        );
+      const waited = action === 'wait' || rnd() < 0.25 ? 10_000 : rnd() < 0.15 ? 45_000 : 30 + Math.floor(rnd() * 600);
       await later(waited);
 
       // a) a way on within 10 s of fake time
+      if (waited >= 10_000 && !wayOn() && process.env.WALK_DUMP !== undefined)
+        require('node:fs').writeFileSync(process.env.WALK_DUMP, q('[data-flow-page]')?.outerHTML ?? '');
       if (waited >= 10_000 && !wayOn())
         say(
-          `step ${n} (${action}): no way on after 10 s on ${pageKey()}: ${(q('[data-flow-page]')?.textContent ?? '').slice(380, 1400)} | next disabled=${q<HTMLButtonElement>('[data-step-next]')?.disabled}`,
+          `step ${n} (${action}): no way on after ${waited} ms on ${pageKey()}: ${(q('[data-flow-page]')?.innerHTML ?? '').slice(400, 1500)} | next disabled=${q<HTMLButtonElement>('[data-step-next]')?.disabled}`,
         );
-      // b) done only with every covered tool's file in effect with the last pick
+      // b) done only with every covered tool's file in effect with the last pick; Back after a pick that did not take records later
       const now = states();
       const left = wasOn && pageKey() !== 'onboarding.permissions';
       wasOn = pageKey() === 'onboarding.permissions';
       if ((now.length > recorded || left) && now.at(-1) === 'done') {
-        for (const path of Object.values(PATH)) {
-          const file = world[path] as WorldFile;
-          if (file.pending || file.mode !== press.pick)
+        // (a second done is not written again, so a page left on a success is what says the record now stands for this pick)
+        doneFor = press.pick;
+        doneTools = new Set(ticked);
+        for (const key of KEYS.filter(each => ticked.has(each))) {
+          const file = fileAt(PATH[key]);
+          // (a file changed outside after its last read is not judged: nothing here could have seen it)
+          if (!file.outside && (file.pending || file.mode !== press.pick))
             say(
-              `step ${n}: recorded done but ${path} is ${file.mode}${file.pending ? ' (waiting)' : ''}, last pick ${press.pick}`,
+              `step ${n}: recorded done but ${PATH[key]} is ${file.mode}${file.pending ? ' (waiting)' : ''}, last pick ${press.pick}`,
             );
         }
       }
-      // e) both tools are always listed here, so the question is never passed over as "no tools"
-      if (now.includes('skipped')) say(`step ${n}: recorded skipped with two tools that have a mode`);
+      // b2) a record of done stays true while nobody is changing the files: a write that landed after it (late) must not undo it
+      if (now.at(-1) === 'done' && inflight === 0 && pageKey() !== 'onboarding.permissions')
+        for (const key of KEYS.filter(each => doneTools.has(each))) {
+          const file = fileAt(PATH[key]);
+          if (!file.outside && (file.pending || file.mode !== doneFor))
+            say(
+              `step ${n}: the record says done for ${doneFor} but ${PATH[key]} is ${file.mode}${file.pending ? ' (waiting)' : ''}`,
+            );
+        }
+      // e) two tools that have a mode are ticked, so the question is never passed over as "no tools"
+      if (ticked.size > 0 && now.includes('skipped'))
+        say(`step ${n}: recorded skipped with ${ticked.size} tool(s) ticked`);
       recorded = now.length;
-      // c) no old or wrong "within limits"; nothing said while it reads
+      // c) no old or wrong line, in either direction; nothing said while it reads
       if (q('[data-permissions-checking]') !== null && q('[data-permissions-tool]') !== null)
         say(`step ${n}: tool lines drawn while checking`);
+      const wrong = (text: string, file: WorldFile): boolean =>
+        !file.outside &&
+        inflight === 0 &&
+        ((text.includes('within limits') && (file.mode !== 'auto' || file.pending)) ||
+          (text.includes('acts without asking') && (file.mode !== 'skip' || file.pending)));
       for (const line of view?.container.querySelectorAll('[data-permissions-tool]') ?? []) {
         const key = line.getAttribute('data-permissions-tool') as keyof typeof PATH;
-        const file = world[PATH[key]] as WorldFile;
-        if ((line.textContent ?? '').includes('within limits') && (file.mode !== 'auto' || file.pending))
+        const file = fileAt(PATH[key]);
+        if (wrong(line.textContent ?? '', file))
           say(
-            `step ${n}: says within limits for ${key} but its file is ${file.mode}${file.pending ? ' (waiting)' : ''}`,
+            `step ${n}: line for ${key} says "${line.textContent}" but its file is ${file.mode}${file.pending ? ' (waiting)' : ''}`,
           );
       }
       const rowText = q('[data-defaults-row="onboarding.permissions"] .fy-end__note')?.textContent ?? '';
-      for (const [key, label] of [
-        ['claude-code', 'Claude Code'],
-        ['codex', 'Codex'],
-      ] as const) {
-        const file = world[PATH[key]] as WorldFile;
-        if (rowText.includes(`${label} stays within limits`) && (file.mode !== 'auto' || file.pending))
-          say(`step ${n}: the closing row says ${label} stays within limits but its file is ${file.mode}`);
+      for (const key of KEYS) {
+        const file = fileAt(PATH[key]);
+        for (const claim of [`${LABEL[key]} stays within limits`, `${LABEL[key]} acts without asking`])
+          if (rowText.includes(claim) && wrong(claim, file))
+            say(
+              `step ${n}: the closing row says "${claim}" but its file is ${file.mode}${file.pending ? ' (waiting)' : ''}`,
+            );
       }
       if (found.length > 0) break;
     }
@@ -3025,15 +3253,20 @@ describe('Permissions: a random walk keeps four rules', () => {
   };
   const press_ = (el: HTMLElement): Promise<void> => interact(() => el.click());
 
-  for (const seed of [4, 5]) {
-    it(`seed ${seed}: starting at Permissions (no pick made before), 150 random steps keep the four rules`, async () => {
-      expect(await walk(seed, 150, false)).toEqual([]);
+  const range = (text: string): number[] => {
+    const [from, to] = text.split('-').map(Number) as [number, number | undefined];
+    return Array.from({ length: (to ?? from) - from + 1 }, (_, index) => from + index);
+  };
+  const SEEDS = process.env.WALK_SEEDS === undefined ? [1, 2, 3] : range(process.env.WALK_SEEDS);
+  const STEPS = process.env.WALK_STEPS === undefined ? 150 : Number(process.env.WALK_STEPS);
+  for (const seed of SEEDS) {
+    it(`seed ${seed}: ${STEPS} random steps keep the four rules`, async () => {
+      expect(await walk(seed, STEPS)).toEqual([]);
     });
   }
-
-  for (const seed of [1, 2, 3]) {
-    it(`seed ${seed}: 150 random steps keep the four rules`, async () => {
-      expect(await walk(seed, 150)).toEqual([]);
+  for (const seed of process.env.WALK_SEEDS === undefined ? [4, 5] : []) {
+    it(`seed ${seed}: starting at Permissions (no pick made before), ${STEPS} random steps keep the four rules`, async () => {
+      expect(await walk(seed, STEPS, false)).toEqual([]);
     });
   }
 });

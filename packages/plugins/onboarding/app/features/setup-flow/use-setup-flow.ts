@@ -457,9 +457,21 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     [current, pages, answered, done],
   );
   const back = useCallback(
-    (key: string, visit: number): void =>
-      setRun(state => (state.at === key && state.visit === visit ? retreat(state) : state)),
-    [],
+    (key: string, visit: number): void => {
+      // A step whose record is what is in effect: an earlier done whose answer the page no longer holds (a new pick did not take)
+      // is recorded later, so the record follows the machine and not the first answer.
+      const here = pages.find(candidate => candidate.key === key);
+      if (
+        here !== undefined &&
+        current(key, visit) &&
+        lastAnswerWins(key) &&
+        answeredNow.current.get(key) === 'done' &&
+        memory.current.get(here.plugin)?.permissionAnswer === undefined
+      )
+        answer(here, 'later');
+      setRun(state => (state.at === key && state.visit === visit ? retreat(state) : state));
+    },
+    [answer, current, pages],
   );
   const retryStep = useCallback(
     (key: string): void => {
