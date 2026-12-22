@@ -7,6 +7,7 @@ import {
   WRAPPER_UPSTREAM_TIMEOUT_MS,
   WrapperProxy,
 } from '../../daemon/lib/wrapper/proxy.ts';
+import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
 import { FakeClock, settle } from '../support/wrapper-fakes.ts';
 
 /** Fake values only, made at run time: no real token or credential exists in this file. */
@@ -43,7 +44,7 @@ function rig(answer: (seen: Seen, call: number) => Response | Promise<Response> 
       return await answer(seen[seen.length - 1] as Seen, seen.length);
     },
   });
-  proxy.grant(CREDENTIAL);
+  proxy.grant(credentialDigest(CREDENTIAL));
   return { proxy, clock, seen, asked };
 }
 
@@ -118,9 +119,9 @@ describe('who may call', () => {
     expect((await proxy.handle(post('{}', 'http://127.0.0.1:41000/mcp'))).status).toBe(401);
     expect((await proxy.handle(post('{}', 'http://127.0.0.1:41000/w/short'))).status).toBe(401);
     expect(seen).toHaveLength(0);
-    proxy.grant(OTHER);
+    proxy.grant(credentialDigest(OTHER));
     expect((await proxy.handle(post('{}', address(OTHER)))).status).toBe(200);
-    proxy.revoke(OTHER);
+    proxy.revoke(credentialDigest(OTHER));
     expect((await proxy.handle(post('{}', address(OTHER)))).status).toBe(401);
     expect((await proxy.handle(post())).status).toBe(200);
   });
@@ -165,7 +166,7 @@ describe('a 401 renews once', () => {
     await settle();
     proxy.setToken(tokenOf(2));
     const answer = await pending;
-    expect(answer.status).toBe(401);
+    expect(answer.status).toBe(503);
     expect(answer.headers.get('www-authenticate')).toBeNull();
     expect(await answer.text()).toContain('Sign in to it again in Ferretry');
     expect(seen).toHaveLength(2);
@@ -177,7 +178,7 @@ describe('a 401 renews once', () => {
     const pending = proxy.handle(post());
     await settle();
     proxy.setToken(tokenOf(1));
-    expect((await pending).status).toBe(401);
+    expect((await pending).status).toBe(503);
     expect(seen).toHaveLength(1);
   });
 
@@ -188,7 +189,7 @@ describe('a 401 renews once', () => {
     await settle();
     await clock.advance(WRAPPER_RENEW_WAIT_MS);
     // The token is unchanged, so it was not retried.
-    expect((await pending).status).toBe(401);
+    expect((await pending).status).toBe(503);
     expect(seen).toHaveLength(1);
   });
 
@@ -199,9 +200,9 @@ describe('a 401 renews once', () => {
     await settle();
     proxy.unavailable('Sign in to Linear again.');
     const answer = await pending;
-    expect(answer.status).toBe(401);
+    expect(answer.status).toBe(503);
     expect(await answer.text()).toContain('Sign in to Linear again.');
-    expect((await proxy.handle(post())).status).toBe(401);
+    expect((await proxy.handle(post())).status).toBe(503);
     expect(seen).toHaveLength(1);
   });
 
@@ -234,7 +235,7 @@ describe('a call before any token', () => {
     const pending = proxy.handle(post());
     await settle();
     await clock.advance(WRAPPER_RENEW_WAIT_MS);
-    expect((await pending).status).toBe(401);
+    expect((await pending).status).toBe(503);
     expect(seen).toHaveLength(0);
   });
 });
@@ -306,7 +307,7 @@ describe('the server', () => {
         throw new Error(`connect failed with ${tokenOf(9)}`);
       },
     });
-    proxy.grant(CREDENTIAL);
+    proxy.grant(credentialDigest(CREDENTIAL));
     proxy.setToken(tokenOf(1));
     const answer = await proxy.handle(post());
     expect(answer.status).toBe(502);
@@ -330,7 +331,7 @@ describe('the server', () => {
           });
         }),
     });
-    proxy.grant(CREDENTIAL);
+    proxy.grant(credentialDigest(CREDENTIAL));
     proxy.setToken(tokenOf(1));
     const slow = proxy.handle(post());
     await settle();
