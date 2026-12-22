@@ -226,21 +226,27 @@ describe('a draft follows the file on disk', () => {
   });
 
   it('a question that never ends does not stop the asking: another draft, another pairing, or a stopped question are asked again', async () => {
+    // Every held question is let go at the end and its outcome taken: a question left out would fail on its deadline in a later test.
+    const out: Promise<unknown>[] = [];
+    const releases: (() => void)[] = [];
+    const ask = (registry: DraftRegistry, signal?: AbortSignal): void => {
+      out.push(registry.follow('a.ts', signal).catch(() => undefined));
+    };
     // The page was hidden (its question is stopped), then came back.
     const t = setup({ content: THEIRS, version: V2 });
-    t.hold();
+    releases.push(t.hold());
     const stopped = new AbortController();
-    void t.registry.follow('a.ts', stopped.signal);
+    ask(t.registry, stopped.signal);
     await new Promise(resolve => setTimeout(resolve, 20));
     stopped.abort();
-    void t.registry.follow('a.ts', new AbortController().signal);
+    ask(t.registry, new AbortController().signal);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(t.reads()).toHaveLength(2);
     // The device was paired again: the new client is asked.
     const paired = setup({ content: THEIRS, version: V2 });
-    paired.hold();
+    releases.push(paired.hold());
     paired.registry.adopt(paired.scope);
-    void paired.registry.follow('a.ts');
+    ask(paired.registry);
     await new Promise(resolve => setTimeout(resolve, 20));
     paired.registry.adopt(
       scopeOf(fsClient(() => ({ files: { 'a.ts': { path: 'a.ts', content: THEIRS, version: V2 } } }))),
@@ -249,14 +255,16 @@ describe('a draft follows the file on disk', () => {
     expect(paired.registry.get('a.ts')).toMatchObject({ version: V2 });
     // Discard, then Edit again: the new draft is asked.
     const again = setup({ content: THEIRS, version: V2 });
-    again.hold();
-    void again.registry.follow('a.ts');
+    releases.push(again.hold());
+    ask(again.registry);
     await new Promise(resolve => setTimeout(resolve, 20));
     again.registry.drop('a.ts');
     again.registry.begin(again.scope, 'a.ts', BASE, V1);
-    void again.registry.follow('a.ts');
+    ask(again.registry);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(again.reads()).toHaveLength(2);
+    for (const release of releases) release();
+    await Promise.all(out);
   });
 
   it('a question still out is not asked again for the same draft', async () => {
