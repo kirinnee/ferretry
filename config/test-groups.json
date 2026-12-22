@@ -12,22 +12,13 @@
       "prefixes": ["packages/core/kernel/tests/unit/host-config/"]
     },
     {
-      "name": "voice-stream",
-      "job": "a",
-      "prefixes": [
-        "packages/plugins/voice/tests/unit/daemon/stream-session.test.ts",
-        "packages/plugins/voice/tests/unit/daemon/stream-stop-never-lost.test.ts",
-        "packages/plugins/voice/tests/unit/daemon/stream-reply.test.ts"
-      ]
-    },
-    {
       "name": "voice-daemon",
-      "job": "a",
+      "job": "b",
       "prefixes": ["packages/plugins/voice/tests/unit/daemon/"]
     },
     {
       "name": "voice-app",
-      "job": "b",
+      "job": "a",
       "prefixes": ["packages/plugins/voice/"]
     },
     {
@@ -40,7 +31,7 @@
     },
     {
       "name": "kernel",
-      "job": "a",
+      "job": "b",
       "prefixes": ["packages/core/kernel/"]
     },
     {
@@ -63,7 +54,7 @@
     },
     {
       "name": "ferrets",
-      "job": "b",
+      "job": "a",
       "prefixes": ["packages/core/ferrets/"]
     },
     {
@@ -73,7 +64,7 @@
     },
     {
       "name": "everything-else-core-a-l",
-      "job": "b",
+      "job": "a",
       "prefixes": [
         "packages/core/",
         "packages/cli/",

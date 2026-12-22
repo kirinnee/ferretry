@@ -18,7 +18,7 @@
  * real run's reports (the `integration-parts` artifact or a server run's JUnit) when a batch of slow files lands. A file with
  * no row weighs the tier's mean row, so a new file is counted rather than free.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { ownersOf, type TestGroup } from './test-group-owners.ts';
 
 /** The most seconds of measured test time one group may hold: 13 minutes, the bound a 20-minute run leaves it. */
@@ -43,9 +43,22 @@ export const normalize = (file: string, cwd = process.cwd()): string => {
   return out;
 };
 
-/** Seconds per test file from one JUnit report: the sum of its `<testcase time>` values, keyed by the case's `file`. */
-export const junitSeconds = (xml: string, cwd = process.cwd()): Map<string, number> => {
+/** Does this file run its tests at the same time (`test.concurrent`, `it.concurrent`, `describe.concurrent`)? Then its WALL time is not the sum. */
+export const runsConcurrently = (file: string): boolean =>
+  existsSync(file) && /\b(?:test|it|describe)\.concurrent\b/u.test(readFileSync(file, 'utf8'));
+
+/**
+ * Seconds per test file from one JUnit report: the sum of its `<testcase time>` values, keyed by the case's `file`. A file that runs
+ * its tests CONCURRENTLY (release-guards*.test.ts: 850 s of cases, ~75 s of wall) counts its LONGEST case instead, the time its tests
+ * overlap into: the gate and the group balance judge wall time, not the sum of overlapping times (CI practice run 50965651651).
+ */
+export const junitSeconds = (
+  xml: string,
+  cwd = process.cwd(),
+  concurrent: (file: string) => boolean = runsConcurrently,
+): Map<string, number> => {
   const out = new Map<string, number>();
+  const longest = new Map<string, number>();
   for (const match of xml.matchAll(/<testcase\b([^>]*?)\/?>/g)) {
     const attrs = Object.fromEntries(
       [...(match[1] ?? '').matchAll(/([a-z]+)="([^"]*)"/g)].map(attr => [attr[1] ?? '', decode(attr[2] ?? '')]),
@@ -54,7 +67,9 @@ export const junitSeconds = (xml: string, cwd = process.cwd()): Map<string, numb
     if (!attrs.file || !Number.isFinite(seconds)) continue;
     const file = normalize(attrs.file, cwd);
     out.set(file, (out.get(file) ?? 0) + seconds);
+    longest.set(file, Math.max(longest.get(file) ?? 0, seconds));
   }
+  for (const file of out.keys()) if (concurrent(file)) out.set(file, longest.get(file) ?? 0);
   return out;
 };
 
