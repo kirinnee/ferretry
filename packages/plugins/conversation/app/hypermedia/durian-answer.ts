@@ -11,7 +11,7 @@ import { readMessage } from './parse-message.ts';
  */
 export function answer(request: ReadRequest, read: typeof readMessage = readMessage): WorkerMessage {
   try {
-    const result = read(request.source, request.idPrefix, request.arriving);
+    const result = read(request.source, request.idPrefix, request.arriving, undefined, request.file === true);
     return result === null
       ? { kind: 'text', id: request.id }
       : { kind: 'read', id: request.id, doc: result.doc, drawable: [...result.drawable] };

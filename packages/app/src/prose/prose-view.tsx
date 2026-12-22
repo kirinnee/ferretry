@@ -32,6 +32,12 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * that view loads or where it may not draw, shows none, and a task's Terms table lists every term either way.
    */
   readonly terms?: readonly ProseTerm[];
+  /**
+   * The text is a FILE's, named by this key (`file:<path>`, with `:masked` for a masked file): Conversation's view reads it without the
+   * pre-parse limits of a chat message, says why a file over the cap is plain, and keeps the last drawing of the SAME key while a rewrite
+   * is read (a ferret changing the file does not flash it). Another key starts fresh. Absent: a message or a Work text, as before.
+   */
+  readonly fileKey?: string;
 };
 
 /** One term of a task's glossary: the words, and what they mean. */

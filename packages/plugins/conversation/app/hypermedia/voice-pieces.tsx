@@ -12,6 +12,8 @@ interface PieceProps {
   readonly terms?: readonly ProseTerm[];
   /** Plugins of this machine may change how the prose is drawn (a finished message; see `HypermediaProseProps`). */
   readonly plugins?: PostProcessingTarget;
+  /** The text is a file's (see `HypermediaProseProps`). */
+  readonly fileKey?: string;
 }
 
 /**

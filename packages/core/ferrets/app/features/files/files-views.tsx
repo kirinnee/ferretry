@@ -439,6 +439,8 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
   const content = file.content ?? '';
   const lang = langFromPath(path);
   const renderedMarkdown = isMarkdownPath(path) && selection === undefined;
+  // The drawing a rewrite of THIS file keeps while it is read: another file, or this one once masked, starts fresh.
+  const fileKey = `file:${path}${file.redacted ? ':masked' : ''}`;
   const richKind = richFileKind(path);
   // `file.binary || content` is what stops a rich preview from swallowing the
   // empty-file answer: a PDF legitimately arrives with no text, an actually
@@ -488,7 +490,7 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
       <>
         {maskedNote}
         <div className="kt-fs-md">
-          <WorkProse text={file.redacted ? inertMasks(content) : content} docKey={`file:${path}`} />
+          <WorkProse text={file.redacted ? inertMasks(content) : content} docKey={fileKey} fileKey={fileKey} />
         </div>
       </>
     );

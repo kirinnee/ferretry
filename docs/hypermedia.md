@@ -417,12 +417,23 @@ the board has no renderer of its own. The engine arrives the way it does for the
 shell's Markdown is drawn until it loads). Four rules keep a Work surface from being a second chat:
 
 - **A Markdown file in the Files tab is a Work text too** (owner ask 2026-12-22). Every `.md`, `.mdx` and `.markdown` file is drawn by `WorkProse`
-  (`docKey` `file:<path>`), the same grammar and proof before a link as the chat, with no door, so a `fy-render` fence in a file is code. A file with
-  private values is drawn too, from the MASKED text the daemon sent, under the note "private values masked — this is not the file"; before it is read
-  every run of four or more `*` (a mask is at least eight) becomes U+2217, so a mask is never a rule, an emphasis or part of a link's words. The source
-  view (Raw, a line landing) shows the daemon's text as it came, stars included, and editing is unchanged. A text over 100,000 characters is never
-  parsed by the shell's stand-in while Durian loads (`STAND_IN_PARSE_LIMIT`; a 1 MiB file took 36 s on the page before): it is drawn as text, and
-  Durian's own 300,000-byte cap shows a larger one as text too. **Not measured:** a real browser's scroll on a ferret's change to a large file.
+  (`docKey` and `fileKey` `file:<path>`, `:masked` added for a masked file), the same grammar and proof before a link as the chat, with no door, so a
+  `fy-render` fence in a file is code. A file with private values is drawn too, from the MASKED text the daemon sent, under the note "private
+  values masked — this is not the file"; before it is read every run of four or more `*` (a mask is at least eight) becomes U+2217, so a mask is
+  never a rule, an emphasis or part of a link's words. The source view (Raw, a line landing) shows the daemon's text as it came, stars included, and
+  editing is unchanged. Four rules are a file's own (review of PR 4301):
+  - **The pre-parse limits do not apply to a file.** They guard a chat message; a file is read in the worker under its 500 ms budget and the
+    300,000-byte cap alone (a table of 22 links was enough to turn `CLAUDE.md` into raw text). The chat keeps them.
+  - **A file over the 300,000-byte cap says why it is plain**, in one line: "Too large to format. Shown as text."
+  - **A rewrite of the same file keeps its last drawing until the new one is read** (`fileKey`, `durian-reader.ts`): a ferret changing the open
+    file does not flash it to raw text or lose a step the reader opened. Another file, and the same file once it is masked or unmasked, is
+    another key and starts fresh, at once. A chat message and a Work text are unchanged.
+  - **A text over 100,000 characters is never parsed on the page** while Durian loads (`STAND_IN_PARSE_LIMIT`; a 1 MiB file took 36 s before): the
+    stand-in is the text as it is.
+    **Not measured:** Safari and a real phone; landing on a line.
+- **An unknown `:::name` block keeps its words, everywhere Durian draws** (the chat too). Durian refuses a container it does not know (`:::note`,
+  `:::warning`: a documentation site's own) with an error block that hid the words. `holdFences` puts a backslash before its opening and closing line, so
+  the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` are untouched.
 - **No door, wherever it sits.** A fence that needs a door (`fy-render`, a chart, a diagram) stays code, because a Work
   surface lends none ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). `WorkProse` sets its OWN
   reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the
