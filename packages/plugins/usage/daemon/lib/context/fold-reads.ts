@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 import type { Result } from '@ferretry/std';
@@ -17,7 +18,7 @@ import { foldEvents } from './turn-fold.ts';
 export interface FoldStore {
   read(ferret: string): Promise<FerretFold | undefined>;
   /** `folded`: a page was folded into the fold since its last write (omitted: assume so), so only then is it weighed whole again. */
-  write(ferret: string, fold: FerretFold, folded?: boolean): Promise<void | boolean>;
+  write(ferret: string, fold: FerretFold, folded?: boolean): Promise<boolean | undefined>;
   remove?(ferret: string): void;
   pin?(ferret: string): () => void;
   /** The snapshot a store holds of this fold in the state `key` names, and where it keeps one it has been given. Optional: none held, each read makes its own. */
@@ -119,8 +120,24 @@ export class FoldReads {
   onInvalidated(listener: (ferret: string) => void): void {
     this.#invalidated.add(listener);
   }
-  /** How many times a page was folded into a fold: with its place in the file, it names the state a snapshot was made of. */
-  readonly #folded = new WeakMap<FerretFold, number>();
+  /**
+   * THE STATE OF A FOLD, by an id of its own (this reader's boot and a counter): every page folded makes a new state, and so does a
+   * fold made again from the same bytes (a fresh read, a restart, other prices). Never a count: two folds of one file are two states.
+   */
+  readonly #boot = randomUUID();
+  #states = 0;
+  readonly #state = new WeakMap<FerretFold, string>();
+  #stateOf(fold: FerretFold): string {
+    const known = this.#state.get(fold);
+    if (known !== undefined) return known;
+    return this.#newState(fold);
+  }
+  #newState(fold: FerretFold): string {
+    this.#states += 1;
+    const id = `${this.#boot}.${String(this.#states)}`;
+    this.#state.set(fold, id);
+    return id;
+  }
   constructor(private readonly deps: FoldReadsDeps) {}
 
   /**
@@ -129,7 +146,7 @@ export class FoldReads {
    */
   #snapshotOf(ferret: string, fold: FerretFold): FoldSnapshot {
     const key = JSON.stringify([
-      this.#folded.get(fold) ?? 0,
+      this.#stateOf(fold),
       fold.offset,
       fold.size,
       fold.launchesWhy,
@@ -175,7 +192,7 @@ export class FoldReads {
       fold.offset,
       fold.checkpoint,
       fold.attributedWith,
-      this.#folded.get(fold) ?? 0,
+      this.#stateOf(fold),
       generationKey(timeline),
     ]);
   }
@@ -337,7 +354,7 @@ export class FoldReads {
       fold.ownerCreatedAt = read.ownerCreatedAt;
       fold.incompleteUsage ||= read.incompleteUsage === true;
       fold.attributedWith = attributionOf(timeline);
-      if (read.events.length > 0) this.#folded.set(fold, (this.#folded.get(fold) ?? 0) + 1);
+      if (read.events.length > 0) this.#newState(fold);
       foldEvents(fold, read.events, catalog, timeline);
       const moved = read.end - read.from;
       budget.bytes -= moved;

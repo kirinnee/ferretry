@@ -10,10 +10,16 @@ import { err, ok, type Result } from '@ferretry/std';
 import { ContextAnalyzer } from '../../../daemon/lib/context/analyzer.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
+import { assembleContext } from '../../../daemon/lib/context/assemble.ts';
+import { fixedLoadOf } from '../../../daemon/lib/context/fixed-load.ts';
+import { estimatedFoldBytes, SNAPSHOT_LIMIT, weighFold } from '../../../daemon/lib/context/fold-cache.ts';
+import { emptyFold, snapshotFold, type TurnDraft } from '../../../daemon/lib/context/fold-state.ts';
 import type { FerretFold, FoldSnapshot } from '../../../daemon/lib/context/fold-state.ts';
 import { rollByLogin, rollWindows } from '../../../daemon/lib/context/rolling.ts';
 import { SessionSpendReader } from '../../../daemon/lib/context/session-spend.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
+import { recordRun } from '../../../daemon/lib/time/calls.ts';
+import { TimeCallsAnalyzer } from '../../../daemon/lib/time/calls-analyzer.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { emptyTime, finishedTime, foldTime } from '../../../daemon/lib/time/fold.ts';
 import { TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
@@ -40,7 +46,7 @@ class FrozenCache extends MemoryFoldCache {
 const NAMES = ['lead', 'a', 'b'] as const;
 
 /** Three ferrets whose transcripts are pages of events, a hundred bytes each; `append` is a ferret writing one more. */
-function rig() {
+function rig(stoppedHelper = false) {
   const files = new Map<string, { file: string; pages: ContextEvent[][] }>();
   let seconds = 0;
   const pageOf = (name: string): ContextEvent[] => {
@@ -55,13 +61,20 @@ function rig() {
     ];
   };
   for (const name of NAMES) files.set(name, { file: `f-${name}`, pages: [pageOf(name), pageOf(name)] });
+  const inputs = {
+    rates: CATALOG,
+    handed: new Map<string, number>(),
+    launch: undefined as unknown,
+    packs: [] as readonly never[],
+  };
   const ferrets: FerretSummary[] = NAMES.map(
     name =>
       ({
         id: name,
         name: `${name} name`,
         harness: 'claude-code',
-        state: 'working',
+        state: name === 'a' && stoppedHelper ? 'stopped' : 'working',
+        ...(name === 'a' && stoppedHelper ? { finishedAt: new Date(T0 + 500_000).toISOString() } : {}),
         createdAt: new Date(T0).toISOString(),
         stateAt: new Date(T0).toISOString(),
         ...(name === 'lead' ? {} : { parent: 'lead' }),
@@ -94,21 +107,27 @@ function rig() {
     events,
     get: async (ferret: FerretId) => ferrets.find(item => item.id === ferret),
     list: async () => ferrets,
-    rates: async () => CATALOG,
+    rates: async () => inputs.rates,
+    resultBytes: async (ferret: FerretId) => inputs.handed.get(ferret),
+    launchRecord: async () => inputs.launch as never,
+    packs: () => inputs.packs,
     nowMs: () => now,
     yieldToLoop: async () => undefined,
   };
   const store = new FrozenCache();
   const reads = new FoldReads({ ...deps, store, pageBytes: 100 });
   const context = new ContextAnalyzer({ ...deps, store }, reads);
-  const time = new TimeAnalyzer({ ...deps, costs: reads, cache: new TimeFoldCache() });
+  const timeCache = new TimeFoldCache();
+  const time = new TimeAnalyzer({ ...deps, costs: reads, cache: timeCache });
   const pack = new TimePackAnalyzer({ ...deps, analyzer: time });
   return {
     reads,
     context,
     time,
+    timeCache,
     pack,
     ferrets,
+    inputs,
     append: (name: string) => files.get(name)?.pages.push(pageOf(name)),
     ask: async (reach: (ferret: string) => boolean = () => true) =>
       await context.analyze('lead' as FerretId, 'pack', { fresh: false, mayRead: reach }),
@@ -254,8 +273,214 @@ test('a tag names the answer for one reach, rides only a whole answer, and a 304
   );
   expect((await partial(callOf('lead'))).headers.get('etag')).toBeUndefined();
   const pack = timePackHandler(
-    { analyze: (async () => ({ lanes: [{ status: 'partial' }] })) as never, tag: (async () => '"t3"') as never },
+    { analyze: (async () => ({ lanes: [] })) as never, tag: (async () => '"t3"') as never, whole: () => false },
     { mayTouch: () => true },
   );
   expect((await pack(callOf('lead'))).headers.get('etag')).toBeUndefined();
+  const wholeRoute = timePackHandler(
+    { analyze: (async () => ({ lanes: [] })) as never, tag: (async () => '"t4"') as never, whole: () => true },
+    { mayTouch: () => true },
+  );
+  expect((await wholeRoute(callOf('lead'))).headers.get('etag')).toBe('"t4"');
+});
+
+test('the tag differs when any ONE input of the answer changes', async () => {
+  const warm = async (r: ReturnType<typeof rig>, reach: (ferret: string) => boolean = () => true) => {
+    await r.ask(reach);
+    await r.pack.analyze('lead' as FerretId, reach);
+    return {
+      context: await r.context.tag('lead' as FerretId, 'pack', { fresh: false, mayRead: reach }),
+      pack: await r.pack.tag('lead' as FerretId, reach),
+    };
+  };
+  const base = await warm(rig());
+  expect(base.context).toBeDefined();
+  expect(base.pack).toBeDefined();
+  type Rig = ReturnType<typeof rig>;
+  const renamed = (r: Rig): void => {
+    r.ferrets[1] = { ...(r.ferrets[1] as FerretSummary), name: 'renamed' };
+  };
+  const repriced = (r: Rig): void => {
+    r.inputs.rates = CATALOG.map(rate => ({ ...rate, modelId: `${rate.modelId}!` }));
+  };
+  const launched = (r: Rig): void => {
+    r.inputs.launch = { at: new Date(T0).toISOString(), entries: [] };
+  };
+  const packed = (r: Rig): void => {
+    r.inputs.packs = [{ inPerTurn: 1 }] as never;
+  };
+  // [what changed, how, Pack's tag moves too (Context's always does)]
+  const changes: readonly [string, (r: Rig) => void, boolean][] = [
+    ['the prices', repriced, true],
+    ['a name', renamed, true],
+    ['what a helper handed back', r => void r.inputs.handed.set('a', 123), false],
+    ['the launch record', launched, false],
+    ['the comparison packs', packed, false],
+  ];
+  for (const [what, change, pack] of changes) {
+    const r = rig();
+    await warm(r);
+    change(r);
+    expect(await r.context.tag('lead' as FerretId, 'pack', { fresh: false, mayRead: () => true }), what).not.toBe(
+      base.context,
+    );
+    if (pack) expect(await r.pack.tag('lead' as FerretId, () => true), what).not.toBe(base.pack);
+  }
+  // The caller's reach: the same files, another set of ferrets, another tag, for Pack as for Context.
+  const narrow = await warm(rig(), (ferret: string) => ferret !== 'b');
+  expect(narrow.context).not.toBe(base.context);
+  expect(narrow.pack).not.toBe(base.pack);
+});
+
+test('a stopped helper whose time fold was dropped keeps the Pack tag: the kept lane stands for it', async () => {
+  const r = rig(true);
+  await r.pack.analyze('lead' as FerretId, () => true);
+  await r.pack.analyze('lead' as FerretId, () => true);
+  r.timeCache.remove('a');
+  expect(await r.pack.tag('lead' as FerretId, () => true)).toBeDefined();
+});
+
+test('a run that ends while Calls waits for the meter is not counted in the answer it is giving', async () => {
+  const fold = emptyTime();
+  foldTime(fold, [turn(0, 'started'), message(1, 'user', 50), usage(3)]);
+  fold.file = 'a1b2c3d4e5f60718293a4b';
+  const gate = Promise.withResolvers<void>();
+  const calls = new TimeCallsAnalyzer({
+    analyzer: { gated: async work => await work(), advance: async () => ({ fold, status: 'read', note: undefined }) },
+    get: async () => ({ id: 'a', state: 'stopped' }) as never,
+    meter: () => ({ rows: async () => await gate.promise.then(() => []) }) as never,
+    nowMs: () => T0,
+  });
+  const asked = calls.analyze('a' as FerretId);
+  await new Promise(resolve => setImmediate(resolve));
+  recordRun(fold.runs, { tool: 'Bash', group: 'tool', from: 0, ms: 50, failed: false, offset: 0, waiting: false });
+  gate.resolve();
+  expect((await asked).callsTotal).toBe(0);
+});
+
+const draft = (n: number, startAt: number, extra: Partial<TurnDraft> = {}): TurnDraft =>
+  ({
+    n,
+    startAt,
+    endAt: startAt + 10,
+    calls: 1,
+    inCache: 0,
+    inNew: 0,
+    out: 0,
+    costMicros: 5,
+    parts: { cached: 0, rebuilt: 0, fresh: 0, output: 0 },
+    unpricedCalls: 0,
+    costWhy: undefined,
+    priceReasons: {},
+    models: [],
+    lastModel: undefined,
+    ctxBefore: null,
+    ctxAfter: null,
+    window: null,
+    items: [],
+    messageBytes: 0,
+    miss: null,
+    compacted: false,
+    toolCalls: 0,
+    ...extra,
+  }) as TurnDraft;
+
+const answerOf = (turnsByFerret: Record<string, TurnDraft[]>) => {
+  const folded = Object.entries(turnsByFerret).map(([id, turns]) => {
+    const fold = {
+      ...snapshotFold(emptyFold()),
+      turns,
+      totals: { ...emptyFold().totals, turns: turns.length, calls: turns.length },
+    };
+    return {
+      fold,
+      member: {
+        id,
+        name: id,
+        harness: 'claude-code',
+        status: 'read',
+        turns: turns.length,
+        calls: turns.length,
+      } as never,
+    };
+  });
+  return assembleContext({
+    ferret: 'a' as FerretId,
+    scope: 'pack',
+    now: T0,
+    folded,
+    partial: null,
+    fixedLoad: fixedLoadOf({
+      ferret: 'a' as FerretId,
+      harness: 'claude-code',
+      fold: undefined,
+      status: 'read',
+      launch: undefined,
+      why: 'none',
+    }),
+    resultBytes: new Map(),
+    packs: [],
+  });
+};
+
+test('equal times keep their order in the newest 400 turns, and equal costs theirs in the costliest 25', () => {
+  const same = Array.from({ length: 250 }, (_, at) => draft(at + 1, T0));
+  const turns = answerOf({ a: same, b: same.map(item => ({ ...item })) }).turns;
+  expect(turns).toHaveLength(400);
+  expect([turns[0]?.ferret, turns[0]?.n, turns[399]?.ferret, turns[399]?.n]).toEqual(['a', 51, 'b', 250]);
+  const costly = Array.from({ length: 30 }, (_, at) => draft(at + 1, T0 + (30 - at) * 1_000));
+  const unpriced = draft(31, T0, { unpricedCalls: 1, costMicros: 999 });
+  const ranked = answerOf({ a: [...costly, unpriced] }).costliest.map(row => row.n);
+  expect(ranked).toEqual(Array.from({ length: 25 }, (_, at) => 30 - at));
+});
+
+test('the time fold a page finishes shares no cell with the one it was given', () => {
+  const fold = emptyTime();
+  foldTime(fold, [turn(0, 'started'), message(1, 'user', 50), call(2, 'c1', 'Bash', '/x'), usage(3)]);
+  const before = JSON.stringify(fold);
+  const first = finishedTime(fold, T0 + 60_000, true);
+  expect(JSON.stringify(fold)).toBe(before);
+  const sums = JSON.stringify([first.totals, [...first.breakdown]]);
+  foldTime(fold, [result(4, 'c1', 10)]);
+  finishedTime(fold, T0 + 120_000, true);
+  expect(JSON.stringify([first.totals, [...first.breakdown]])).toBe(sums);
+});
+
+test('snapshots count in the cache bytes and never push a fold out; no more than the newest 64 are kept', async () => {
+  const cache = new MemoryFoldCache();
+  const big = (): FerretFold => ({ ...emptyFold(), lastSettings: 'x'.repeat(1_000_000) });
+  const folds = Array.from({ length: 31 }, big);
+  for (const [at, fold] of folds.entries()) await cache.write(`f${String(at)}`, fold);
+  const snapshot = { ...snapshotFold(emptyFold()), firstContext: 1, windows: {} } as FoldSnapshot;
+  const heavy = {
+    ...snapshot,
+    tools: { x: { calls: 0, errors: 0, bytes: 0, note: 'y'.repeat(500_000) } },
+  } as unknown as FoldSnapshot;
+  for (const [at, fold] of folds.entries()) cache.keepSnapshot(`f${String(at)}`, fold, 'k', heavy);
+  const held = folds.filter((fold, at) => cache.snapshot(`f${String(at)}`, fold, 'k') !== undefined).length;
+  // 31 folds of 4 MB leave 4 MB of the 128: a snapshot of 2 MB fits twice, and the folds are all still there.
+  expect(held).toBeGreaterThan(0);
+  expect(held).toBeLessThan(4);
+  for (let at = 0; at < 31; at += 1) expect(await cache.read(`f${String(at)}`)).toBeDefined();
+  const small = new MemoryFoldCache();
+  const many = Array.from({ length: SNAPSHOT_LIMIT + 6 }, () => emptyFold());
+  for (const [at, fold] of many.entries()) {
+    await small.write(`s${String(at)}`, fold);
+    small.keepSnapshot(`s${String(at)}`, fold, 'k', snapshot);
+  }
+  expect(many.filter((fold, at) => small.snapshot(`s${String(at)}`, fold, 'k') !== undefined)).toHaveLength(
+    SNAPSHOT_LIMIT,
+  );
+});
+
+test('a fold written again without a page weighs what weighing it would say, whatever moved in its header', () => {
+  const fold = emptyFold();
+  const first = weighFold(undefined, fold, true);
+  const held = { fold, ...first };
+  fold.size = 123_456_789;
+  fold.file = 'a-much-longer-file-name-than-before';
+  fold.checkpoint = 'checkpoint-of-some-length';
+  fold.launchesWhy = 'why not';
+  fold.attributedWith = '["work",[],1]';
+  expect(weighFold(held, fold, false).bytes).toBe(estimatedFoldBytes(fold));
 });

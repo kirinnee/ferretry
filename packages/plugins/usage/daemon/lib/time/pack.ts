@@ -99,24 +99,23 @@ export interface TimePackDeps {
   readonly cache?: LaneCache;
 }
 
+/** Every fact that changes when the ferret runs again, and the prices it was priced with: a kept lane answers only under this key. */
+const laneKey = (member: FerretSummary, catalog: string): string =>
+  `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${catalog}`;
+
 /** What one ferret's read gave: its lane (when anything of it was read) and how complete that is. */
 interface LaneRead {
   readonly status: PackLane['status'];
   readonly live: boolean;
   readonly lane: Lane | undefined;
+  /** Read to its end AND priced from a cost that was read to its end: only an answer of such lanes may carry a tag. */
+  readonly whole?: true;
 }
 
 /** Folds strictly first (waiting is never joined with working); what is still over its share is folded as Time folds: the longest kind wins, failures are kept. */
 function foldLane(spans: readonly Span[], cap: number): Span[] {
   const strict = foldSpans(spans, 0, cap, false, true);
   return strict.length <= cap ? strict : foldSpans(strict, 0, cap, false);
-}
-
-/** What the price catalog says, as one short string: a lane is kept only for the catalog it was priced with. */
-function stampOf(rates: readonly AnalyticsPricingRate[]): string {
-  let hash = 2166136261;
-  for (const char of JSON.stringify(rates)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
-  return `${String(rates.length)}:${String(hash)}`;
 }
 
 const UNREAD_COST = 'Not read yet, so its cost is not known.';
@@ -187,6 +186,8 @@ export function chooseLanes(order: readonly FerretSummary[], now: number, limit:
 
 export class TimePackAnalyzer {
   readonly #cache: LaneCache;
+  /** The answers whose every lane was read to its end and priced from a cost read to its end. */
+  readonly #whole = new WeakSet<TimePack>();
   constructor(private readonly deps: TimePackDeps) {
     this.#cache = deps.cache ?? new LaneCache();
     deps.onInvalidated?.(ferret => this.#cache.delete(ferret));
@@ -199,6 +200,11 @@ export class TimePackAnalyzer {
     options: { readonly breakdown?: boolean } = {},
   ): Promise<TimePack> {
     return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead, options.breakdown === true));
+  }
+
+  /** Whether an answer `analyze` gave was whole: only then does it carry a tag. */
+  whole(answer: TimePack): boolean {
+    return this.#whole.has(answer);
   }
 
   /**
@@ -218,7 +224,22 @@ export class TimePackAnalyzer {
     const { order, depth } = treeOrder(summary, readable);
     const shown = chooseLanes(order, deps.nowMs(), TIME_PACK_LIMITS.lanes);
     const members = order.filter(member => shown.has(member.id));
-    const stamps = await Promise.all(members.map(async member => await deps.analyzer.stamp?.(member.id as FerretId)));
+    const catalog = ratesStamp(await deps.rates());
+    const stamps = await Promise.all(
+      members.map(async member => {
+        // A kept lane answers while its file ends where it did, whether or not the time fold is still held.
+        const kept = member.state === 'stopped' ? this.#cache.get(member.id, laneKey(member, catalog)) : undefined;
+        const now =
+          kept === undefined
+            ? undefined
+            : await deps.analyzer
+                .fileState(member.id as FerretId, { from: kept.size, file: kept.file, checkpoint: kept.checkpoint })
+                .catch(() => undefined);
+        if (kept !== undefined && now?.file === kept.file && now.size === kept.size)
+          return `lane|${kept.file}|${String(kept.size)}|${String(kept.checkpoint)}`;
+        return await deps.analyzer.stamp?.(member.id as FerretId);
+      }),
+    );
     if (stamps.some(stamp => stamp === undefined)) return undefined;
     return tagOf([
       'pack',
@@ -238,7 +259,7 @@ export class TimePackAnalyzer {
         this.#cache.serial(member.id),
         stamps[at],
       ]),
-      ratesStamp(await deps.rates()),
+      catalog,
       TIME_PACK_LIMITS,
     ]);
   }
@@ -253,7 +274,7 @@ export class TimePackAnalyzer {
     const shown = chooseLanes(order, now, TIME_PACK_LIMITS.lanes);
     const members = order.filter(member => shown.has(member.id));
     const rates = await deps.rates();
-    const stamp = stampOf(rates);
+    const stamp = ratesStamp(rates);
     const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: now + CONTEXT_LIMITS.elapsedMs };
     const reads = new Map<string, LaneRead>();
     // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
@@ -295,7 +316,7 @@ export class TimePackAnalyzer {
         ? `Read so far: ${String(read)} of ${String(lanes.length)} ferrets.`
         : undefined,
     ].filter((note): note is string => note !== undefined);
-    return {
+    const answer: TimePack = {
       v: 1,
       ferret: rootId,
       computedAt: new Date(deps.nowMs()).toISOString() as TimePack['computedAt'],
@@ -307,6 +328,8 @@ export class TimePackAnalyzer {
       cut,
       ...(notes.length === 0 ? {} : { note: notes.join(' ') }),
     };
+    if (members.every(member => reads.get(member.id)?.whole === true)) this.#whole.add(answer);
+    return answer;
   }
 
   /** One ferret: its finished lane from memory when nothing of it can have changed, else the shared read. */
@@ -319,14 +342,15 @@ export class TimePackAnalyzer {
   ): Promise<LaneRead> {
     const { analyzer } = this.deps;
     const stopped = member.state === 'stopped';
-    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${catalog}`;
+    const key = laneKey(member, catalog);
     const kept = stopped ? this.#cache.get(member.id, key) : undefined;
     // A kept lane is used only while its file still ends where it did (a probe folds nothing): one that grew after the stop is read again.
     if (kept !== undefined) {
       const now = await analyzer
         .fileState(member.id, { from: kept.size, file: kept.file, checkpoint: kept.checkpoint })
         .catch(() => undefined);
-      if (now?.file === kept.file && now.size === kept.size) return { status: 'read', live: false, lane: kept };
+      if (now?.file === kept.file && now.size === kept.size)
+        return { status: 'read', live: false, lane: kept, whole: true };
       this.#cache.delete(member.id);
     }
     if (budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline)
@@ -364,7 +388,12 @@ export class TimePackAnalyzer {
       const whole = advanced.status === 'read';
       // A finished lane is kept unless its price was cut by a limit a later request lifts: a permanent doubt is part of the lane.
       if (stopped && whole && cost !== undefined && cost.transient !== true) this.#cache.set(member.id, key, lane);
-      return { status: whole ? 'read' : 'partial', live, lane };
+      return {
+        status: whole ? 'read' : 'partial',
+        live,
+        lane,
+        ...(whole && cost !== undefined && cost.transient !== true ? { whole: true as const } : {}),
+      };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
       return { status: 'unreadable', live: false, lane: undefined };
