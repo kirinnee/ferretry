@@ -1,4 +1,4 @@
-import { describe, it } from 'bun:test';
+import { beforeAll, describe, it } from 'bun:test';
 import { readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import should from 'should';
@@ -28,6 +28,11 @@ const two = lane(worlds[1] as World);
 const cookies = lane(worlds[2] as World);
 
 describe('the machine agent browser, in a real Chrome', () => {
+  // Closing a session's last page ends its Chrome. The first lane's session keeps this page open, so each of its cases opens its own page in ONE Chrome.
+  beforeAll(async () => {
+    await one.world.browser.openPage('s1', 'keep', { url: `${one.world.base}/read` });
+  }, 60_000);
+
   it.concurrent(
     'should run a page script in a world of its own: the page’s DOM, none of its JavaScript',
     () =>
