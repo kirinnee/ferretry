@@ -576,8 +576,11 @@ describe('Next installs what was ticked, and only that', () => {
     );
     expect(view?.container.querySelector('[data-install-retry]')).toBeNull();
     expect(installs).toBe(0);
-    // Next goes on without installing the running tool again (nothing to save for it).
-    expect(held.save).toBeNull();
+    // Next goes on and installs nothing: the save answers without a request.
+    await interact(async () => {
+      await held.save?.();
+    });
+    expect(installs).toBe(0);
   });
 
   it('progress that cannot be read for a while says so, frees Next, and Try again reads (never installs)', async () => {
@@ -611,6 +614,108 @@ describe('Next installs what was ticked, and only that', () => {
     expect(reads).toBeGreaterThan(before);
     expect(installs).toBe(0);
     expect(view?.container.querySelector('[data-install-blind]')).toBeNull();
+  });
+
+  const FOURTH: Harness = { key: 'fourth', label: 'Fourth', install: { found: false, reason: 'not here' } };
+  const THREE = [CLAUDE, CODEX_MISSING, FOURTH];
+  const THREE_HOSTS = hostToolsOf({
+    codex: { stage: 'not-installed', install: { kind: 'runnable', command: 'install codex' } },
+    fourth: { stage: 'not-installed', install: { kind: 'runnable', command: 'install fourth' } },
+  } as never);
+  const item = (harness: string, stage: 'installing' | 'waiting' | 'done') => ({
+    harness,
+    how: `Install ${harness}.`,
+    stage,
+  });
+
+  it('slow found install: Next goes on and installs nothing; a ticked tool that is neither here nor running is remembered for the closing page (blocker 1)', async () => {
+    let installs = 0;
+    let other = false;
+    const fake = await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      install: async () => {
+        installs += 1;
+      },
+      slowMs: 200,
+      readProgress: async () => ({ running: other, items: other ? [item('fourth', 'installing')] : [] }),
+    });
+    await settle(60);
+    // Ticked first: while an install runs the choices are locked, so a later tick is not possible.
+    await interact(() => box('codex').click());
+    other = true;
+    await settle(150);
+    expect(acts.at(-1)).toBe('next-off');
+    await settle(400);
+    expect(acts.at(-1)).toBe('cleared');
+    await interact(async () => {
+      await held.save?.();
+    });
+    expect(installs).toBe(0);
+    expect(fake.memory.stillInstalling).toBe('fourth');
+    expect(fake.memory.notInstalled).toBe('codex');
+  });
+
+  it('a tool that joins the running install later (the second half of a mixed request) is ticked at THAT read (blocker 2)', async () => {
+    let second = false;
+    await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      readProgress: async () => ({
+        running: true,
+        items: second ? [item('fourth', 'done'), item('codex', 'waiting')] : [item('fourth', 'installing')],
+      }),
+    });
+    await settle(60);
+    expect(box('fourth').checked).toBe(true);
+    expect(box('codex').checked).toBe(false);
+    second = true;
+    await settle(60);
+    expect(box('codex').checked).toBe(true);
+  });
+
+  it('Retry that fails for another reason shows the NEW words, and a failed install shows its card even when no progress can be read (blocker 4a, 4c)', async () => {
+    const words = [
+      'Codex could not be installed: the disk is full.',
+      'Codex could not be installed: the download stopped.',
+    ];
+    let at = 0;
+    await mountPage({
+      install: async () => {
+        throw new InstallFailure([{ harness: 'codex', sentence: words[at++] ?? '' }]);
+      },
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
+    });
+    expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(words[0]);
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]'), 'Retry').click(),
+    );
+    await settle(30);
+    expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(words[1]);
+  });
+
+  it('an own install is never taken for a found one: when it fails, Next is the page’s own at once (blocker 5)', async () => {
+    let running = false;
+    await mountPage({
+      install: async () => {
+        running = true;
+        await new Promise(resolve => setTimeout(resolve, 100));
+        running = false;
+        throw new InstallFailure([{ harness: 'codex', sentence: 'Codex could not be installed: disk full.' }]);
+      },
+      readProgress: async () => ({
+        running,
+        items: [{ ...item('codex', 'installing'), stage: running ? 'installing' : 'failed', sentence: 'disk full' }],
+      }),
+    });
+    await interact(() => box('codex').click());
+    void held.save?.().catch(() => undefined);
+    await settle(400);
+    expect(acts).not.toContain('next-off');
+    expect(view?.container.querySelector('[data-install-failed]')).not.toBeNull();
   });
 
   it('an arrival read that fails is asked again, not once for ever', async () => {

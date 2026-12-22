@@ -30,10 +30,6 @@ export function stepStates(stage: Item['stage']): readonly StepState[] {
   return INSTALL_STEPS.map((_, index) => (index < at ? 'done' : index === at ? 'now' : 'next'));
 }
 
-/** The tools to draw: those still being installed, those that failed, and (while an install runs) those that finished, in the daemon's order. */
-export const shownItems = (progress: ToolInstallProgress | null, installing: boolean): readonly Item[] =>
-  (progress?.items ?? []).filter(item => item.stage === 'failed' || installing || item.stage !== 'done');
-
 const MARK: Readonly<Record<StepState, string>> = { done: '✓', now: '', next: '·' };
 
 export function InstallProgressList({

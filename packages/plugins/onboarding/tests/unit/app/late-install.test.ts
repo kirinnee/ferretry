@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { lateInstallLines, stillInstallingKeys } from '../../../app/features/setup-flow/late-install.ts';
+import {
+  closingInstallWords,
+  lateInstallLines,
+  notInstalledKeys,
+  stillInstallingKeys,
+} from '../../../app/features/setup-flow/late-install.ts';
 
 const label = (key: string): string => (key === 'codex' ? 'Codex' : key);
 const progress = (stage: 'installing' | 'done' | 'failed') => ({
@@ -26,5 +31,17 @@ describe('what the closing page says about a tool still installing when the pers
     // The daemon no longer knows the install (a restart) or could not be asked: only what was true when the person went on.
     expect(lateInstallLines(['codex'], null, label)).toEqual([still]);
     expect(lateInstallLines(['codex'], { running: false, items: [] }, label)).toEqual([still]);
+  });
+  it('closing words: still-installing only for a person who did not sign in; not-installed always; nothing remembered says nothing', () => {
+    const base = { still: ['codex'], notInstalled: [], signedInHere: false, progress: null, labelOf: label };
+    expect(closingInstallWords(base)).toContain('was still installing when you went on');
+    // A person who signed in this run was told; the old sentence is not said over it (going back and forward again).
+    expect(closingInstallWords({ ...base, signedInHere: true })).toBeUndefined();
+    expect(closingInstallWords({ ...base, still: [] })).toBeUndefined();
+    expect(closingInstallWords({ ...base, still: [], notInstalled: ['codex'], signedInHere: true })).toBe(
+      'Codex was not installed, because another install was running. Install it in Settings.',
+    );
+    expect(notInstalledKeys({ notInstalled: 'codex,chrome' })).toEqual(['codex', 'chrome']);
+    expect(notInstalledKeys({})).toEqual([]);
   });
 });

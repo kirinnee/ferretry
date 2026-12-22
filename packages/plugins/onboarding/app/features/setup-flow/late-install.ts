@@ -7,9 +7,39 @@
  */
 import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
 
+const keysIn = (memory: Readonly<Record<string, unknown>>, name: string): readonly string[] => {
+  const value = memory[name];
+  return typeof value === 'string' ? value.split(',').filter(key => key !== '') : [];
+};
 /** The tool keys the agents page remembered as still installing (`stillInstalling`: keys joined by commas). */
 export const stillInstallingKeys = (memory: Readonly<Record<string, unknown>>): readonly string[] =>
-  typeof memory.stillInstalling === 'string' ? memory.stillInstalling.split(',').filter(key => key !== '') : [];
+  keysIn(memory, 'stillInstalling');
+/** The tools ticked and neither here nor running when the person went on while another install ran. */
+export const notInstalledKeys = (memory: Readonly<Record<string, unknown>>): readonly string[] =>
+  keysIn(memory, 'notInstalled');
+
+/** A tool the person ticked that was never installed, because another install was running when they went on. */
+export const notInstalledLines = (keys: readonly string[], labelOf: (key: string) => string): readonly string[] =>
+  keys.map(key => `${labelOf(key)} was not installed, because another install was running. Install it in Settings.`);
+
+/**
+ * The one closing text about tools that were not set up when the person went on, or nothing. The "still installing" sentence is for a tool
+ * whose sign-in was NOT answered in this run (a person who signed in has been told); "not installed" is always true of what was ticked and
+ * left out. Nothing remembered says nothing, so an old text never outlives what it was about.
+ */
+export function closingInstallWords(input: {
+  readonly still: readonly string[];
+  readonly notInstalled: readonly string[];
+  readonly signedInHere: boolean;
+  readonly progress: ToolInstallProgress | null;
+  readonly labelOf: (key: string) => string;
+}): string | undefined {
+  const lines = [
+    ...(input.signedInHere ? [] : lateInstallLines(input.still, input.progress, input.labelOf)),
+    ...notInstalledLines(input.notInstalled, input.labelOf),
+  ];
+  return lines.length === 0 ? undefined : lines.join(' ');
+}
 
 export function lateInstallLines(
   keys: readonly string[],

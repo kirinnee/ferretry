@@ -11,7 +11,7 @@ import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/
 import { ONBOARDING_STEP_SLOT, OnboardingEndpoints } from '../../../contract/index.ts';
 import { ToolInstallProgressSchema, type ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
 import { optionalGapsLine } from '../host-tools/host-tools-model.ts';
-import { lateInstallLines, stillInstallingKeys } from './late-install.ts';
+import { closingInstallWords, notInstalledKeys, stillInstallingKeys } from './late-install.ts';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
@@ -89,16 +89,40 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       };
     }, [flow.at]);
     // A tool still installing when the person went on: the closing page says where to sign in (read once, from what the daemon still knows).
+    // Said only for a tool whose sign-in was NOT answered in this run, and gone again when nothing is remembered (going back clears it).
     const stillKeys = stillInstallingKeys(flow.memoryOf('onboarding')).join(',');
+    const notKeys = notInstalledKeys(flow.memoryOf('onboarding')).join(',');
+    const signedInHere = flow.summary.some(
+      step =>
+        step.plugin === 'onboarding' &&
+        step.id === 'sign-in' &&
+        step.ranHere === true &&
+        (step.state === 'done' || step.state === 'found'),
+    );
     const [lateInstalls, setLateInstalls] = useState<string | undefined>(undefined);
     useEffect(() => {
-      if (flow.at !== END || stillKeys === '') return;
+      if (flow.at !== END) return;
       let current = true;
       const say = (progress: ToolInstallProgress | null): void => {
         if (!current) return;
         const labels = new Map((flow.flow?.harnesses ?? []).map(harness => [harness.key, harness.label]));
-        setLateInstalls(lateInstallLines(stillKeys.split(','), progress, key => labels.get(key) ?? key).join(' '));
+        const labelOf = (key: string): string => labels.get(key) ?? key;
+        setLateInstalls(
+          closingInstallWords({
+            still: stillKeys === '' ? [] : stillKeys.split(','),
+            notInstalled: notKeys === '' ? [] : notKeys.split(','),
+            signedInHere,
+            progress,
+            labelOf,
+          }),
+        );
       };
+      if (stillKeys === '' || signedInHere) {
+        say(null);
+        return () => {
+          current = false;
+        };
+      }
       client.call('GET /v1/runtimes/machine/tools/install/progress', { quiet: true }).then(
         answer => say(ToolInstallProgressSchema.parse(answer)),
         () => say(null),
@@ -106,7 +130,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       return () => {
         current = false;
       };
-    }, [flow.at, stillKeys, flow.flow]);
+    }, [flow.at, stillKeys, notKeys, signedInHere, flow.flow]);
     const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
     const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
