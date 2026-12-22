@@ -141,6 +141,24 @@ export const budgetDraft = (budget: LoginBudget | undefined): BudgetDraft => ({
   weeklyHard: amountText(budget?.weekly?.hard),
 });
 
+/** The editor's fields from limits as the file holds them (a waiting version); all empty when there are none. */
+export const limitsDraft = (limits: BudgetLimits | undefined): BudgetDraft => ({
+  dailyTrigger: amountText(limits?.daily?.trigger),
+  dailyHard: amountText(limits?.daily?.hard),
+  weeklyTrigger: amountText(limits?.weekly?.trigger),
+  weeklyHard: amountText(limits?.weekly?.hard),
+});
+
+/** The four fields, in the order the editor draws them. */
+export const DRAFT_KEYS: readonly (keyof BudgetDraft)[] = ['dailyTrigger', 'dailyHard', 'weeklyTrigger', 'weeklyHard'];
+
+/** Said BEFORE the press, only when something waits for THIS login: the save replaces it (the person's newer word wins). */
+export const REPLACES_WAITING_WORDS = 'A change is waiting for this login. Saving replaces it.';
+
+/** What stands beside a field whose waiting value differs from the one in effect. */
+export const waitingLimitWords = (value: string): string =>
+  value === '' ? 'Waiting for you: no limit' : `Waiting for you: $${value}`;
+
 /** A field's dollars: `undefined` when empty, `NaN` when it is not a positive amount. Takes a `$`. */
 const parseBudgetAmount = (text: string): number | undefined => {
   const trimmed = text.trim().replace(/^\$/u, '');
@@ -187,7 +205,7 @@ export const budgetOfDraft = (draft: BudgetDraft): BudgetLimits | undefined => {
 };
 
 /** A budget view as `budgetOfDraft` would write it, so a draft can be compared with what is in effect. */
-const budgetLimitsOfView = (budget: LoginBudget | undefined): BudgetLimits | undefined =>
+export const budgetLimitsOfView = (budget: LoginBudget | undefined): BudgetLimits | undefined =>
   budget === undefined ? undefined : budgetOfDraft(budgetDraft(budget));
 
 /** Whether the draft differs from the budget the daemon last reported. */

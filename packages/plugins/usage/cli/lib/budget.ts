@@ -1,12 +1,11 @@
 /**
  * `fy login budget <id>` (docs/budgets.md): the words and the edit. A budget is the login's entry in the `budgets` key of
- * `usage.yaml`; this edits that one key through the daemon's checked config write, so every other key and every comment the
- * owner wrote survives, and adding or lowering a limit applies at once while raising or removing one is held for the owner.
+ * `usage.yaml`; it is saved ONE LOGIN at a time through `PATCH /v1/usage/budget`, so every other key and every comment the owner
+ * wrote survives, and adding or lowering a limit applies at once while raising or removing one is held for the owner.
  *
- * Pure: text in, text out.
+ * Pure: values in, values out.
  */
-import { type Budget, type BudgetLimit, BudgetSchema, usdWords } from '../../contract/index.ts';
-import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
+import { type Budget, type BudgetLimit, usdWords } from '../../contract/index.ts';
 
 /** One level as typed: dollars, `off` to remove it, or not given. */
 type LevelInput = number | 'off' | undefined;
@@ -71,31 +70,19 @@ export function budgetWords(budget: Budget | undefined): string {
 export const sameBudget = (left: Budget | undefined, right: Budget | undefined): boolean =>
   JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 
-/** The budget `usage.yaml` holds for `login`, or `undefined`; `null` when the file does not parse. */
-export function budgetInFile(text: string, login: string): Budget | undefined | null {
-  const read = readConfigText(text);
-  const value = read.ok ? read.read.value : null;
-  if (value === null || typeof value !== 'object') return null;
-  const budgets = (value as { readonly budgets?: unknown }).budgets;
-  if (typeof budgets !== 'object' || budgets === null) return undefined;
-  const entry = (budgets as Record<string, unknown>)[login];
-  if (entry === undefined) return undefined;
-  const parsed = BudgetSchema.safeParse(entry);
-  return parsed.success ? parsed.data : null;
+/** The budget IN EFFECT for a login, from the standing the daemon meters by (`GET /v1/usage/budgets`); `undefined` when it has none. */
+export function budgetOfStanding(
+  standing: { readonly daily?: BudgetLevels | undefined; readonly weekly?: BudgetLevels | undefined } | undefined,
+): Budget | undefined {
+  if (standing === undefined) return undefined;
+  const daily = limitOf(standing.daily?.trigger, standing.daily?.hard);
+  const weekly = limitOf(standing.weekly?.trigger, standing.weekly?.hard);
+  return daily === undefined && weekly === undefined
+    ? undefined
+    : { ...(daily === undefined ? {} : { daily }), ...(weekly === undefined ? {} : { weekly }) };
 }
 
-/** `usage.yaml` with `login`'s entry in `budgets` made `budget` (or removed when `undefined`). Throws when it cannot be edited. */
-export function withLoginBudget(text: string, login: string, budget: Budget | undefined): string {
-  const read = readConfigText(text);
-  const value = read.ok ? read.read.value : null;
-  if (value === null || typeof value !== 'object')
-    throw new BudgetEditError('usage.yaml does not parse; fix it first.');
-  const current = (value as { readonly budgets?: unknown }).budgets;
-  const others = typeof current === 'object' && current !== null ? { ...(current as Record<string, unknown>) } : {};
-  delete others[login];
-  const next = budget === undefined ? others : { ...others, [login]: budget };
-  return setConfigKey(text, 'budgets', Object.keys(next).length === 0 ? undefined : next);
+interface BudgetLevels {
+  readonly trigger?: number | undefined;
+  readonly hard?: number | undefined;
 }
-
-/** `usage.yaml` with `timeZone` set to `zone`. */
-export const withTimeZone = (text: string, zone: string): string => setConfigKey(text, 'timeZone', zone);

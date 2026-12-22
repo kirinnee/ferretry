@@ -48,9 +48,11 @@ fy login budget <id> --clear                           # remove the whole budget
 fy login budget <id> --time-zone America/Los_Angeles   # usage.yaml timeZone
 ```
 
-It edits only the login's entry in `usage.yaml`'s `budgets` map (and its `timeZone`), keeping every
-comment, through the daemon's checked config write. So it follows the file's rules below exactly, and says
-when an edit is held. `--dry-run` and `--json` work as usual.
+It sends only the login's entry (and, as its own second call, the `timeZone`) to `PATCH /v1/usage/budget`, made from the
+budget IN EFFECT, so every other key, every comment and every other login's waiting change are left as they are. It
+follows the file's rules below exactly, and says when an edit is held, what still waits and what it replaced. The Budgets
+form in the app does the same: its fields are what is in effect, and a waiting value stands beside the field.
+`--dry-run` and `--json` work as usual; `--json` always carries `outcome`, `waiting`, `replaced` and `problem`.
 
 ### Who may change it
 

@@ -1,51 +1,41 @@
 /**
- * THE BUDGETS AS FILE TEXT (docs/budgets.md): the `budgets` key of `usage.yaml` (one entry per login id) and its
- * `timeZone`, which a first budget save writes from the owner's device — edited one key at a time, the same way
- * `fy login budget` edits them, so every other key and every comment the owner wrote survives byte for byte.
+ * WHAT THE FILE ON DISK SAYS about budgets (docs/budgets.md), READ ONLY: the `budgets` key of `usage.yaml` and its
+ * `timeZone`. The editor never writes this text any more (a save is one login's entry sent to `PATCH /v1/usage/budget`,
+ * `budget-save-client.ts`); it reads it to SAY what waits for the owner, because a change that waits is the text on disk
+ * while what is in effect is what the daemon meters by (`GET /v1/usage/budgets`).
  *
- * Pure: text in, text out. `null` means the file cannot be edited here — it does not parse, or it is not a
- * mapping of keys — which a person fixes by hand; a verb never overwrites it.
+ * Pure: text in, values out. `null` means the file does not parse (a person fixes it by hand).
  */
 
-import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
+import { readConfigText } from '@ferretry/std/yaml';
+import { BudgetSchema } from '../../contract/index.ts';
 import type { BudgetLimits } from './budget-model.ts';
 
-const editKey = (text: string, key: string, value: unknown): string | null => {
-  try {
-    return setConfigKey(text, key, value);
-  } catch {
-    return null;
-  }
-};
-
-const budgetsOf = (text: string): Readonly<Record<string, unknown>> | null => {
+const rootOf = (text: string): Readonly<Record<string, unknown>> | null => {
   const read = readConfigText(text);
   const value = read.ok ? read.read.value : null;
-  if (value === null || typeof value !== 'object') return null;
-  const budgets = (value as { readonly budgets?: unknown }).budgets;
-  return typeof budgets === 'object' && budgets !== null ? (budgets as Record<string, unknown>) : {};
+  return value === null || typeof value !== 'object' ? null : (value as Record<string, unknown>);
 };
 
-/** `usage.yaml` with `login`'s entry in `budgets` made `limits` — or removed when `limits` is `undefined`. */
-export const withLoginBudget = (text: string, login: string, limits: BudgetLimits | undefined): string | null => {
-  const current = budgetsOf(text);
-  if (current === null) return null;
-  const { [login]: _removed, ...others } = current;
-  const next = limits === undefined ? others : { ...others, [login]: limits };
-  return editKey(text, 'budgets', Object.keys(next).length === 0 ? undefined : next);
+/** The budget the text names for `login`: `undefined` when it names none, `null` when the text does not parse or the entry is not a budget. */
+export const readLoginBudget = (text: string, login: string): BudgetLimits | undefined | null => {
+  const root = rootOf(text);
+  if (root === null) return null;
+  const budgets = root.budgets;
+  if (typeof budgets !== 'object' || budgets === null) return undefined;
+  const entry = (budgets as Record<string, unknown>)[login];
+  if (entry === undefined) return undefined;
+  const parsed = BudgetSchema.safeParse(entry);
+  return parsed.success ? parsed.data : null;
 };
-
-/** `usage.yaml` with `timeZone` set to `zone`. Like any zone change it is held for the owner (docs/budgets.md). */
-export const withMachineTimeZone = (text: string, zone: string): string | null => editKey(text, 'timeZone', zone);
 
 /**
  * The zone `usage.yaml` names: `undefined` when it names none (budgets then count in the host's own zone),
  * `null` when the file does not parse.
  */
 export const readMachineTimeZone = (text: string): string | undefined | null => {
-  const read = readConfigText(text);
-  const value = read.ok ? read.read.value : null;
-  if (value === null || typeof value !== 'object') return null;
-  const zone = (value as { readonly timeZone?: unknown }).timeZone;
+  const root = rootOf(text);
+  if (root === null) return null;
+  const zone = root.timeZone;
   return typeof zone === 'string' && zone !== '' ? zone : undefined;
 };
