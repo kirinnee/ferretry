@@ -19,8 +19,9 @@ import type { ProjectsSlice, ProjectsStore } from './projects-store.ts';
  *     a reader that is told redraws every message it holds. So this keeps its own index and tells its listeners only when
  *     what a mark can say changed: a project's id, handle, aliases, name or archived state, or that one came or went. The
  *     same list read again is silence, and the old index object is kept.
- *   - A BURST OF EVENTS IS ONE READ: a save that touches many projects publishes one event each; they are gathered and the
- *     list is read once, after the burst goes quiet.
+ *   - A BURST OF EVENTS IS ONE READ: a save that touches many projects publishes one event each; the first one starts a short
+ *     gathering and the list is read once when it ends. The gathering is never pushed back, so a steady stream is still read
+ *     at least every `quietMs`, and an event after a read always starts the next one.
  */
 type Index = ReadonlyMap<string, ProjectInfo>;
 
@@ -67,17 +68,17 @@ export const projectReferenceProof = (
   daemon: string,
   quietMs: number = PROJECT_EVENT_QUIET_MS,
 ): ReferenceProof => {
+  /** What a proof answers from NOW. Brought up to date by anyone who asks, so it is not a record of who was told. */
   let index: Index = NO_INDEX;
+  /** What the listeners last heard about: a proof asked in between must never make a change unheard. */
+  let told: Index = NO_INDEX;
   let seen: ProjectsSlice | undefined;
-  /** Reads the store's list into the index; `true` only when an answer a mark can give is different now. */
-  const sync = (): boolean => {
+  const sync = (): void => {
     const slice = store.getSnapshot();
-    if (slice === seen) return false;
+    if (slice === seen) return;
     seen = slice;
     const next = slice.projects === null ? NO_INDEX : indexOf(slice.projects);
-    if (sameIndex(index, next)) return false;
-    index = next;
-    return true;
+    if (!sameIndex(index, next)) index = next;
   };
   const listeners = new Set<() => void>();
   let stopStore: (() => void) | undefined;
@@ -94,8 +95,12 @@ export const projectReferenceProof = (
       listeners.add(listener);
       if (listeners.size === 1) {
         sync();
+        told = index;
         stopStore = store.subscribe(() => {
-          if (sync()) for (const each of [...listeners]) each();
+          sync();
+          if (sameIndex(told, index)) return;
+          told = index;
+          for (const each of [...listeners]) each();
         });
       }
       return () => {
@@ -112,8 +117,12 @@ export const projectReferenceProof = (
       watching += 1;
       if (watching === 1) {
         const refresh = (): void => {
-          clearTimeout(quiet);
-          quiet = setTimeout(() => void store.refresh().catch(() => undefined), quietMs);
+          // Started once per burst and never pushed back: the read comes at most `quietMs` after the first event of the burst.
+          if (quiet !== undefined) return;
+          quiet = setTimeout(() => {
+            quiet = undefined;
+            void store.refresh().catch(() => undefined);
+          }, quietMs);
         };
         stops = [ProjectRegistered, ProjectChanged, ProjectRemoved].map(event => client.subscribe?.(event, refresh));
         void (store.known() ? store.refresh() : store.hydrate()).catch(() => undefined);
@@ -127,6 +136,7 @@ export const projectReferenceProof = (
           for (const stop of stops) stop?.();
           stops = [];
           clearTimeout(quiet);
+          quiet = undefined;
         }
       };
     },

@@ -114,10 +114,10 @@ function CodeNodes({
         const target = node.reference;
         return (
           <a
+            key={key}
             data-fy-reference={referenceIdentity(target)}
             {...(target.kind === 'project' && target.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {})}
             href={proof.destination(target)}
-            key={key}
             onClick={referenceClick(proof, target, t => revalidateReference(t, proof.trusted) !== null)}
             title={referenceTitle(target)}
           >

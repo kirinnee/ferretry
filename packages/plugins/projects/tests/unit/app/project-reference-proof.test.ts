@@ -16,7 +16,7 @@ const row = (id: string, name: string, handle: string | undefined, extra: Partia
     ...extra,
   }) as ProjectInfo;
 
-const setup = (initial: readonly ProjectInfo[]) => {
+const setup = (initial: readonly ProjectInfo[], quietMs = 0) => {
   let rows = initial;
   let reads = 0;
   const handlers = new Map<unknown, Set<() => void>>();
@@ -35,7 +35,7 @@ const setup = (initial: readonly ProjectInfo[]) => {
       return () => set.delete(handler);
     },
   };
-  const proof = projectReferenceProof(store, client as never, 'd1', 0);
+  const proof = projectReferenceProof(store, client as never, 'd1', quietMs);
   return {
     proof,
     store,
@@ -142,6 +142,22 @@ describe('the project proof (conversation.reference-proof.project)', () => {
     expect(reads()).toBe(2);
   });
 
+  test('a steady stream of events is still read: the gathering is not pushed back, and the last event is read too', async () => {
+    const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const made = setup([row(ID_A, 'Ferretry', 'ferretry')], 200);
+    made.proof.watch({});
+    await settle();
+    const first = made.reads();
+    made.fire(ProjectChanged); // t = 0: starts the gathering that ends at t = 200
+    await pause(100);
+    made.fire(ProjectChanged); // t = 100: inside it, not a new gathering and not a push back
+    await pause(150); // t = 250: the read of t = 200 has happened, once
+    expect(made.reads()).toBe(first + 1);
+    made.fire(ProjectChanged); // t = 250: after a read, so it is followed by one
+    await pause(300);
+    expect(made.reads()).toBe(first + 2);
+  });
+
   describe('listeners are told only when an answer a mark can give changed', () => {
     const listened = async (initial: readonly ProjectInfo[]) => {
       const made = setup(initial);
@@ -194,6 +210,23 @@ describe('the project proof (conversation.reference-proof.project)', () => {
       set([row(ID_B, 'B', 'b')]);
       await store.refresh();
       expect(told()).toBe(4);
+    });
+
+    test('a proof asked BETWEEN the store changing and our listener hearing of it does not swallow the notice', async () => {
+      const { store, set, proof } = setup([row(ID_A, 'Ferretry', 'ferretry')]);
+      proof.watch({});
+      await settle();
+      // An earlier listener of the same store (a render, another reader) asks the proof first: it is subscribed BEFORE the proof's own.
+      store.subscribe(() => {
+        proof.prove('ferretry', {});
+      });
+      let heard = 0;
+      proof.subscribe(() => {
+        heard += 1;
+      });
+      set([row(ID_A, 'Ferretry 2', 'ferretry-2', { aliases: ['ferretry'] })]);
+      await store.refresh();
+      expect(heard).toBe(1);
     });
 
     test('the first read (nothing, then the list) is one notice, not one per store tick', async () => {

@@ -256,12 +256,12 @@ const renderCodeNodes = (rendering: MarkdownRendering, nodes: readonly CodeNode[
       );
     return (
       <a
+        key={key}
         data-fy-reference={referenceIdentity(node.reference)}
         {...(node.reference.kind === 'project' && node.reference.archived
           ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' }
           : {})}
         href={rendering.destination(node.reference)}
-        key={key}
         onClick={rendering.referenceClick(node.reference)}
         title={referenceTitle(node.reference)}
       >
