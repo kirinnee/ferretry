@@ -14,9 +14,23 @@ const base = {
   createdAt: '2026-11-07T00:00:00.000Z',
   stateAt: '2026-11-07T00:00:00.000Z',
 };
-const byYou = {
-  causes: [{ at: '2026-12-19T11:00:00.000Z', act: 'stop', actor: { kind: 'owner' }, reason: 'night', bootId: 'b' }],
+const stopByYou = {
+  at: '2026-12-19T11:00:00.000Z',
+  act: 'stop',
+  actor: { kind: 'owner' },
+  reason: 'night',
+  bootId: 'b',
 };
+const revive = {
+  at: '2026-12-19T12:00:00.000Z',
+  act: 'revive',
+  actor: { kind: 'warden' },
+  reason: 'it was down',
+  bootId: 'b',
+};
+const byYou = { causes: [stopByYou] };
+/** The ledger always writes a revive after the stop that preceded it: a ferret that crashed after a revive. */
+const revivedAfterStop = { causes: [stopByYou, revive] };
 
 const client = (row: Record<string, unknown>, causes: unknown): PluginClient =>
   ({ call: async (route: string) => (route === 'GET /v1/ferrets' ? [{ ...base, ...row }] : causes) }) as never;
@@ -29,8 +43,22 @@ describe('readFerretWhy for a ferret that ended on its own', () => {
   });
 
   it('should say how it ended even when an older stop by the owner is still on record (it was revived, then crashed)', async () => {
-    const why = await readFerretWhy(client({ cause: { kind: 'agent_crashed', exitCode: 2 } }, byYou), base.id);
+    const why = await readFerretWhy(
+      client({ cause: { kind: 'agent_crashed', exitCode: 2 } }, revivedAfterStop),
+      base.id,
+    );
     expect(why?.chip.label).toBe('Ended: the agent exited with code 2');
+  });
+
+  it('should keep saying the owner stopped it when that stop is the newest line, whatever the pane did before or after', async () => {
+    // (a) the agent exited 0, then the owner ran `fy stop`: the cause stays clean_exit, the newest line is the stop.
+    expect((await readFerretWhy(client({ cause: { kind: 'clean_exit' } }, byYou), base.id))?.chip.label).toBe(
+      'Stopped by you',
+    );
+    // (b) a stop that was not confirmed, then the pane died by a signal: the stop is still the newest line.
+    expect((await readFerretWhy(client({ cause: { kind: 'signal', signal: 15 } }, byYou), base.id))?.chip.label).toBe(
+      'Stopped by you',
+    );
   });
 
   it('should still say who stopped a ferret somebody stopped, and say nothing for a clean finish', async () => {

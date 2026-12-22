@@ -36,10 +36,11 @@ export async function readFerretWhy(client: PluginClient, ferret: string): Promi
   const row = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(candidate => candidate.id === ferret);
   if (row === undefined) return null;
   if (row.state === 'stopped') {
-    // An end nobody chose (a crash, a signal) is the ferret's latest end: it outranks an older stop from before a revive.
-    const ended = endedWhy(row.cause);
-    if (ended !== undefined) return { kind: 'stopped', actor: 'ended', chip: endedChip(ended) };
     const answer = CausesAnswerSchema.parse(await client.call<unknown>(CAUSES_ROUTE, { params: { ferretId: ferret } }));
+    // A stop that is the NEWEST line still holds (it can follow a clean exit, or a stop that threw): it is the answer. Otherwise an
+    // end nobody chose (a crash, a signal) is the ferret's latest end and outranks an older stop from before a revive.
+    const ended = answer.causes.at(-1)?.act === 'stop' ? undefined : endedWhy(row.cause);
+    if (ended !== undefined) return { kind: 'stopped', actor: 'ended', chip: endedChip(ended) };
     const stop = latestStop(answer.causes);
     if (stop === undefined) return null;
     const subject = { ferret, parent: row.parent };
