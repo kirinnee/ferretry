@@ -107,7 +107,7 @@
     {
       "name": "shard-2",
       "job": "a",
-      "prefixes": ["packages/plugins/terminals/"]
+      "prefixes": ["packages/cli/tests/integration/"]
     },
     {
       "name": "shard-3",
@@ -117,37 +117,28 @@
     {
       "name": "shard-4",
       "job": "a",
-      "prefixes": [
-        "packages/app/tests/integration/real-registry/",
-        "packages/plugins/claude-code/",
-        "packages/plugins/devices/",
-        "packages/plugins/ferretry-harness/",
-        "packages/plugins/onboarding/",
-        "packages/plugins/relocate/",
-        "packages/plugins/shells/",
-        "packages/plugins/writing/"
-      ]
+      "prefixes": ["packages/core/mailbox/"]
     },
     {
       "name": "shard-5",
       "job": "a",
       "prefixes": [
-        "packages/plugins/git-accounts/",
-        "packages/plugins/mcp/",
-        "packages/plugins/packs/",
-        "packages/plugins/tools/"
+        "packages/plugins/connections/",
+        "packages/plugins/loops/",
+        "packages/plugins/updates/",
+        "packages/plugins/voice/"
       ]
     },
     {
       "name": "shard-6",
       "job": "a",
       "prefixes": [
-        "packages/app/tests/integration/real-registry/device-refused-page.test.tsx",
-        "packages/core/asks/",
-        "packages/core/gate/",
-        "packages/plugins/opencode/",
-        "packages/plugins/plugin-host/",
-        "packages/plugins/pulls/"
+        "packages/app/tests/integration/",
+        "packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx",
+        "packages/core/vault/",
+        "packages/plugins/acp/",
+        "packages/plugins/registry-mcp/",
+        "packages/plugins/remotes/"
       ],
       "folderDefault": true
     },
@@ -243,29 +234,29 @@
     {
       "name": "shard-10",
       "job": "b",
-      "prefixes": ["packages/plugins/runtimes/"]
+      "prefixes": ["packages/plugins/claude-code/"]
     },
     {
       "name": "shard-11",
       "job": "b",
-      "prefixes": ["packages/plugins/proxies/", "packages/plugins/usage/", "packages/plugins/voice/"]
+      "prefixes": ["packages/core/asks/", "packages/core/gate/", "packages/plugins/logins/", "packages/plugins/skills/"]
     },
     {
       "name": "shard-12",
       "job": "b",
       "prefixes": [
-        "packages/app/tests/integration/",
+        "packages/app/tests/integration/real-registry/device-refused-page.test.tsx",
         "packages/core/ferrets/",
-        "packages/plugins/connector/",
-        "packages/plugins/logins/",
-        "packages/plugins/projects/"
+        "packages/plugins/copilot/",
+        "packages/plugins/packs/",
+        "packages/plugins/plugin-host/"
       ],
       "folderDefault": true
     },
     {
       "name": "shard-13",
       "job": "c",
-      "prefixes": ["packages/core/kernel/"]
+      "prefixes": ["packages/plugins/browsers/"]
     },
     {
       "name": "shard-14",
@@ -293,36 +284,42 @@
     {
       "name": "shard-15",
       "job": "c",
-      "prefixes": ["packages/plugins/warden/"]
+      "prefixes": ["packages/plugins/runtimes/"]
     },
     {
       "name": "shard-16",
       "job": "c",
-      "prefixes": ["packages/plugins/acp/"]
+      "prefixes": [
+        "packages/app/tests/integration/real-registry/",
+        "packages/plugins/conversation/",
+        "packages/plugins/devices/",
+        "packages/plugins/kiro/",
+        "packages/plugins/onboarding/",
+        "packages/plugins/pulls/",
+        "packages/plugins/shells/",
+        "packages/plugins/writing/"
+      ]
     },
     {
       "name": "shard-17",
       "job": "c",
       "prefixes": [
-        "packages/app/tests/integration/real-registry/app-session-teardown.test.ts",
-        "packages/core/vault/",
-        "packages/plugins/copilot/",
+        "packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx",
         "packages/plugins/feed/",
-        "packages/plugins/loops/"
+        "packages/plugins/git-accounts/",
+        "packages/plugins/projects/",
+        "packages/plugins/registry/"
       ]
     },
     {
       "name": "shard-18",
       "job": "c",
       "prefixes": [
-        "packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx",
         "packages/app/tests/integration/two-release/",
-        "packages/plugins/chatgpt-signin/",
-        "packages/plugins/dsh/",
-        "packages/plugins/kiro/",
-        "packages/plugins/lessons/",
-        "packages/plugins/registry-mcp/",
-        "packages/plugins/remotes/",
+        "packages/plugins/access/",
+        "packages/plugins/antigravity/",
+        "packages/plugins/ferretry-harness/",
+        "packages/plugins/relocate/",
         "packages/plugins/streaming/"
       ],
       "folderDefault": true
@@ -330,7 +327,7 @@
     {
       "name": "shard-19",
       "job": "d",
-      "prefixes": ["packages/plugins/browsers/"]
+      "prefixes": ["packages/core/kernel/"]
     },
     {
       "name": "shard-20",
@@ -340,31 +337,33 @@
     {
       "name": "shard-21",
       "job": "d",
-      "prefixes": ["packages/cli/tests/integration/"]
+      "prefixes": ["packages/plugins/terminals/"]
     },
     {
       "name": "shard-22",
       "job": "d",
-      "prefixes": ["packages/core/mailbox/"]
+      "prefixes": ["packages/plugins/warden/"]
     },
     {
       "name": "shard-23",
       "job": "d",
       "prefixes": [
-        "packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx",
-        "packages/plugins/antigravity/",
-        "packages/plugins/conversation/"
+        "packages/app/tests/integration/real-registry/app-session-teardown.test.ts",
+        "packages/plugins/chatgpt-signin/",
+        "packages/plugins/dsh/",
+        "packages/plugins/lessons/",
+        "packages/plugins/opencode/",
+        "packages/plugins/proxies/"
       ]
     },
     {
       "name": "shard-24",
       "job": "d",
       "prefixes": [
-        "packages/plugins/access/",
-        "packages/plugins/connections/",
-        "packages/plugins/registry/",
-        "packages/plugins/skills/",
-        "packages/plugins/updates/"
+        "packages/plugins/connector/",
+        "packages/plugins/mcp/",
+        "packages/plugins/tools/",
+        "packages/plugins/usage/"
       ],
       "folderDefault": true
     }
