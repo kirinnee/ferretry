@@ -519,3 +519,29 @@ describe('the latest outage, start and end read together (recentCut)', () => {
     should(await w.connectivity.silenceFloor()).be.undefined();
   });
 });
+
+describe('a test run after something failed that the cache cannot explain (recheck)', () => {
+  it('should test again whatever a fresh cached verdict says, and read the new answer', async () => {
+    const w = world({ anthropic: 'answered', openai: 'answered' });
+    should(await w.connectivity.offlineNow()).be.false();
+    w.answers.anthropic = 'failed';
+    w.answers.openai = 'failed';
+    should(await w.connectivity.offlineNow()).be.false();
+    should(await w.connectivity.offlineFresh()).be.true();
+    should(w.probed).have.length(4);
+    should(await w.connectivity.offlineNow()).be.true();
+  });
+
+  it('should wait for a test already in the air (it began before the failure) and then run its own', async () => {
+    const w = world({ anthropic: 'hang-ignoring-abort', openai: 'hang-ignoring-abort' });
+    const early = w.connectivity.check();
+    await Promise.resolve();
+    const later = w.connectivity.recheck();
+    w.answers.anthropic = 'failed';
+    w.answers.openai = 'failed';
+    w.expire();
+    should(await early).equal('unknown');
+    should(await later).equal('offline');
+    should(w.probed).have.length(4);
+  });
+});

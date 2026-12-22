@@ -65,6 +65,11 @@ export class Connectivity {
     return (await this.check()) === 'offline';
   }
 
+  /** The same question, asked of a test run after now (`recheck`). */
+  async offlineFresh(): Promise<boolean> {
+    return (await this.recheck()) === 'offline';
+  }
+
   /**
    * Whether both hosts were SEEN refused, by the last test, and that test is still fresh: a synchronous read of the shared in-memory
    * verdict. No probe, no write, no waiting. An age under zero (the clock went back) is no age: unknown, so `false`. It never says
@@ -86,6 +91,17 @@ export class Connectivity {
 
   /** The test again, whatever the last one said (the 30 s re-test while an outage is open). Still one test at a time. */
   async retest(): Promise<Online> {
+    return await this.test();
+  }
+
+  /**
+   * A test run AFTER this call, whatever the cache says: after something failed whose cause the cache cannot know (a launch that
+   * failed one second after the link went). A test already in the air began before the failure, so it is awaited and a new one is
+   * run; one began meanwhile by someone else is joined (it too began after).
+   */
+  async recheck(): Promise<Online> {
+    const earlier = this.running;
+    if (earlier !== undefined) await earlier.catch((): undefined => undefined);
     return await this.test();
   }
 
@@ -242,6 +258,8 @@ export interface OutageGate {
   offlineKnown(): boolean;
   /** Both hosts definitely failing, by a test at most 30 s old. Anything else (one reply, a timeout, unclear, an unreadable store) is no. */
   offlineNow(): Promise<boolean>;
+  /** The same, from a test run after this call: asked after something failed that the cached verdict cannot explain. */
+  offlineFresh(): Promise<boolean>;
   /** When the last outage ended (epoch ms), or nothing. */
   silenceFloor(): Promise<number | undefined>;
 }

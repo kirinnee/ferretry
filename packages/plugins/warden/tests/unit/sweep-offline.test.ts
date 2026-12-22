@@ -346,3 +346,151 @@ describe('the outward-act chokepoints refuse while the internet is down, whateve
     should(subject.spawns).have.length(1);
   });
 });
+
+describe('a verdict act the internet refuses leaves the investigation open, and the gate is the last step before the act', () => {
+  const killReport = {
+    '/r.md':
+      'Verdict: KILL\n\n# Warden report — s1 (teammate :s1, -)\n\n- **Anomaly kind:** unattended_question\n\n## Summary\n- **Outcome:** done\n',
+  };
+  const moveReport = {
+    '/r.md':
+      'Verdict: NUDGE\n\n# Warden report — s1 (teammate :s1, -)\n\n- **Anomaly kind:** unattended_question\n\n## Summary\n- **Recommended action:** MOVE (claude-b-wrapper) — quota is out\n- **Outcome:** done\n',
+  };
+  const stopAllowed = (): WardenConfig => {
+    const config = enabled();
+    return { ...config, mayActAlone: { ...config.mayActAlone, stop: true } };
+  };
+
+  it('STOP: should not stop a ferret when both hosts were found refused during the fleet read', async () => {
+    let down = false;
+    let seen = false;
+    let reported = false;
+    const subject = harness({
+      config: stopAllowed(),
+      fleet: [session({ id: 's1', status: 'running' })],
+      // The report is read first; the fleet read that follows it (inside the act) is the one the link goes during.
+      reports: {
+        get '/r.md'(): string {
+          reported = true;
+          return killReport['/r.md'];
+        },
+      },
+      state: finishedInvestigation(),
+      offline: async () => down,
+      onFleetRead: () => {
+        if (reported && !seen) down = true;
+        if (reported) seen = true;
+      },
+    });
+    await subject.service.run({ force: false });
+    should(subject.remedies.filter(remedy => remedy.action === 'stop')).eql([]);
+    should(Object.keys(subject.state().assignments ?? {})).eql(['s1']);
+    down = false;
+    await subject.service.run({ force: false });
+    should(subject.remedies.map(remedy => remedy.action)).eql(['stop']);
+  });
+
+  it('STOP: should not stop when the shared verdict turned while the answer was on its way (the synchronous recheck)', async () => {
+    let known = false;
+    const subject = harness({
+      config: stopAllowed(),
+      fleet: [session({ id: 's1', status: 'running' })],
+      reports: killReport,
+      state: finishedInvestigation(),
+      offline: async () => {
+        known = true;
+        return false;
+      },
+      offlineKnown: () => known,
+    });
+    await subject.service.run({ force: false });
+    should(subject.remedies).eql([]);
+    should(Object.keys(subject.state().assignments ?? {})).eql(['s1']);
+  });
+
+  it('MOVE: should keep the investigation open (not finished, no cooldown, assignment kept) when the link went during the report read', async () => {
+    let down = false;
+    const { calls, revive, autoMove } = services();
+    let read = false;
+    const reportsThen = {
+      get '/r.md'(): string {
+        if (!read) down = true;
+        read = true;
+        return moveReport['/r.md'];
+      },
+    };
+    const subject = harness({
+      config: verdictsOnly(),
+      fleet: [stuck()],
+      reports: reportsThen,
+      state: finishedInvestigation(),
+      unobservedRevive: revive,
+      unobservedAutoMove: autoMove,
+      offline: async () => down,
+    });
+    await subject.service.run({ force: false });
+    should(calls.failover).equal(0);
+    should(Object.keys(subject.state().assignments ?? {})).eql(['s1']);
+    should(subject.state().assignedCooldowns ?? {}).eql({});
+    should(subject.state().investigations?.[0]?.finishedAt).be.undefined();
+    should(subject.state().backoff ?? {}).eql({});
+    down = false;
+    await subject.service.run({ force: false });
+    should(calls.failover).equal(1);
+    should(Object.keys(subject.state().assignments ?? {})).eql([]);
+    should(subject.state().investigations?.[0]?.finishedAt).not.be.undefined();
+  });
+
+  it('LAUNCH FAILURE: should ask afresh after a launch failed one second into an outage, and start no second login', async () => {
+    let down = false;
+    const two = { accounts: [{ agent: 'claude-a' }, { agent: 'claude-b' }] };
+    const subject = harness({
+      config: enabled(two),
+      fleet: [unattended('s1')],
+      installed: async () => ['claude-a', 'claude-b'],
+      // The cached verdict still says online (it is under 30 s old); only a fresh test knows.
+      offline: async fresh => (fresh === true ? down : false),
+      spawn: async (request, call) => {
+        if (call === 0) {
+          down = true;
+          throw new Error(`launch of ${request.agent} failed`);
+        }
+        return {
+          sessionId: `w${call}`,
+          createdAt: at(0),
+          agent: request.agent,
+          harness: 'claude' as const,
+          model: request.model ?? 'm',
+          modelSource: 'configured' as const,
+        };
+      },
+    });
+    await subject.service.run({ force: false });
+    should(subject.spawns.map(spawn => spawn.agent)).eql(['claude-a']);
+    should(subject.state().investigations ?? []).eql([]);
+    should(subject.state().failover?.strikes ?? {}).eql({});
+  });
+
+  it('LAUNCH FAILURE: should still strike the login when a fresh test finds the network up', async () => {
+    const two = { accounts: [{ agent: 'claude-a' }, { agent: 'claude-b' }] };
+    const subject = harness({
+      config: enabled(two),
+      fleet: [unattended('s1')],
+      installed: async () => ['claude-a', 'claude-b'],
+      offline: async () => false,
+      spawn: async (request, call) => {
+        if (call === 0) throw new Error('launch failed');
+        return {
+          sessionId: `w${call}`,
+          createdAt: at(0),
+          agent: request.agent,
+          harness: 'claude' as const,
+          model: request.model ?? 'm',
+          modelSource: 'configured' as const,
+        };
+      },
+    });
+    await subject.service.run({ force: false });
+    should(subject.spawns.map(spawn => spawn.agent)).eql(['claude-a', 'claude-b']);
+  });
+});
