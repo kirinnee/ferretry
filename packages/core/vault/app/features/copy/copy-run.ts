@@ -74,8 +74,17 @@ export interface RunPorts {
 type Failure =
   | { readonly kind: 'cancelled' }
   | { readonly kind: 'lost' }
-  | { readonly kind: 'refused'; readonly code: string; readonly says: string; readonly body?: unknown }
+  | {
+      readonly kind: 'refused';
+      readonly status: number;
+      readonly code: string;
+      readonly says: string;
+      readonly body?: unknown;
+    }
   | { readonly kind: 'odd' };
+
+/** A daemon's own refusal answers with a status of 400 or higher; a status below that (0: a device refused mid-request) is not an answer. */
+const DAEMON_ANSWERED = 400;
 
 /** A refusal the daemon answered has a status and a machine code; a dropped connection is marked `carrier`; nothing else is read. */
 function failureOf(error: unknown): Failure {
@@ -87,6 +96,7 @@ function failureOf(error: unknown): Failure {
     return { kind: 'cancelled' };
   return {
     kind: 'refused',
+    status,
     code,
     says: typeof message === 'string' && message !== '' ? message : 'It was refused.',
     ...(body === undefined ? {} : { body }),
@@ -110,7 +120,8 @@ export class CopyRun {
   #offer: SecretImportOffer | undefined;
   #bundle: SealedSecretBundle | undefined;
   #busy = false;
-  #saveLost = false;
+  /** Set by {@link drop}: from then on nothing is sent, prompted, stored or drawn by this run. */
+  #gone = false;
 
   constructor(ports: RunPorts, ask: CopyAsk) {
     this.#ports = ports;
@@ -136,14 +147,23 @@ export class CopyRun {
     for (const listener of [...this.#listeners]) listener();
   }
 
-  /** Forgets the offer and the sealed copy. Idempotent. */
+  /**
+   * Leaves the copy for good: forgets the offer and the sealed copy, and from then on this run sends nothing, asks for no unlock,
+   * stores nothing and says nothing. A request already on its way cannot be called back, but its answer is dropped unread, and
+   * every step checks this after each wait. Idempotent.
+   */
   drop(): void {
+    this.#gone = true;
+    this.#forget();
+  }
+
+  #forget(): void {
     this.#offer = undefined;
     this.#bundle = undefined;
   }
 
   #end(next: RunState): void {
-    this.drop();
+    this.#forget();
     this.#set(next);
   }
 
@@ -162,7 +182,7 @@ export class CopyRun {
 
   /** PRESS 1. */
   async send(): Promise<void> {
-    if (this.#busy || (this.#state.phase !== 'ready' && this.#state.phase !== 'sealed')) return;
+    if (this.#gone || this.#busy || (this.#state.phase !== 'ready' && this.#state.phase !== 'sealed')) return;
     if (this.checkExpiry()) return;
     this.#busy = true;
     try {
@@ -180,6 +200,7 @@ export class CopyRun {
       try {
         offer = await this.#ports.press(() => openImport(this.#ports.target, ends.here, this.#ask.names));
       } catch (error) {
+        if (this.#gone) return;
         const failure = failureOf(error);
         if (failure.kind === 'cancelled')
           return this.#set({ phase: 'ready', notice: `Not unlocked. Nothing was sent.` });
@@ -192,6 +213,7 @@ export class CopyRun {
           return this.#end({ phase: 'stopped', says: `${ends.pickedName} said: ${failure.says} Nothing was sent.` });
         return this.#end({ phase: 'stopped', says: ODD });
       }
+      if (this.#gone) return;
       if (offer === undefined)
         return this.#set({ phase: 'ready', notice: `${ends.pickedName} was not unlocked. Nothing was sent.` });
       const mismatch = checkOffer(offer, ends, this.#ask);
@@ -203,12 +225,14 @@ export class CopyRun {
     const until = Date.parse(offer.expiresAt);
     try {
       const response = await sealExport(this.#ports.here, offer, this.#ask);
+      if (this.#gone) return;
       const mismatch = checkBundle(response, offer, ends, this.#ask);
       if (mismatch !== undefined) return this.#end({ phase: 'stopped', says: mismatch });
       this.#bundle = response.bundle;
       this.#set({ phase: 'sealed', openUntil: until });
       this.checkExpiry();
     } catch (error) {
+      if (this.#gone) return;
       const failure = failureOf(error);
       if (failure.kind === 'cancelled')
         return this.#set({
@@ -231,7 +255,7 @@ export class CopyRun {
 
   /** PRESS 2. */
   async save(): Promise<void> {
-    if (this.#busy || this.#state.phase !== 'sealed') return;
+    if (this.#gone || this.#busy || this.#state.phase !== 'sealed') return;
     if (this.checkExpiry()) return;
     const bundle = this.#bundle;
     const until = this.#openUntil();
@@ -244,6 +268,7 @@ export class CopyRun {
       try {
         result = await this.#ports.press(() => fileImport(this.#ports.target, bundle));
       } catch (error) {
+        if (this.#gone) return;
         const failure = failureOf(error);
         if (failure.kind === 'cancelled')
           return this.#set({
@@ -251,19 +276,16 @@ export class CopyRun {
             openUntil: until,
             notice: `Passkey cancelled. Nothing was saved on ${ends.pickedName}.`,
           });
-        if (failure.kind === 'lost') {
-          this.#saveLost = true;
-          return await this.#unknown();
-        }
-        if (failure.kind === 'refused') {
-          if (failure.code === 'copy_incomplete')
-            return this.#end({ phase: 'partway', says: failure.says, ...factsOf(failure.body) });
-          if (failure.code === 'import_spent' && this.#saveLost) return await this.#unknown();
-          if (failure.code === 'offer_expired') return this.#end({ phase: 'expired', at: until });
-          return this.#end({ phase: 'stopped', says: failure.says });
-        }
-        return this.#end({ phase: 'stopped', says: ODD });
+        // AFTER PRESS 2 ONLY A REAL ANSWER FROM THE DAEMON (status 400 or higher) IS A REFUSAL. Anything else (a dropped
+        // connection, an answer this app cannot read, a session error, a device refused mid-request) may have come after the
+        // other machine filed the copy, so it is NOT KNOWN: never "nothing was saved".
+        if (failure.kind !== 'refused' || failure.status < DAEMON_ANSWERED) return await this.#unknown();
+        if (failure.code === 'copy_incomplete')
+          return this.#end({ phase: 'partway', says: failure.says, ...factsOf(failure.body) });
+        if (failure.code === 'offer_expired') return this.#end({ phase: 'expired', at: until });
+        return this.#end({ phase: 'stopped', says: failure.says });
       }
+      if (this.#gone) return;
       if (result === undefined)
         return this.#set({
           phase: 'sealed',
@@ -278,11 +300,12 @@ export class CopyRun {
 
   /** "Check again": reads the other machine's lists once more. It only reads; it sends no copy. */
   async recheck(): Promise<void> {
-    if (this.#busy || this.#state.phase !== 'unknown') return;
+    if (this.#gone || this.#busy || this.#state.phase !== 'unknown') return;
     this.#busy = true;
     try {
       this.#set({ phase: 'unknown', here: undefined });
-      this.#set({ phase: 'unknown', here: await this.#readBack() });
+      const here = await this.#readBack();
+      if (!this.#gone) this.#set({ phase: 'unknown', here });
     } finally {
       this.#busy = false;
     }
@@ -290,9 +313,10 @@ export class CopyRun {
 
   /** The second press got no answer: read what the other machine holds now, and say it is not known. */
   async #unknown(): Promise<void> {
-    this.drop();
+    this.#forget();
     this.#set({ phase: 'unknown', here: undefined });
-    this.#set({ phase: 'unknown', here: await this.#readBack() });
+    const here = await this.#readBack();
+    if (!this.#gone) this.#set({ phase: 'unknown', here });
   }
 
   /** Re-reads the other machine's lists. Only reads; it sends no copy. */
@@ -308,7 +332,7 @@ export class CopyRun {
       held = undefined;
     }
     let accounts: readonly string[] | undefined;
-    if (this.#ask.accounts !== undefined && targetAccounts !== undefined) {
+    if (!this.#gone && this.#ask.accounts !== undefined && targetAccounts !== undefined) {
       try {
         accounts = await targetAccounts();
       } catch {
@@ -318,27 +342,3 @@ export class CopyRun {
     return { secrets: held, accounts };
   }
 }
-
-/** Two-word names for the phases a screen reader announces. */
-export const phaseWords = (state: RunState): string => {
-  switch (state.phase) {
-    case 'ready':
-      return 'Ready to send';
-    case 'sending':
-      return 'Sending';
-    case 'sealed':
-      return 'Ready to save';
-    case 'saving':
-      return 'Saving';
-    case 'done':
-      return 'Copied';
-    case 'partway':
-      return 'Only partly copied';
-    case 'unknown':
-      return 'Not known';
-    case 'expired':
-      return 'Time ran out';
-    case 'stopped':
-      return 'Stopped';
-  }
-};

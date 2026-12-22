@@ -403,3 +403,248 @@ describe('an offer lives five minutes', () => {
     expect(iso(NOW)).toBe('2026-12-22T12:00:00.000Z');
   });
 });
+
+describe('a dropped run stays dropped', () => {
+  const later = <T>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(r => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+  const tick = async (): Promise<void> => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  };
+
+  it('dropped while the other machine is opening the offer: nothing is sent to this machine, nothing is stored', async () => {
+    const offer = later<unknown>();
+    const { run, here } = setup({ target: { [OPEN]: () => offer.promise } });
+    const sending = run.send();
+    await tick();
+    run.drop();
+    offer.resolve(offerOf());
+    await sending;
+    expect(routesOf(here)).toEqual([]);
+    expect(run.state.phase).toBe('sending');
+  });
+
+  it('dropped while the other machine is opening the offer and it then fails: nothing is said', async () => {
+    const offer = later<unknown>();
+    const { run } = setup({ target: { [OPEN]: () => offer.promise } });
+    const sending = run.send();
+    await tick();
+    run.drop();
+    offer.resolve({ not: 'an offer' });
+    await sending;
+    expect(run.state.phase).toBe('sending');
+  });
+
+  it('dropped while this machine is locking the copy: it is not stored, and a save sends nothing', async () => {
+    const seal = later<unknown>();
+    const { run, target } = setup({ here: { [SEAL]: () => seal.promise } });
+    const sending = run.send();
+    await tick();
+    await tick();
+    run.drop();
+    seal.resolve(sealed());
+    await sending;
+    expect(run.state.phase).toBe('sending');
+    await run.save();
+    expect(routesOf(target)).toEqual([OPEN]);
+  });
+
+  it('dropped while this machine is locking the copy and the lock fails: nothing is said', async () => {
+    const seal = later<unknown>();
+    const { run } = setup({ here: { [SEAL]: () => seal.promise } });
+    const sending = run.send();
+    await tick();
+    await tick();
+    run.drop();
+    seal.resolve(new Refused(409, 'import_spent', 'x'));
+    await sending;
+    expect(run.state.phase).toBe('sending');
+  });
+
+  it('dropped while the unlock is asked: its answer is dropped unread', async () => {
+    const unlock = later<undefined>();
+    const { run, here } = setup({}, { press: () => unlock.promise as never });
+    const sending = run.send();
+    await tick();
+    run.drop();
+    unlock.resolve(undefined);
+    await sending;
+    expect(routesOf(here)).toEqual([]);
+    expect(run.state.phase).toBe('sending');
+  });
+
+  it('dropped while the save is on its way: the answer is not stored or drawn', async () => {
+    const answer = later<unknown>();
+    const { run } = setup({ target: { [FILE]: () => answer.promise } });
+    await run.send();
+    const saving = run.save();
+    await tick();
+    run.drop();
+    answer.resolve(RESULT);
+    await saving;
+    expect(run.state.phase).toBe('saving');
+  });
+
+  it('dropped while the save is on its way and it fails: nothing is read back or said', async () => {
+    const answer = later<unknown>();
+    const { run, target } = setup({ target: { [FILE]: () => answer.promise } });
+    await run.send();
+    const saving = run.save();
+    await tick();
+    run.drop();
+    answer.resolve(dropped());
+    await saving;
+    expect(run.state.phase).toBe('saving');
+    expect(routesOf(target)).toEqual([OPEN, FILE]);
+  });
+
+  it('dropped while the other machine’s lists are read: the read-back is not drawn, and the accounts are not read', async () => {
+    const list = later<unknown>();
+    const ask = { names: ['API_KEY'], accounts: { ids: ['GITHUB'], seeds: false } };
+    const body = sealed(
+      { accounts: ['GITHUB'] },
+      { accounts: { ids: ['GITHUB'], seeds: false, nonce: 'n', ciphertext: 'c' } },
+    );
+    const { run, target } = setup(
+      { here: { [SEAL]: body }, target: { [FILE]: dropped(), [LIST]: () => list.promise } },
+      { ask },
+    );
+    await run.send();
+    const saving = run.save();
+    await tick();
+    await tick();
+    run.drop();
+    list.resolve(listOf('API_KEY'));
+    await saving;
+    expect(run.state).toEqual({ phase: 'unknown', here: undefined });
+    expect(routesOf(target)).toEqual([OPEN, FILE, LIST]);
+  });
+
+  it('dropped while it checks again: the new read-back is not drawn; a dropped run does not check at all', async () => {
+    const list = later<unknown>();
+    let reads = 0;
+    const { run } = setup({ target: { [FILE]: dropped(), [LIST]: () => (++reads === 1 ? listOf() : list.promise) } });
+    await run.send();
+    await run.save();
+    const checking = run.recheck();
+    await tick();
+    run.drop();
+    list.resolve(listOf('API_KEY'));
+    await checking;
+    expect(run.state).toEqual({ phase: 'unknown', here: undefined });
+    await run.recheck();
+    expect(reads).toBe(2);
+  });
+
+  it('a press on a dropped run sends nothing', async () => {
+    const { run, here, target } = setup();
+    run.drop();
+    await run.send();
+    await run.save();
+    expect(routesOf(here)).toEqual([]);
+    expect(routesOf(target)).toEqual([]);
+  });
+});
+
+describe('after press 2 only a real answer from the daemon is a refusal', () => {
+  for (const [what, answer] of [
+    ['an answer with a field this app does not know', { ...RESULT, extra: 1 }],
+    ['a session error', Object.assign(new Error('x'), { name: 'RelaySessionError', code: 4400 })],
+    [
+      'a device refused in the middle of the request',
+      new Refused(0, 'device_refused', 'This machine no longer accepts it.'),
+    ],
+  ] as const) {
+    it(`${what} is not known, never “nothing was saved”`, async () => {
+      const { run } = setup({ target: { [FILE]: answer } });
+      await run.send();
+      await run.save();
+      expect(run.state.phase).toBe('unknown');
+    });
+  }
+
+  it('a daemon refusal (status 400 or higher) is still a refusal', async () => {
+    const { run } = setup({ target: { [FILE]: new Refused(400, 'bundle_invalid', 'No.') } });
+    await run.send();
+    await run.save();
+    expect(run.state).toEqual({ phase: 'stopped', says: 'No.' });
+  });
+
+  it('an offer that ran out is said so', async () => {
+    const { run } = setup({ target: { [FILE]: new Refused(409, 'offer_expired', 'Ran out.') } });
+    await run.send();
+    await run.save();
+    expect(run.state.phase).toBe('expired');
+  });
+});
+
+describe('every way press 1 can end without a copy', () => {
+  it('a cancelled unlock on the other machine sends nothing', async () => {
+    const { run, here } = setup({ target: { [OPEN]: stepUp() } });
+    await run.send();
+    expect(run.state.phase).toBe('ready');
+    expect(noticeOf(run)).toContain('Nothing was sent');
+    expect(routesOf(here)).toEqual([]);
+  });
+
+  it('a dropped connection while the other machine opens the offer says nothing was sent', async () => {
+    const { run } = setup({ target: { [OPEN]: dropped() } });
+    await run.send();
+    expect(saysOf(run)).toContain('Nothing was sent and nothing was copied');
+  });
+
+  it('a refusal while the other machine opens the offer says its sentence', async () => {
+    const { run } = setup({ target: { [OPEN]: new Refused(403, 'grant_missing', 'Not allowed.') } });
+    await run.send();
+    expect(saysOf(run)).toContain('Home Desk said: Not allowed. Nothing was sent.');
+  });
+
+  it('an error that is no answer while the offer is opened says the program’s own words', async () => {
+    const { run } = setup({ target: { [OPEN]: new Error('x') } });
+    await run.send();
+    expect(run.state.phase).toBe('stopped');
+    expect(saysOf(run)).toContain('Something unexpected happened');
+  });
+
+  it('an offer the daemon says ran out, while locking, says it ran out', async () => {
+    const { run } = setup({ here: { [SEAL]: new Refused(400, 'offer_expired', 'Ran out.') } });
+    await run.send();
+    expect(run.state.phase).toBe('expired');
+  });
+
+  it('an error that is no answer while locking says the program’s own words', async () => {
+    const { run } = setup({ here: { [SEAL]: 'not a bundle' } });
+    await run.send();
+    expect(saysOf(run)).toContain('Something unexpected happened');
+  });
+
+  it('a read-back of the other machine’s accounts that fails says it could not read them', async () => {
+    const ask = { names: [], accounts: { ids: ['GITHUB'], seeds: false } };
+    const body = sealed(
+      { names: [], accounts: ['GITHUB'] },
+      { names: [], accounts: { ids: ['GITHUB'], seeds: false, nonce: 'n', ciphertext: 'c' } },
+    );
+    const here = scripted({ [SEAL]: body });
+    const target = scripted({ [OPEN]: offerOf({ names: [] }), [FILE]: dropped(), [LIST]: listOf() });
+    const run = new CopyRun(
+      {
+        here,
+        target,
+        ends: ENDS,
+        now: () => NOW,
+        press: async act => await act(),
+        targetAccounts: async () => {
+          throw new Error('no');
+        },
+      },
+      ask,
+    );
+    await run.send();
+    await run.save();
+    expect(run.state).toEqual({ phase: 'unknown', here: { secrets: [], accounts: undefined } });
+  });
+});
