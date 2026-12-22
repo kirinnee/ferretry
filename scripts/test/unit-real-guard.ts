@@ -58,14 +58,14 @@ let waitedMs = 0;
 let testNumber = 0;
 
 /** Whether this file may do `kind`; if not, the refusal is remembered for the test's end and returned. */
-function refusal(kind: Kind, what: string, ms = 0): Error | undefined {
+function refusal(kind: Kind, what: string, ms = 0, where = ''): Error | undefined {
   const file = running();
   if (record !== '') {
     appendFileSync(record, `${kind}\t${file}\t${what}\t${String(Math.round(ms))}\n`);
     return undefined;
   }
   if (listed.get(file)?.includes(kind) === true) return undefined;
-  const sentence = `unit-real-guard: a unit test may not use a real ${kind}: ${what}. ${ADVICE[kind]} (scripts/test/unit-real-guard.ts)`;
+  const sentence = `unit-real-guard: a unit test may not use a real ${kind}: ${what}${where}. ${ADVICE[kind]} (scripts/test/unit-real-guard.ts)`;
   refused.push(sentence);
   return new Error(sentence);
 }
@@ -121,12 +121,26 @@ Server.prototype.listen = function (this: unknown, ...args: unknown[]) {
 
 /** Bun sets `clock` on `setTimeout` for as long as `jest.useFakeTimers` is on. */
 const faked = (): boolean => (globalThis.setTimeout as unknown as { clock?: unknown }).clock === true;
+/**
+ * Where a timer was armed: the first few frames that are not this file. A timer belongs to the test that was running when it
+ * was armed, which is NOT always the test that wrote it: a task an earlier test left running arms its next timer in whichever
+ * test is running now. The frames say whose timer it is, so a refusal never has to be guessed at.
+ */
+const armedAt = (): string => {
+  const frames = (new Error().stack ?? '')
+    .split('\n')
+    .slice(1)
+    .map(line => line.trim())
+    .filter(line => line !== '' && !line.includes('unit-real-guard'))
+    .slice(0, 4);
+  return frames.length === 0 ? '' : ` (armed at: ${frames.join(' <- ')})`;
+};
 /** A real wait of `ms` is over, begun in test number `test`. */
-function waited(ms: number, test: number, what: string): void {
+function waited(ms: number, test: number, what: string, where = ''): void {
   if (faked() || test !== testNumber) return;
   const before = waitedMs;
   waitedMs += ms;
-  if (ms > LONGEST_WAIT_MS) refusal('wait', `${what} of ${String(ms)} ms`, ms);
+  if (ms > LONGEST_WAIT_MS) refusal('wait', `${what} of ${String(ms)} ms`, ms, where);
   else if (before <= LONGEST_TOTAL_MS && waitedMs > LONGEST_TOTAL_MS)
     refusal('wait', `more than ${String(LONGEST_TOTAL_MS)} ms of short waits`, waitedMs);
 }
@@ -138,11 +152,12 @@ const timed = (name: 'setTimeout' | 'setInterval'): void =>
       const ms = Number(delay);
       if (typeof run !== 'function' || !(ms > 1) || faked()) return real(...([run, delay, ...rest] as never[]));
       const test = testNumber;
+      const where = armedAt();
       const armedAfter = counted;
       const ran = (...args: unknown[]): unknown => {
         if (ms > LONGEST_WAIT_MS || armedAfter === counted) {
           counted += 1;
-          waited(ms, test, name);
+          waited(ms, test, name, where);
         }
         return (run as (...given: unknown[]) => unknown)(...args);
       };
@@ -156,13 +171,14 @@ const slept = (target: object, name: string, label: string): void =>
   patch(target, name, real => (first: unknown, ...rest: unknown[]) => {
     const ms = typeof first === 'number' ? first : 0;
     const test = testNumber;
+    const where = armedAt();
     const answer = real(...([first, ...rest] as never[]));
     if (!(answer instanceof Promise)) {
-      waited(ms, test, label);
+      waited(ms, test, label, where);
       return answer;
     }
     return answer.then(value => {
-      waited(ms, test, label);
+      waited(ms, test, label, where);
       return value;
     });
   });

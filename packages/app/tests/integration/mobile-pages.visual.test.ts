@@ -20,7 +20,8 @@ import type { Browser } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
-setDefaultTimeout(60_000);
+// The twelve cases overlap, so each spans the whole load (17-21 s on a server): a slow runner needs room.
+setDefaultTimeout(120_000);
 
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
@@ -52,7 +53,7 @@ const PAGES = [
 /** The one phone cell (390, light): the row the cases below run at. */
 const PHONE = { width: 390, scheme: 'light' as const };
 
-/** Every case opens its own context and page, so cases may overlap (`bun test --concurrent`): nothing here is shared between them. */
+/** Every case opens its own context and page and is `it.concurrent`: the twelve overlap, so the file takes the time of its slowest case (the first draw, which compiles the app) instead of the sum. Nothing here is shared between them. */
 const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
   const context = await browser.newContext({
     viewport: { width, height: 844 },
@@ -63,6 +64,7 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   });
   const tab = await context.newPage();
   tab.setDefaultTimeout(20_000);
+  tab.setDefaultNavigationTimeout(45_000);
   const problems = watchPageProblems(tab);
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);
@@ -72,14 +74,14 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
     throw new Error(`${path} did not draw ${ready}: ${String(error)}\n${problems.join('\n')}`);
   }
   // Lazily loaded views and the first reads settle.
-  await settled(tab);
+  await settled(tab, { within: 30_000 });
   return { tab, problems, close: async () => await context.close() };
 };
 
 describe('no page scrolls sideways at a phone width', () => {
   for (const { width, scheme: theme } of [PHONE])
     for (const page of PAGES)
-      it(`${page.name} at ${width}, ${theme}`, async () => {
+      it.concurrent(`${page.name} at ${width}, ${theme}`, async () => {
         const { tab, problems, close } = await open(width, theme, page.path, page.ready);
         try {
           const sizes = await tab.evaluate(() => ({
@@ -97,7 +99,7 @@ describe('no page scrolls sideways at a phone width', () => {
 
 describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
   for (const { width } of [PHONE])
-    it(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {
+    it.concurrent(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {
       const { tab, close } = await open(width, 'light', '/d/ws/agenda', '.fy-main');
       try {
         expect(await tab.locator('.fy-nav--bottom, [data-slot="bottom"]').count(), 'no bottom bar').toBe(0);
@@ -145,7 +147,7 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
 
 describe('the composer on a phone', () => {
   for (const { width } of [PHONE])
-    it(`at ${width}: the longest model readout is cut short, the thinking and speed readouts, the ring and quota stay on screen on one line`, async () => {
+    it.concurrent(`at ${width}: the longest model readout is cut short, the thinking and speed readouts, the ring and quota stay on screen on one line`, async () => {
       const { tab, close } = await open(
         width,
         'light',

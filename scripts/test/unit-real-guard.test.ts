@@ -96,6 +96,7 @@ describe('unit-real-guard', () => {
 
   test.each([
     ['one timer', one(`await new Promise(done => setTimeout(done, 60));`), 'setTimeout of 60 ms'],
+    ['a timer names where it was armed', one(`await new Promise(done => setTimeout(done, 60));`), 'armed at:'],
     ['one sleep', one(`await Bun.sleep(60);`), 'Bun.sleep of 60 ms'],
     [
       'a sleep from node',

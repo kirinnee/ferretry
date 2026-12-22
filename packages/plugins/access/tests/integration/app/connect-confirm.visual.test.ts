@@ -111,62 +111,79 @@ it('a second press on Continue does not press Connect: the warning stays on scre
     { w: 1280, h: 800, mobile: false, how: 'enter', gap: 0 },
     { w: 390, h: 844, mobile: true, how: 'enter', gap: 60 },
   ];
-  for (const { w, h, mobile, how, gap } of cases) {
-    const context = await (await sharedChromium()).newContext({
-      viewport: { width: w, height: h },
-      hasTouch: mobile,
-      isMobile: mobile,
-      reducedMotion: 'reduce',
-    });
-    const tab = await context.newPage();
-    const label = `${w}x${h} ${how} gap ${gap} ms`;
-    try {
-      await tab.goto(`${origin}/?arrival=cold&device=${mobile ? 'mobile' : 'desktop'}&${look}`);
-      await tab.waitForSelector('[data-pairing-stage="browse"]');
-      await tab.getByLabel('Pairing link').fill(FAKE_LINK);
-      // The Connect page has been on screen long enough, so the first press is a real one.
-      await tab.waitForTimeout(900);
-      const box = await tab.locator('[data-step-next]').boundingBox();
-      if (box === null) throw new Error(`${label}: no Continue button`);
-      const x = box.x + box.width / 2;
-      const y = box.y + box.height / 2;
-      if (how === 'enter') {
-        await tab.locator('[data-step-next]').focus();
-        await tab.keyboard.press('Enter');
-        await tab.waitForTimeout(gap);
-        await tab.keyboard.press('Enter');
-      } else if (mobile) {
-        await tab.touchscreen.tap(x, y);
-        await tab.waitForTimeout(gap);
-        await tab.touchscreen.tap(x, y);
-      } else {
-        await tab.mouse.click(x, y);
-        await tab.waitForTimeout(gap);
-        await tab.mouse.click(x, y, { clickCount: 2 });
+  // Each case is its own context and page and shares nothing: all seven run at once, so the test takes the time of one, not seven.
+  // ONE THING IS NOT OVERLAPPED: the pair of presses (press, gap, press). The settling time runs from the confirm page's paint, so a second
+  // press that comes late because seven pages are busy would connect rightly and read as a red; one pair at a time keeps the gap a real
+  // 0 / 60 / 150 ms. The loads and the waits (900 ms, 700 ms) still overlap.
+  let pressing: Promise<unknown> = Promise.resolve();
+  const alone = async <T>(run: () => Promise<T>): Promise<T> => {
+    const turn = pressing.then(run, run);
+    pressing = turn.catch(() => undefined);
+    return await turn;
+  };
+  const results = await Promise.allSettled(
+    cases.map(async ({ w, h, mobile, how, gap }) => {
+      const context = await (await sharedChromium()).newContext({
+        viewport: { width: w, height: h },
+        hasTouch: mobile,
+        isMobile: mobile,
+        reducedMotion: 'reduce',
+      });
+      const tab = await context.newPage();
+      const label = `${w}x${h} ${how} gap ${gap} ms`;
+      try {
+        await tab.goto(`${origin}/?arrival=cold&device=${mobile ? 'mobile' : 'desktop'}&${look}`);
+        await tab.waitForSelector('[data-pairing-stage="browse"]');
+        await tab.getByLabel('Pairing link').fill(FAKE_LINK);
+        // The Connect page has been on screen long enough, so the first press is a real one.
+        await tab.waitForTimeout(900);
+        const box = await tab.locator('[data-step-next]').boundingBox();
+        if (box === null) throw new Error(`${label}: no Continue button`);
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await alone(async () => {
+          if (how === 'enter') {
+            await tab.locator('[data-step-next]').focus();
+            await tab.keyboard.press('Enter');
+            await tab.waitForTimeout(gap);
+            await tab.keyboard.press('Enter');
+          } else if (mobile) {
+            await tab.touchscreen.tap(x, y);
+            await tab.waitForTimeout(gap);
+            await tab.touchscreen.tap(x, y);
+          } else {
+            await tab.mouse.click(x, y);
+            await tab.waitForTimeout(gap);
+            await tab.mouse.click(x, y, { clickCount: 2 });
+          }
+        });
+        await tab.waitForTimeout(700);
+        expect(
+          await tab.locator('[data-pairing-stage]').getAttribute('data-pairing-stage'),
+          `${label}: still on the confirm page`,
+        ).toBe('confirm');
+        expect(
+          await tab.getByText('Only connect if you just ran fy pair on your computer yourself.').isVisible(),
+          `${label}: the warning is on screen`,
+        ).toBe(true);
+        const sent = await tab.evaluate(
+          () => (window as unknown as { __pairScene: { sent: unknown[] } }).__pairScene.sent.length,
+        );
+        expect(sent, `${label}: nothing was sent`).toBe(0);
+        // Never dead: after the settling time the same button connects.
+        await pageSettled(tab);
+        await tab.locator('[data-step-next]').click();
+        await tab.waitForFunction(
+          () => (window as unknown as { __pairScene: { sent: unknown[] } }).__pairScene.sent.length > 0,
+          undefined,
+          { timeout: 5000 },
+        );
+      } finally {
+        await context.close();
       }
-      await tab.waitForTimeout(700);
-      expect(
-        await tab.locator('[data-pairing-stage]').getAttribute('data-pairing-stage'),
-        `${label}: still on the confirm page`,
-      ).toBe('confirm');
-      expect(
-        await tab.getByText('Only connect if you just ran fy pair on your computer yourself.').isVisible(),
-        `${label}: the warning is on screen`,
-      ).toBe(true);
-      const sent = await tab.evaluate(
-        () => (window as unknown as { __pairScene: { sent: unknown[] } }).__pairScene.sent.length,
-      );
-      expect(sent, `${label}: nothing was sent`).toBe(0);
-      // Never dead: after the settling time the same button connects.
-      await pageSettled(tab);
-      await tab.locator('[data-step-next]').click();
-      await tab.waitForFunction(
-        () => (window as unknown as { __pairScene: { sent: unknown[] } }).__pairScene.sent.length > 0,
-        undefined,
-        { timeout: 5000 },
-      );
-    } finally {
-      await context.close();
-    }
-  }
+    }),
+  );
+  // Every case ends before any red is raised, so one failing case never closes the others' pages half way; each message keeps its case label.
+  const failed = results.flatMap(result => (result.status === 'rejected' ? [String(result.reason)] : []));
+  expect(failed, 'cases that failed').toEqual([]);
 });
