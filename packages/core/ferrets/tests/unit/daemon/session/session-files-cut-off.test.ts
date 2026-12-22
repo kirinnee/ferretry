@@ -1,161 +1,80 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import type { RootHandle, RootsPort } from '@ferretry/kernel/contract';
-import { diskPaths, diskSessionsRoot } from '@ferretry/kernel/testing';
+import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
-import type { SessionLifecycleLauncher } from '../../../../daemon/lib/session/lifecycle/index.ts';
-import type { TokenCutOff } from '../../../../daemon/lib/tokens/cut-off-mark.ts';
-import { SessionFiles } from '../../../../daemon/modules/session-files.ts';
-import { memoryStorage, sessionEnvelope } from '../../../support/daemon/storage.ts';
+import { liveSession } from '../../../support/daemon/live-session.ts';
 
-/**
- * ONE cut-off fact, seen from the lifecycle's side: a person's `revoke-credential` through the lifecycle marks the token
- * directory as well as the session document, and a mark only the directory holds still refuses the lifecycle's launch.
- * The service's view of the document's half skips a ferret that has no document. Fakes and temp folders only.
- */
-
-const NOW = '2026-11-08T10:00:00.000Z';
-const FERRET = parseSessionId('mw7bp88g-50e00159');
-const parents: string[] = [];
-
+/** Both halves of an owner's cut-off are exercised through the shipped FerretsService and its real session files. */
+const worlds: Awaited<ReturnType<typeof liveSession>>[] = [];
 afterEach(async () => {
-  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+  for (const world of worlds.splice(0)) await world.close();
 });
-
-/** The directory's half in memory, counting what the lifecycle wrote to it. */
-class Directory implements TokenCutOff {
-  readonly cut = new Set<string>();
-  async isCutOff(id: string): Promise<boolean> {
-    return this.cut.has(id);
-  }
-  async cutOff(id: string): Promise<void> {
-    this.cut.add(id);
-  }
-  async restore(id: string): Promise<void> {
-    this.cut.delete(id);
-  }
+async function built() {
+  const world = await liveSession();
+  worlds.push(world);
+  await world.start();
+  await world.service.stop(world.id, 'now');
+  return world;
 }
+const config = async (world: Awaited<ReturnType<typeof liveSession>>) =>
+  (await world.storage.readConfig(parseSessionId(world.id))) as Record<string, unknown>;
 
-/** A launcher that finds nothing alive and opens nothing: a start that reaches it has passed every credential check. */
-const IDLE_LAUNCHER: SessionLifecycleLauncher = {
-  alive: async () => false,
-  launch: async () => {
-    throw new Error('the launcher was reached');
-  },
-  ready: async () => undefined,
-  deliver: async () => undefined,
-  snapshot: async () => undefined,
-  stop: async () => undefined,
-};
-
-async function built(options: { readonly directory?: Directory } = {}) {
-  const parent = await mkdtemp(`${tmpdir()}/fy-cut-off-`);
-  parents.push(parent);
-  await mkdir(`${parent}/work`);
-  const sessions = await diskSessionsRoot(parent, FERRET);
-  const roots: Pick<RootsPort, 'root'> = { root: (): RootHandle => sessions.root };
-  const { storage } = await memoryStorage({ clock: { now: () => NOW } });
-  const files = new SessionFiles({
-    roots,
-    storage,
-    clock: { now: () => NOW },
-    sleep: async () => undefined,
-    paths: diskPaths(),
-    fleet: () => [],
-    launcher: IDLE_LAUNCHER,
-    ...(options.directory === undefined ? {} : { tokenCutOff: options.directory }),
-    log: { warn: () => undefined },
+describe('a person revoking a credential through FerretsService', () => {
+  test('marks the token directory and the session document, and leaves no credential hash', async () => {
+    const world = await built();
+    await world.service.revokeToken(world.id);
+    expect(world.tokens.isCutOff(world.id)).toBe(true);
+    expect((await config(world)).credentialRevoked).toBe(true);
+    expect((await config(world)).capabilityHash).toBeUndefined();
   });
-  const lifecycle = files.createLifecycle(FERRET, sessionEnvelope());
-  await lifecycle.create({ agent: '/opt/fleet/bin/claude', cwd: `${parent}/work`, mode: 'auto', prompt: 'work' });
-  return { files, storage, lifecycle };
-}
-
-describe('a person revoking a credential through the lifecycle', () => {
-  test('should mark the token directory as well as the session document, and erase the credential hash', async () => {
-    // Arrange
-    const directory = new Directory();
-    const { lifecycle, storage } = await built({ directory });
-
-    // Act
-    await lifecycle.revokeCredential(FERRET);
-
-    // Assert
-    expect(directory.cut.has(FERRET)).toBe(true);
-    const document = (await storage.readConfig(FERRET)) as Record<string, unknown>;
-    expect(document.credentialRevoked).toBe(true);
-    expect(document.capabilityHash).toBeUndefined();
+  test('a directory-only cut-off refuses resume before another pane opens', async () => {
+    const world = await built();
+    await world.directory.cutOff(world.id);
+    expect((await config(world)).credentialRevoked).toBeUndefined();
+    const resumed = await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN });
+    expect(resumed).toEqual({
+      ok: false,
+      error: { code: 'refused', reason: 'only a confirmed owner resume may restore a cut-off ferret' },
+    });
+    expect(world.runner.starts).toBe(1);
   });
-
-  test('should refuse the lifecycle launch when only the token directory holds the cut-off, before any pane opens', async () => {
-    // Arrange — the service cut the ferret off; the document never heard of it
-    const directory = new Directory();
-    const { lifecycle } = await built({ directory });
-    directory.cut.add(FERRET);
-
-    // Act
-    const starting = lifecycle.start(FERRET);
-
-    // Assert — refused as a cut-off ferret, and the launcher (which would throw its own error) was never reached
-    await expect(starting).rejects.toThrow(`a person revoked ${FERRET}'s credential`);
+  test('a confirmed owner restore clears both marks and launches again', async () => {
+    const world = await built();
+    await world.service.revokeToken(world.id);
+    const resumed = await world.service.resume(world.id, undefined, {
+      origin: PERSON_ORIGIN,
+      confirmRestore: () => {},
+    });
+    expect(resumed.ok).toBe(true);
+    expect(world.tokens.isCutOff(world.id)).toBe(false);
+    expect((await config(world)).credentialRevoked).toBeUndefined();
+    expect(world.runner.starts).toBe(2);
   });
-
-  test('should clear both marks when a person restores the session, so the lifecycle launches again', async () => {
-    // Arrange
-    const directory = new Directory();
-    const { files, storage, lifecycle } = await built({ directory });
-    await lifecycle.revokeCredential(FERRET);
-
-    // Act
-    await files.cutOffMark.restore(FERRET);
-    await directory.restore(FERRET);
-
-    // Assert
-    expect(((await storage.readConfig(FERRET)) as Record<string, unknown>).credentialRevoked).toBeUndefined();
-    await expect(lifecycle.start(FERRET)).rejects.toThrow('the launcher was reached');
-  });
-
-  test('should still cut the document off when no token directory is bound', async () => {
-    // Arrange
-    const { lifecycle, storage } = await built();
-
-    // Act
-    await lifecycle.revokeCredential(FERRET);
-
-    // Assert
-    expect(((await storage.readConfig(FERRET)) as Record<string, unknown>).credentialRevoked).toBe(true);
+  test('the session document can record a cut-off independently of the token directory', async () => {
+    const world = await built();
+    await world.files.cutOffMark.cutOff(world.id);
+    expect((await config(world)).credentialRevoked).toBe(true);
+    expect(world.tokens.isCutOff(world.id)).toBe(false);
+    const resumed = await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN });
+    expect(resumed.ok).toBe(false);
+    expect(world.runner.starts).toBe(1);
   });
 });
-
-describe('the service’s view of the session document’s cut-off', () => {
-  test('should write, read and clear the mark on a ferret that has a document', async () => {
-    // Arrange
-    const { files, storage } = await built();
-
-    // Act
-    const before = await files.cutOffMark.isCutOff(FERRET);
-    await files.cutOffMark.cutOff(FERRET);
-    const during = await files.cutOffMark.isCutOff(FERRET);
-    await files.cutOffMark.restore(FERRET);
-    const after = await files.cutOffMark.isCutOff(FERRET);
-
-    // Assert
-    expect([before, during, after]).toEqual([false, true, false]);
-    expect(await storage.readConfig(FERRET)).toBeDefined();
+describe('the service view of the session document cut-off', () => {
+  test('writes, reads and clears the mark on an existing document', async () => {
+    const world = await built();
+    expect(await world.files.cutOffMark.isCutOff(world.id)).toBe(false);
+    await world.files.cutOffMark.cutOff(world.id);
+    expect(await world.files.cutOffMark.isCutOff(world.id)).toBe(true);
+    await world.files.cutOffMark.restore(world.id);
+    expect(await world.files.cutOffMark.isCutOff(world.id)).toBe(false);
+    expect(await config(world)).toBeDefined();
   });
-
-  test('should skip a ferret that has no session document: nothing is made for it, and it reads not cut off', async () => {
-    // Arrange — a document for FERRET only
-    const { files, storage } = await built();
-    const nobody = parseSessionId('mw7bp88g-aaaa0001');
-
-    // Act
-    await files.cutOffMark.cutOff(nobody);
-    await files.cutOffMark.restore(nobody);
-
-    // Assert
-    expect(await files.cutOffMark.isCutOff(nobody)).toBe(false);
-    expect(await storage.readConfig(nobody)).toBeUndefined();
+  test('a missing ferret reads not cut off and no document is created for it', async () => {
+    const world = await built();
+    const nobody = parseSessionId('live-missing');
+    await world.files.cutOffMark.cutOff(nobody);
+    await world.files.cutOffMark.restore(nobody);
+    expect(await world.files.cutOffMark.isCutOff(nobody)).toBe(false);
+    expect(await world.storage.readConfig(nobody)).toBeUndefined();
   });
 });

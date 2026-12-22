@@ -9,6 +9,8 @@ import { ferretId, T0 } from '../../../contract/testing/index.ts';
 import { FerretsService, type FerretsPorts } from '../../../daemon/lib/ferrets/service.ts';
 import { SessionFiles } from '../../../daemon/modules/session-files.ts';
 import { DirectoryCutOff } from '../../../daemon/lib/tokens/cut-off-mark.ts';
+import type { FerretLaunchLeases } from '../../../daemon/lib/ferrets/launch-leases.ts';
+import type { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
 import { additivesFixture } from '../../unit/daemon/ferrets/additives-fixture.ts';
 import { memoryStorage } from './storage.ts';
 
@@ -17,6 +19,7 @@ export async function liveSession(
     readonly id?: string;
     readonly records?: readonly FerretRecord[];
     readonly serial?: FerretsPorts['serial'];
+    readonly leases?: (registry: FerretRegistry) => FerretLaunchLeases;
   } = {},
 ) {
   const home = await mkdtemp(`${tmpdir()}/fy-live-session-`);
@@ -58,6 +61,7 @@ export async function liveSession(
     serial: options.serial ?? files.serial,
     cutOffMark: files.cutOffMark,
     vault,
+    ...(options.leases === undefined ? {} : { leases: options.leases(f.registry) }),
   };
   const service = new FerretsService(f.registry, f.tokens, ports);
   await files.backfill(async () => f.registry.list().map(record => record.id));
