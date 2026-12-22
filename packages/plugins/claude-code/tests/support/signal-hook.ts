@@ -41,22 +41,26 @@ export async function runHook(
   options: { readonly stdin?: string; readonly keepOpen?: boolean; readonly path?: string } = {},
 ) {
   const payload = options.stdin ?? DEFAULT_PAYLOAD;
-  const child = Bun.spawn(['/bin/sh', '-c', command], {
+  const spawned = {
     env: {
       PATH: [options.path, process.env.PATH ?? '/usr/bin:/bin'].filter(part => part !== undefined).join(':'),
       ...env,
     },
-    stdin: options.keepOpen === true ? 'pipe' : Buffer.from(payload),
     stdout: 'pipe',
     stderr: 'pipe',
+  } as const;
+  const finish = async (child: { exited: Promise<number>; stdout: ReadableStream; stderr: ReadableStream }) => ({
+    code: await child.exited,
+    out: await new Response(child.stdout).text(),
+    err: await new Response(child.stderr).text(),
   });
-  if (options.keepOpen === true) {
-    child.stdin.write(payload);
-    await child.stdin.flush();
-  }
-  const code = await child.exited;
-  const result = { code, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
+  if (options.keepOpen !== true)
+    return await finish(Bun.spawn(['/bin/sh', '-c', command], { ...spawned, stdin: Buffer.from(payload) }));
+  const child = Bun.spawn(['/bin/sh', '-c', command], { ...spawned, stdin: 'pipe' });
+  child.stdin.write(payload);
+  await child.stdin.flush();
+  const result = await finish(child);
   // A stream held open is closed only now, so a background read of it ends with the test.
-  if (options.keepOpen === true) await child.stdin.end();
+  await child.stdin.end();
   return result;
 }
