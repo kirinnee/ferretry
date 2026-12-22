@@ -129,7 +129,11 @@ export class ScratchTrash {
     const rows = doc.seen.filter(row => row.path === unit.path);
     if (rows.length !== 1 || rows.some(row => row.ferret !== owner.id))
       return refuse('kept: the folder is not recorded for one ferret');
-    return { owner, conversation: rows[0]!.conversation, recorded: `${rows[0]!.device}:${rows[0]!.inode}` };
+    // `s/<id>` belongs to a CONVERSATION (not a ferret): whoever else names the recorded conversation, live or stopped, shares it.
+    const recorded = rows[0]!;
+    if (roster.facts.some(fact => fact.id !== owner.id && fact.conversation === recorded.conversation))
+      return refuse('kept: another ferret names the same conversation');
+    return { owner, conversation: recorded.conversation, recorded: `${recorded.device}:${recorded.inode}` };
   }
 
   /** Folders with ONE proven ended owner that exist now. */

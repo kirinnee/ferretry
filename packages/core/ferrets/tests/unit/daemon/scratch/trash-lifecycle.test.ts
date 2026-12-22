@@ -60,6 +60,52 @@ describe('the happy path', () => {
     expect(await w.trash.trash(w.request(SESSION), yes)).toMatchObject({ path: SESSION, phase: 'held' });
   });
 
+  test('a session folder belongs to its conversation, so another ferret naming that conversation (live or stopped) keeps it, at the move and during the hold', async () => {
+    for (const other of [
+      owner({ id: 'b', state: 'busy', endedAtMs: undefined, mode: 'interactive', archived: false }),
+      owner({ id: 'b', mode: 'interactive', archived: false, endedAtMs: T0 + DAY }),
+    ]) {
+      const moving = world({ facts: [owner(), other] });
+      moving.nodes.set(SESSION, { kind: 'directory', identity: '7:200', scan: { ok: true, newestMs: T0 } });
+      moving.setDoc({
+        seen: [
+          {
+            ferret: 'ended1',
+            conversation: CONVERSATION,
+            path: SESSION,
+            device: '7',
+            inode: '200',
+            seenAt: new Date(T0).toISOString(),
+          },
+        ],
+        trash: [],
+      });
+      await expect(moving.trash.trash(moving.request(SESSION), yes)).rejects.toThrow('names the same conversation');
+      expect(moving.nodes.has(SESSION)).toBe(true);
+      const holding = world();
+      holding.nodes.set(SESSION, { kind: 'directory', identity: '7:200', scan: { ok: true, newestMs: T0 } });
+      holding.setDoc({
+        seen: [
+          {
+            ferret: 'ended1',
+            conversation: CONVERSATION,
+            path: SESSION,
+            device: '7',
+            inode: '200',
+            seenAt: new Date(T0).toISOString(),
+          },
+        ],
+        trash: [],
+      });
+      await holding.trash.trash(holding.request(SESSION), yes);
+      holding.advance(SCRATCH_TRASH_KEEP_MS);
+      holding.setFacts([owner(), other]);
+      await holding.trash.purge(yes);
+      expect(holding.state.deletes).toBe(0);
+      expect(holding.nodes.has(holding.held(SESSION))).toBe(true);
+    }
+  });
+
   test('a repeat request for a held folder reports it; it does not move it twice', async () => {
     const w = world();
     await w.trash.trash(w.request(), yes);
