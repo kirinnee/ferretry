@@ -98,7 +98,7 @@ interface BoundTerminal {
    * Types one message. Throws the answer the send routes give for a refusal (nothing was typed), {@link Unconfirmed}
    * when it was typed and not proven, or {@link MaybeTyped} when the runner failed in a way nobody could classify.
    */
-  deliver(text: string, confirm?: () => Promise<void>): Promise<DeliveryOutcome>;
+  deliver(text: string): Promise<DeliveryOutcome>;
   /**
    * Puts one message into the BUSY pane's own queue (Ferrets' `queue`, the runner's `TmuxPaneQueue`), which the
    * harness submits at its next turn boundary. `sendId` is the send row's id: a message long enough to go by file is
@@ -291,22 +291,10 @@ export function terminalSeam(ferrets: Pick<FerretsApi, 'harness'>): TerminalSeam
         return seen?.ok === true ? seen.value : undefined;
       };
       return {
-        deliver: async (text, confirm) => {
+        deliver: async text => {
           // After the readiness wait, immediately before the first key: a hold that began meanwhile is not missed.
-          let declined: unknown;
-          const beforeWrite = async (): Promise<void> => {
-            await yieldToTyping(look, sender);
-            try {
-              await confirm?.();
-            } catch (error) {
-              declined = error;
-              throw error;
-            }
-          };
-          const delivered = await harness.deliver({ text, beforeWrite }).catch(error => {
-            if (declined !== undefined) throw declined;
-            return uncertain(error);
-          });
+          const beforeWrite = async (): Promise<void> => await yieldToTyping(look, sender);
+          const delivered = await harness.deliver({ text, beforeWrite }).catch(uncertain);
           if (delivered.ok) return delivered.value;
           const answer = deliveryAnswer(ferret, delivered.error);
           const busy = 'refused' in delivered.error && delivered.error.refused === 'not_ready';

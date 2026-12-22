@@ -4,7 +4,7 @@ import type { LadderNudge } from '../../contract/state.ts';
 import type { NudgeStatus, NudgeReceipt } from './remedy.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
 import { NUDGE_BUDGET, recordTry, waitLeftMs } from './fix-ladder.ts';
-import type { StuckLadderPorts } from './stuck-ladder.ts';
+import type { LadderProof, StuckLadderPorts } from './stuck-ladder.ts';
 import type { WardenRuntimeState } from './state.ts';
 import type { WardenAction } from './protocol.ts';
 type Write = (state: WardenRuntimeState) => Promise<void>;
@@ -116,12 +116,14 @@ export async function runLadderNudge(
   write: Write,
   message = REFLEX_NUDGE_MESSAGE,
   cause?: 'loop',
+  pickup?: NonNullable<LadderProof['pickup']>,
 ): Promise<NudgePass> {
   const now = ports.nowMs(),
     at = new Date(now).toISOString();
   const launch = await ports.launch(id).catch(() => undefined);
   if (launch === undefined || start.recoveryEpisodes?.[id] !== undefined) return { state: start };
-  const before = start.recoveryNotes?.[id];
+  // The pickup planner reconciles receipts before calling and owns retries under its same Mailbox id.
+  const before = pickup === undefined ? start.recoveryNotes?.[id] : undefined;
   if (before !== undefined && (before.closed || before.leadOwed || before.told)) return { state: start };
   const same = before?.launch === launch ? before : undefined;
   if (same !== undefined && same.delivery !== 'not-delivered')
@@ -131,7 +133,13 @@ export async function runLadderNudge(
     };
   if (waitLeftMs(start.recoveryDelays?.[id], now) > 0) return { state: start };
   if ((same?.tries ?? 0) >= NUDGE_BUDGET) return { state: start };
-  const proof = { at: same?.at ?? at, launch, phase: 'intended' as const, ...(cause === undefined ? {} : { cause }) };
+  const proof = {
+    at: same?.at ?? at,
+    launch,
+    phase: 'intended' as const,
+    ...(cause === undefined ? {} : { cause }),
+    ...(pickup === undefined ? {} : { pickup }),
+  };
   const planned: LadderNudge = same ?? {
     at,
     lastAt: at,
@@ -139,9 +147,10 @@ export async function runLadderNudge(
     tries: 0,
     phase: 'failed',
     delivery: 'not-delivered',
-    sendId: `warden-nudge:${id}:${launch}:${at}:try-1`,
+    sendId: pickup?.sendId ?? `warden-nudge:${id}:${launch}:${at}:try-1`,
     message,
     ...(cause === undefined ? {} : { cause }),
+    ...(pickup === undefined ? {} : { closed: true }),
   };
   const early = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
   const retry = {
@@ -158,8 +167,10 @@ export async function runLadderNudge(
     message,
     phase: 'intended',
     delivery: 'unknown',
-    sendId: `warden-nudge:${id}:${launch}:${same?.at ?? at}:try-${tries}`,
+    sendId: pickup?.sendId ?? `warden-nudge:${id}:${launch}:${same?.at ?? at}:try-${tries}`,
     ...(cause === undefined ? {} : { cause }),
+    // Pickup owns this turn's reconciliation and retry window; it must not start a separate stuck-ladder escalation.
+    ...(pickup === undefined ? {} : { closed: true }),
   };
   let state = await put(retry, id, row, write);
   const late = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');

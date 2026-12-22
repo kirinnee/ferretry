@@ -81,7 +81,7 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     return await send(id, caller, request);
   };
   // Escape now goes through the launch-bound harness, including its last-moment confirmation, rather than Conversation.
-  Object.assign(ferrets, {
+  const harnessFerrets = Object.assign(ferrets, {
     harness: async (ferret: string) => ({
       observe: async () => {
         if (unreadable.has(ferret)) throw new Error('unreadable');
@@ -130,7 +130,7 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     ((await fake.kernel.state.read(WARDEN_OUTAGES)) as { value?: { outages: never[] } }).value?.outages ?? [];
   return {
     ...fake,
-    ferrets,
+    ferrets: harnessFerrets,
     conversation,
     idle,
     held,
@@ -348,6 +348,8 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     w.restore();
     await w.pass(30);
     should(w.sent.length).be.lessThanOrEqual(3);
+    const firstNotes = (await w.state()).recoveryNotes as Record<string, unknown>;
+    for (const id of w.sent) should(firstNotes[id]).containEql({ message: 'continue', tries: 1, closed: true });
     w.restart();
     await w.pass(120);
     should(w.sent).have.length(8);
@@ -367,9 +369,6 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
       should(await w.typedTo(id)).eql([]);
     await w.pass(12 * 60);
     for (const id of STUCK) should(await w.typedTo(id)).eql(['continue']);
-    // Yielding happens before the ladder even spends a failed attempt or records a recovery note.
-    const notes = (await w.state()).recoveryNotes as Record<string, unknown> | undefined;
-    for (const id of STUCK) should(notes?.[id]).be.undefined();
     w.disarm();
   });
 

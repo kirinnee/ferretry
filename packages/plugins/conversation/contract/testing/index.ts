@@ -58,12 +58,6 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
       }
       if (caller.kind === 'owner') (said.get(ferret) ?? said.set(ferret, []).get(ferret))?.push(request.message);
       const busy = turns.has(ferret);
-      if (
-        caller.kind === 'warden' &&
-        caller.only !== undefined &&
-        (busy || questions.has(ferret) || !(await caller.only.confirm()))
-      )
-        return refuse('send_refused', 'conditional delivery declined');
       sendsOf(ferret).push({
         v: 1,
         sendId,

@@ -183,7 +183,6 @@ export const SendLineSchema = z.strictObject({
   noticesOwed: z.array(z.strictObject({ from: z.string().min(1), sendId: z.string().min(1) })).optional(),
   /** A passive inbox receipt (the Warden's notice to a live autonomous lead): never typed, queued, retried or submitted. */
   passive: z.literal(true).optional(),
-  oneShot: z.literal(true).optional(),
   /** The passive receipts this independently requested turn carried, and the daemon-authored block typed after its own words. */
   passiveNotices: z.array(z.string().min(1)).optional(),
   passiveBlock: z.string().optional(),

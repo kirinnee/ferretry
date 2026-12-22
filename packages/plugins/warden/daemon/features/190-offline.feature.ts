@@ -6,6 +6,7 @@ import { Connectivity, type OutageGate, type OutageStore } from '../lib/connecti
 import { hasOpenQuestion } from '../fleet.ts';
 import { OutagePickup, pickupOwnsTurn, type PickupGate, type PickupReading } from '../lib/outage-pickup.ts';
 import { instantMs } from '../lib/time.ts';
+import { parseWardenRuntimeState } from '../lib/state.ts';
 import { scalars, type WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -20,10 +21,21 @@ function register({
   asks,
   ladderHeld,
   currentConfig,
+  launchKey,
+  remedies,
   late,
 }: Pick<
   WardenContext,
-  'kernel' | 'nowMs' | 'ferrets' | 'conversation' | 'asks' | 'ladderHeld' | 'currentConfig' | 'late'
+  | 'kernel'
+  | 'nowMs'
+  | 'ferrets'
+  | 'conversation'
+  | 'asks'
+  | 'ladderHeld'
+  | 'currentConfig'
+  | 'launchKey'
+  | 'remedies'
+  | 'late'
 >) {
   let stopped: () => boolean = () => true;
   /** Every external pick-up read is bounded; a late answer grants no authority to act. */
@@ -93,7 +105,7 @@ function register({
       if (found === undefined) return undefined;
       const prompt = await ferrets.prompt?.(ferret);
       const launch = await ferrets.handle(ferret);
-      // Surface ownership is read AFTER the prompt, including during Mailbox's final beforeWrite confirmation.
+      // Surface ownership is read after the prompt, immediately before ladder admission.
       const lastHold = await ladderHeld(id);
       return {
         id,
@@ -145,33 +157,31 @@ function register({
         return record !== undefined && record.withdrawn !== true;
       }),
     deliver: async (reading, sendId, confirm) => {
-      const expiresAt = nowMs() + READ_BOUND_MS;
-      await bounded(async () => {
-        const result = await conversation.send(
-          reading.id as FerretId,
-          {
-            kind: 'warden',
-            only: {
-              launch: reading.launch!,
-              endedAt: reading.endedAt!,
-              expiresAt,
-              confirm: async () => nowMs() < expiresAt && !stopped() && (await confirm()),
-            },
-          },
-          { message: 'continue', label: 'action', sendId },
+      const state = parseWardenRuntimeState(await late.stuckPorts.state.read());
+      const launch = await bounded(() => launchKey(reading.id));
+      if (launch === undefined || !(await confirm())) throw new Error('pick-up admission refused');
+      // Exactly the ordinary reflex nudge path: its gates, bookkeeping, remedy and Mailbox delivery semantics.
+      if (late.stuckLadder !== undefined) {
+        const pass = await late.stuckLadder.nudge(
+          reading.id,
+          state,
+          async next => await late.stuckPorts.state.write(next),
+          'continue',
+          undefined,
+          launch,
+          { sendId, endedAt: reading.endedAt! },
         );
-        if (!result.ok) throw new Error('conditional pick-up refused');
-      });
+        if (pass.receipt === undefined || pass.act?.outcome === 'failed') throw new Error('ladder refused pick-up');
+      } else {
+        const receipt = await remedies.nudgeReceipt?.(reading.id, 'continue', sendId);
+        if (receipt === undefined) throw new Error('nudge receipt unavailable');
+      }
     },
-    onlineNow: async () => await bounded(async () => (await connectivity.retest()) === 'online', 7_000),
+    // A closed outage proves a host answered. Admissions read the same gate as ordinary nudges; unknown is fail-open.
+    onlineNow: async () => !(await late.outage.offlineNow()),
     exclusive: async work =>
       await late.loop.exclusive(async () => {
-        let active = true;
-        try {
-          return await bounded(async () => await work(() => active));
-        } finally {
-          active = false;
-        }
+        return await work(() => !stopped());
       }),
     armed: () => !stopped(),
     nowMs,

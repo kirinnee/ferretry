@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { nudgeStatusOf, runLadderNudge, settleNudges } from '../../daemon/lib/fix-ladder-nudge.ts';
 import { parseWardenRuntimeState, type WardenRuntimeState } from '../../daemon/lib/state.ts';
-import type { StuckLadderPorts } from '../../daemon/lib/stuck-ladder.ts';
+import { WardenStuckLadder, type StuckLadderPorts } from '../../daemon/lib/stuck-ladder.ts';
 import type { NudgeDelivery } from '../../contract/ladder-state.ts';
 import { WardenStateFileSchema } from '../../contract/wire.ts';
 const NOW = Date.parse('2026-12-20T01:00:00Z');
@@ -317,4 +317,64 @@ test('proven non-delivery survives a later unreadable status and alone permits t
   expect(w.calls).toHaveLength(2);
   expect(w.calls[1]).not.toBe(w.calls[0]);
   expect(w.state.recoveryNotes?.f?.tries).toBe(2);
+});
+
+test('pickup uses the ordinary ladder nudge with its durable id and an explicit ended-turn proof', async () => {
+  const { w, ports, write } = world();
+  const proofs: unknown[] = [];
+  ports.gate = async (_id, _act, proof) => {
+    proofs.push(proof?.pickup);
+    return undefined;
+  };
+  const pickup = { sendId: 'durable-pickup', endedAt: NOW - 60_000 };
+  const ladder = new WardenStuckLadder(ports);
+  const pass = await ladder.nudge('f', w.state, write, 'continue', undefined, 'L1', pickup);
+  expect(w.calls).toEqual(['durable-pickup']);
+  expect(proofs).toEqual([pickup, pickup]);
+  expect(pass.receipt?.sendId).toBe(pickup.sendId);
+  w.state = pass.state;
+  w.now += 10_000;
+  await ladder.nudge('f', w.state, write, 'continue', undefined, 'L1', pickup);
+  expect(w.calls).toEqual(['durable-pickup', 'durable-pickup']);
+  // A different cut ended turn in the same launch has its own identity and its own single nudge.
+  w.now += 20_000;
+  await ladder.nudge('f', w.state, write, 'continue', undefined, 'L1', { sendId: 'next-pickup', endedAt: NOW });
+  expect(w.calls).toEqual(['durable-pickup', 'durable-pickup', 'next-pickup']);
+});
+
+test.each([1, 2])('pickup refusal at gate %i retains the stable planned id without transporting', async gate => {
+  const { w, ports, write } = world();
+  w.refuseAt = gate;
+  const ladder = new WardenStuckLadder(ports);
+  const pickup = { sendId: 'durable-pickup', endedAt: NOW - 60_000 };
+  const refused = await ladder.nudge('f', w.state, write, 'continue', undefined, 'L1', pickup);
+  expect(refused.receipt).toBeUndefined();
+  expect(w.calls).toEqual([]);
+  expect(w.state.recoveryNotes?.f?.sendId).toBe(pickup.sendId);
+  w.now += 10_000;
+  w.refuseAt = 0;
+  const pass = await ladder.nudge('f', w.state, write, 'continue', undefined, 'L1', pickup);
+  expect(w.calls).toEqual([pickup.sendId]);
+  expect(pass.receipt?.sendId).toBe(pickup.sendId);
+});
+
+test('pickup owns receipt reconciliation outside the sweep lane, even when an ordinary receipt read stalls', async () => {
+  const { w, ports, write, settle } = world();
+  w.send = 'queued';
+  let reads = 0;
+  ports.remedies.nudgeStatus = async () => {
+    reads++;
+    return await new Promise<never>(() => {});
+  };
+  const ladder = new WardenStuckLadder(ports);
+  const pass = await ladder.nudge('f', w.state, write, 'continue', undefined, 'L1', {
+    sendId: 'pickup-queued',
+    endedAt: NOW - 1,
+  });
+  w.state = pass.state;
+  expect(w.state.recoveryNotes?.f).toMatchObject({ closed: true, sendId: 'pickup-queued' });
+  w.now += 20_000;
+  await settle();
+  expect(reads).toBe(0);
+  expect(w.calls).toEqual(['pickup-queued']);
 });

@@ -80,7 +80,7 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     return await send(id, caller, request);
   };
   // Escape now goes through the launch-bound harness, including its last-moment confirmation, rather than Conversation.
-  Object.assign(ferrets, {
+  const harnessFerrets = Object.assign(ferrets, {
     harness: async (ferret: string) => ({
       observe: async () => {
         if (unreadable.has(ferret)) throw new Error('unreadable');
@@ -129,7 +129,7 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     ((await fake.kernel.state.read(WARDEN_OUTAGES)) as { value?: { outages: never[] } }).value?.outages ?? [];
   return {
     ...fake,
-    ferrets,
+    ferrets: harnessFerrets,
     conversation,
     idle,
     held,
@@ -187,7 +187,7 @@ describe('review probe', () => {
     }
   }
 
-  it('stops a wave when the link drops again immediately after the first send', async () => {
+  it('stops a wave when the shared verdict turns offline after the first send', async () => {
     const w = world();
     w.cut();
     await w.pass(30);
@@ -195,7 +195,10 @@ describe('review probe', () => {
     const send = w.conversation.send;
     w.conversation.send = async (...args) => {
       const answer = await send(...args);
-      if (args[2].message === 'continue') w.cut();
+      if (args[2].message === 'continue') {
+        w.cut();
+        await w.clock.advance(30_000);
+      }
       return answer;
     };
     w.restore();
@@ -204,7 +207,7 @@ describe('review probe', () => {
     expect(w.sent).toHaveLength(1);
   });
 
-  it('pauses later waves on unknown connectivity', async () => {
+  it('inherits ordinary nudge fail-open semantics for unknown connectivity after a proved close', async () => {
     const w = world();
     w.cut();
     await w.pass(30);
@@ -216,7 +219,7 @@ describe('review probe', () => {
     w.net['api.openai.com'] = 'hang';
     await w.pass(90, 5_000);
     w.disarm();
-    expect(w.sent).toHaveLength(3);
+    expect(w.sent).toHaveLength(4);
   });
 
   it('does not send twice for one unchanged ended turn within both outage windows', async () => {
@@ -368,31 +371,33 @@ it('review probe: a stalled pickup fleet read releases the Warden sweep lane', a
 });
 
 for (const late of ['hold', 'settings', 'turn', 'question', 'launch'] as const) {
-  it(`rechecks ${late} inside the conditional Conversation send before accepting a continue`, async () => {
+  it(`rechecks ${late} immediately before ordinary ladder admission`, async () => {
     const w = world();
+    await w.pass(30);
     w.cut();
     await w.pass(30);
     w.ferrets.setState(ferretId('f1'), 'idle');
     w.ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
     w.idle.add('f1');
-    const send = w.conversation.send;
-    let checked = false;
-    w.conversation.send = async (id, caller, request) => {
-      if (request.message === 'continue') {
-        expect(caller.kind === 'warden' && caller.only !== undefined).toBe(true);
-        checked = true;
-        if (late === 'hold') w.held.add(id);
+    const harness = w.ferrets.harness.bind(w.ferrets);
+    let readings = 0;
+    let changed = false;
+    w.ferrets.harness = async (...args) => {
+      const found = await harness(...args);
+      if (args[0] === 'f1' && new Error().stack?.includes('190-offline.feature.ts') && ++readings === 3) {
+        changed = true;
+        if (late === 'hold') w.held.add('f1');
         if (late === 'settings') w.config.set({ enabled: true, mayActAlone: { nudge: false } });
-        if (late === 'turn') w.ferrets.setState(id, 'working');
-        if (late === 'question') w.conversation.askQuestion(id, 'late-question');
+        if (late === 'turn') w.ferrets.setState(ferretId('f1'), 'working');
+        if (late === 'question') w.conversation.askQuestion(ferretId('f1'), 'late-question');
         if (late === 'launch') w.ferrets.handle = async () => 'new-launch' as never;
       }
-      return await send(id, caller, request);
+      return found;
     };
     w.restore();
     await w.pass(30);
     w.disarm();
-    expect(checked).toBe(true);
+    expect(changed).toBe(true);
     expect(await w.typedTo('f1')).toEqual([]);
   });
 }
@@ -452,4 +457,59 @@ it('bounds stalled pending receipts without retrying those turns or starving a h
   w.disarm();
   expect(attempts).toEqual(['f1', 'f2', 'f3']);
   expect(await w.typedTo('f4')).toEqual(['continue']);
+});
+
+it('r2 review: a candidate repeatedly losing its idle proof cannot starve a later ferret', async () => {
+  const w = world();
+  w.cut();
+  await w.pass(30);
+  for (const name of ['f1', 'f2', 'f3', 'f4']) {
+    const id = ferretId(name);
+    w.ferrets.setState(id, 'idle');
+    w.ferrets.setPrompt(id, { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
+    w.idle.add(id);
+  }
+  const prompt = w.ferrets.prompt.bind(w.ferrets);
+  const reads = new Map<string, number>();
+  w.ferrets.prompt = async (...args) => {
+    const answer = await prompt(...args);
+    if (args[0] !== 'f4' && new Error().stack?.includes('190-offline.feature.ts')) {
+      const count = (reads.get(args[0]) ?? 0) + 1;
+      reads.set(args[0], count);
+      if (count % 2 === 0) return { ...answer, turnState: 'working' };
+    }
+    return answer;
+  };
+  w.restore();
+  await w.pass(11 * 60);
+  w.disarm();
+  expect(reads.get('f1')).toBeGreaterThan(10);
+  expect(await w.typedTo('f4')).toEqual(['continue']);
+});
+
+it('retries a refused pickup through the planner under the same stable id without ladder follow-up', async () => {
+  const w = world();
+  w.cut();
+  await w.pass(30);
+  w.ferrets.setState(ferretId('f1'), 'idle');
+  w.ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
+  w.idle.add('f1');
+  const send = w.conversation.send;
+  const attempts: string[] = [];
+  w.conversation.send = async (id, caller, request) => {
+    if (request.message === 'continue') {
+      attempts.push(request.sendId!);
+      if (attempts.length === 1) return { ok: false, error: { code: 'send_refused', message: 'refused' } };
+    }
+    return await send(id, caller, request);
+  };
+  w.restore();
+  await w.pass(30);
+  expect(await w.typedTo('f1')).toEqual([]);
+  expect((await w.outages())[0]).not.toHaveProperty('pickedUp');
+  await w.pass(90);
+  w.disarm();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toBe(attempts[1]);
+  expect(await w.typedTo('f1')).toEqual(['continue']);
 });

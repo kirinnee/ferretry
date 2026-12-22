@@ -77,9 +77,9 @@ export interface PickupPorts {
   fleet(): Promise<readonly string[]>;
   read(id: string): Promise<PickupReading | undefined>;
   settings(): Promise<{ readonly enabled: boolean; readonly waveSize: number; readonly waveGapMs: number }>;
-  /** Conditional, immediate-only delivery. confirm is rechecked at the actual write; nothing may be deferred. */
+  /** The ordinary ladder nudge. confirm rechecks pickup eligibility immediately before admission. */
   deliver(reading: PickupReading, sendId: string, confirm: () => Promise<boolean>): Promise<void>;
-  /** A new probe, never a cached verdict: unknown and offline both withhold the wave. */
+  /** The shared outage gate: definite offline withholds admission; unknown follows ordinary nudge policy. */
   onlineNow(): Promise<boolean>;
   /** No typing: reconcile a prior acceptance using its stable mailbox id. */
   accepted(id: string, sendId: string): Promise<boolean>;
@@ -147,9 +147,6 @@ export class OutagePickup {
       for (const candidate of wave) {
         if (!live() || !inWindow(outage, this.ports.nowMs())) break;
         if (!(await this.ports.onlineNow())) break;
-        const reading = await this.ports.read(candidate.id).catch(() => undefined);
-        if (!cutTurn(outage, reading) || reading.endedAt !== candidate.endedAt || reading.launch !== candidate.launch)
-          continue;
         if (!(await this.ports.settings()).enabled || !live()) break;
         const old = current.find(p => same(p, candidate));
         const intent: Pickup = old ?? {
@@ -187,18 +184,28 @@ export class OutagePickup {
         });
         if (!admitted) break;
         reserved = true;
+        // Examining a candidate spends its place in this round, even when its final idle proof refuses.
+        const reading = await this.ports.read(candidate.id).catch(() => undefined);
+        if (!cutTurn(outage, reading) || reading.endedAt !== candidate.endedAt || reading.launch !== candidate.launch)
+          continue;
+        let waveStopped = false;
         const confirm = async (): Promise<boolean> => {
           const latest = await this.ports.read(candidate.id).catch(() => undefined);
-          return (
+          const eligible =
             cutTurn(outage, latest) &&
             latest.launch === candidate.launch &&
             latest.endedAt === candidate.endedAt &&
             (await this.ports.settings()).enabled &&
             live() &&
-            inWindow(outage, this.ports.nowMs())
-          );
+            inWindow(outage, this.ports.nowMs());
+          if (!eligible) return false;
+          // Read the SAME connectivity gate as the ladder, after potentially slow eligibility reads.
+          if (!(await this.ports.onlineNow())) {
+            waveStopped = true;
+            return false;
+          }
+          return live() && inWindow(outage, this.ports.nowMs());
         };
-        let waveStopped = false;
         try {
           await this.ports.exclusive(async current => {
             // A sweep may have held the lane since planning. Prove connectivity again once it is ours.

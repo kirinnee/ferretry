@@ -562,3 +562,43 @@ it('leaves an unreadable pending receipt alone and still releases a healthy late
   should(await w.run().batch()).equal(1);
   should(w.calls).eql(['f4']);
 });
+
+it('r2 #3: stops on definite offline after the final idle read, before admission', async () => {
+  const w = world();
+  w.reads.set('f2', ready('f2'));
+  let reads = 0;
+  w.ports.read = async id => {
+    if (id === 'f1' && ++reads === 3) w.offline();
+    return w.reads.get(id);
+  };
+  should(await w.run().batch()).equal(0);
+  should(w.calls).eql([]);
+});
+
+it('r2 #5: advances a full wave of final idle refusals, preserving the durable gap and lead order', async () => {
+  const w = world();
+  w.reads.clear();
+  for (const id of ['c1', 'c2', 'c3', 'lead1', 'lead2', 'lead3', 'later'])
+    w.reads.set(id, { ...ready(id), ...(id.startsWith('c') ? { parent: `lead${id.slice(1)}` } : {}) });
+  const seen = new Map<string, number>();
+  w.ports.fleet = async () => {
+    seen.clear();
+    return [...w.reads.keys()];
+  };
+  w.ports.read = async id => {
+    const count = (seen.get(id) ?? 0) + 1;
+    seen.set(id, count);
+    return id !== 'later' && count % 2 === 0 ? { ...w.reads.get(id)!, idle: false } : w.reads.get(id);
+  };
+  const pickup = w.run();
+  should(await pickup.batch()).equal(0);
+  should(w.rows()[0]?.waveAt).equal(UNTIL);
+  should(w.rows()[0]?.pickups?.map(p => p.ferret)).eql(['lead1', 'lead2', 'lead3']);
+  should(await pickup.batch()).equal(0);
+  w.time(UNTIL + 10_000);
+  should(await pickup.batch()).equal(0);
+  should(w.rows()[0]?.pickups?.map(p => p.ferret)).eql(['lead1', 'lead2', 'lead3', 'c1', 'c2', 'c3']);
+  w.time(UNTIL + 20_000);
+  should(await pickup.batch()).equal(1);
+  should(w.calls).eql(['later']);
+});
