@@ -199,9 +199,12 @@ async function openPhone(browser: Browser, tag: string, view: { w: number; h: nu
       automaticPresenceSimulation: true,
     },
   })) as { authenticatorId: string };
-  return { context, page, cdp, authenticatorId: added.authenticatorId, tag };
+  const made: Phone = { context, page, cdp, authenticatorId: added.authenticatorId, tag };
+  phones.push(made);
+  return made;
 }
 
+const phones: Phone[] = [];
 let shotNo = 0;
 async function shot(p: Phone, name: string): Promise<string> {
   shotNo += 1;
@@ -512,6 +515,10 @@ async function main(): Promise<void> {
 
 main()
   .catch(async error => {
+    for (const ph of phones) {
+      await shot(ph, "failure").catch(() => undefined);
+      log(`[${ph.tag}] at failure the page says: ${(await pageText(ph)).slice(0, 800)}`);
+    }
     log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
     process.exitCode = 1;
   })
