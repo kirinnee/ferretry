@@ -2,7 +2,7 @@ import type { FoldStore } from './fold-reads.ts';
 import type { FerretFold } from './fold-state.ts';
 
 /** Estimated JS heap, conservatively four times JSON characters (UTF-16 plus object/index overhead). */
-export const FOLD_CACHE_LIMITS = { count: 2_000, bytes: 64 * 1024 * 1024, perFold: 4 * 1024 * 1024 } as const;
+export const FOLD_CACHE_LIMITS = { count: 2_000, bytes: 128 * 1024 * 1024, perFold: 4 * 1024 * 1024 } as const;
 export const estimatedFoldBytes = (fold: FerretFold): number => 4 * JSON.stringify(fold).length;
 
 /** One disposable LRU for Context and sessionSpend. No disk, roster scan or retention job. */

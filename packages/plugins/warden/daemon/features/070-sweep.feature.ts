@@ -64,6 +64,7 @@ function register({
     | 'facts'
     | 'stuckPorts'
     | 'waitingForReset'
+    | 'strayLogins'
     | 'monitorOn'
     | 'liveness'
     | 'stuckLadder'
@@ -135,7 +136,12 @@ function register({
       },
       // A monitor that has stopped seeing is ONE fault of this daemon, never one per ferret.
       monitorStalled: () => late.monitorOn() && late.liveness.stalled(),
-      ladderStep: id => (late.monitorOn() ? late.liveness.ladderStep(id) : undefined),
+      // The header's Why line: a login that was not put right outranks the reflex's own step.
+      ladderStep: id => {
+        const login = late.strayLogins.why(id);
+        if (login !== undefined) return { step: login };
+        return late.monitorOn() ? late.liveness.ladderStep(id) : undefined;
+      },
       hostLoad: host.hostLoad ?? hostLoad,
     },
     ladder: late.stuckLadder,

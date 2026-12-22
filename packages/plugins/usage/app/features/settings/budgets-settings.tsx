@@ -8,16 +8,25 @@
  */
 
 import { Loading } from '@ferretry/app/ui';
+import { waitingValueWords } from '@ferretry/kernel/contract';
 import { type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
-import { useCallback, useEffect, useState } from 'react';
-import { type BudgetsView, BudgetsViewSchema } from '../../../contract/index.ts';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { type BudgetsView, BudgetsViewSchema, loginLimits } from '../../../contract/index.ts';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
+import { readConfigFile } from '../../lib/config-files-client.ts';
+import { readMachineTimeZone, readPublicFeed } from '../../lib/usage-file.ts';
 import { BudgetEditor } from './budget-editor.tsx';
 
 type BudgetsState =
   | { readonly status: 'loading' }
   | { readonly status: 'failed'; readonly message: string }
-  | { readonly status: 'ready'; readonly logins: LoginList; readonly standing: BudgetsView };
+  | {
+      readonly status: 'ready';
+      readonly logins: LoginList;
+      readonly standing: BudgetsView;
+      /** What waits in usage.yaml that is no login's limit (the zone, the public feed), one sentence each; none when nothing waits. */
+      readonly waiting: readonly string[];
+    };
 
 const failureWords = (cause: unknown): string =>
   cause instanceof Error && cause.message.trim() !== '' ? cause.message : 'The daemon did not answer this request.';
@@ -39,7 +48,21 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
         client.call('GET /v1/logins').then(answer => LoginListSchema.parse(answer)),
         client.call('GET /v1/usage/budgets').then(answer => BudgetsViewSchema.parse(answer)),
       ]);
-      return { status: 'ready', logins, standing };
+      // What waits in the file is read to SAY so, from the start; a file that cannot be read says nothing (the editors say what they know).
+      const file = await readConfigFile(client, 'usage.yaml').catch(() => undefined);
+      const waiting: string[] = [];
+      if (file?.state === 'pending') {
+        const zone = readMachineTimeZone(file.text);
+        if (typeof zone === 'string' && zone !== standing.timeZone)
+          waiting.push(`Time zone — Waiting for you: ${zone}`);
+        // A waiting REMOVAL of the zone: the text names none while one is in effect.
+        if (zone === undefined && standing.timeZone !== undefined)
+          waiting.push("Time zone — Waiting for you: none (this machine's own zone)");
+        const feed = readPublicFeed(file.text);
+        if (feed !== undefined && feed !== (standing.publicFeed === true))
+          waiting.push(`Public usage feed — ${waitingValueWords(feed)}`);
+      }
+      return { status: 'ready', logins, standing, waiting };
     } catch (cause) {
       return { status: 'failed', message: failureWords(cause) };
     }
@@ -49,16 +72,27 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   useEffect(() => {
     let live = true;
     setState({ status: 'loading' });
+    newest.current += 1;
+    const mine = newest.current;
     void read().then(next => {
-      if (live) setState(next);
+      if (live && mine === newest.current) setState(next);
     });
     return () => {
       live = false;
     };
   }, [connection.daemonId, read]);
 
-  const reload = useCallback(async (): Promise<void> => {
-    setState(await read());
+  // Only the NEWEST read counts (two frames close together start two), and a read made in the background that fails never empties the
+  // panel: the editors stay, with what was typed in them, until a read succeeds. Only the first read may show "could not load".
+  const newest = useRef(0);
+  /** `false` when THIS read failed (what is shown is then the older read): a caller that must not call it current says so. */
+  const reload = useCallback(async (): Promise<boolean> => {
+    newest.current += 1;
+    const mine = newest.current;
+    const next = await read();
+    if (mine !== newest.current) return true;
+    setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
+    return next.status !== 'failed';
   }, [read]);
 
   return (
@@ -84,6 +118,15 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
           No logins yet, so nothing to cap.
         </p>
       ) : null}
+      {state.status === 'ready' && state.waiting.length > 0 ? (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0" data-budgets-waiting="">
+          {state.waiting.map(sentence => (
+            <li key={sentence} className="text-cell leading-base text-warn">
+              {sentence}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {state.status === 'ready' && state.logins.logins.length > 0 ? (
         <div className="grid min-w-0 grid-cols-1 gap-8">
           {state.logins.logins.map(login => (
@@ -92,7 +135,14 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
                 label={login.label ?? login.email ?? login.id}
                 credential={{
                   id: login.id,
+                  // The METER (spend, level, reset times): display only.
                   budget: state.standing.budgets.find(entry => entry.login === login.id)?.budget ?? login.budget,
+                }}
+                // What is IN EFFECT (the kernel's version of usage.yaml) and the etag it was read with: what a save is built on.
+                inEffect={{
+                  limits: loginLimits(state.standing.limits, login.id),
+                  timeZone: state.standing.timeZone,
+                  etag: state.standing.etag,
                 }}
                 machineName={state.logins.machine}
                 online

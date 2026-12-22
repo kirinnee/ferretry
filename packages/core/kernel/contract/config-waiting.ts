@@ -81,7 +81,7 @@ export const savedBesideWaitingWords = (sentences: readonly string[]): string =>
 export const replacedWaitingWords = (sentences: readonly string[]): string =>
   sentences.length === 0
     ? ''
-    : `Taken out of what was waiting, it never took effect: ${sentences.map(sentence => `"${terminalLine(sentence)}"`).join('; ')}.`;
+    : `Taken out of what was waiting, it never took effect: ${sentences.map(sentence => `“${terminalLine(sentence)}”`).join('; ')}.`;
 
 /** A terminal's version of {@link savedBesideWaitingWords}: in effect, WHAT still waits, and only then the command that lists it. */
 export const savedBesideWaitingInTerminal = (input: {
@@ -104,3 +104,6 @@ export const FILE_PROBLEM_WORDS =
 /** A terminal's version of {@link FILE_PROBLEM_WORDS}: what is wrong comes from `config show`, never from this line. */
 export const fileProblemInTerminal = (input: { readonly file: string; readonly binary: string }): string =>
   `${input.file} has a problem, so nothing newer than its last good version is in effect.\n  See it: ${input.binary} config show ${input.file}`;
+
+/** The line beside a choice (one of several, named in words) whose waiting value differs from the one in effect: what it would turn into once confirmed. */
+export const waitingChoiceWords = (label: string): string => `Waiting for you: ${terminalLine(label)}`;

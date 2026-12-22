@@ -618,9 +618,20 @@ export const WardenDayStatsSchema = z.object({
 });
 
 /** The stuck ladder steps a ferret can be on while it runs, in the order it climbs them (Surfaces S4). */
-export const WARDEN_LADDER_STEPS = ['checking', 'nudged', 'interrupted'] as const;
+export const WARDEN_LADDER_STEPS = [
+  'checking',
+  'nudged',
+  'interrupted',
+  'login_renewed',
+  'login_waiting',
+  'login_lapsed',
+  'login_ended',
+] as const;
 export const WardenLadderStepNameSchema = z.enum(WARDEN_LADDER_STEPS);
-/** Where one running ferret stands on the ladder: checking (a model is unsure), nudged, or interrupted. Read-only; a ferret on no step has no row. */
+/**
+ * Where one running ferret stands: checking (a model is unsure), nudged or interrupted on the ladder, or on a login that was
+ * not renewed (waiting on its sign-in request, lapsed, or ended). Read-only; a ferret on no step has no row.
+ */
 export const WardenLadderStepSchema = z.strictObject({
   ferret: z.string().min(1),
   step: WardenLadderStepNameSchema,

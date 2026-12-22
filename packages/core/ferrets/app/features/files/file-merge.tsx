@@ -15,6 +15,7 @@ import { EditorView } from '@codemirror/view';
 import { useEffect, useRef, useState } from 'react';
 import { separatorOf } from './file-edit-model.ts';
 import { editorKit, languageFor } from './file-editor-kit.ts';
+import { blockButton } from './merge-buttons.ts';
 
 export interface FileMergeProps {
   readonly path: string;
@@ -27,19 +28,6 @@ export interface FileMergeProps {
   /** The person's side changed (only while `merging`). */
   readonly onMine: (text: string) => void;
 }
-
-/**
- * The per-block buttons of the phone's merge, worded as the rest of the screen is. In `unifiedMergeView` the library's "accept" keeps the
- * person's lines as they are and its "reject" puts the file's lines back, so: accept = Keep mine, reject = Use theirs.
- */
-const blockButton = (type: 'accept' | 'reject', action: (event: MouseEvent) => void): HTMLElement => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.name = type;
-  button.textContent = type === 'accept' ? 'Keep mine' : 'Use theirs';
-  button.onmousedown = action;
-  return button;
-};
 
 const PHONE = '(max-width: 767px)';
 
