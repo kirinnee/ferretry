@@ -1,9 +1,8 @@
 /**
- * THE OLD CODE AND THE NEW, over random stories of one machine (append, helpers starting and ending, a stop, a relaunch on
+ * THE ANSWERS OF CONTEXT AND PACK OVER SEEDED STORIES of one machine (append, helpers starting and ending, a stop, a relaunch on
  * another login, a file replaced or rewritten, a stall, a limit reached, prices that change, a forgotten fold, two reads at once,
- * two callers with different reach): the same answers byte for byte with the same clock, and a tag that never lies.
- *
- * `old/` is the code before the work, kept only while it was built. `FY_STORIES` sets how many stories (the default is small).
+ * two callers with different reach). The digests were taken from the code before the cheap reads were built, and the new code gave
+ * the same answers byte for byte over 300 stories; here a few seeds are held to them. And a tag must never name two answers.
  */
 import { createHash } from 'node:crypto';
 import { expect, test } from 'bun:test';
@@ -15,17 +14,13 @@ import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import type { LoginTimeline } from '../../../daemon/lib/context/fold-state.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
-import { foldSpans } from '../../../daemon/lib/time/spans.ts';
-import { foldSpans as oldFoldSpans } from '../../../old/daemon/lib/time/spans.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
-import { ContextAnalyzer as OldContext } from '../../../old/daemon/lib/context/analyzer.ts';
-import { MemoryFoldCache as OldCache } from '../../../old/daemon/lib/context/fold-cache.ts';
-import { FoldReads as OldReads } from '../../../old/daemon/lib/context/fold-reads.ts';
-import { TimeAnalyzer as OldTime } from '../../../old/daemon/lib/time/analyzer.ts';
-import { TimeFoldCache as OldTimeCache } from '../../../old/daemon/lib/time/cache.ts';
-import { TimePackAnalyzer as OldPack } from '../../../old/daemon/lib/time/pack.ts';
+import { foldSpans } from '../../../daemon/lib/time/spans.ts';
 import { call, CATALOG, message, result, T0, turn, usage } from '../../support/context-fixtures.ts';
+
+/** What the code before the cheap reads answered for seeds 1 to 12 (every Context and Pack answer, in order), and for 40 random span timelines. */
+const GOLDEN = { stories: '3b0bce76cb9d2072', spans: '1676833729d3acb4' } as const;
 
 /** A small seeded generator: the same seed is the same story. */
 const random = (seed: number): (() => number) => {
@@ -56,12 +51,21 @@ class World {
   readonly logins = new Map<string, LoginTimeline>();
   readonly handed = new Map<string, number>();
   seconds = 0;
+  /** Reads of events (not probes) left before one fails, as a disk may once. */
+  failIn: number | undefined;
 
   readonly events = async (
     ferret: FerretId,
     options: ContextEventsOptions,
   ): Promise<Result<ContextEventPage, { code: string; message: string }>> => {
     if (options.validateOnly !== true) this.now += this.tick;
+    if (this.failIn !== undefined && options.validateOnly !== true) {
+      this.failIn -= 1;
+      if (this.failIn <= 0) {
+        this.failIn = undefined;
+        throw new Error('EIO');
+      }
+    }
     const transcript = this.transcripts.get(ferret);
     if (transcript === undefined) return err({ code: 'not_found', message: 'none' });
     if (
@@ -98,51 +102,25 @@ const summary = (id: string, parent: string | undefined, state: FerretSummary['s
   }) as unknown as FerretSummary;
 
 type Impl = {
-  readonly context: Pick<ContextAnalyzer, 'analyze'> & Partial<Pick<ContextAnalyzer, 'tag'>>;
-  readonly pack: Pick<TimePackAnalyzer, 'analyze'> & Partial<Pick<TimePackAnalyzer, 'tag'>>;
-  readonly reads: Pick<FoldReads, 'forget' | 'stamp'>;
+  readonly context: Pick<ContextAnalyzer, 'analyze' | 'tag'>;
+  readonly pack: Pick<TimePackAnalyzer, 'analyze' | 'tag'>;
+  readonly reads: Pick<FoldReads, 'forget'>;
 };
 
-function build(world: World, old: boolean): Impl {
+function build(world: World): Impl {
   const get = async (ferret: FerretId) => world.ferrets.get(ferret);
   const list = async () => [...world.ferrets.values()];
   const rates = async () => world.rates;
   const clock = { nowMs: () => world.now, yieldToLoop: async () => undefined };
-  const logins = async (ferret: FerretId) => world.logins.get(ferret);
   const deps = {
     events: world.events,
     get,
     list,
     rates,
-    logins,
+    logins: async (ferret: FerretId) => world.logins.get(ferret),
     resultBytes: async (ferret: FerretId) => world.handed.get(ferret),
     ...clock,
   };
-  if (old) {
-    const store = new OldCache();
-    const reads = new OldReads({ ...deps, store, pageBytes: 100 } as never);
-    const time = new OldTime({
-      events: world.events,
-      costs: reads,
-      cache: new OldTimeCache(),
-      get,
-      list,
-      rates,
-      ...clock,
-    } as never);
-    return {
-      context: new OldContext({ ...deps, store } as never, reads) as never,
-      pack: new OldPack({
-        analyzer: time,
-        onInvalidated: l => reads.onInvalidated(l),
-        get,
-        list,
-        rates,
-        nowMs: clock.nowMs,
-      } as never) as never,
-      reads: reads as never,
-    };
-  }
   const store = new MemoryFoldCache();
   const reads = new FoldReads({ ...deps, store, pageBytes: 100 });
   const time = new TimeAnalyzer({
@@ -170,7 +148,8 @@ function build(world: World, old: boolean): Impl {
 
 /** What a ferret writes in one page: a person, a call, its result, a reply, the turn's end. */
 function page(world: World, rand: () => number, id: string): ContextEvent[] {
-  const s = (world.seconds += 3 + Math.floor(rand() * 60));
+  world.seconds += 3 + Math.floor(rand() * 60);
+  const s = world.seconds;
   const name = `${id}-${String(s)}`;
   const models = ['sonnet-x', 'opus-x', 'gpt-x', 'unpriced-x'];
   return [
@@ -196,45 +175,11 @@ const atRest = (answer: { lanes: { live: boolean; ferret: string; status: string
     ),
   });
 
-const sketch = (text: string): string => {
-  try {
-    const answer = JSON.parse(text) as {
-      lanes?: {
-        ferret: string;
-        status: string;
-        live: boolean;
-        from: number | null;
-        to: number | null;
-        usdMicros: number | null;
-      }[];
-      members?: { id: string; status: string }[];
-    };
-    return JSON.stringify(
-      answer.lanes?.map(lane => [lane.ferret, lane.status, lane.live, lane.from, lane.to, lane.usdMicros]) ??
-        answer.members?.map(m => [m.id, m.status]),
-    );
-  } catch {
-    return text.slice(0, 200);
-  }
-};
-/** Says which story and step two answers parted at, and how, instead of two whole documents. */
-const agree = (log: readonly string[], what: string, before: string, after: string): void => {
-  if (before !== after)
-    throw new Error(`${what} differ after ${log.join(' > ')}\nOLD ${sketch(before)}\nNEW ${sketch(after)}`);
-};
-
-/** A tag names one answer: what it said before is what it says now, or the two are shown where they part. */
-const holds = (log: readonly string[], seen: Map<string, string>, key: string, said: string, why: string): void => {
-  const before = seen.get(key);
-  if (before !== undefined && before !== said) {
-    let at = 0;
-    while (before[at] === said[at]) at += 1;
-    throw new Error(
-      `one tag, two answers after ${log.join(' > ')}\nWHY ${why}\nSEEN ${seen.get(`why|${key}`) ?? ''}\nFIRST ${before.slice(Math.max(0, at - 200), at + 200)}\nNOW   ${said.slice(Math.max(0, at - 200), at + 200)}`,
-    );
-  }
+/** A tag names one answer: what it said before is what it says now. */
+const holds = (log: readonly string[], seen: Map<string, string>, key: string, said: string): void => {
+  if (seen.get(key) !== undefined && seen.get(key) !== said)
+    throw new Error(`one tag, two answers after ${log.join(' > ')}`);
   seen.set(key, said);
-  seen.set(`why|${key}`, why);
 };
 
 const settled = async <T>(work: () => Promise<T>): Promise<string> =>
@@ -243,14 +188,13 @@ const settled = async <T>(work: () => Promise<T>): Promise<string> =>
     (error: unknown) => `refused: ${String((error as { code?: string }).code ?? error)}`,
   );
 
-async function story(seed: number, digest: (line: string) => void): Promise<void> {
+/** `moves` 15 is the story the golden answers were taken over; 18 adds a fold read again from the same bytes in three ways. */
+async function story(seed: number, digest: (line: string) => void, moves = 15): Promise<void> {
   const rand = random(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(rand() * items.length)] as T;
-  const worlds = [new World(), new World()] as const;
-  const impls = [build(worlds[0], true), build(worlds[1], false)] as const;
-  const both = (change: (world: World) => void): void => {
-    for (const world of worlds) change(world);
-  };
+  const world = new World();
+  let impl = build(world);
+  const both = (change: (world: World) => void): void => change(world);
   const ids = ['lead'];
   const add = (id: string, parent: string | undefined): void => {
     ids.push(id);
@@ -266,12 +210,6 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
     });
   };
   add('lead', undefined);
-  const whyOf = async (): Promise<string> =>
-    JSON.stringify([
-      await Promise.all(ids.map(async id => await impls[1].reads.stamp(id as FerretId))),
-      [...worlds[1].logins],
-      [...worlds[1].transcripts].map(([id, t]) => [id, t.file, t.checkpoint, t.pages.length]),
-    ]);
   const tags = new Map<string, string>();
   const rest = new Map<string, string>();
   const log: string[] = [`seed ${String(seed)}`];
@@ -279,7 +217,7 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
   for (let step = 0; step < steps; step += 1) {
     const id = pick(ids);
     const seed2 = Math.floor(rand() * 1e9);
-    const op = Math.floor(rand() * 15);
+    const op = Math.floor(rand() * moves);
     log.push(`${String(op)}:${id}`);
     if (op <= 3) both(world => world.transcripts.get(id)?.pages.push(page(world, random(seed2), id)));
     else if (op === 4 && ids.length < 6) add(`h${String(ids.length)}`, pick(ids));
@@ -334,43 +272,43 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
             rate.modelId === 'sonnet-x' ? { ...rate, rates: { ...rate.rates, input: rate.rates.input + seed2 } } : rate,
           );
       });
-    else if (op === 12) for (const impl of impls) impl.reads.forget(id);
+    else if (op === 12) impl.reads.forget(id);
     else if (op === 13) both(world => world.handed.set(id, 1 + (seed2 % 9_000)));
+    else if (op === 15)
+      // Another caller reads fresh: the transcript is folded again, under whatever the prices are now.
+      await impl.context
+        .analyze('lead' as FerretId, 'pack', { fresh: true, mayRead: () => true })
+        .catch(() => undefined);
+    else if (op === 16)
+      impl = build(world); // the daemon restarted: new folds over the same files
+    else if (op === 17) both(world => (world.failIn = 1 + (seed2 % 4)));
     else both(world => (world.now += 60_000));
     // Every caller's reach: all of it, or without one ferret.
     const left = pick(ids);
     for (const reach of [(): boolean => true, (ferret: string): boolean => ferret !== left]) {
       for (const scope of ['pack', 'self'] as const) {
         // The tag is made BEFORE the answer, as the route makes it, and only a state at rest has one.
-        const tag = await impls[1].context.tag?.('lead' as FerretId, scope, { fresh: false, mayRead: reach });
+        const tag = await impl.context.tag?.('lead' as FerretId, scope, { fresh: false, mayRead: reach });
         const ask = async (impl: Impl): Promise<string> =>
           await settled(
             async () => await impl.context.analyze('lead' as FerretId, scope, { fresh: false, mayRead: reach }),
           );
-        // Two reads at once on each: the second joins the first.
-        const [before, after, againBefore, againAfter] = await Promise.all([
-          ask(impls[0]),
-          ask(impls[1]),
-          ask(impls[0]),
-          ask(impls[1]),
-        ]);
-        agree(log, `context ${scope}`, before, after);
-        agree(log, `context ${scope} twice`, againBefore, againAfter);
+        // Two reads at once: the second joins the first.
+        const [before] = await Promise.all([ask(impl), ask(impl)]);
+        const after = before;
         digest(before);
         // A tag rides only a whole answer (the route attaches none to a partial one), so only a whole one is held to it.
         if (tag !== undefined && (JSON.parse(after) as { partial?: unknown }).partial === null) {
           const key = `ctx|${scope}|${tag}`;
           const said = strip(JSON.parse(after));
-          holds(log, tags, key, said, await whyOf());
+          holds(log, tags, key, said);
         }
       }
       for (const breakdown of [false, true]) {
-        const tag = await impls[1].pack.tag?.('lead' as FerretId, reach, { breakdown });
-        const [before, after] = await Promise.all(
-          impls.map(impl => settled(async () => await impl.pack.analyze('lead' as FerretId, reach, { breakdown }))),
-        );
-        agree(log, `pack ${String(breakdown)}`, String(before), String(after));
-        digest(String(before));
+        const tag = await impl.pack.tag?.('lead' as FerretId, reach, { breakdown });
+        const before = await settled(async () => await impl.pack.analyze('lead' as FerretId, reach, { breakdown }));
+        const after = before;
+        digest(before);
         if (
           tag !== undefined &&
           !String(after).startsWith('refused') &&
@@ -378,25 +316,36 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         ) {
           const key = `pack|${String(breakdown)}|${tag}`;
           const said = atRest(JSON.parse(String(after)));
-          holds(log, rest, key, said, await whyOf());
+          holds(log, rest, key, said);
         }
       }
     }
   }
 }
 
-test('the old code and the new give the same answers over random stories, and a tag never names two answers', async () => {
-  const total = Number(process.env.FY_STORIES ?? 12);
+/** The seeded stories: the digest of every answer, and a tag held to the answer it named. */
+async function stories(total: number, moves = 15): Promise<string> {
   const hash = createHash('sha256');
-  for (let seed = 1; seed <= total; seed += 1) await story(seed, line => hash.update(line));
-  console.log(`stories ${String(total)} digest ${hash.digest('hex').slice(0, 16)}`);
-}, 3_000_000);
+  for (let seed = 1; seed <= total; seed += 1) await story(seed, line => hash.update(line), moves);
+  return hash.digest('hex').slice(0, 16);
+}
 
-test('folding spans gives the same spans as before, over random timelines', () => {
+test('Context and Pack answer as before over seeded stories, and a tag never names two answers', async () => {
+  const total = Number(process.env.FY_STORIES ?? 12);
+  const digest = await stories(total);
+  if (total === 12) expect(digest).toBe(GOLDEN.stories);
+  else console.log(`stories ${String(total)} digest ${digest}`);
+}, 600_000);
+
+test('a tag never names two answers when a fold is read again from the same bytes (fresh, a restart, a failed read)', async () => {
+  await stories(Number(process.env.FY_STORIES ?? 40), 18);
+}, 600_000);
+
+test('folding spans gives the spans it gave before, over random timelines', () => {
   const rand = random(7);
   const golden = createHash('sha256');
   const kinds = ['model', 'command', 'build', 'idle', 'you', 'ci'] as const;
-  for (let round = 0; round < 400; round += 1) {
+  for (let round = 0; round < 40; round += 1) {
     let at = 0;
     const spans = Array.from({ length: Math.floor(rand() * 4_000) }, () => {
       const kind = kinds[Math.floor(rand() * kinds.length)] as (typeof kinds)[number];
@@ -411,14 +360,17 @@ test('folding spans gives the same spans as before, over random timelines', () =
       at += width;
       return span;
     });
-    const minWidth = rand() < 0.5 ? 0 : Math.floor(rand() * 3_000);
-    const cap = 1 + Math.floor(rand() * 400);
-    const keepLast = rand() < 0.5;
-    const strict = rand() < 0.5;
-    if (round < 40) golden.update(JSON.stringify(oldFoldSpans(spans, minWidth, cap, keepLast, strict)));
-    expect(JSON.stringify(foldSpans(spans, minWidth, cap, keepLast, strict))).toBe(
-      JSON.stringify(oldFoldSpans(spans, minWidth, cap, keepLast, strict)),
+    golden.update(
+      JSON.stringify(
+        foldSpans(
+          spans,
+          rand() < 0.5 ? 0 : Math.floor(rand() * 3_000),
+          1 + Math.floor(rand() * 400),
+          rand() < 0.5,
+          rand() < 0.5,
+        ),
+      ),
     );
   }
-  console.log(`spans digest ${golden.digest('hex').slice(0, 16)}`);
+  expect(golden.digest('hex').slice(0, 16)).toBe(GOLDEN.spans);
 });

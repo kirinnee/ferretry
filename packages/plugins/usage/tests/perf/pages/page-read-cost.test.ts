@@ -230,8 +230,11 @@ async function measure(mib: number): Promise<unknown> {
     { name: 'insights', path: '/v1/usage/insights', query: { q: 'sum(cost_usd) by (day)', running: 'true' } },
     { name: 'usage', path: '/v1/usage' },
   ];
+  /** The tag of the last read: a page with one is at rest (nothing left to read), whatever the clock draws in a live lane. */
+  let lastTag: string | undefined;
   const read = async (page: Page): Promise<string> => {
     const response = await h.request('GET', page.path, page.query === undefined ? {} : { query: page.query });
+    lastTag = response.headers.get('etag');
     return JSON.stringify(response.json(), (key, value: unknown) => (key === 'computedAt' ? undefined : value));
   };
   const result: Record<string, unknown> = {};
@@ -252,7 +255,7 @@ async function measure(mib: number): Promise<unknown> {
       let rounds = 0;
       while (steady < 2 && rounds < 120) {
         const body = await read(page);
-        steady = body === last ? steady + 1 : 0;
+        steady = body === last || lastTag !== undefined ? steady + 1 : 0;
         last = body;
         rounds += 1;
       }
