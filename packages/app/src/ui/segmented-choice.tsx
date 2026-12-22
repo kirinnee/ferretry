@@ -28,6 +28,8 @@ export interface SegmentedChoiceProps<V extends string>
   readonly onChange: (value: V) => void;
   /** `fill` (default) shares the width equally, for a two-way choice at the top of a form; `fit` hugs its labels. */
   readonly layout?: 'fill' | 'fit';
+  /** `sm` fits a header row (32 px); a touch screen still gets 44 px. Default `md`. */
+  readonly size?: 'md' | 'sm';
 }
 
 /** The next index a key moves to, or `null` when the key is not one of the group's. */
@@ -54,6 +56,7 @@ export function SegmentedChoice<V extends string>({
   value,
   onChange,
   layout = 'fill',
+  size = 'md',
   className,
   ...rest
 }: SegmentedChoiceProps<V>) {
@@ -91,7 +94,8 @@ export function SegmentedChoice<V extends string>({
           <button
             aria-checked={on}
             className={cn(
-              'min-h-[44px] rounded-control px-2 text-center text-ui font-medium leading-tight transition-colors',
+              size === 'sm' ? 'min-h-[32px] [@media(pointer:coarse)]:min-h-[44px]' : 'min-h-[44px]',
+              'rounded-control px-2 text-center text-ui font-medium leading-tight transition-colors',
               'focus-visible:outline-focus focus-visible:outline-offset-focus',
               on
                 ? 'border border-border-strong bg-surface text-fg shadow-control'
