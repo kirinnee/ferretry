@@ -39,29 +39,26 @@ describe.skipIf(process.platform !== 'linux')('Linux', () => {
   const file = statSync(program, { bigint: true });
   const identity = { device: file.dev, inode: file.ino };
 
-  test('holdProgram: the bound file, read-only, close-on-exec, held until closed (and closing twice is harmless)', () => {
-    const held = holdProgram(program, identity);
+  test('holdProgram: the bound file, read-only, close-on-exec, held until closed (and closing twice is harmless)', async () => {
+    const held = await holdProgram(program, identity);
     const flags = /flags:\s*(\d+)/u.exec(readFileSync(`/proc/self/fdinfo/${held.fd}`, 'utf8'))?.[1] ?? '0';
     expect(parseInt(flags, 8) & 0o2000000).not.toBe(0);
     expect(parseInt(flags, 8) & 0o3).toBe(0);
     const route = statSync(`/proc/self/fd/${held.fd}`, { bigint: true });
     expect([route.dev, route.ino]).toEqual([file.dev, file.ino]);
-    held.close();
-    held.close();
+    // Ended by its own file handle, once: the second call is the same outcome, and the number is not closed twice.
+    await held.close();
+    await held.close();
     expect(() => fstatSync(held.fd)).toThrow();
-    const another = holdProgram(program, identity);
-    closeSync(another.fd);
-    // A descriptor that is already gone is what close() wanted.
-    another.close();
   });
 
-  test('holdProgram: another file, a folder, a missing path and a link all refuse, and leave nothing open', () => {
-    expect(() => holdProgram(program, { device: identity.device, inode: identity.inode + 1n })).toThrow(
+  test('holdProgram: another file, a folder, a missing path and a link all refuse, and leave nothing open', async () => {
+    await expect(holdProgram(program, { device: identity.device, inode: identity.inode + 1n })).rejects.toThrow(
       /not the file/u,
     );
-    expect(() => holdProgram('/', identity)).toThrow(/not the file/u);
-    expect(() => holdProgram('/nonexistent/helper', identity)).toThrow();
-    expect(() => holdProgram('/proc/self/exe', identity)).toThrow();
+    await expect(holdProgram('/', identity)).rejects.toThrow(/not the file/u);
+    await expect(holdProgram('/nonexistent/helper', identity)).rejects.toThrow();
+    await expect(holdProgram('/proc/self/exe', identity)).rejects.toThrow();
   });
 
   test('ROUND 3: a name that became a named pipe is refused at once, never waited for (tried in a child that is killed after 3 s)', async () => {
@@ -71,12 +68,12 @@ describe.skipIf(process.platform !== 'linux')('Linux', () => {
       expect(Bun.spawnSync(['mkfifo', fifo]).exitCode).toBe(0);
       const script = join(dir, 'child.ts');
       const module = new URL('../../../host/adapters/held-descriptors.ts', import.meta.url).pathname;
-      // The open is synchronous: a bare call in the test runner would stop it. The child tries, and says what happened.
+      // The child tries, and says what happened: a test that opened a named pipe by hand could be stopped by it, so it is never tried here.
       writeFileSync(
         script,
         `import { holdProgram } from '${module}';
 try {
-  holdProgram(process.env.FIFO!, { device: 0n, inode: 0n });
+  await holdProgram(process.env.FIFO!, { device: 0n, inode: 0n });
   console.log('opened');
 } catch (error) {
   console.log((error as Error).message);
@@ -95,9 +92,9 @@ try {
     }
   });
 
-  test('holdProgram: a descriptor a child could inherit is refused and closed', () => {
+  test('holdProgram: a descriptor a child could inherit is refused and closed', async () => {
     let seen = -1;
-    expect(() =>
+    await expect(
       holdProgram(program, identity, {
         memfd_create: () => -1,
         fcntl: fd => {
@@ -105,11 +102,11 @@ try {
           return 0;
         },
       }),
-    ).toThrow(/close-on-exec/u);
+    ).rejects.toThrow(/close-on-exec/u);
     expect(() => fstatSync(seen)).toThrow();
   });
 
-  test('sealedMemory: exactly the bytes, never writable, never resizable, close-on-exec', () => {
+  test('sealedMemory: exactly the bytes, never writable, never resizable, close-on-exec', async () => {
     const bytes = new TextEncoder().encode('{"credHelpers":{"x":"fy"}}');
     const memory = sealedMemory(bytes);
     try {
@@ -127,11 +124,11 @@ try {
       const flags = /flags:\s*(\d+)/u.exec(readFileSync(`/proc/self/fdinfo/${memory.fd}`, 'utf8'))?.[1] ?? '0';
       expect(parseInt(flags, 8) & 0o2000000).not.toBe(0);
     } finally {
-      memory.close();
+      await memory.close();
     }
     const empty = sealedMemory(new Uint8Array(0));
     expect(readFileSync(`/proc/self/fd/${empty.fd}`).length).toBe(0);
-    empty.close();
+    await empty.close();
   });
 });
 
