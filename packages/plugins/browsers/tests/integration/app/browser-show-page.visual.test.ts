@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 import { type ServedScene, sceneContext, serveScene, VIEWPORTS } from '../../support/app/scene-page.ts';
 
@@ -32,41 +32,44 @@ afterAll(async () => {
 });
 
 describe('the Browser panel shows the page the agent opened', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`goes to the real browser, selects the page for its own viewer, and leaves the other viewer alone (${viewport.name}, ${mode})`, async () => {
-        const context = await sceneContext(browser, served.origin, viewport, mode);
-        try {
-          const tab = await context.newPage();
-          const problems: string[] = [];
-          tab.on('pageerror', error => problems.push(error.message));
-          await tab.goto(`${served.origin}/?theme=studio-${mode}`);
-          await tab.getByText('Where to?').waitFor();
-          const shoot = async (phase: string): Promise<void> => {
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `show-page-${phase}-${viewport.name}-${mode}.png`) });
-          };
-          await shoot('before');
+  for (const { viewport, scheme: mode } of cells(
+    VIEWPORTS.flatMap(each =>
+      (['light', 'dark'] as const).map(scheme => ({ viewport: each, width: each.width, scheme })),
+    ),
+  ))
+    it(`goes to the real browser, selects the page for its own viewer, and leaves the other viewer alone (${viewport.name}, ${mode})`, async () => {
+      const context = await sceneContext(browser, served.origin, viewport, mode);
+      try {
+        const tab = await context.newPage();
+        const problems: string[] = [];
+        tab.on('pageerror', error => problems.push(error.message));
+        await tab.goto(`${served.origin}/?theme=studio-${mode}`);
+        await tab.getByText('Where to?').waitFor();
+        const shoot = async (phase: string): Promise<void> => {
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `show-page-${phase}-${viewport.name}-${mode}.png`) });
+        };
+        await shoot('before');
 
-          await tab.evaluate(() => window.__show('p2'));
+        await tab.evaluate(() => window.__show('p2'));
 
-          // The target page renders, in the real browser.
-          await tab.locator('[data-shown-page="p2"]').waitFor();
-          expect(await tab.getByRole('heading', { name: 'Invoice 88' }).count()).toBe(1);
-          expect(await tab.getByText('Where to?').count()).toBe(0);
-          expect(await tab.getByLabel('Shared remote browser').count()).toBe(1);
-          await shoot('shown');
+        // The target page renders, in the real browser.
+        await tab.locator('[data-shown-page="p2"]').waitFor();
+        expect(await tab.getByRole('heading', { name: 'Invoice 88' }).count()).toBe(1);
+        expect(await tab.getByText('Where to?').count()).toBe(0);
+        expect(await tab.getByLabel('Shared remote browser').count()).toBe(1);
+        await shoot('shown');
 
-          // It was selected for THIS viewer, never before the daemon had named it...
-          const acts = await tab.evaluate(() => window.__acts.filter(act => act.action === 'activate-page'));
-          expect(acts.length).toBeGreaterThan(0);
-          expect(acts.every(act => act.pageId === 'p2' && act.viewer === 'v1')).toBe(true);
-          // ...so a second viewer of the same ferret is still on its page.
-          expect(await tab.evaluate(() => window.__pageOf('v1'))).toBe('p2');
-          expect(await tab.evaluate(() => window.__pageOf('other'))).toBe('p1');
-          expect(problems).toEqual([]);
-        } finally {
-          await context.close();
-        }
-      });
+        // It was selected for THIS viewer, never before the daemon had named it...
+        const acts = await tab.evaluate(() => window.__acts.filter(act => act.action === 'activate-page'));
+        expect(acts.length).toBeGreaterThan(0);
+        expect(acts.every(act => act.pageId === 'p2' && act.viewer === 'v1')).toBe(true);
+        // ...so a second viewer of the same ferret is still on its page.
+        expect(await tab.evaluate(() => window.__pageOf('v1'))).toBe('p2');
+        expect(await tab.evaluate(() => window.__pageOf('other'))).toBe('p1');
+        expect(problems).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 });

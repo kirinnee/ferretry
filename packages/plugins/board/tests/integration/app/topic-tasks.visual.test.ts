@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 const packageRoot = import.meta.dir;
@@ -60,48 +60,42 @@ const SIZES = [
 ] as const;
 
 describe('the topic page’s Board panels', () => {
-  for (const { name, width, height, scale } of SIZES)
-    for (const mode of ['light', 'dark'] as const)
-      it(`draws the tree in lanes under a health line (${name}, ${mode})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width, height },
-          colorScheme: mode,
-          deviceScaleFactor: scale,
-        });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${mode}`);
-          await tab.waitForSelector('[data-task]', { timeout: 10_000 });
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          expect(await tab.locator('[data-health]').textContent()).toContain('At risk');
-          expect(await tab.locator('[data-health]').textContent()).toContain('1 blocked, 1 need you');
-          expect(await tab.locator('.fy-board-lane__name').allTextContents()).toEqual([
-            'Spec',
-            'Ready',
-            'Doing',
-            'Done',
-          ]);
-          // The tree: a child sits one step in under its parent, the grandchild one more, and each names its parent.
-          const lefts = await Promise.all(
-            ['F1', 'F2', 'F3'].map(
-              async id => (await tab.locator(`[data-task="${id}"]`).boundingBox())?.x ?? Number.NaN,
-            ),
-          );
-          expect(lefts[0]! < lefts[1]! && lefts[1]! < lefts[2]!).toBe(true);
-          expect(await tab.locator('[data-task="F3"] [data-under]').textContent()).toBe('under Build the Tasks tab');
-          expect(await tab.locator('[data-task="F3"]').textContent()).toContain('waits: build-after F2');
-          // Nothing leaves the screen: the long title wraps.
-          const inside = await tab
-            .locator('[data-task]')
-            .evaluateAll(each => each.every(node => node.getBoundingClientRect().right <= window.innerWidth));
-          expect(inside).toBe(true);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `topic-tasks-${name}-${mode}.png`) });
-        } finally {
-          await context.close();
-        }
-      }, 90_000);
+  for (const { name, width, height, scale, scheme: mode } of cells(
+    SIZES.flatMap(each => (['light', 'dark'] as const).map(scheme => ({ ...each, scheme }))),
+  ))
+    it(`draws the tree in lanes under a health line (${name}, ${mode})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width, height },
+        colorScheme: mode,
+        deviceScaleFactor: scale,
+      });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${mode}`);
+        await tab.waitForSelector('[data-task]', { timeout: 10_000 });
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(await tab.locator('[data-health]').textContent()).toContain('At risk');
+        expect(await tab.locator('[data-health]').textContent()).toContain('1 blocked, 1 need you');
+        expect(await tab.locator('.fy-board-lane__name').allTextContents()).toEqual(['Spec', 'Ready', 'Doing', 'Done']);
+        // The tree: a child sits one step in under its parent, the grandchild one more, and each names its parent.
+        const lefts = await Promise.all(
+          ['F1', 'F2', 'F3'].map(async id => (await tab.locator(`[data-task="${id}"]`).boundingBox())?.x ?? Number.NaN),
+        );
+        expect(lefts[0]! < lefts[1]! && lefts[1]! < lefts[2]!).toBe(true);
+        expect(await tab.locator('[data-task="F3"] [data-under]').textContent()).toBe('under Build the Tasks tab');
+        expect(await tab.locator('[data-task="F3"]').textContent()).toContain('waits: build-after F2');
+        // Nothing leaves the screen: the long title wraps.
+        const inside = await tab
+          .locator('[data-task]')
+          .evaluateAll(each => each.every(node => node.getBoundingClientRect().right <= window.innerWidth));
+        expect(inside).toBe(true);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `topic-tasks-${name}-${mode}.png`) });
+      } finally {
+        await context.close();
+      }
+    }, 90_000);
 });

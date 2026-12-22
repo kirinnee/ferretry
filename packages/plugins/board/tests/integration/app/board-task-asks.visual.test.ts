@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_BOARD_APP_SHOTS_DIR ?? '';
@@ -80,41 +80,42 @@ const open = async (
 };
 
 describe('the board and a card’s Agenda asks', () => {
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const) {
-      it(`draws the board's cards (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, '&open=none');
-        try {
-          // A phone shows one lane at a time: wait for any of the tasks.
-          await tab.waitForSelector(
-            'text=/Rich CI cache summary|Release notes for 4.111|Retire the old inbox route|Lane editor copy/',
-          );
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-board.png`) });
-        } finally {
-          await close();
-        }
-      }, 60_000);
+  for (const { name, scheme } of cells(
+    VIEWPORTS.flatMap(each => (['light', 'dark'] as const).map(scheme => ({ ...each, scheme }))),
+  )) {
+    it(`draws the board's cards (${name}, ${scheme})`, async () => {
+      const { tab, close } = await open(name, scheme, '&open=none');
+      try {
+        // A phone shows one lane at a time: wait for any of the tasks.
+        await tab.waitForSelector(
+          'text=/Rich CI cache summary|Release notes for 4.111|Retire the old inbox route|Lane editor copy/',
+        );
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-board.png`) });
+      } finally {
+        await close();
+      }
+    }, 60_000);
 
-      it(`draws the card with its Agenda asks section (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, '&open=F3');
-        try {
-          await tab.waitForSelector('[data-section="asks"] [data-ask-open]');
-          const rows = await tab.$$eval('[data-section="asks"] li', items => items.map(item => item.textContent));
-          expect(rows).toEqual([
-            'Blocking · OK to build? Rich CI cache summary',
-            'Answered · Which cache layout? · Per-job layout',
-          ]);
-          const box = await tab.$eval('[data-section="asks"]', element => {
-            const { left, right } = element.getBoundingClientRect();
-            return { left, right, width: window.innerWidth };
-          });
-          expect(box.left).toBeGreaterThanOrEqual(0);
-          expect(box.right).toBeLessThanOrEqual(box.width);
-          await tab.$eval('[data-section="asks"]', element => element.scrollIntoView({ block: 'center' }));
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-card-agenda-asks.png`) });
-        } finally {
-          await close();
-        }
-      }, 60_000);
-    }
+    it(`draws the card with its Agenda asks section (${name}, ${scheme})`, async () => {
+      const { tab, close } = await open(name, scheme, '&open=F3');
+      try {
+        await tab.waitForSelector('[data-section="asks"] [data-ask-open]');
+        const rows = await tab.$$eval('[data-section="asks"] li', items => items.map(item => item.textContent));
+        expect(rows).toEqual([
+          'Blocking · OK to build? Rich CI cache summary',
+          'Answered · Which cache layout? · Per-job layout',
+        ]);
+        const box = await tab.$eval('[data-section="asks"]', element => {
+          const { left, right } = element.getBoundingClientRect();
+          return { left, right, width: window.innerWidth };
+        });
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(box.width);
+        await tab.$eval('[data-section="asks"]', element => element.scrollIntoView({ block: 'center' }));
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-card-agenda-asks.png`) });
+      } finally {
+        await close();
+      }
+    }, 60_000);
+  }
 });

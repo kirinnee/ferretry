@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describeRoundMisses, roundSafeMisses, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, describeRoundMisses, roundSafeMisses, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 import { type ServedScene, serveScene } from '../../support/app/scene-page.ts';
 
@@ -40,9 +40,18 @@ const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
 ] as const;
 
-for (const look of LOOKS) {
-  for (const viewport of VIEWPORTS) {
-    for (const scheme of ['light', 'dark'] as const) {
+/** Look x width x scheme: the rounder looks first (the sample takes the first match), every cell under FY_VISUAL_GRID=full. */
+const GRID = [...LOOKS]
+  .reverse()
+  .flatMap(look =>
+    VIEWPORTS.flatMap(viewport =>
+      (['light', 'dark'] as const).map(scheme => ({ look, viewport, width: viewport.width, scheme })),
+    ),
+  );
+
+for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] })) {
+  {
+    {
       describe(`refused display: ${look.style} ${viewport.name} ${scheme}`, () => {
         it('offers Retry display and Confirm with passkey, round-safe, and the press asks for a fresh stream', async () => {
           const context = await browser.newContext({
@@ -62,7 +71,7 @@ for (const look of LOOKS) {
             await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
             await page.waitForSelector('[data-remote-browser-confirm]');
             await page.evaluate(async () => await document.fonts.ready);
-            await page.waitForTimeout(300);
+            await settled(page);
             const clippedStatus = await page.locator('[data-browser-status-row]').evaluate(row => {
               const bounds = row.getBoundingClientRect();
               return [...row.children].some(child => child.getBoundingClientRect().right > bounds.right);

@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_BOARD_APP_SHOTS_DIR ?? '';
@@ -92,49 +92,50 @@ const open = async (
 };
 
 describe('a task opened by its link sits in the shell’s main column', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      for (const route of ['task', 'card'] as const)
-        it(`${route} link at ${viewport.name}, ${scheme}: the navigation and the machine picker stay usable`, async () => {
-          const { tab, close } = await open(viewport, scheme, route);
-          try {
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${route}-task.png`) });
-            const seen = await tab.evaluate(() => {
-              const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
-              const hits = (query: string): boolean => {
-                const element = document.querySelector(query);
-                if (element === null) return false;
-                const at = element.getBoundingClientRect();
-                const top = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
-                return top !== null && element.contains(top);
-              };
-              const main = box('[data-shell-main]');
-              const task = box('aside[aria-label^="Task"]');
-              return {
-                navHit: hits('[data-shell-nav]'),
-                machineHit: hits('[data-shell-machine]'),
-                main:
-                  main === undefined
-                    ? null
-                    : { left: main.left, right: main.right, top: main.top, bottom: main.bottom },
-                task: task === undefined ? null : { left: task.left, right: task.right, top: task.top },
-              };
-            });
-            expect(seen.navHit, 'the navigation is not covered').toBe(true);
-            expect(seen.machineHit, 'the machine picker is not covered').toBe(true);
-            expect(seen.task, 'the task is drawn').not.toBeNull();
-            expect(seen.task?.left, 'the task starts inside the main column').toBeGreaterThanOrEqual(
-              seen.main?.left ?? 0,
-            );
-            expect(seen.task?.right, 'the task ends inside the main column').toBeLessThanOrEqual(
-              (seen.main?.right ?? 0) + 1,
-            );
-            expect(seen.task?.top, 'the task starts below the top of the main column').toBeGreaterThanOrEqual(
-              seen.main?.top ?? 0,
-            );
-          } finally {
-            await close();
-          }
-        }, 60_000);
+  for (const { viewport, scheme } of cells(
+    VIEWPORTS.flatMap(each =>
+      (['light', 'dark'] as const).map(scheme => ({ viewport: each, width: each.viewport.width, scheme })),
+    ),
+  ))
+    for (const route of ['task', 'card'] as const)
+      it(`${route} link at ${viewport.name}, ${scheme}: the navigation and the machine picker stay usable`, async () => {
+        const { tab, close } = await open(viewport, scheme, route);
+        try {
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${route}-task.png`) });
+          const seen = await tab.evaluate(() => {
+            const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
+            const hits = (query: string): boolean => {
+              const element = document.querySelector(query);
+              if (element === null) return false;
+              const at = element.getBoundingClientRect();
+              const top = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
+              return top !== null && element.contains(top);
+            };
+            const main = box('[data-shell-main]');
+            const task = box('aside[aria-label^="Task"]');
+            return {
+              navHit: hits('[data-shell-nav]'),
+              machineHit: hits('[data-shell-machine]'),
+              main:
+                main === undefined ? null : { left: main.left, right: main.right, top: main.top, bottom: main.bottom },
+              task: task === undefined ? null : { left: task.left, right: task.right, top: task.top },
+            };
+          });
+          expect(seen.navHit, 'the navigation is not covered').toBe(true);
+          expect(seen.machineHit, 'the machine picker is not covered').toBe(true);
+          expect(seen.task, 'the task is drawn').not.toBeNull();
+          expect(seen.task?.left, 'the task starts inside the main column').toBeGreaterThanOrEqual(
+            seen.main?.left ?? 0,
+          );
+          expect(seen.task?.right, 'the task ends inside the main column').toBeLessThanOrEqual(
+            (seen.main?.right ?? 0) + 1,
+          );
+          expect(seen.task?.top, 'the task starts below the top of the main column').toBeGreaterThanOrEqual(
+            seen.main?.top ?? 0,
+          );
+        } finally {
+          await close();
+        }
+      }, 60_000);
 });

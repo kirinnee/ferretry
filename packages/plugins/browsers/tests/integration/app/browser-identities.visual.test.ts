@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describeRoundMisses, roundSafeMisses, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, describeRoundMisses, roundSafeMisses, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 import { type ServedScene, serveScene } from '../../support/app/scene-page.ts';
 
@@ -44,8 +44,9 @@ const HIGHEST_ROUNDING = [
 ];
 
 const LOOKS = [
-  { name: 'studio', style: 'studio', palette: 'studio', highest: false },
+  // The riskiest look first: a default run takes the first phone-light and desktop-dark row, FY_VISUAL_GRID=full all twelve.
   { name: 'studio-highest', style: 'studio', palette: 'studio', highest: true },
+  { name: 'studio', style: 'studio', palette: 'studio', highest: false },
   { name: 'genz', style: 'genz', palette: 'vaporwave', highest: false },
 ] as const;
 const VIEWPORTS = [
@@ -53,66 +54,70 @@ const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
 ] as const;
 
-for (const look of LOOKS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`identity chips: ${look.name} ${viewport.name} ${scheme}`, () => {
-        it('names the identity on every page of the list, round-safe, with nothing scrolling sideways', async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-            colorScheme: scheme,
-            reducedMotion: 'reduce',
-          });
-          try {
-            await context.route('**/*', async route =>
-              new URL(route.request().url()).origin === served.origin ? await route.continue() : await route.abort(),
-            );
-            const page = await context.newPage();
-            await page.goto(`${served.origin}/?theme=${look.palette}-${scheme}`);
-            await page.evaluate(
-              ({ style, highest, tokens }) => {
-                document.documentElement.setAttribute('data-style', style);
-                if (highest)
-                  for (const token of tokens) document.documentElement.style.setProperty(token, 'var(--radius-round)');
-              },
-              { style: look.style, highest: look.highest, tokens: HIGHEST_ROUNDING },
-            );
-            await page.waitForSelector('[data-workspace-browser]');
-            await page.waitForSelector('[aria-label="Shared remote browser"]');
-            await page.locator('[data-browser-trigger="pages"]').click();
-            await page.waitForSelector('[data-browser-identity]');
-            await page.evaluate(async () => await document.fonts.ready);
-            await page.waitForTimeout(300);
+const GRID = LOOKS.flatMap(look =>
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ look, viewport, width: viewport.width, scheme })),
+  ),
+);
 
-            const chips = await page
-              .locator('[data-browser-identity]')
-              .evaluateAll(nodes =>
-                nodes.map(node => [
-                  node.getAttribute('data-browser-identity'),
-                  node.closest('[data-browser-page]')?.getAttribute('data-browser-page'),
-                ]),
-              );
-            expect(chips).toEqual([
-              ['agent', 'p1'],
-              ['work', 'work-p1'],
-              ['work', 'work-p2'],
-            ]);
-            const overflow = await page.evaluate(
-              () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            );
-            expect(overflow).toBeLessThanOrEqual(0);
-            if (shotsDir !== '')
-              await page.screenshot({
-                path: join(shotsDir, `${look.name}-${viewport.name}-${scheme}.png`),
-                fullPage: true,
-              });
-            const misses = await roundSafeMisses(page);
-            expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-          } finally {
-            await context.close();
-          }
-        });
+for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
+  describe(`identity chips: ${look.name} ${viewport.name} ${scheme}`, () => {
+    it('names the identity on every page of the list, round-safe, with nothing scrolling sideways', async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        colorScheme: scheme,
+        reducedMotion: 'reduce',
       });
+      try {
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === served.origin ? await route.continue() : await route.abort(),
+        );
+        const page = await context.newPage();
+        await page.goto(`${served.origin}/?theme=${look.palette}-${scheme}`);
+        await page.evaluate(
+          ({ style, highest, tokens }) => {
+            document.documentElement.setAttribute('data-style', style);
+            if (highest)
+              for (const token of tokens) document.documentElement.style.setProperty(token, 'var(--radius-round)');
+          },
+          { style: look.style, highest: look.highest, tokens: HIGHEST_ROUNDING },
+        );
+        await page.waitForSelector('[data-workspace-browser]');
+        await page.waitForSelector('[aria-label="Shared remote browser"]');
+        await page.locator('[data-browser-trigger="pages"]').click();
+        await page.waitForSelector('[data-browser-identity]');
+        await page.evaluate(async () => await document.fonts.ready);
+        await settled(page);
+
+        const chips = await page
+          .locator('[data-browser-identity]')
+          .evaluateAll(nodes =>
+            nodes.map(node => [
+              node.getAttribute('data-browser-identity'),
+              node.closest('[data-browser-page]')?.getAttribute('data-browser-page'),
+            ]),
+          );
+        expect(chips).toEqual([
+          ['agent', 'p1'],
+          ['work', 'work-p1'],
+          ['work', 'work-p2'],
+        ]);
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(overflow).toBeLessThanOrEqual(0);
+        if (shotsDir !== '')
+          await page.screenshot({
+            path: join(shotsDir, `${look.name}-${viewport.name}-${scheme}.png`),
+            fullPage: true,
+          });
+        const misses = await roundSafeMisses(page);
+        expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  });

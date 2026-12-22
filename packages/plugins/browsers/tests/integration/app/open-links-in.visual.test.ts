@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 
 setDefaultTimeout(30_000);
@@ -93,7 +93,7 @@ const shotOf = async (tab: Page, variant: (typeof VARIANTS)[number], name: strin
 };
 
 describe('Settings › This device › Open links in', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: three homes by their v4 names, on "Your browser", and a choice sticks`, async () => {
       const { tab, close } = await open(variant, '', '[data-setting-row="Open links in"]');
       try {

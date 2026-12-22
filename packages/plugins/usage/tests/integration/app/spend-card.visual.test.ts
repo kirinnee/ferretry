@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
@@ -137,7 +137,7 @@ const problems = async (tab: Page): Promise<string[]> =>
 
 const shoot = async (tab: Page, viewport: string, theme: string, name: string): Promise<void> => {
   if (shotsDir === '') return;
-  await tab.waitForTimeout(250);
+  await settled(tab);
   await tab.locator('[data-info-usage]').screenshot({
     animations: 'disabled',
     path: join(shotsDir, `${viewport}-${theme}-${name}.png`),
@@ -145,104 +145,98 @@ const shoot = async (tab: Page, viewport: string, theme: string, name: string): 
 };
 
 describe('the Info › Usage spend block in a browser', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES) {
-      it(`draws the rolling spend, the run so far and the pack, every figure marked an estimate (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('pack', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          const text = (await tab.textContent('[data-info-usage]')) ?? '';
-          for (const part of [
-            'Spend now · estimate',
-            'Last hour',
-            'Last day',
-            'Last week',
-            'Run so far',
-            'With helpers',
-          ])
-            expect(text).toContain(part);
-          const figures = await tab
-            .locator('[data-info-row="Last day"] .mono, [data-info-row="Run so far"] .mono')
-            .allTextContents();
-          expect(figures.length).toBeGreaterThan(0);
-          for (const figure of figures) expect(figure).toMatch(/^~\$/u);
-          expect(text).toContain('~$18.45*');
-          expect(text).toContain(
-            '* a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session lost its oldest detail.',
-          );
-          expect(text).toContain('9 of 12 priced');
-          await shoot(tab, viewport.name, theme, 'pack');
-        } finally {
-          await context.close();
-        }
-      });
+  for (const { viewport, scheme: theme } of cells(
+    VIEWPORTS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+  )) {
+    it(`draws the rolling spend, the run so far and the pack, every figure marked an estimate (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('pack', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        const text = (await tab.textContent('[data-info-usage]')) ?? '';
+        for (const part of ['Spend now · estimate', 'Last hour', 'Last day', 'Last week', 'Run so far', 'With helpers'])
+          expect(text).toContain(part);
+        const figures = await tab
+          .locator('[data-info-row="Last day"] .mono, [data-info-row="Run so far"] .mono')
+          .allTextContents();
+        expect(figures.length).toBeGreaterThan(0);
+        for (const figure of figures) expect(figure).toMatch(/^~\$/u);
+        expect(text).toContain('~$18.45*');
+        expect(text).toContain(
+          '* a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session lost its oldest detail.',
+        );
+        expect(text).toContain('9 of 12 priced');
+        await shoot(tab, viewport.name, theme, 'pack');
+      } finally {
+        await context.close();
+      }
+    });
 
-      it(`says why there is no number for a ferret not read yet, and never draws a zero (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('pending', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          const text = (await tab.textContent('[data-info-usage]')) ?? '';
-          expect(text).toContain('Not read yet');
-          expect(text).not.toContain('Last hour');
-          await shoot(tab, viewport.name, theme, 'pending');
-        } finally {
-          await context.close();
-        }
-      });
+    it(`says why there is no number for a ferret not read yet, and never draws a zero (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('pending', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        const text = (await tab.textContent('[data-info-usage]')) ?? '';
+        expect(text).toContain('Not read yet');
+        expect(text).not.toContain('Last hour');
+        await shoot(tab, viewport.name, theme, 'pending');
+      } finally {
+        await context.close();
+      }
+    });
 
-      it(`says there is no figure, with how many calls, when none could be priced (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('unpriced', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          const text = (await tab.textContent('[data-info-usage]')) ?? '';
-          expect(text).toContain('no price for these 7 calls');
-          expect(text).toContain('Unpriced: calls ran and none had a price in the catalog');
-          expect(text).not.toContain('~$0');
-          await shoot(tab, viewport.name, theme, 'unpriced');
-        } finally {
-          await context.close();
-        }
-      });
+    it(`says there is no figure, with how many calls, when none could be priced (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('unpriced', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        const text = (await tab.textContent('[data-info-usage]')) ?? '';
+        expect(text).toContain('no price for these 7 calls');
+        expect(text).toContain('Unpriced: calls ran and none had a price in the catalog');
+        expect(text).not.toContain('~$0');
+        await shoot(tab, viewport.name, theme, 'unpriced');
+      } finally {
+        await context.close();
+      }
+    });
 
-      it(`says there is no figure, never a zero, when its read paused before the first counted call (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('partial-empty', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          const text = (await tab.textContent('[data-info-usage]')) ?? '';
-          expect(text).toContain('not counted yet');
-          expect(text).toContain('Reading paused: the next transcript record is incomplete or too large.');
-          expect(text).toContain('only partly read');
-          expect(text).not.toContain('~$0');
-          await shoot(tab, viewport.name, theme, 'partial-empty');
-        } finally {
-          await context.close();
-        }
-      });
+    it(`says there is no figure, never a zero, when its read paused before the first counted call (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('partial-empty', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        const text = (await tab.textContent('[data-info-usage]')) ?? '';
+        expect(text).toContain('not counted yet');
+        expect(text).toContain('Reading paused: the next transcript record is incomplete or too large.');
+        expect(text).toContain('only partly read');
+        expect(text).not.toContain('~$0');
+        await shoot(tab, viewport.name, theme, 'partial-empty');
+      } finally {
+        await context.close();
+      }
+    });
 
-      it(`marks what a partly read ferret counted so far as a floor, and says why (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('partial-floor', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          const text = (await tab.textContent('[data-info-usage]')) ?? '';
-          expect(text).toContain('~$1.24*');
-          expect(text).toContain('~$6.45*');
-          expect(text).toContain('Read 40% of its transcript so far');
-          expect(text).toContain('only partly read');
-          await shoot(tab, viewport.name, theme, 'partial-floor');
-        } finally {
-          await context.close();
-        }
-      });
+    it(`marks what a partly read ferret counted so far as a floor, and says why (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('partial-floor', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        const text = (await tab.textContent('[data-info-usage]')) ?? '';
+        expect(text).toContain('~$1.24*');
+        expect(text).toContain('~$6.45*');
+        expect(text).toContain('Read 40% of its transcript so far');
+        expect(text).toContain('only partly read');
+        await shoot(tab, viewport.name, theme, 'partial-floor');
+      } finally {
+        await context.close();
+      }
+    });
 
-      it(`says the machine cannot give it when the daemon has no answer (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('unavailable', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          expect((await tab.textContent('[data-info-usage]')) ?? '').toContain('not available from this machine');
-          await shoot(tab, viewport.name, theme, 'unavailable');
-        } finally {
-          await context.close();
-        }
-      });
-    }
+    it(`says the machine cannot give it when the daemon has no answer (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('unavailable', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        expect((await tab.textContent('[data-info-usage]')) ?? '').toContain('not available from this machine');
+        await shoot(tab, viewport.name, theme, 'unavailable');
+      } finally {
+        await context.close();
+      }
+    });
+  }
 });

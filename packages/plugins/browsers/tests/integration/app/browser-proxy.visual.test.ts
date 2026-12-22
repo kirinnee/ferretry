@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 import { checkSettingsScene, type ServedScene, serveScene, THEMES, VIEWPORTS } from '../../support/app/scene-page.ts';
 
@@ -27,18 +27,19 @@ afterAll(async () => {
 });
 
 describe('Browser proxy visual contract', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`${viewport.name} ${theme}: shows the section and the via-proxy chip without overflow`, async () => {
-        const overflow = await checkSettingsScene(browser, {
-          origin: served.origin,
-          scene: 'proxy',
-          viewport,
-          theme,
-          visible: ['[data-setup-section="browser-proxy"]', '[data-browser-proxy-chip]'],
-          shotsDir,
-          name: 'browser-proxy',
-        });
-        expect(overflow).toBeLessThanOrEqual(0);
+  for (const { viewport, scheme: theme } of cells(
+    VIEWPORTS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+  ))
+    it(`${viewport.name} ${theme}: shows the section and the via-proxy chip without overflow`, async () => {
+      const overflow = await checkSettingsScene(browser, {
+        origin: served.origin,
+        scene: 'proxy',
+        viewport,
+        theme,
+        visible: ['[data-setup-section="browser-proxy"]', '[data-browser-proxy-chip]'],
+        shotsDir,
+        name: 'browser-proxy',
       });
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
 });

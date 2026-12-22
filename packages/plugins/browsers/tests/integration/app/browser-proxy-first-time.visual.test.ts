@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 import { type ServedScene, sceneContext, serveScene, THEMES } from '../../support/app/scene-page.ts';
 
@@ -37,67 +37,69 @@ const fill = async (page: Page, selector: string, value: string): Promise<void> 
 };
 
 describe('Replacing a stored proxy password visual contract', () => {
-  for (const viewport of WIDTHS)
-    for (const theme of THEMES)
-      it(`${viewport.name} ${theme}: says why the stored password is not replaced here, and what to run instead`, async () => {
-        const context = await sceneContext(browser, served.origin, viewport, theme);
-        try {
-          const page = await context.newPage();
-          page.setDefaultTimeout(8_000);
-          await page.goto(`${served.origin}/?theme=studio-${theme}&scene=proxy-replace`);
-          await page.waitForSelector('[data-browser-proxy-credential-replace="password"]', { state: 'visible' });
-          await page.click('[data-browser-proxy-credential-replace="password"]');
-          await fill(page, '[data-browser-proxy-credential-value="password"]', 'synthetic-proxy-pass-0303');
-          await page.click('[data-browser-proxy-save-panel] [data-change-submit]');
-          await page.waitForSelector('[data-browser-proxy-credential-problem="password"]', { state: 'visible' });
+  for (const { viewport, scheme: theme } of cells(
+    WIDTHS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+  ))
+    it(`${viewport.name} ${theme}: says why the stored password is not replaced here, and what to run instead`, async () => {
+      const context = await sceneContext(browser, served.origin, viewport, theme);
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(8_000);
+        await page.goto(`${served.origin}/?theme=studio-${theme}&scene=proxy-replace`);
+        await page.waitForSelector('[data-browser-proxy-credential-replace="password"]', { state: 'visible' });
+        await page.click('[data-browser-proxy-credential-replace="password"]');
+        await fill(page, '[data-browser-proxy-credential-value="password"]', 'synthetic-proxy-pass-0303');
+        await page.click('[data-browser-proxy-save-panel] [data-change-submit]');
+        await page.waitForSelector('[data-browser-proxy-credential-problem="password"]', { state: 'visible' });
+        const height = await page.evaluate<number>("document.querySelector('[data-scene]').scrollHeight");
+        await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, height) });
+        if (shotsDir !== '')
+          await page.screenshot({
+            animations: 'disabled',
+            path: join(shotsDir, `browser-proxy-replace-refused-${viewport.name}-${theme}.png`),
+          });
+        expect(
+          await page.evaluate<number>('document.documentElement.scrollWidth - window.innerWidth'),
+        ).toBeLessThanOrEqual(0);
+      } finally {
+        await context.close();
+      }
+    });
+});
+
+describe('First-time credentialed proxy visual contract', () => {
+  for (const { viewport, scheme: theme } of cells(
+    WIDTHS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+  ))
+    it(`${viewport.name} ${theme}: says a new sign-in cannot be tried first, then that the saved proxy is held`, async () => {
+      const context = await sceneContext(browser, served.origin, viewport, theme);
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(8_000);
+        await page.goto(`${served.origin}/?theme=studio-${theme}&scene=proxy-first-time`);
+        await fill(page, '[data-browser-proxy-url]', 'http://proxy.example.test:8080');
+        await fill(page, '[data-browser-proxy-credential-value="username"]', 'synthetic-proxy-user-0301');
+        await fill(page, '[data-browser-proxy-credential-value="password"]', 'synthetic-proxy-pass-0302');
+        const shoot = async (state: string): Promise<number> => {
           const height = await page.evaluate<number>("document.querySelector('[data-scene]').scrollHeight");
           await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, height) });
           if (shotsDir !== '')
             await page.screenshot({
               animations: 'disabled',
-              path: join(shotsDir, `browser-proxy-replace-refused-${viewport.name}-${theme}.png`),
+              path: join(shotsDir, `browser-proxy-first-time-${state}-${viewport.name}-${theme}.png`),
             });
-          expect(
-            await page.evaluate<number>('document.documentElement.scrollWidth - window.innerWidth'),
-          ).toBeLessThanOrEqual(0);
-        } finally {
-          await context.close();
-        }
-      });
-});
+          return await page.evaluate<number>('document.documentElement.scrollWidth - window.innerWidth');
+        };
 
-describe('First-time credentialed proxy visual contract', () => {
-  for (const viewport of WIDTHS)
-    for (const theme of THEMES)
-      it(`${viewport.name} ${theme}: says a new sign-in cannot be tried first, then that the saved proxy is held`, async () => {
-        const context = await sceneContext(browser, served.origin, viewport, theme);
-        try {
-          const page = await context.newPage();
-          page.setDefaultTimeout(8_000);
-          await page.goto(`${served.origin}/?theme=studio-${theme}&scene=proxy-first-time`);
-          await fill(page, '[data-browser-proxy-url]', 'http://proxy.example.test:8080');
-          await fill(page, '[data-browser-proxy-credential-value="username"]', 'synthetic-proxy-user-0301');
-          await fill(page, '[data-browser-proxy-credential-value="password"]', 'synthetic-proxy-pass-0302');
-          const shoot = async (state: string): Promise<number> => {
-            const height = await page.evaluate<number>("document.querySelector('[data-scene]').scrollHeight");
-            await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, height) });
-            if (shotsDir !== '')
-              await page.screenshot({
-                animations: 'disabled',
-                path: join(shotsDir, `browser-proxy-first-time-${state}-${viewport.name}-${theme}.png`),
-              });
-            return await page.evaluate<number>('document.documentElement.scrollWidth - window.innerWidth');
-          };
+        await page.click('[data-browser-proxy-test]');
+        await page.waitForSelector('text=which the saved settings do not name yet', { state: 'visible' });
+        expect(await shoot('test-refused')).toBeLessThanOrEqual(0);
 
-          await page.click('[data-browser-proxy-test]');
-          await page.waitForSelector('text=which the saved settings do not name yet', { state: 'visible' });
-          expect(await shoot('test-refused')).toBeLessThanOrEqual(0);
-
-          await page.click('[data-browser-proxy-save-panel] [data-change-submit]');
-          await page.waitForSelector('[data-setup-note="browser-proxy-held"]', { state: 'visible' });
-          expect(await shoot('save-held')).toBeLessThanOrEqual(0);
-        } finally {
-          await context.close();
-        }
-      });
+        await page.click('[data-browser-proxy-save-panel] [data-change-submit]');
+        await page.waitForSelector('[data-setup-note="browser-proxy-held"]', { state: 'visible' });
+        expect(await shoot('save-held')).toBeLessThanOrEqual(0);
+      } finally {
+        await context.close();
+      }
+    });
 });

@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneServerCommand, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
@@ -41,8 +41,11 @@ const LOOKS = [
   { style: 'neumorphism', palette: 'afterglow', oneRow: false },
 ] as const;
 
-for (const look of LOOKS) {
-  for (const scheme of ['light', 'dark'] as const) {
+/** Look x scheme at 390: the sample is the first look, light and dark; FY_VISUAL_GRID=full runs every look. */
+const GRID = LOOKS.flatMap(look => (['light', 'dark'] as const).map(scheme => ({ look, width: 390, scheme })));
+
+for (const { look, scheme } of cells(GRID, { sample: ['look'] })) {
+  {
     describe(`insights controls: ${look.style} 390 ${scheme}`, () => {
       it(
         look.oneRow ? 'the Measure segments stay on one row' : 'the Measure segments stay inside their box',

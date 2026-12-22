@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_BOARD_APP_SHOTS_DIR ?? '';
@@ -85,58 +85,56 @@ const open = async (
 };
 
 describe('a Work task’s detail', () => {
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const) {
-      it(`draws triage and spec inside the screen (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, '');
-        try {
-          await tab.waitForSelector('[data-section="spec"] .fy-work-approve');
-          for (const section of ['triage', 'spec']) {
-            const box = await tab.$eval(`[data-section="${section}"]`, element => {
-              const { left, right } = element.getBoundingClientRect();
-              return { left, right, width: window.innerWidth };
-            });
-            expect(box.left).toBeGreaterThanOrEqual(0);
-            expect(box.right).toBeLessThanOrEqual(box.width);
-          }
-          // No horizontal scroll anywhere in the detail, and the one control is a real touch target on a phone.
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          const approve = await tab.$eval(
-            '.fy-work-approve .kt-btn',
-            element => element.getBoundingClientRect().height,
-          );
-          expect(approve).toBeGreaterThanOrEqual(name === 'phone' ? 36 : 24);
-          expect(await tab.$$eval('[data-list="versions"] li', items => items.length)).toBe(2);
-          for (const section of ['triage', 'spec']) {
-            await tab.$eval(`[data-section="${section}"]`, element => element.scrollIntoView({ block: 'start' }));
-            if (shotsDir !== '')
-              await tab.screenshot({
-                path: join(shotsDir, `${name}-${scheme}-work-${section}.jpg`),
-                type: 'jpeg',
-                quality: 60,
-              });
-          }
-        } finally {
-          await close();
+  for (const { name, scheme } of cells(
+    VIEWPORTS.flatMap(each => (['light', 'dark'] as const).map(scheme => ({ ...each, scheme }))),
+  )) {
+    it(`draws triage and spec inside the screen (${name}, ${scheme})`, async () => {
+      const { tab, close } = await open(name, scheme, '');
+      try {
+        await tab.waitForSelector('[data-section="spec"] .fy-work-approve');
+        for (const section of ['triage', 'spec']) {
+          const box = await tab.$eval(`[data-section="${section}"]`, element => {
+            const { left, right } = element.getBoundingClientRect();
+            return { left, right, width: window.innerWidth };
+          });
+          expect(box.left).toBeGreaterThanOrEqual(0);
+          expect(box.right).toBeLessThanOrEqual(box.width);
         }
-      }, 60_000);
-
-      it(`shows the daemon’s sentence when the yes is refused (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, '&approve=refused');
-        try {
-          await tab.waitForSelector('.fy-work-approve .kt-btn');
-          await tab.click('.fy-work-approve .kt-btn');
-          await tab.waitForSelector('.fy-work-approve__refusal');
-          expect(await tab.textContent('.fy-work-approve__refusal')).toContain('may not approve');
+        // No horizontal scroll anywhere in the detail, and the one control is a real touch target on a phone.
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        const approve = await tab.$eval('.fy-work-approve .kt-btn', element => element.getBoundingClientRect().height);
+        expect(approve).toBeGreaterThanOrEqual(name === 'phone' ? 36 : 24);
+        expect(await tab.$$eval('[data-list="versions"] li', items => items.length)).toBe(2);
+        for (const section of ['triage', 'spec']) {
+          await tab.$eval(`[data-section="${section}"]`, element => element.scrollIntoView({ block: 'start' }));
           if (shotsDir !== '')
             await tab.screenshot({
-              path: join(shotsDir, `${name}-${scheme}-work-refused.jpg`),
+              path: join(shotsDir, `${name}-${scheme}-work-${section}.jpg`),
               type: 'jpeg',
               quality: 60,
             });
-        } finally {
-          await close();
         }
-      }, 60_000);
-    }
+      } finally {
+        await close();
+      }
+    }, 60_000);
+
+    it(`shows the daemon’s sentence when the yes is refused (${name}, ${scheme})`, async () => {
+      const { tab, close } = await open(name, scheme, '&approve=refused');
+      try {
+        await tab.waitForSelector('.fy-work-approve .kt-btn');
+        await tab.click('.fy-work-approve .kt-btn');
+        await tab.waitForSelector('.fy-work-approve__refusal');
+        expect(await tab.textContent('.fy-work-approve__refusal')).toContain('may not approve');
+        if (shotsDir !== '')
+          await tab.screenshot({
+            path: join(shotsDir, `${name}-${scheme}-work-refused.jpg`),
+            type: 'jpeg',
+            quality: 60,
+          });
+      } finally {
+        await close();
+      }
+    }, 60_000);
+  }
 });

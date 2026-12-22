@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 import { checkSettingsScene, type ServedScene, serveScene, THEMES, VIEWPORTS } from '../../support/app/scene-page.ts';
 
@@ -78,20 +78,22 @@ const SCENES = [
 ] as const;
 
 describe('Browser tab visual contract', () => {
+  // Every scene stays in a default run; only width x scheme is sampled.
   for (const one of SCENES)
-    for (const viewport of VIEWPORTS)
-      for (const theme of THEMES)
-        it(`${one.scene} ${viewport.name} ${theme}: draws without overflow`, async () => {
-          const overflow = await checkSettingsScene(browser, {
-            origin: served.origin,
-            scene: one.scene,
-            viewport,
-            theme,
-            visible: one.visible,
-            inspect: one.inspect,
-            shotsDir,
-            name: `browser-${one.scene}`,
-          });
-          expect(overflow).toBeLessThanOrEqual(0);
+    for (const { viewport, scheme: theme } of cells(
+      VIEWPORTS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+    ))
+      it(`${one.scene} ${viewport.name} ${theme}: draws without overflow`, async () => {
+        const overflow = await checkSettingsScene(browser, {
+          origin: served.origin,
+          scene: one.scene,
+          viewport,
+          theme,
+          visible: one.visible,
+          inspect: one.inspect,
+          shotsDir,
+          name: `browser-${one.scene}`,
         });
+        expect(overflow).toBeLessThanOrEqual(0);
+      });
 });

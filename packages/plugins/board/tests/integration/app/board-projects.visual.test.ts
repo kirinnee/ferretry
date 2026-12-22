@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_G5_SHOTS_DIR ?? '';
@@ -96,96 +96,93 @@ const waitForProjects = async (tab: Page, expected: Record<string, string>): Pro
 const live = (tab: Page, call: string): Promise<unknown> => tab.evaluate(`window.__board.${call}`);
 
 describe('the board by project', () => {
-  for (const { name, width, height, scale } of SIZES)
-    for (const mode of ['light', 'dark'] as const)
-      for (const [rounding, style] of Object.entries(ROUNDING))
-        it(`folds, narrows and widens by project, and a live update moves the counts (${name}, ${mode}, ${rounding} rounding)`, async () => {
-          const context = await browser.newContext({
-            viewport: { width, height },
-            colorScheme: mode,
-            deviceScaleFactor: scale,
-          });
-          try {
-            const origin = server?.url.origin ?? '';
-            await context.route('**/*', async route =>
-              new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-            );
-            const tab = await context.newPage();
-            await tab.goto(`${origin}/?style=${style}&mode=${mode}`);
-            // Exact counts per project, Unfiled included (the Closed lane is not a task the owner sees).
-            await waitForProjects(tab, { ferretry: '4 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
-            expect(await tab.locator('[data-project-focus="only"]').count()).toBe(3);
-            expect(await tab.locator('[data-board-hint="kanban"]').count()).toBe(1);
-            // Nothing runs off the page sideways, and every control is a big-enough target.
-            expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            for (const control of await tab.locator('.fy-board-project__toggle, .fy-board-project__focus').all())
-              expect((await control.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(28);
-            if (width === 390) {
-              // No view tab is cut off at the strip's edge, and a project's lane panel leaves no tall empty gap.
-              const cut = await tab.evaluate(() => {
-                const strip = document.querySelector('.fy-board__views')?.getBoundingClientRect();
-                return [...document.querySelectorAll('.fy-board__view')].filter(
-                  each => strip === undefined || each.getBoundingClientRect().right > strip.right + 0.5,
-                ).length;
-              });
-              expect(cut).toBe(0);
-              const panel = await tab.locator('.fy-board-phone__panel').first().boundingBox();
-              expect(panel?.height ?? Number.POSITIVE_INFINITY).toBeLessThan(200);
-            }
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `board-${name}-${mode}-${rounding}.png`) });
-
-            // FOLD / UNFOLD: only that project's lanes go, and they come back.
-            const ferretry = tab.locator('.fy-board-project', { hasText: 'ferretry' });
-            const lanes = ferretry.locator('.fy-board-lane, .fy-board-phone-lane, [data-task]');
-            expect(await lanes.count()).toBeGreaterThan(0);
-            await ferretry.locator('.fy-board-project__toggle').click();
-            expect(await ferretry.locator('.fy-board-project__toggle').getAttribute('aria-expanded')).toBe('false');
-            expect(await lanes.count()).toBe(0);
-            expect(
-              await tab.locator('.fy-board-project', { hasText: 'docs-site' }).locator('[data-task]').count(),
-            ).toBeGreaterThan(0);
-            await ferretry.locator('.fy-board-project__toggle').click();
-            expect(await ferretry.locator('.fy-board-project__toggle').getAttribute('aria-expanded')).toBe('true');
-            expect(await ferretry.locator('[data-task]').count()).toBeGreaterThan(0);
-
-            // A LIVE UPDATE closes a task: the count follows, nothing else moves.
-            await live(tab, "move('F4', 'done')");
-            await live(tab, 'tick()');
-            await waitForProjects(tab, { ferretry: '3 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
-            await live(tab, "move('F4', 'doing')");
-            await live(tab, 'tick()');
-            await waitForProjects(tab, { ferretry: '4 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
-
-            // "Only this project" narrows to Unfiled (and says so in the URL), "All projects" is its one control.
-            await tab
-              .locator('.fy-board-project', { hasText: 'Unfiled' })
-              .locator('[data-project-focus="only"]')
-              .click();
-            await waitForProjects(tab, { Unfiled: '1 task' });
-            expect(await tab.evaluate(() => window.location.search)).toContain('project=');
-            expect(await tab.locator('[data-project-focus="only"]').count()).toBe(0);
-            expect(await tab.locator('[data-project-focus="all"]').count()).toBe(1);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `board-${name}-${mode}-${rounding}-only.png`) });
-
-            // ITS LAST CARD LEAVES: the project stays named, with the way back.
-            await live(tab, "remove('F10')");
-            await live(tab, 'tick()');
-            await waitForProjects(tab, { Unfiled: '0 tasks' });
-            expect(await tab.locator('[data-project-focus="all"]').count()).toBe(1);
-            expect(await tab.locator('.fy-board').textContent()).not.toContain('No project has a board yet');
-            await tab.locator('[data-project-focus="all"]').click();
-            // All projects: the others' cards are all still there, Unfiled has nothing left to show.
-            await waitForProjects(tab, { ferretry: '4 tasks', 'docs-site': '2 tasks' });
-            expect(await tab.evaluate(() => window.location.search)).not.toContain('project=');
-            expect(await tab.locator('[data-project-focus="all"]').count()).toBe(0);
-            expect(
-              await tab.locator('.fy-board-project', { hasText: 'docs-site' }).locator('[data-task]').count(),
-            ).toBeGreaterThan(0);
-            expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          } finally {
-            await context.close();
+  for (const { name, width, height, scale, scheme: mode } of cells(
+    SIZES.flatMap(each => (['light', 'dark'] as const).map(scheme => ({ ...each, scheme }))),
+  ))
+    for (const [rounding, style] of Object.entries(ROUNDING))
+      it(`folds, narrows and widens by project, and a live update moves the counts (${name}, ${mode}, ${rounding} rounding)`, async () => {
+        const context = await browser.newContext({
+          viewport: { width, height },
+          colorScheme: mode,
+          deviceScaleFactor: scale,
+        });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const tab = await context.newPage();
+          await tab.goto(`${origin}/?style=${style}&mode=${mode}`);
+          // Exact counts per project, Unfiled included (the Closed lane is not a task the owner sees).
+          await waitForProjects(tab, { ferretry: '4 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
+          expect(await tab.locator('[data-project-focus="only"]').count()).toBe(3);
+          expect(await tab.locator('[data-board-hint="kanban"]').count()).toBe(1);
+          // Nothing runs off the page sideways, and every control is a big-enough target.
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          for (const control of await tab.locator('.fy-board-project__toggle, .fy-board-project__focus').all())
+            expect((await control.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(28);
+          if (width === 390) {
+            // No view tab is cut off at the strip's edge, and a project's lane panel leaves no tall empty gap.
+            const cut = await tab.evaluate(() => {
+              const strip = document.querySelector('.fy-board__views')?.getBoundingClientRect();
+              return [...document.querySelectorAll('.fy-board__view')].filter(
+                each => strip === undefined || each.getBoundingClientRect().right > strip.right + 0.5,
+              ).length;
+            });
+            expect(cut).toBe(0);
+            const panel = await tab.locator('.fy-board-phone__panel').first().boundingBox();
+            expect(panel?.height ?? Number.POSITIVE_INFINITY).toBeLessThan(200);
           }
-        }, 90_000);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `board-${name}-${mode}-${rounding}.png`) });
+
+          // FOLD / UNFOLD: only that project's lanes go, and they come back.
+          const ferretry = tab.locator('.fy-board-project', { hasText: 'ferretry' });
+          const lanes = ferretry.locator('.fy-board-lane, .fy-board-phone-lane, [data-task]');
+          expect(await lanes.count()).toBeGreaterThan(0);
+          await ferretry.locator('.fy-board-project__toggle').click();
+          expect(await ferretry.locator('.fy-board-project__toggle').getAttribute('aria-expanded')).toBe('false');
+          expect(await lanes.count()).toBe(0);
+          expect(
+            await tab.locator('.fy-board-project', { hasText: 'docs-site' }).locator('[data-task]').count(),
+          ).toBeGreaterThan(0);
+          await ferretry.locator('.fy-board-project__toggle').click();
+          expect(await ferretry.locator('.fy-board-project__toggle').getAttribute('aria-expanded')).toBe('true');
+          expect(await ferretry.locator('[data-task]').count()).toBeGreaterThan(0);
+
+          // A LIVE UPDATE closes a task: the count follows, nothing else moves.
+          await live(tab, "move('F4', 'done')");
+          await live(tab, 'tick()');
+          await waitForProjects(tab, { ferretry: '3 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
+          await live(tab, "move('F4', 'doing')");
+          await live(tab, 'tick()');
+          await waitForProjects(tab, { ferretry: '4 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
+
+          // "Only this project" narrows to Unfiled (and says so in the URL), "All projects" is its one control.
+          await tab.locator('.fy-board-project', { hasText: 'Unfiled' }).locator('[data-project-focus="only"]').click();
+          await waitForProjects(tab, { Unfiled: '1 task' });
+          expect(await tab.evaluate(() => window.location.search)).toContain('project=');
+          expect(await tab.locator('[data-project-focus="only"]').count()).toBe(0);
+          expect(await tab.locator('[data-project-focus="all"]').count()).toBe(1);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `board-${name}-${mode}-${rounding}-only.png`) });
+
+          // ITS LAST CARD LEAVES: the project stays named, with the way back.
+          await live(tab, "remove('F10')");
+          await live(tab, 'tick()');
+          await waitForProjects(tab, { Unfiled: '0 tasks' });
+          expect(await tab.locator('[data-project-focus="all"]').count()).toBe(1);
+          expect(await tab.locator('.fy-board').textContent()).not.toContain('No project has a board yet');
+          await tab.locator('[data-project-focus="all"]').click();
+          // All projects: the others' cards are all still there, Unfiled has nothing left to show.
+          await waitForProjects(tab, { ferretry: '4 tasks', 'docs-site': '2 tasks' });
+          expect(await tab.evaluate(() => window.location.search)).not.toContain('project=');
+          expect(await tab.locator('[data-project-focus="all"]').count()).toBe(0);
+          expect(
+            await tab.locator('.fy-board-project', { hasText: 'docs-site' }).locator('[data-task]').count(),
+          ).toBeGreaterThan(0);
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        } finally {
+          await context.close();
+        }
+      }, 90_000);
 });

@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
@@ -58,57 +58,59 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 900, phone: false },
 ] as const;
 
-for (const viewport of VIEWPORTS)
-  for (const scheme of ['light', 'dark'] as const)
-    it(`the board in a project's Board tab fits the screen (${viewport.name}, ${scheme})`, async () => {
-      const context = await browser.newContext({
-        viewport: { width: viewport.width, height: viewport.height },
-        deviceScaleFactor: viewport.phone ? 2 : 1,
-        hasTouch: viewport.phone,
-        isMobile: viewport.phone,
-        colorScheme: scheme,
-        reducedMotion: 'reduce',
-      });
-      try {
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const page = await context.newPage();
-        const problems: string[] = [];
-        page.on('pageerror', error => problems.push(`pageerror: ${error.message}`));
-        page.on('console', message => {
-          if (message.type() === 'error') problems.push(`console: ${message.text()}`);
-        });
-        await page.goto(`${origin}/?theme=studio-${scheme}`);
-        await page
-          .waitForSelector('[data-project-tabpanel="board"] [class*="fy-board"]', { timeout: 15_000 })
-          .catch((cause: unknown) => {
-            throw new Error(`the board never drew: ${problems.join(' | ')} (${String(cause)})`);
-          });
-        // A phone shows one lane at a time, a desktop all of them: any task of the project proves the board read it.
-        await page.waitForFunction(() =>
-          /Rich CI cache|Release notes|Fix the flaky|Lane editor/u.test(document.body.textContent ?? ''),
-        );
-        await page.evaluate(async () => await document.fonts.ready);
-        await page.waitForTimeout(400);
-        if (shotsDir !== '')
-          await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
-        const measured = await page.evaluate(() => {
-          const scene = document.querySelector('[data-scene-ready]') as HTMLElement;
-          const bar = scene.querySelector('[role="tablist"]');
-          const panel = scene.querySelector('[data-project-tabpanel]') as HTMLElement;
-          // A kanban's lanes may scroll inside their own strip; what must hold is the panel's and the page's edge.
-          return {
-            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            panelRight: panel.getBoundingClientRect().right,
-            barRight: bar?.getBoundingClientRect().right ?? 0,
-            width: window.innerWidth,
-          };
-        });
-        expect(measured.overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
-        expect(measured.panelRight).toBeLessThanOrEqual(measured.width + 0.5);
-      } finally {
-        await context.close();
-      }
+for (const { viewport, scheme } of cells(
+  VIEWPORTS.flatMap(each =>
+    (['light', 'dark'] as const).map(scheme => ({ viewport: each, width: each.width, scheme })),
+  ),
+))
+  it(`the board in a project's Board tab fits the screen (${viewport.name}, ${scheme})`, async () => {
+    const context = await browser.newContext({
+      viewport: { width: viewport.width, height: viewport.height },
+      deviceScaleFactor: viewport.phone ? 2 : 1,
+      hasTouch: viewport.phone,
+      isMobile: viewport.phone,
+      colorScheme: scheme,
+      reducedMotion: 'reduce',
     });
+    try {
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      const problems: string[] = [];
+      page.on('pageerror', error => problems.push(`pageerror: ${error.message}`));
+      page.on('console', message => {
+        if (message.type() === 'error') problems.push(`console: ${message.text()}`);
+      });
+      await page.goto(`${origin}/?theme=studio-${scheme}`);
+      await page
+        .waitForSelector('[data-project-tabpanel="board"] [class*="fy-board"]', { timeout: 15_000 })
+        .catch((cause: unknown) => {
+          throw new Error(`the board never drew: ${problems.join(' | ')} (${String(cause)})`);
+        });
+      // A phone shows one lane at a time, a desktop all of them: any task of the project proves the board read it.
+      await page.waitForFunction(() =>
+        /Rich CI cache|Release notes|Fix the flaky|Lane editor/u.test(document.body.textContent ?? ''),
+      );
+      await settled(page);
+      if (shotsDir !== '')
+        await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
+      const measured = await page.evaluate(() => {
+        const scene = document.querySelector('[data-scene-ready]') as HTMLElement;
+        const bar = scene.querySelector('[role="tablist"]');
+        const panel = scene.querySelector('[data-project-tabpanel]') as HTMLElement;
+        // A kanban's lanes may scroll inside their own strip; what must hold is the panel's and the page's edge.
+        return {
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panelRight: panel.getBoundingClientRect().right,
+          barRight: bar?.getBoundingClientRect().right ?? 0,
+          width: window.innerWidth,
+        };
+      });
+      expect(measured.overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
+      expect(measured.panelRight).toBeLessThanOrEqual(measured.width + 0.5);
+    } finally {
+      await context.close();
+    }
+  });

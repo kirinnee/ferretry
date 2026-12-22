@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
@@ -107,7 +107,7 @@ const listing = async (tab: Page) =>
 
 const shoot = async (tab: Page, viewport: string, theme: string, name: string): Promise<void> => {
   if (shotsDir === '') return;
-  await tab.waitForTimeout(450);
+  await settled(tab);
   await tab.screenshot({ animations: 'disabled', path: join(shotsDir, `${viewport}-${theme}-${name}.png`) });
 };
 
@@ -115,85 +115,86 @@ const closed = async (tab: Page): Promise<unknown> =>
   await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
 
 describe('Usage picks from lists with the app’s select box', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES) {
-      it(`Query helpers: open Metric, type to narrow, pick, the query text is rewritten (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await openScene('query', viewport, theme);
-        try {
-          const box = '[role="combobox"][aria-label="Metric"]';
-          await tab.waitForSelector(box);
-          expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
-          expect(await tab.textContent(box)).toContain('Equivalent API cost');
-          expect(await tab.getAttribute(box, 'id'), 'the visible label points at the box').not.toBeNull();
-          await tab.click(box);
-          await tab.waitForSelector('[role="option"]');
-          const open = await listing(tab);
-          console.info(
-            `MEASURED metric ${viewport.name} ${theme}: dx=${open.centreDx?.toFixed(1)} dy=${open.centreDy?.toFixed(1)} options=${open.options.length} dialog=${open.asDialog} search=${open.hasSearch}`,
-          );
-          expect(open.options[0], 'the first choice is every measure').toBe('Every measure');
-          expect(open.options.length, 'a long list').toBeGreaterThan(7);
-          expect(open.hasSearch, 'a long list has a search field').toBe(true);
-          expect(open.searchFocused, 'the search field has the focus').toBe(true);
-          if (viewport.phone) {
-            expect(open.asDialog, 'a dialog on a phone').toBe(true);
-            expect(open.centreDx ?? 99, 'dialog centred, x').toBeLessThanOrEqual(8);
-            expect(open.centreDy ?? 99, 'dialog centred, y').toBeLessThanOrEqual(8);
-          } else {
-            expect(open.asPopover, 'a popover under the box on a desktop').toBe(true);
-          }
-          await shoot(tab, viewport.name, theme, 'metric-open');
-          await tab.keyboard.type('turns');
-          await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length >= 1);
-          const narrowed = (await listing(tab)).options;
-          expect(narrowed.length, 'typing narrowed the list').toBeLessThan(open.options.length);
-          await shoot(tab, viewport.name, theme, 'metric-filtered');
-          await tab.getByRole('option', { name: 'Turns', exact: true }).click();
-          await closed(tab);
-          expect(await tab.textContent('[data-query]'), 'the one write: the query text').toBe(
-            'sum(turns) by (model) [7d]',
-          );
-          expect(await tab.textContent(box)).toContain('Turns');
-          expect((await listing(tab)).pageOverflowsX, 'no horizontal page overflow').toBe(false);
-        } finally {
-          await context.close();
+  for (const { viewport, scheme: theme } of cells(
+    VIEWPORTS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+  )) {
+    it(`Query helpers: open Metric, type to narrow, pick, the query text is rewritten (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await openScene('query', viewport, theme);
+      try {
+        const box = '[role="combobox"][aria-label="Metric"]';
+        await tab.waitForSelector(box);
+        expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
+        expect(await tab.textContent(box)).toContain('Equivalent API cost');
+        expect(await tab.getAttribute(box, 'id'), 'the visible label points at the box').not.toBeNull();
+        await tab.click(box);
+        await tab.waitForSelector('[role="option"]');
+        const open = await listing(tab);
+        console.info(
+          `MEASURED metric ${viewport.name} ${theme}: dx=${open.centreDx?.toFixed(1)} dy=${open.centreDy?.toFixed(1)} options=${open.options.length} dialog=${open.asDialog} search=${open.hasSearch}`,
+        );
+        expect(open.options[0], 'the first choice is every measure').toBe('Every measure');
+        expect(open.options.length, 'a long list').toBeGreaterThan(7);
+        expect(open.hasSearch, 'a long list has a search field').toBe(true);
+        expect(open.searchFocused, 'the search field has the focus').toBe(true);
+        if (viewport.phone) {
+          expect(open.asDialog, 'a dialog on a phone').toBe(true);
+          expect(open.centreDx ?? 99, 'dialog centred, x').toBeLessThanOrEqual(8);
+          expect(open.centreDy ?? 99, 'dialog centred, y').toBeLessThanOrEqual(8);
+        } else {
+          expect(open.asPopover, 'a popover under the box on a desktop').toBe(true);
         }
-      });
+        await shoot(tab, viewport.name, theme, 'metric-open');
+        await tab.keyboard.type('turns');
+        await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length >= 1);
+        const narrowed = (await listing(tab)).options;
+        expect(narrowed.length, 'typing narrowed the list').toBeLessThan(open.options.length);
+        await shoot(tab, viewport.name, theme, 'metric-filtered');
+        await tab.getByRole('option', { name: 'Turns', exact: true }).click();
+        await closed(tab);
+        expect(await tab.textContent('[data-query]'), 'the one write: the query text').toBe(
+          'sum(turns) by (model) [7d]',
+        );
+        expect(await tab.textContent(box)).toContain('Turns');
+        expect((await listing(tab)).pageOverflowsX, 'no horizontal page overflow').toBe(false);
+      } finally {
+        await context.close();
+      }
+    });
 
-      it(`Days in: open the time zones, type to narrow, pick (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await openScene('zone', viewport, theme);
-        try {
-          const box = '[role="combobox"][aria-label="Days in"]';
-          await tab.waitForSelector(box);
-          expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
-          expect(await tab.textContent(box)).toContain('This device');
-          await tab.click(box);
-          await tab.waitForSelector('[role="option"]');
-          const open = await listing(tab);
-          console.info(
-            `MEASURED zone ${viewport.name} ${theme}: dx=${open.centreDx?.toFixed(1)} dy=${open.centreDy?.toFixed(1)} options=${open.options.length} dialog=${open.asDialog} search=${open.hasSearch}`,
-          );
-          expect(open.options.length, 'every zone the browser lists').toBeGreaterThan(100);
-          expect(open.hasSearch && open.searchFocused, 'search, focused').toBe(true);
-          if (viewport.phone) {
-            expect(open.asDialog).toBe(true);
-            expect(open.centreDx ?? 99).toBeLessThanOrEqual(8);
-            expect(open.centreDy ?? 99).toBeLessThanOrEqual(8);
-          } else {
-            expect(open.asPopover).toBe(true);
-          }
-          await tab.keyboard.type('los_angeles');
-          await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
-          expect((await listing(tab)).options).toEqual(['America/Los_Angeles']);
-          await shoot(tab, viewport.name, theme, 'zone-filtered');
-          await tab.keyboard.press('Enter');
-          await closed(tab);
-          expect(await tab.textContent('[data-chosen]')).toBe('America/Los_Angeles');
-          expect(await tab.textContent(box)).toContain('America/Los_Angeles');
-          expect((await listing(tab)).pageOverflowsX, 'no horizontal page overflow').toBe(false);
-        } finally {
-          await context.close();
+    it(`Days in: open the time zones, type to narrow, pick (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await openScene('zone', viewport, theme);
+      try {
+        const box = '[role="combobox"][aria-label="Days in"]';
+        await tab.waitForSelector(box);
+        expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
+        expect(await tab.textContent(box)).toContain('This device');
+        await tab.click(box);
+        await tab.waitForSelector('[role="option"]');
+        const open = await listing(tab);
+        console.info(
+          `MEASURED zone ${viewport.name} ${theme}: dx=${open.centreDx?.toFixed(1)} dy=${open.centreDy?.toFixed(1)} options=${open.options.length} dialog=${open.asDialog} search=${open.hasSearch}`,
+        );
+        expect(open.options.length, 'every zone the browser lists').toBeGreaterThan(100);
+        expect(open.hasSearch && open.searchFocused, 'search, focused').toBe(true);
+        if (viewport.phone) {
+          expect(open.asDialog).toBe(true);
+          expect(open.centreDx ?? 99).toBeLessThanOrEqual(8);
+          expect(open.centreDy ?? 99).toBeLessThanOrEqual(8);
+        } else {
+          expect(open.asPopover).toBe(true);
         }
-      });
-    }
+        await tab.keyboard.type('los_angeles');
+        await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+        expect((await listing(tab)).options).toEqual(['America/Los_Angeles']);
+        await shoot(tab, viewport.name, theme, 'zone-filtered');
+        await tab.keyboard.press('Enter');
+        await closed(tab);
+        expect(await tab.textContent('[data-chosen]')).toBe('America/Los_Angeles');
+        expect(await tab.textContent(box)).toContain('America/Los_Angeles');
+        expect((await listing(tab)).pageOverflowsX, 'no horizontal page overflow').toBe(false);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 });

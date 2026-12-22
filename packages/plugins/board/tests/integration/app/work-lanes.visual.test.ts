@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_G5_SHOTS_DIR ?? '';
@@ -59,83 +59,84 @@ const SIZES = [
 ] as const;
 
 describe('the Work lanes', () => {
-  for (const { name, width, height, scale } of SIZES)
-    for (const mode of ['light', 'dark'] as const)
-      it(`draws the nine lanes with kind, stage and badges (${name}, ${mode})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width, height },
-          colorScheme: mode,
-          deviceScaleFactor: scale,
-        });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          // Closed work is shown, so all nine lanes are on the page.
-          await tab.goto(`${origin}/?style=studio&mode=${mode}&search=state%3Dall`);
-          await tab.waitForSelector('[data-task]', { timeout: 10_000 });
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  for (const { name, width, height, scale, scheme: mode } of cells(
+    SIZES.flatMap(each => (['light', 'dark'] as const).map(scheme => ({ ...each, scheme }))),
+  ))
+    it(`draws the nine lanes with kind, stage and badges (${name}, ${mode})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width, height },
+        colorScheme: mode,
+        deviceScaleFactor: scale,
+      });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        // Closed work is shown, so all nine lanes are on the page.
+        await tab.goto(`${origin}/?style=studio&mode=${mode}&search=state%3Dall`);
+        await tab.waitForSelector('[data-task]', { timeout: 10_000 });
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-          if (width === 390) {
-            // One lane at a time under a strip of the nine, each with its count.
-            const chips = await tab.locator('.fy-board-phone__chip .fy-board-phone__chip-name').allTextContents();
-            expect(chips).toEqual(LANES);
-            for (const lane of ['doing', 'ready', 'parked']) {
-              await tab.locator(`.fy-board-phone__chip[data-lane="${lane}"]`).click();
-              await tab.waitForSelector(`.fy-board-phone__panel[data-lane="${lane}"] [data-task]`, { timeout: 5_000 });
-              if (shotsDir !== '')
-                await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}-${lane}.png`) });
-            }
-            // Parked holds both parked tasks.
-            const parkedPanel = tab.locator('.fy-board-phone__panel[data-lane="parked"]');
-            expect(await parkedPanel.locator('[data-task]').count()).toBe(2);
-            expect(await parkedPanel.textContent()).toContain('Reprint the old manual');
-            expect(await tab.locator('.fy-board-phone__chip[data-lane="parked"]').textContent()).toContain('2');
-            expect(await tab.locator('.fy-board-phone__chip[data-lane="doing"]').textContent()).toContain('3');
-            await tab.locator('.fy-board-phone__chip[data-lane="doing"]').click();
-            const doingPanel = tab.locator('.fy-board-phone__panel[data-lane="doing"]');
-            await doingPanel.locator('[data-task]').nth(2).waitFor({ timeout: 5_000 });
-            expect(await doingPanel.locator('[data-task]').count()).toBe(3);
-            expect(await doingPanel.textContent()).toContain('Port the old importer');
-            expect(await doingPanel.textContent()).not.toContain('Reprint the old manual');
-            await tab.locator('.fy-board-phone__chip[data-lane="done"]').click();
-            const donePanel = tab.locator('.fy-board-phone__panel[data-lane="done"]');
-            await donePanel.locator('[data-task]').first().waitFor({ timeout: 5_000 });
-            expect(await donePanel.textContent()).toContain('Ship the changelog');
-            if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}-done.png`) });
-            expect(await tab.locator('.fy-board-phone__chip[data-lane="new"]').textContent()).toContain('2');
-          } else {
-            const names = await tab.locator('.fy-board-lane__name').allTextContents();
-            expect(names).toEqual(LANES);
-            // Each task stands in the lane its stage says, with its kind chip and stage.
-            const doing = tab.locator('.fy-board-lane', { hasText: 'Doing' });
-            expect(await doing.locator('[data-task]').count()).toBe(3);
-            expect(await doing.locator('[data-seg="kind"]').allTextContents()).toEqual(['make', 'act', 'make']);
-            expect(await doing.textContent()).toContain('Port the old importer');
-            expect(await doing.textContent()).not.toContain('Reprint the old manual');
-            // The second parked task stands beside the first: Parked 2, Doing 3.
-            const parked = tab.locator('.fy-board-lane', { hasText: 'Parked' });
-            expect(await parked.locator('[data-task]').count()).toBe(2);
-            expect(await parked.textContent()).toContain('Reprint the old manual');
-            const done = tab.locator('.fy-board-lane', { hasText: 'Done' });
-            expect(await done.textContent()).toContain('Ship the changelog');
-            const ready = tab.locator('.fy-board-lane', { hasText: 'Ready' });
-            expect(await ready.locator('[data-seg="badge-stalled"]').textContent()).toBe('waiting for a slot');
-            expect(await ready.locator('[data-seg="blocked"]').count()).toBe(1);
-            const spec = tab.locator('.fy-board-lane', { hasText: 'Spec' });
-            expect(await spec.locator('[data-seg="badge-needs-you"]').textContent()).toBe('needs you');
-            if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}.png`) });
+        if (width === 390) {
+          // One lane at a time under a strip of the nine, each with its count.
+          const chips = await tab.locator('.fy-board-phone__chip .fy-board-phone__chip-name').allTextContents();
+          expect(chips).toEqual(LANES);
+          for (const lane of ['doing', 'ready', 'parked']) {
+            await tab.locator(`.fy-board-phone__chip[data-lane="${lane}"]`).click();
+            await tab.waitForSelector(`.fy-board-phone__panel[data-lane="${lane}"] [data-task]`, { timeout: 5_000 });
+            if (shotsDir !== '')
+              await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}-${lane}.png`) });
           }
-
-          // The default board leaves Done out and says how many are hidden.
-          await tab.goto(`${origin}/?style=studio&mode=${mode}`);
-          await tab.waitForSelector('[data-task]', { timeout: 10_000 });
-          expect(await tab.locator('[data-count="closed"]').textContent()).toContain('done hidden');
-          expect(await tab.locator('.fy-board-lane__name', { hasText: 'Done' }).count()).toBe(0);
-        } finally {
-          await context.close();
+          // Parked holds both parked tasks.
+          const parkedPanel = tab.locator('.fy-board-phone__panel[data-lane="parked"]');
+          expect(await parkedPanel.locator('[data-task]').count()).toBe(2);
+          expect(await parkedPanel.textContent()).toContain('Reprint the old manual');
+          expect(await tab.locator('.fy-board-phone__chip[data-lane="parked"]').textContent()).toContain('2');
+          expect(await tab.locator('.fy-board-phone__chip[data-lane="doing"]').textContent()).toContain('3');
+          await tab.locator('.fy-board-phone__chip[data-lane="doing"]').click();
+          const doingPanel = tab.locator('.fy-board-phone__panel[data-lane="doing"]');
+          await doingPanel.locator('[data-task]').nth(2).waitFor({ timeout: 5_000 });
+          expect(await doingPanel.locator('[data-task]').count()).toBe(3);
+          expect(await doingPanel.textContent()).toContain('Port the old importer');
+          expect(await doingPanel.textContent()).not.toContain('Reprint the old manual');
+          await tab.locator('.fy-board-phone__chip[data-lane="done"]').click();
+          const donePanel = tab.locator('.fy-board-phone__panel[data-lane="done"]');
+          await donePanel.locator('[data-task]').first().waitFor({ timeout: 5_000 });
+          expect(await donePanel.textContent()).toContain('Ship the changelog');
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}-done.png`) });
+          expect(await tab.locator('.fy-board-phone__chip[data-lane="new"]').textContent()).toContain('2');
+        } else {
+          const names = await tab.locator('.fy-board-lane__name').allTextContents();
+          expect(names).toEqual(LANES);
+          // Each task stands in the lane its stage says, with its kind chip and stage.
+          const doing = tab.locator('.fy-board-lane', { hasText: 'Doing' });
+          expect(await doing.locator('[data-task]').count()).toBe(3);
+          expect(await doing.locator('[data-seg="kind"]').allTextContents()).toEqual(['make', 'act', 'make']);
+          expect(await doing.textContent()).toContain('Port the old importer');
+          expect(await doing.textContent()).not.toContain('Reprint the old manual');
+          // The second parked task stands beside the first: Parked 2, Doing 3.
+          const parked = tab.locator('.fy-board-lane', { hasText: 'Parked' });
+          expect(await parked.locator('[data-task]').count()).toBe(2);
+          expect(await parked.textContent()).toContain('Reprint the old manual');
+          const done = tab.locator('.fy-board-lane', { hasText: 'Done' });
+          expect(await done.textContent()).toContain('Ship the changelog');
+          const ready = tab.locator('.fy-board-lane', { hasText: 'Ready' });
+          expect(await ready.locator('[data-seg="badge-stalled"]').textContent()).toBe('waiting for a slot');
+          expect(await ready.locator('[data-seg="blocked"]').count()).toBe(1);
+          const spec = tab.locator('.fy-board-lane', { hasText: 'Spec' });
+          expect(await spec.locator('[data-seg="badge-needs-you"]').textContent()).toBe('needs you');
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}.png`) });
         }
-      }, 90_000);
+
+        // The default board leaves Done out and says how many are hidden.
+        await tab.goto(`${origin}/?style=studio&mode=${mode}`);
+        await tab.waitForSelector('[data-task]', { timeout: 10_000 });
+        expect(await tab.locator('[data-count="closed"]').textContent()).toContain('done hidden');
+        expect(await tab.locator('.fy-board-lane__name', { hasText: 'Done' }).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    }, 90_000);
 });

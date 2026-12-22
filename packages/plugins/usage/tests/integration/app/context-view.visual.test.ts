@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
@@ -113,7 +113,7 @@ const problems = async (tab: Page): Promise<string[]> =>
 
 const shoot = async (tab: Page, viewport: string, theme: string, name: string): Promise<void> => {
   if (shotsDir === '') return;
-  await tab.waitForTimeout(250);
+  await settled(tab);
   await tab.screenshot({
     animations: 'disabled',
     fullPage: true,
@@ -238,147 +238,146 @@ describe('the Context view in a browser', () => {
         }
       });
 
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES) {
-      it(`draws every section inside the panel, with the wide columns only when wide (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('pack', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          const wide = await tab.evaluate(() => {
-            const cell = document.querySelector<HTMLElement>('.ctx-turns th.ctx-wide');
-            return cell !== null && getComputedStyle(cell).display !== 'none';
+  for (const { viewport, scheme: theme } of cells(
+    VIEWPORTS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+  )) {
+    it(`draws every section inside the panel, with the wide columns only when wide (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('pack', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        const wide = await tab.evaluate(() => {
+          const cell = document.querySelector<HTMLElement>('.ctx-turns th.ctx-wide');
+          return cell !== null && getComputedStyle(cell).display !== 'none';
+        });
+        expect(wide, 'wide columns follow the panel width').toBe(!viewport.phone);
+        const text = (await tab.textContent('[data-context-panel]')) ?? '';
+        for (const part of [
+          'Context growth',
+          'Compared with your packs',
+          'Insights',
+          'Where the input went',
+          'Fixed load at start',
+          'Turns',
+          'Tools',
+          'Repeats',
+          'Sub-ferrets',
+          '$19.57',
+          '~8.73M',
+          '~214k',
+        ])
+          expect(text).toContain(part);
+        expect(await tab.locator('[data-context-sources] .ctx-t td:nth-child(2)').first().textContent()).toMatch(/^~/);
+        await shoot(tab, viewport.name, theme, 'pack');
+        // A citation opens the evidence it carries, in place, and the panel still fits.
+        await tab.locator('[data-context-citation]').first().click();
+        await tab.waitForSelector('[data-context-evidence]');
+        expect(await problems(tab)).toEqual([]);
+        expect(await tab.locator('[data-context-evidence]').textContent()).toContain('read again');
+        if (shotsDir !== '')
+          await tab.locator('[data-context-insights]').screenshot({
+            animations: 'disabled',
+            path: join(shotsDir, `${viewport.name}-${theme}-pack-citation.png`),
           });
-          expect(wide, 'wide columns follow the panel width').toBe(!viewport.phone);
-          const text = (await tab.textContent('[data-context-panel]')) ?? '';
-          for (const part of [
-            'Context growth',
-            'Compared with your packs',
-            'Insights',
-            'Where the input went',
-            'Fixed load at start',
-            'Turns',
-            'Tools',
-            'Repeats',
-            'Sub-ferrets',
-            '$19.57',
-            '~8.73M',
-            '~214k',
-          ])
-            expect(text).toContain(part);
-          expect(await tab.locator('[data-context-sources] .ctx-t td:nth-child(2)').first().textContent()).toMatch(
-            /^~/,
+        // The fixed-load table says what it cannot know, in words.
+        expect(await tab.locator('[data-context-fixed] .ctx-cap').last().textContent()).toContain('unknown');
+        if (shotsDir !== '')
+          await tab.locator('[data-context-fixed]').screenshot({
+            animations: 'disabled',
+            path: join(shotsDir, `${viewport.name}-${theme}-pack-fixed.png`),
+          });
+        await tab.locator('[data-context-citation]').first().click();
+        // Suggest lesson opens a dialog that fits the screen, holds the editable sentence and sends nothing by itself.
+        await tab.locator('[data-suggest-lesson]').first().click();
+        await tab.waitForSelector('[role="dialog"] textarea');
+        const fits = await tab.evaluate(() => {
+          const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+          return (
+            box !== undefined &&
+            box.left >= 0 &&
+            box.right <= window.innerWidth &&
+            box.top >= 0 &&
+            box.bottom <= window.innerHeight
           );
-          await shoot(tab, viewport.name, theme, 'pack');
-          // A citation opens the evidence it carries, in place, and the panel still fits.
-          await tab.locator('[data-context-citation]').first().click();
-          await tab.waitForSelector('[data-context-evidence]');
-          expect(await problems(tab)).toEqual([]);
-          expect(await tab.locator('[data-context-evidence]').textContent()).toContain('read again');
-          if (shotsDir !== '')
-            await tab.locator('[data-context-insights]').screenshot({
-              animations: 'disabled',
-              path: join(shotsDir, `${viewport.name}-${theme}-pack-citation.png`),
-            });
-          // The fixed-load table says what it cannot know, in words.
-          expect(await tab.locator('[data-context-fixed] .ctx-cap').last().textContent()).toContain('unknown');
-          if (shotsDir !== '')
-            await tab.locator('[data-context-fixed]').screenshot({
-              animations: 'disabled',
-              path: join(shotsDir, `${viewport.name}-${theme}-pack-fixed.png`),
-            });
-          await tab.locator('[data-context-citation]').first().click();
-          // Suggest lesson opens a dialog that fits the screen, holds the editable sentence and sends nothing by itself.
-          await tab.locator('[data-suggest-lesson]').first().click();
-          await tab.waitForSelector('[role="dialog"] textarea');
-          const fits = await tab.evaluate(() => {
-            const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
-            return (
-              box !== undefined &&
-              box.left >= 0 &&
-              box.right <= window.innerWidth &&
-              box.top >= 0 &&
-              box.bottom <= window.innerHeight
-            );
-          });
-          expect(fits, 'the dialog fits the viewport').toBe(true);
-          await shoot(tab, viewport.name, theme, 'pack-suggest');
-          await tab.keyboard.press('Escape');
-          await tab.waitForSelector('[role="dialog"]', { state: 'detached' });
-          await tab.locator('.ctx-rowbtn').nth(2).click();
-          await tab.waitForSelector('.ctx-detail');
-          expect(await problems(tab)).toEqual([]);
-          await shoot(tab, viewport.name, theme, 'pack-turn-open');
-          await tab.locator('.ctx-chart-data summary').focus();
-          await tab.keyboard.press('Enter');
-          await tab.waitForSelector('.ctx-chart-data[open] table');
-          expect(await tab.locator('.ctx-chart-data caption').textContent()).toBe('Plotted context values and markers');
-          expect(await problems(tab)).toEqual([]);
-          await shoot(tab, viewport.name, theme, 'pack-chart-data');
-        } finally {
-          await context.close();
-        }
-      });
+        });
+        expect(fits, 'the dialog fits the viewport').toBe(true);
+        await shoot(tab, viewport.name, theme, 'pack-suggest');
+        await tab.keyboard.press('Escape');
+        await tab.waitForSelector('[role="dialog"]', { state: 'detached' });
+        await tab.locator('.ctx-rowbtn').nth(2).click();
+        await tab.waitForSelector('.ctx-detail');
+        expect(await problems(tab)).toEqual([]);
+        await shoot(tab, viewport.name, theme, 'pack-turn-open');
+        await tab.locator('.ctx-chart-data summary').focus();
+        await tab.keyboard.press('Enter');
+        await tab.waitForSelector('.ctx-chart-data[open] table');
+        expect(await tab.locator('.ctx-chart-data caption').textContent()).toBe('Plotted context values and markers');
+        expect(await problems(tab)).toEqual([]);
+        await shoot(tab, viewport.name, theme, 'pack-chart-data');
+      } finally {
+        await context.close();
+      }
+    });
 
-      it(`says what is missing instead of drawing zeros, and what was cut (${viewport.name}, ${theme})`, async () => {
-        const empty = await open('empty', viewport, theme);
-        try {
-          expect(await problems(empty.tab)).toEqual([]);
-          expect(await empty.tab.textContent('[data-context-panel]')).toContain('No model request was found');
-          await shoot(empty.tab, viewport.name, theme, 'empty');
-        } finally {
-          await empty.context.close();
-        }
-        const partial = await open('partial', viewport, theme);
-        try {
-          expect(await problems(partial.tab)).toEqual([]);
-          expect(await partial.tab.textContent('[data-context-notes]')).toContain('Partial: Stopped after 20 s');
-          await shoot(partial.tab, viewport.name, theme, 'partial');
-        } finally {
-          await partial.context.close();
-        }
-      });
+    it(`says what is missing instead of drawing zeros, and what was cut (${viewport.name}, ${theme})`, async () => {
+      const empty = await open('empty', viewport, theme);
+      try {
+        expect(await problems(empty.tab)).toEqual([]);
+        expect(await empty.tab.textContent('[data-context-panel]')).toContain('No model request was found');
+        await shoot(empty.tab, viewport.name, theme, 'empty');
+      } finally {
+        await empty.context.close();
+      }
+      const partial = await open('partial', viewport, theme);
+      try {
+        expect(await problems(partial.tab)).toEqual([]);
+        expect(await partial.tab.textContent('[data-context-notes]')).toContain('Partial: Stopped after 20 s');
+        await shoot(partial.tab, viewport.name, theme, 'partial');
+      } finally {
+        await partial.context.close();
+      }
+    });
 
-      it(`a pack of 340 ferrets: one searchable picker, six curves, a page of turns, nothing clipped (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await open('big', viewport, theme);
-        try {
-          expect(await problems(tab)).toEqual([]);
-          expect(await labelOverlaps(tab)).toEqual([]);
-          expect(await labelCrossings(tab)).toEqual([]);
-          const scope = await tab.evaluate(() => ({
-            buttons: [...document.querySelectorAll('[data-context-scope] > button')].map(b => b.textContent),
-            picker: document.querySelectorAll('[data-context-pick] [role="combobox"]').length,
-            chips: document.querySelectorAll('[data-context-scope] button').length,
-            rows: document.querySelectorAll('[data-context-turns] tbody tr').length,
-            curves: document.querySelectorAll('[data-context-chart] svg path[stroke]').length,
-          }));
-          expect(scope.buttons).toEqual(['Pack', 'This ferret']);
-          expect(scope.picker).toBe(1);
-          expect(scope.chips).toBeLessThan(6);
-          // A pack of 12 000 turns opens on its costliest (the daemon's list of 25), not on a page of the newest.
-          expect(scope.rows).toBe(25);
-          expect(scope.curves).toBe(6);
-          const text = (await tab.textContent('[data-context-panel]')) ?? '';
-          expect(text).toContain('334 more ferrets have a curve that is not drawn');
-          expect(text).toContain('The 25 costliest of 12000 turns, costliest first.');
-          await shoot(tab, viewport.name, theme, 'big-costliest');
-          // The toggle: the newest page, 50 rows.
-          await tab.locator('[data-segment="newest"]').click();
-          await tab.waitForFunction(() => document.querySelectorAll('[data-context-turns] tbody tr').length === 50);
-          expect(await problems(tab)).toEqual([]);
-          await shoot(tab, viewport.name, theme, 'big');
+    it(`a pack of 340 ferrets: one searchable picker, six curves, a page of turns, nothing clipped (${viewport.name}, ${theme})`, async () => {
+      const { context, tab } = await open('big', viewport, theme);
+      try {
+        expect(await problems(tab)).toEqual([]);
+        expect(await labelOverlaps(tab)).toEqual([]);
+        expect(await labelCrossings(tab)).toEqual([]);
+        const scope = await tab.evaluate(() => ({
+          buttons: [...document.querySelectorAll('[data-context-scope] > button')].map(b => b.textContent),
+          picker: document.querySelectorAll('[data-context-pick] [role="combobox"]').length,
+          chips: document.querySelectorAll('[data-context-scope] button').length,
+          rows: document.querySelectorAll('[data-context-turns] tbody tr').length,
+          curves: document.querySelectorAll('[data-context-chart] svg path[stroke]').length,
+        }));
+        expect(scope.buttons).toEqual(['Pack', 'This ferret']);
+        expect(scope.picker).toBe(1);
+        expect(scope.chips).toBeLessThan(6);
+        // A pack of 12 000 turns opens on its costliest (the daemon's list of 25), not on a page of the newest.
+        expect(scope.rows).toBe(25);
+        expect(scope.curves).toBe(6);
+        const text = (await tab.textContent('[data-context-panel]')) ?? '';
+        expect(text).toContain('334 more ferrets have a curve that is not drawn');
+        expect(text).toContain('The 25 costliest of 12000 turns, costliest first.');
+        await shoot(tab, viewport.name, theme, 'big-costliest');
+        // The toggle: the newest page, 50 rows.
+        await tab.locator('[data-segment="newest"]').click();
+        await tab.waitForFunction(() => document.querySelectorAll('[data-context-turns] tbody tr').length === 50);
+        expect(await problems(tab)).toEqual([]);
+        await shoot(tab, viewport.name, theme, 'big');
 
-          // Search the picker and choose one ferret: the phone gets a centred dialog, a desktop a popover.
-          await tab.click('[data-context-pick] [role="combobox"]');
-          await tab.waitForSelector('[role="option"]');
-          await tab.keyboard.type('old-77');
-          await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
-          await shoot(tab, viewport.name, theme, 'big-picker');
-          await tab.keyboard.press('Enter');
-          await tab.waitForSelector('[data-context-pick][data-chosen]');
-          expect(await problems(tab)).toEqual([]);
-        } finally {
-          await context.close();
-        }
-      });
-    }
+        // Search the picker and choose one ferret: the phone gets a centred dialog, a desktop a popover.
+        await tab.click('[data-context-pick] [role="combobox"]');
+        await tab.waitForSelector('[role="option"]');
+        await tab.keyboard.type('old-77');
+        await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+        await shoot(tab, viewport.name, theme, 'big-picker');
+        await tab.keyboard.press('Enter');
+        await tab.waitForSelector('[data-context-pick][data-chosen]');
+        expect(await problems(tab)).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 });
