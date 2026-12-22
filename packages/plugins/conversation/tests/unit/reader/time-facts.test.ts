@@ -105,6 +105,77 @@ describe('what a shell command is for', () => {
   });
 });
 
+describe('the command of a Codex script that is no plain JSON string', () => {
+  const run = (cmdPart: string, before = ''): string | undefined =>
+    shellCommandOf('exec', `${before}await tools.exec_command({ ${cmdPart}, workdir: "/w" });`);
+
+  test('a template without ${}, a single-quoted string and String.raw are read as the text they hold', () => {
+    expect(run('cmd: `bun test a.test.ts`')).toBe('bun test a.test.ts');
+    expect(run("cmd: 'bun run build'")).toBe('bun run build');
+    expect(run('cmd: String.raw`bun run typecheck`')).toBe('bun run typecheck');
+  });
+
+  test('a template with ${}: its literal beginning decides, and nothing is evaluated', () => {
+    expect(run('cmd: `bun test ${file} --bail`')).toBe('bun test ');
+    expect(commandKindOf(run('cmd: `bun test ${file}`') as string)).toBe('test');
+    // nothing before the first ${}: there is no beginning to judge
+    expect(run('cmd: `${tool} test`')).toBeUndefined();
+  });
+
+  test('a name is read only when it is a const with a literal in the same script', () => {
+    expect(run('cmd: command', 'const command = `bun run build`;\n')).toBe('bun run build');
+    expect(run('cmd', "const cmd = 'cargo test';\n")).toBe('cargo test');
+    expect(run('cmd', 'const cmd = `git status ${flag}`;\n')).toBe('git status ');
+    // anything else stays without a kind: a computed value, a parameter, no declaration at all
+    expect(run('cmd', 'const cmd = pick();\n')).toBeUndefined();
+    expect(run('cmd')).toBeUndefined();
+    expect(run('cmd: other', 'for (const other of list) {}\n')).toBeUndefined();
+  });
+
+  test('the arguments of one call are never read from another call', () => {
+    const script = 'await tools.exec_command({ cmd }); await tools.exec_command({ cmd: "bun test x" });';
+    expect(shellCommandOf('exec', script)).toBe('bun test x');
+  });
+
+  test('a script of several commands keeps its one line per command, the unreadable ones left out', () => {
+    const script =
+      'await tools.exec_command({ cmd: "git status" }); await tools.exec_command({ cmd: `bun test ${f}` }); await tools.exec_command({ cmd: pick() });';
+    expect(shellCommandOf('exec', script)).toBe('git status\nbun test ');
+  });
+
+  test('only the first characters of a script are read: a command named after them, or a literal that runs past them, has no kind', () => {
+    const filler = `/* ${'x'.repeat(25_000)} */\n`;
+    expect(shellCommandOf('exec', `${filler}await tools.exec_command({ cmd: \`bun test \${f}\` });`)).toBeUndefined();
+    expect(shellCommandOf('exec', `await tools.exec_command({ cmd: \`${'a'.repeat(25_000)}\` });`)).toBeUndefined();
+  });
+
+  test('through the real reader: a test written as a template with ${} has the kind test', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const line = JSON.stringify({
+      timestamp: stamp(320),
+      ordinal: 320,
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'k1',
+        name: 'exec',
+        input: 'const file = "a.test.ts";\nawait tools.exec_command({ cmd: `bun test ${file}`, workdir: "/w" });',
+      },
+    });
+    const page = await readerOver('codex', [...fixture, line]).page('lead', {});
+    expect(page.events.filter(event => event.kind === 'tool-call').at(-1)).toMatchObject({ command: 'test' });
+    // the raw text never leaves
+    expect(JSON.stringify(page)).not.toContain('a.test.ts');
+  });
+});
+
 describe('who wrote a user message', () => {
   const banner = peerEnvelopePreamble({ name: 'brent', sessionId: 's1', kind: 'message', clientName: 'fy' });
   test('a person, a ferret by its banner, and the harness by its own record or notice', () => {

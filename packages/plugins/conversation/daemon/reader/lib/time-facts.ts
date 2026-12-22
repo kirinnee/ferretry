@@ -35,22 +35,61 @@ const SHELL_TOOLS = new Set([
 /** The most characters of a Codex script read for its commands. */
 const SCRIPT_MAX = 20_000;
 
+/**
+ * The LITERAL TEXT of a string, template or `String.raw` template that starts at `at`; nothing is ever evaluated. A double-quoted
+ * string is JSON. A template with `${}` gives its literal beginning (`bun test ${file}` is "bun test "), which is what decides
+ * a command's kind. A string that is cut off, or no string at all, gives `undefined`. One linear pass, at most `SCRIPT_MAX` characters.
+ */
+function literalAt(text: string, at: number): string | undefined {
+  const start = text.startsWith('String.raw`', at) ? at + 'String.raw'.length : at;
+  const quote = text[start];
+  if (quote !== '"' && quote !== "'" && quote !== '`') return undefined;
+  const end = Math.min(text.length, start + SCRIPT_MAX);
+  let value = '';
+  for (let at2 = start + 1; at2 < end; at2 += 1) {
+    const char = text[at2] as string;
+    if (char === '\\') {
+      value += quote === '"' ? text.slice(at2, at2 + 2) : (text[at2 + 1] ?? '');
+      at2 += 1;
+    } else if (char === quote) {
+      if (quote !== '"') return value;
+      try {
+        const parsed: unknown = JSON.parse(`"${value}"`);
+        return typeof parsed === 'string' ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    } else if (quote === '`' && char === '$' && text[at2 + 1] === '{') return value;
+    else value += char;
+  }
+  return undefined;
+}
+
+/** The value of `const name = <literal>` in the same script: the first such declaration, never a computed one. */
+function constLiteral(text: string, name: string): string | undefined {
+  const declared = new RegExp(`(?:const|let|var)\\s+${name}\\s*=\\s*`, 'u').exec(text);
+  return declared === null ? undefined : literalAt(text, declared.index + declared[0].length);
+}
+
 /** The command lines a Codex code-mode script runs through `tools.exec_command({...cmd...})`. */
 function scriptCommands(script: string): string[] {
   const commands: string[] = [];
   const text = script.length > SCRIPT_MAX ? script.slice(0, SCRIPT_MAX) : script;
-  for (const found of text.matchAll(/tools\.exec_command\s*\(/gu)) {
+  const calls = [...text.matchAll(/tools\.exec_command\s*\(/gu)];
+  calls.forEach((found, at) => {
     const from = (found.index ?? 0) + found[0].length;
-    // The argument is an object literal; its `cmd` is a JSON string for every script the harness writes.
-    const cmd = /["']?cmd["']?\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(text.slice(from, from + SCRIPT_MAX));
-    if (cmd?.[1] === undefined) continue;
-    try {
-      const value: unknown = JSON.parse(cmd[1]);
-      if (typeof value === 'string') commands.push(value);
-    } catch {
-      // A string literal that is not JSON is left unread.
-    }
-  }
+    // The arguments of THIS call: up to the next call, so a later call's `cmd` is never read for this one.
+    const window = text.slice(from, Math.min(from + SCRIPT_MAX, calls[at + 1]?.index ?? text.length));
+    const key = /(?:^|[{,\s])["']?cmd["']?\s*:\s*/u.exec(window);
+    let value: string | undefined;
+    if (key !== null) {
+      const at2 = key.index + key[0].length;
+      const name = /^[A-Za-z_$][\w$]*(?=\s*[,}])/u.exec(window.slice(at2, at2 + 64))?.[0];
+      // A literal, or a name that is a `const` literal of this very script; nothing else has a kind.
+      value = name === undefined ? literalAt(window, at2) : constLiteral(text, name);
+    } else if (/[{,]\s*cmd\s*[,}]/u.test(window)) value = constLiteral(text, 'cmd');
+    if (value !== undefined && value.trim() !== '') commands.push(value);
+  });
   return commands;
 }
 

@@ -39,6 +39,9 @@ table, at most 64 runs left running, 16 handles each and 16 remembered requests)
 - A Codex script that names no `exec_command`, `write_stdin` or `wait` anywhere in its whole text (a patch, another tool
   called from code) runs no command: it is an other **tool**, not an other command. One that names them is a command even when
   its text is no plain string (a template, a variable).
+- A Codex script that writes its command as a template, a single-quoted string, `String.raw` or a name (a `const` with such a
+  literal in the same script) is read by its literal text only: a template with `${}` gives its literal beginning (`bun test ${file}`
+  is a test); nothing is ever evaluated, and a command that is computed or a parameter has no kind.
 - A call that only asks a person (a question, a plan to approve) is **not a command**: no run, no time, no row; the answer's
   tokens stay in `other`.
 - A script that starts several commands is **one run**: it ends with the last of them and failed if any command did. A poll
