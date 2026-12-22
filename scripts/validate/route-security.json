@@ -9323,6 +9323,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/proxies/:name/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/proxies/workers/approve",
       "minimum": "operator",
       "caller": "person",
