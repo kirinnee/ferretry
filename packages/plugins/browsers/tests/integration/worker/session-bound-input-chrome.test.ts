@@ -14,6 +14,8 @@ let site: ReturnType<typeof Bun.serve>;
 const fixture =
   '<nav aria-label="Account"><p>Signed in as <span id="identity">octo</span></p><a href="/logout">Sign out</a></nav><form action="/change"><input id="next" name="next" type="password" autocomplete="new-password"><input id="other" name="other"><button>Save</button></form>';
 const requests: string[] = [];
+/** Method and URL only (no body): where a value would show in a server log or a history entry. */
+const addresses: string[] = [];
 
 beforeAll(async () => {
   const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
@@ -28,6 +30,7 @@ beforeAll(async () => {
     hostname: '127.0.0.1',
     fetch: async request => {
       const url = new URL(request.url);
+      if (url.pathname !== '/') addresses.push(`${request.method} ${url.pathname}${url.search}`);
       if (url.pathname !== '/') requests.push(`${request.method} ${url.pathname}${url.search} ${await request.text()}`);
       return new Response(fixture, { headers: { 'content-type': 'text/html' } });
     },
@@ -40,6 +43,7 @@ afterAll(async () => {
 
 async function prepare(page: Page, controlled = false, handler = true): Promise<void> {
   requests.length = 0;
+  addresses.length = 0;
   await page.goto(`http://127.0.0.1:${String(site.port)}`);
   await page.evaluate(
     ([controlled, handler]) => {
@@ -66,6 +70,7 @@ async function prepare(page: Page, controlled = false, handler = true): Promise<
         document.querySelector('form')!.addEventListener('submit', event => {
           event.preventDefault();
           document.body.dataset.submitted = 'yes';
+          document.body.dataset.count = String(Number(document.body.dataset.count ?? 0) + 1);
           document.body.dataset.submitter = (event as SubmitEvent).submitter?.id ?? '';
         });
     },
@@ -147,6 +152,9 @@ for (const scenario of [
       expect(result).toBe(accepted ? 'typed' : 'target_changed');
       expect(nativeActions).toBe(0);
       expect(await page.locator('body').getAttribute('data-submitted')).toBe(accepted ? 'yes' : null);
+      // The page's own handler runs once, and nothing is sent where the browser itself would have sent it.
+      expect(await page.locator('body').getAttribute('data-count')).toBe(accepted ? '1' : null);
+      expect(requests).toEqual([]);
       if (scenario === 'controlled')
         expect(await page.locator('body').getAttribute('data-state')).toBe('fixture-value');
       if (scenario === 'image-button')
@@ -283,5 +291,39 @@ for (const [name, change] of Object.entries(unsubmittable))
       expect(requests).toEqual([]);
     } finally {
       await page.close();
+    }
+  });
+
+// A form with NO method is a page form whose script should handle the submit. When the script did not (it failed to load, or
+// it stopped the event), the browser's own submission would be a GET carrying the passwords in the URL: it must not happen.
+for (const page of ['no-handler', 'stop-propagation'] as const)
+  it(`a method-less form with ${page === 'no-handler' ? 'no script handler' : 'a handler that only stops propagation'} puts no password in any URL`, async () => {
+    const tab = await browser.newPage();
+    try {
+      await prepare(tab, false, false);
+      if (page === 'stop-propagation')
+        await tab.evaluate(() =>
+          document.querySelector('form')!.addEventListener('submit', event => event.stopPropagation()),
+        );
+      const raw = await tab.context().newCDPSession(tab);
+      const cdp: InputCdpSession = { send: async (method, params) => await raw.send(method as never, params as never) };
+      const subject = subjectOf(tab, cdp);
+      const seen = await observeInputFields(subject, [{ id: 'next', target: { kind: 'selector', selector: '#next' } }]);
+      if (!seen.ok) throw new Error('fixture field not observed');
+      const result = await typeInputFields(
+        subject,
+        { ...seen.facts, sessionAccount: 'octo' },
+        [{ field: 'next', text: 'fixture-value' }],
+        true,
+      );
+      await Bun.sleep(150);
+      expect(addresses.filter(address => address.includes('fixture-value') || address.includes('?'))).toEqual([]);
+      // No handler: nothing is sent at all, and the answer says the submit may not have happened.
+      if (page === 'no-handler') {
+        expect(requests).toEqual([]);
+        expect(result).toBe('uncertain');
+      }
+    } finally {
+      await tab.close();
     }
   });
