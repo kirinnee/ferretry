@@ -672,7 +672,8 @@ button.kt-fs-row:active {
    scroll here and the page never does. Line numbers are ONE gutter column beside
    ONE <pre> (not a row per line), so a 20,000-line file stays two text nodes. */
 .kt-fs-code {
-  --kt-code-leading: 1.65;
+  /* Whole pixels (about 1.65 times the size): the text and the selected band then agree to the pixel, on every code size and at line 20,000. */
+  --kt-code-leading: round(down, 1.65em, 1px);
   --kt-code-pad-y: var(--gap-md);
   --kt-code-pad-start: var(--gap-md);
   --kt-code-pad-end: calc(var(--pad-cell-x) * 3);
@@ -764,13 +765,13 @@ button.kt-fs-row:active {
   color: var(--warn);
 }
 
-/* The selected range: first line and count in lines of the grid's own font, so it follows the line height. */
+/* The selected range: first line and count times the whole-pixel line height. */
 .kt-fs-band {
   position: absolute;
   z-index: 0;
   inset-inline: 0;
-  top: calc(var(--kt-code-pad-y) + (var(--kt-fs-first) - 1) * var(--kt-code-leading) * 1em);
-  height: calc(var(--kt-fs-count) * var(--kt-code-leading) * 1em);
+  top: calc(var(--kt-code-pad-y) + (var(--kt-fs-first) - 1) * var(--kt-code-leading));
+  height: calc(var(--kt-fs-count) * var(--kt-code-leading));
   background: var(--code-sel-bg);
   box-shadow: inset 0 0 0 var(--stroke) var(--accent-border);
   pointer-events: none;
@@ -799,8 +800,9 @@ button.kt-fs-row:active {
    `faint` on `--ok-bg`/`--err-bg` bottoms out at 4.26:1 in the Studio family,
    `muted` at 4.93:1. */
 .kt-fs-gutter {
+  box-sizing: content-box;
   flex: 0 0 auto;
-  width: 4ch;
+  min-width: calc(var(--kt-fs-digits, 4) * 1ch);
   padding-inline: 2px;
   color: var(--muted);
   text-align: end;
@@ -809,7 +811,11 @@ button.kt-fs-row:active {
 
 .kt-fs-gutter:first-child {
   padding-inline-start: var(--kt-code-pad-start);
-  box-sizing: content-box;
+}
+
+/* Unchanged rows sit on the code ground: their numbers use the comment colour, which holds 4.5:1 there in every palette. */
+.kt-fs-diff-line[data-kind='ctx'] .kt-fs-gutter {
+  color: var(--syn-comment);
 }
 
 .kt-fs-sign {

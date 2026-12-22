@@ -180,6 +180,17 @@ describe('the diff body', () => {
     expect(hunk.querySelectorAll('.kt-fs-gutter')).toHaveLength(0);
     await view.unmount();
   });
+
+  it('sizes both number columns for the largest number, never under four digits', async () => {
+    const big = await mount(
+      <DiffBody parsed={parseUnifiedDiff(['@@ -123456,1 +123457,1 @@', '-a', '+b'].join('\n'))} />,
+    );
+    expect(big.container.querySelector('.kt-fs-diff')?.getAttribute('style')).toContain('--kt-fs-digits: 6');
+    await big.unmount();
+    const small = await mount(<DiffBody parsed={parseUnifiedDiff(['@@ -1,1 +1,1 @@', '-a', '+b'].join('\n'))} />);
+    expect(small.container.querySelector('.kt-fs-diff')?.getAttribute('style')).toContain('--kt-fs-digits: 4');
+    await small.unmount();
+  });
 });
 
 describe('the source-line view', () => {

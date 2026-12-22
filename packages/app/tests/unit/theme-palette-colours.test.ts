@@ -122,6 +122,31 @@ describe('the syntax ramp: eight roles, eight colours, on the code ground and th
       });
 });
 
+describe('chart series stay apart: the first five 60 and all eight 30 apart in RGB (of 441), in every palette and mode', () => {
+  const baseStyle = readStyleFile('tokens/base-style.css');
+  const basePalette = readStyleFile('tokens/base-palette.css');
+  for (const { id } of PALETTES)
+    for (const mode of MODES)
+      it(`${id} ${mode}`, () => {
+        const map = tokenMap(
+          { baseStyle, basePalette, palette: readPaletteCss(id), style: '' },
+          { mode, palette: id, style: 'studio' },
+        );
+        const series = [1, 2, 3, 4, 5, 6, 7, 8].map(n => {
+          const resolved = resolveColour(map, `viz-${n}`);
+          if (!resolved.ok) throw new Error(`viz-${n}: ${resolved.reason}`);
+          return resolved.colour;
+        });
+        for (let i = 0; i < 8; i++)
+          for (let j = i + 1; j < 8; j++) {
+            const a = series[i] as (typeof series)[number];
+            const b = series[j] as (typeof series)[number];
+            const apart = Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+            expect(apart, `viz-${i + 1} / viz-${j + 1}`).toBeGreaterThanOrEqual(j < 5 ? 60 : 30);
+          }
+      });
+});
+
 describe('palettes are packs: one folder each, discovered, nothing listed by hand (G2 U3)', () => {
   it('discovers every palette from its folder, in picker order, with exactly one default', () => {
     expect(PALETTE_PACKS.map(pack => pack.id)).toEqual([...PALETTE_IDS]);

@@ -142,7 +142,7 @@
   --viz-2: var(--tool-edit);
   --viz-3: var(--tool-bash);
   --viz-4: var(--tool-patch);
-  --viz-5: var(--syn-keyword);
+  --viz-5: var(--syn-property);
   --viz-6: var(--tool-search);
   --viz-7: var(--src-claude);
   --viz-8: var(--err);

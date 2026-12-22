@@ -241,38 +241,46 @@ export const BrowseList = ({ listing, dir, changes, onEnter, onOpenFile }: Brows
   );
 };
 
-export const DiffBody = ({ parsed }: { parsed: ParsedDiff }) => (
-  <div className="kt-fs-code scroll-thin">
-    <div className="kt-fs-diff">
-      {renderableDiffLines(parsed).map(line => {
-        const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : '';
-        const isRow = line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx';
-        return (
-          <div
-            // Old/new line numbers plus the kind address a diff row exactly; the
-            // original keyed on array position, which reshuffles on a reload.
-            key={`${line.kind}:${line.oldNo ?? ''}:${line.newNo ?? ''}:${line.text}`}
-            className="kt-fs-diff-line"
-            data-kind={line.kind}
-          >
-            {isRow && (
-              <>
-                <span className="kt-fs-gutter" aria-hidden="true">
-                  {line.oldNo ?? ''}
-                </span>
-                <span className="kt-fs-gutter" aria-hidden="true">
-                  {line.newNo ?? ''}
-                </span>
-              </>
-            )}
-            {isRow && <span className="kt-fs-sign">{sign}</span>}
-            <span className="kt-fs-diff-text">{line.text || ' '}</span>
-          </div>
-        );
-      })}
+export const DiffBody = ({ parsed }: { parsed: ParsedDiff }) => {
+  const lines = renderableDiffLines(parsed);
+  // Both number columns are as wide as the largest number any row carries (never narrower than four digits).
+  const digits = lines.reduce(
+    (most, line) => Math.max(most, String(Math.max(line.oldNo ?? 0, line.newNo ?? 0)).length),
+    4,
+  );
+  return (
+    <div className="kt-fs-code scroll-thin">
+      <div className="kt-fs-diff" style={{ '--kt-fs-digits': digits } as CSSProperties}>
+        {lines.map(line => {
+          const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : '';
+          const isRow = line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx';
+          return (
+            <div
+              // Old/new line numbers plus the kind address a diff row exactly; the
+              // original keyed on array position, which reshuffles on a reload.
+              key={`${line.kind}:${line.oldNo ?? ''}:${line.newNo ?? ''}:${line.text}`}
+              className="kt-fs-diff-line"
+              data-kind={line.kind}
+            >
+              {isRow && (
+                <>
+                  <span className="kt-fs-gutter" aria-hidden="true">
+                    {line.oldNo ?? ''}
+                  </span>
+                  <span className="kt-fs-gutter" aria-hidden="true">
+                    {line.newNo ?? ''}
+                  </span>
+                </>
+              )}
+              {isRow && <span className="kt-fs-sign">{sign}</span>}
+              <span className="kt-fs-diff-text">{line.text || ' '}</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export interface SourceLinesProps {
   content: string;

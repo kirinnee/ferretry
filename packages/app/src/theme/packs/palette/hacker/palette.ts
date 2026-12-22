@@ -93,6 +93,7 @@ export default {
     // default order repeats a colour. These two slots name hues Hacker keeps apart (E14b).
     'viz-3': 'var(--src-codex)',
     'viz-4': 'var(--src-computer)',
+    'viz-5': 'var(--tool-write)', // the keyword colour that slot 5 followed is now pink, beside the pink --tool-patch
     bg: '#050505',
     surface: '#0c0d0c',
     'surface-2': '#141614',
