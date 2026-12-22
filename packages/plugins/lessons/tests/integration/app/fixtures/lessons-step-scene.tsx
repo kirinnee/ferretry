@@ -13,7 +13,7 @@ import { createRoot } from 'react-dom/client';
 import { StepPageFrame } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { LessonsStep } from '../../../../app/features/onboarding/lessons-step.tsx';
-import type { LessonsConnection } from '../../../../app/src/api.ts';
+import { lessonsConnection } from '../../../../app/src/api.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -28,27 +28,24 @@ window.__patches = [];
 let release: () => void = () => undefined;
 window.__release = () => release();
 
-const connection: LessonsConnection = {
-  key: 'fake',
-  client: {
-    call: async <Value,>(route: string, init: { readonly body?: unknown } = {}): Promise<Value> => {
-      if (route === 'PATCH /v1/lessons/config') {
-        window.__patches.push(init.body);
-        if (params.get('slow') === '1') await new Promise<void>(resolve => (release = resolve));
-      }
-      return {
-        enabled: true,
-        agent: 'claude-default',
-        intervalMinutes: 60,
-        batchSize: 10,
-        maxMinersPerRun: 2,
-        maxFerretsPerRun: 20,
-        minSpawnGapMinutes: 5,
-        passiveDefault: true,
-      } as Value;
-    },
+const connection = lessonsConnection('fake', {
+  call: async <Value,>(route: string, init: { readonly body?: unknown } = {}): Promise<Value> => {
+    if (route === 'PATCH /v1/lessons/config') {
+      window.__patches.push(init.body);
+      if (params.get('slow') === '1') await new Promise<void>(resolve => (release = resolve));
+    }
+    return {
+      enabled: true,
+      agent: 'claude-default',
+      intervalMinutes: 60,
+      batchSize: 10,
+      maxMinersPerRun: 2,
+      maxFerretsPerRun: 20,
+      minSpawnGapMinutes: 5,
+      passiveDefault: true,
+    } as Value;
   },
-};
+});
 
 let save: (() => Promise<void>) | null = null;
 const host: StepHost = {

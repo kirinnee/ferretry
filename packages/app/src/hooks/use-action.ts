@@ -5,10 +5,14 @@ export interface Action<Args extends readonly unknown[], Answer> {
   /** What the press in flight was for (`save.pending?.[0] === row.id`); `undefined` while nothing runs. */
   readonly pending: Args | undefined;
   readonly busy: boolean;
+  /** What the last press answered; cleared by the next one. */
+  readonly answer: Answer | undefined;
   /** Why the last press failed; cleared by the next one. */
   readonly error: unknown;
   /** Never rejects: a failure becomes `error`, and the answer is then `undefined`. A press while one runs does nothing. */
   readonly run: (...args: Args) => Promise<Answer | undefined>;
+  /** Forgets what the last press said (a dismissed note); a press in flight goes on. */
+  readonly clear: () => void;
 }
 
 /**
@@ -27,7 +31,9 @@ export function useAction<Args extends readonly unknown[], Answer>(
   latest.current = act;
   const live = useRef(true);
   const running = useRef(false);
-  const [state, setState] = useState<{ readonly pending?: Args | undefined; readonly error?: unknown }>({});
+  const [state, setState] = useState<{ readonly pending?: Args; readonly answer?: Answer; readonly error?: unknown }>(
+    {},
+  );
   useEffect(() => {
     live.current = true;
     return () => {
@@ -39,13 +45,13 @@ export function useAction<Args extends readonly unknown[], Answer>(
     if (running.current) return undefined;
     running.current = true;
     setState({ pending: args });
-    const finish = (next: { readonly error?: unknown }): void => {
+    const finish = (next: { readonly answer?: Answer; readonly error?: unknown }): void => {
       running.current = false;
       if (live.current) setState(next);
     };
     try {
       const answer = await latest.current(...args);
-      finish({});
+      finish({ answer });
       return answer;
     } catch (error) {
       finish({ error });
@@ -53,5 +59,14 @@ export function useAction<Args extends readonly unknown[], Answer>(
     }
   }, []);
 
-  return { pending: state.pending, busy: state.pending !== undefined, error: state.error, run };
+  const clear = useCallback(() => setState(({ pending }) => (pending === undefined ? {} : { pending })), []);
+
+  return {
+    pending: state.pending,
+    busy: state.pending !== undefined,
+    answer: state.answer,
+    error: state.error,
+    run,
+    clear,
+  };
 }

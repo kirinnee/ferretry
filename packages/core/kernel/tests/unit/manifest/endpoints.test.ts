@@ -82,9 +82,9 @@ describe('serveEndpoints', () => {
     const restated = serveEndpoints(
       endpoints({ list: NotesApi.list }),
       { list: () => Promise.reject(new RangeError('no')) },
-      error => (error instanceof RangeError ? new ApiError(409, 'busy', 'busy') : error),
+      (error, route) => (error instanceof RangeError ? new ApiError(409, `${route} is busy`, 'busy') : error),
     );
-    expect((await refusal(restated['GET /v1/notes'](call({})))).code).toBe('busy');
+    expect((await refusal(restated['GET /v1/notes'](call({})))).message).toBe('GET /v1/notes is busy');
     await expect(write(call(at, '{"text":"boom"}'))).rejects.toThrow(RangeError);
   });
 });

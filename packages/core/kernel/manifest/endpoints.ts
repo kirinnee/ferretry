@@ -49,12 +49,12 @@ export type ServedEndpoints<Table extends EndpointTable> = {
  * answered it, so an `idempotent` route keeps the refusal for that request id.
  *
  * `restate` turns the plugin's own error into the refusal a client reads (an `ApiError` to throw instead); anything it
- * hands back unchanged is thrown as it was.
+ * hands back unchanged is thrown as it was. It is told the route, for a log line.
  */
 export function serveEndpoints<const Table extends EndpointTable>(
   table: Table,
   handlers: EndpointHandlers<Table>,
-  restate: (error: unknown) => unknown = error => error,
+  restate: (error: unknown, route: string) => unknown = error => error,
 ): ServedEndpoints<Table> {
   const served: Record<string, RouteHandler> = {};
   for (const [name, row] of Object.entries(table)) {
@@ -67,7 +67,7 @@ export function serveEndpoints<const Table extends EndpointTable>(
       const params = decodedParameters(row, call);
       const body = row.request === undefined ? undefined : await readBody(row, call);
       const answer = await handle({ call, params, body }).catch((error: unknown) => {
-        throw restate(error);
+        throw restate(error, row.key);
       });
       return isRaw(answer) ? answer[RAW] : jsonResponse(answer, row.status);
     };

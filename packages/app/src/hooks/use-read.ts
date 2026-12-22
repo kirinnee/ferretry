@@ -31,19 +31,17 @@ interface Subject {
  *
  * ```ts
  * const lessons = useRead(() => api.list(), [api]);
- * const scan = useRead(() => api.scan(), [api], { every: running ? 2_000 : undefined });
+ * const scan = useRead(() => api.scan(), [api], { every: scan => (scan?.running ? 2_000 : undefined) });
  * ```
  */
 export function useRead<Value>(
   read: () => Promise<Value>,
   deps: DependencyList,
   options: {
-    /** Milliseconds between reads while the tab is shown; absent, it reads once. */ readonly every?:
-      | number
-      | undefined;
+    /** Milliseconds between reads while the tab is shown, or what the answer on screen makes them; absent, it reads once. */
+    readonly every?: number | ((value: Value | undefined) => number | undefined) | undefined;
   } = {},
 ): Read<Value> {
-  const { every } = options;
   const latest = useRef(read);
   latest.current = read;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `deps` IS the identity of what is read
@@ -90,11 +88,12 @@ export function useRead<Value>(
     };
   }, [subject, reload]);
 
+  const shown = held.subject === subject ? held : undefined;
+  const every = typeof options.every === 'function' ? options.every(shown?.value) : options.every;
   useEffect(() => {
     if (every === undefined) return;
     return startFeedAwarePoll({ read: reload, everyMs: every, liveEveryMs: every, immediate: false });
   }, [reload, every]);
 
-  const shown = held.subject === subject ? held : undefined;
   return { value: shown?.value, error: shown?.error, reload, set };
 }

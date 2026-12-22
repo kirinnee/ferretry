@@ -2,7 +2,7 @@ import type { z } from 'zod';
 
 /**
  * ONE ROW PER ROUTE: its key, the body it takes and the answer it gives. A plugin writes its rows once, in its contract
- * (`export const LessonsApi = endpoints({ … })`), and everything that used to repeat them reads the row instead: the
+ * (`export const LessonsEndpoints = endpoints({ … })`), and everything that used to repeat them reads the row instead: the
  * daemon half's body parser (`serveEndpoints`), and the app's and the CLI's client (`endpointsClient`).
  *
  * What a route REQUIRES OF ITS CALLER (minimum, caller, capability, audit, guard) is not here: it stays in the manifest,

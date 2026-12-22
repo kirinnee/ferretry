@@ -27,7 +27,7 @@ describe('useRead', () => {
   let shown: Read<string>;
   const daemon = asked();
   function Reader({ machine, every }: { readonly machine: string; readonly every?: number }) {
-    shown = useRead(() => daemon.read(machine), [machine], { every });
+    shown = useRead(() => daemon.read(machine), [machine], { every: value => (value === 'done' ? undefined : every) });
     return null;
   }
   const at = async (index: number, act: (read: (typeof daemon.waiting)[number]) => void) =>
@@ -80,10 +80,9 @@ describe('useRead', () => {
     while (daemon.waiting.length < 2) await interact(() => Bun.sleep(1));
     await interact(() => Bun.sleep(5));
     expect(daemon.waiting).toHaveLength(2);
-    await view.render(<Reader machine="a" />);
-    await at(1, read => read.answer('two'));
+    await at(1, read => read.answer('done'));
     await interact(() => Bun.sleep(5));
-    expect([shown.value, daemon.waiting.length]).toEqual(['two', 2]);
+    expect([shown.value, daemon.waiting.length]).toEqual(['done', 2]);
   });
 });
 
@@ -101,13 +100,17 @@ test('useAction runs one press at a time, says what it was for, and keeps a fail
   await interact(async () => expect(await save.run('b')).toBeUndefined());
   expect(daemon.waiting).toHaveLength(1);
   await interact(() => daemon.waiting[0]?.answer('saved'));
-  expect([save.busy, answered]).toEqual([false, 'saved']);
+  expect([save.busy, answered, save.answer]).toEqual([false, 'saved', 'saved']);
+  await interact(() => save.clear());
+  expect(save.answer).toBeUndefined();
 
   await interact(() => void save.run('c'));
   await interact(() => daemon.waiting[1]?.refuse(new Error('held')));
   expect([save.busy, (save.error as Error).message]).toEqual([false, 'held']);
   await interact(() => void save.run('d'));
-  expect(save.error).toBeUndefined();
+  expect([save.error, save.answer]).toEqual([undefined, undefined]);
+  await interact(() => save.clear());
+  expect(save.busy).toBe(true);
   // Answering after the screen closed draws nothing (React would complain), and the caller still hears it.
   await view.unmount();
   view = undefined;
