@@ -303,6 +303,7 @@ export default definePlugin({
     screens: [
       screen('insights', { path: 'insights', nav: { label: 'Insights', icon: 'chart', order: 70 } }),
       screen('insights-query', { path: 'insights/query' }),
+      screen('insights-system', { path: 'insights/system' }),
     ],
     panels: [
       // The account's quota on a ferret's row in the list (v4 shows no quota in a top bar), and a ferret's own insights.

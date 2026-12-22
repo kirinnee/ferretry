@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'bun:test';
+import { interact, mount } from '@ferretry/app/testing';
+import { SystemPage } from '../../../app/features/system/system-page.tsx';
+import { ferretsUnknown, tilesOf } from '../../../app/features/system/system-model.ts';
+import { DaemonCallError } from '../../../app/shell.ts';
+import { fakeClient, refusingClient } from './support/client.ts';
+import { pageClock } from './support/page-clock.ts';
+import { strainedView, systemView } from './support/system-view.ts';
+
+const ROUTE = 'GET /v1/usage/system';
+const clock = pageClock();
+const pause = (ms: number) => clock.wait(ms);
+const text = (container: HTMLElement): string => container.textContent ?? '';
+const open = async (answer: unknown) => {
+  const client = fakeClient({ [ROUTE]: answer });
+  const view = await mount(<SystemPage client={client} connection={{ daemonId: 'd' }} onNavigate={() => undefined} />);
+  await pause(20);
+  return { client, view };
+};
+
+describe('usage#0 System page', () => {
+  it('says the headline, four tiles, each ferret largest first with an unread one as "Not read", and nothing waiting', async () => {
+    const { view } = await open(() => systemView());
+    const shown = text(view.container);
+    expect(shown).toContain('All fine. 21 GB of memory free.');
+    expect(tilesOf(systemView()).map(tile => `${tile.title}: ${tile.value}`)).toEqual([
+      'Load: 58%',
+      'Memory: 21 GB free',
+      'Disk: 410 GB free',
+      'Ferretry itself: 620 MB',
+    ]);
+    const rows = [...view.container.querySelectorAll('[data-system-ferrets] tbody tr')].map(row => row.textContent);
+    expect(rows.map(row => row?.slice(0, 4))).toEqual(['nora', 'tess', 'milo', 'juno']);
+    expect(rows[3]).toContain('Not read');
+    expect(shown).toContain('Memory is read every 30 seconds.');
+    expect(shown).toContain('Memory includes files kept in memory for the ferret.');
+    expect(shown).toContain('Nothing is waiting.');
+    expect(view.container.querySelector('[data-problem]')).toBeNull();
+  });
+
+  it('marks only a problem tile, with a word, and lists what is held, waiting and stopped', async () => {
+    const { view } = await open(() => strainedView());
+    const shown = text(view.container);
+    expect(shown).toContain('New automatic ferrets wait: memory is low (6% free).');
+    expect(shown).toContain('Ferrets you start yourself still start.');
+    expect([...view.container.querySelectorAll('[data-problem]')].map(tile => tile.getAttribute('data-tile'))).toEqual([
+      'memory',
+    ]);
+    expect(view.container.querySelector('[data-tile="memory"]')?.textContent).toContain('low');
+    expect(shown).toContain('Slowed');
+    expect(shown).toContain('tess waits to restart');
+    expect(shown).toContain('iris was stopped for too much memory');
+    expect(shown).toContain('since Ferretry last started');
+    expect(shown).not.toContain('Nothing is waiting.');
+  });
+
+  it('shows ten ferrets and the rest behind Show all', async () => {
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      id: `f${String(index)}`,
+      name: `ferret${String(index)}`,
+      memoryBytes: 1000 - index,
+      capBytes: null,
+      slowed: false,
+    }));
+    const { view } = await open(() =>
+      systemView({ ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', rows } }),
+    );
+    expect(view.container.querySelectorAll('[data-system-ferrets] tbody tr')).toHaveLength(10);
+    await interact(() =>
+      (
+        [...view.container.querySelectorAll('button')].find(b => b.textContent === 'Show all 12') as HTMLElement
+      ).click(),
+    );
+    expect(view.container.querySelectorAll('[data-system-ferrets] tbody tr')).toHaveLength(12);
+  });
+
+  it('says why the per-ferret memory is not known, never a zero', async () => {
+    for (const why of ['limits-off', 'macos'] as const) {
+      const { view } = await open(() => systemView({ ferrets: { known: false, why } }));
+      expect(view.container.querySelector('[data-system-ferrets-unknown]')?.textContent).toBe(ferretsUnknown(why));
+      expect(view.container.querySelector('[data-system-ferrets]')).toBeNull();
+    }
+    expect(ferretsUnknown('limits-off')).toBe('Not known: ferret limits are off.');
+  });
+
+  it('says no ferret is running, and "Not known" for what the machine did not report', async () => {
+    const { view } = await open(() =>
+      systemView({
+        ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', rows: [] },
+        memory: { freeBytes: null, totalBytes: null, problem: false },
+        load: { perCpu: null, cpus: null, problem: false },
+      }),
+    );
+    expect(text(view.container)).toContain('No ferret is running.');
+    expect(view.container.querySelector('[data-tile="memory"]')?.textContent).toContain('Not known');
+    expect(view.container.querySelector('[data-tile="load"]')?.textContent).toContain('Not known');
+  });
+
+  it('keeps the last page and says since when after a failed poll; a daemon too old says so', async () => {
+    let fail = false;
+    const { view } = await open(() => {
+      if (fail) throw new DaemonCallError(500, 'boom', 'boom');
+      return systemView();
+    });
+    fail = true;
+    await pause(10_500);
+    expect(view.container.querySelector('[data-system-stale]')?.textContent).toContain('Not updated since');
+    expect(text(view.container)).toContain('All fine.');
+    const old = await mount(
+      <SystemPage
+        client={refusingClient(404, 'not_found', 'no route')}
+        connection={{ daemonId: 'd' }}
+        onNavigate={() => undefined}
+      />,
+    );
+    await pause(20);
+    expect(text(old.container)).toContain('too old to show System');
+  });
+
+  it('asks again every ten seconds while shown', async () => {
+    const { client } = await open(() => systemView());
+    await pause(10_500);
+    expect(client.calls.filter(call => call.route === ROUTE).length).toBeGreaterThanOrEqual(2);
+  });
+});

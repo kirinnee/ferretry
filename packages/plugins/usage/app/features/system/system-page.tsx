@@ -1,0 +1,219 @@
+/**
+ * INSIGHTS › SYSTEM: how is this computer, and what is slowing the ferrets down? One daemon answer (`GET /v1/usage/system`), asked
+ * again every ten seconds while the page is visible. The headline is the worst thing first; four tiles; each ferret's memory now;
+ * what is waiting. A number the daemon did not read says "Not known", and a tile is coloured only when the daemon says it is a
+ * problem, always with a word. Nothing is measured here and nothing is invented.
+ */
+import { requestSidePanel } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
+import { type ReactNode, useState } from 'react';
+import type { SystemView } from '../../../contract/index.ts';
+import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
+import {
+  type DaemonConnection,
+  daemonFerretPath,
+  daemonLimitsPath,
+  daemonPerformancePath,
+  daemonWardenPath,
+  type UsageClient,
+} from '../../shell.ts';
+import { clockText } from '../time/format.ts';
+import { bytesText, ferretsUnknown, HOLD_WHY, RESTART_WHY, tilesOf } from './system-model.ts';
+import { useSystem } from './use-system.ts';
+
+const FIRST = 10;
+
+const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
+  <section className="sy-sec">
+    <h2>{title}</h2>
+    {children}
+  </section>
+);
+
+type Ferrets = Extract<SystemView['ferrets'], { known: true }>['rows'];
+
+function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (id: string) => void }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, FIRST);
+  return (
+    <>
+      <table className="sy-pt" data-system-ferrets="">
+        <thead>
+          <tr>
+            {['Ferret', 'Memory now', 'Its cap', ''].map(head => (
+              <th key={head} scope="col">
+                {head}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map(row => (
+            <tr key={row.id}>
+              <td>
+                <button className="sy-name" onClick={() => open(row.id)} title="Open its Time" type="button">
+                  {row.name}
+                </button>
+              </td>
+              <td data-label="Memory now">{row.memoryBytes === null ? 'Not read' : bytesText(row.memoryBytes)}</td>
+              <td data-label="Its cap">{row.capBytes === null ? 'Not known' : bytesText(row.capBytes)}</td>
+              <td data-label="State" data-slowed={row.slowed ? '' : undefined}>
+                {row.slowed ? 'Slowed' : ''}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.length > FIRST && !all ? (
+        <Button className="sy-all" onClick={() => setAll(true)} size="sm" type="button">
+          Show all {rows.length}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: string }) {
+  const { hold, waiting } = view;
+  const at = (iso: string): string => clockText(Date.parse(iso), zone, { seconds: false, day: true });
+  const held = hold !== null && (hold.holdStarts || hold.shedOptional);
+  const nothing = !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
+  return (
+    <Section title="What is waiting">
+      {nothing ? <p className="sy-note">Nothing is waiting.</p> : null}
+      <ul className="sy-list" data-system-waiting="">
+        {held && hold !== null ? (
+          <li>
+            <span>
+              {hold.holdStarts ? 'New automatic ferrets are held' : 'Optional background work is paused'}
+              <small>
+                {HOLD_WHY[hold.reason]}
+                {hold.holdStarts ? '. Ferrets you start yourself still start.' : ''}
+              </small>
+            </span>
+          </li>
+        ) : null}
+        {(waiting.restarts ?? []).map(entry => (
+          <li key={`r-${entry.id}`}>
+            <span>
+              {entry.name} waits to restart
+              <small>{RESTART_WHY[entry.reason]}</small>
+            </span>
+            <span className="sy-mut">since {at(entry.since)}</span>
+          </li>
+        ))}
+        {(waiting.stopped ?? []).map(entry => (
+          <li key={`s-${entry.id}-${entry.at}`}>
+            <span>
+              {entry.name} was stopped for too much memory
+              <small>since Ferretry last started, newest first</small>
+            </span>
+            <span className="sy-mut">{at(entry.at)}</span>
+          </li>
+        ))}
+      </ul>
+      {waiting.restarts === null ? <p className="sy-note">Waiting restarts: not known.</p> : null}
+    </Section>
+  );
+}
+
+export interface SystemPageProps {
+  readonly connection: DaemonConnection;
+  readonly client: UsageClient;
+  readonly onNavigate: (to: string) => void;
+  /** Injectable for deterministic harnesses. */
+  readonly pollMs?: number;
+}
+
+export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPageProps) {
+  const { zone } = useInsightsTimeZone();
+  const { read, reload } = useSystem(client, pollMs);
+  const daemon = connection.daemonId;
+  const openTime = (ferret: string): void => {
+    onNavigate(daemonFerretPath(daemon, ferret));
+    // The workspace opens after the page does: ask again once it listens (a request nobody hears is dropped).
+    for (const delay of [400, 1_200]) setTimeout(() => requestSidePanel({ daemon, ferret, panelId: 'time' }), delay);
+  };
+  if (read.kind === 'refused')
+    return (
+      <div className="sy-refused" role="alert">
+        <p>{read.why}</p>
+        {read.tooOld ? null : (
+          <Button onClick={reload} size="sm" type="button">
+            Try again
+          </Button>
+        )}
+      </div>
+    );
+  if (read.kind === 'loading')
+    return (
+      <p className="sy-note" role="status">
+        Reading the machine…
+      </p>
+    );
+  const { view } = read;
+  return (
+    <div className="sy" data-system="">
+      <p className="sy-say" data-tone={view.headline.tone} data-system-headline={view.headline.kind}>
+        {view.headline.text}
+      </p>
+      {view.headline.also === undefined ? null : <p className="sy-also">{view.headline.also}</p>}
+      {read.since === undefined ? null : (
+        <p className="sy-note" data-system-stale="">
+          Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+        </p>
+      )}
+      <div className="sy-tiles" data-system-tiles="">
+        {tilesOf(view).map(tile => (
+          <div className="sy-tile" data-problem={tile.problem ? '' : undefined} data-tile={tile.id} key={tile.id}>
+            <h3>{tile.title}</h3>
+            <span className="sy-big">{tile.value}</span>
+            {tile.flag === undefined ? null : <span className="sy-flag">{tile.flag}</span>}
+            <span className="sy-mut">{tile.detail}</span>
+          </div>
+        ))}
+      </div>
+      <Section title="Each ferret now">
+        {!view.ferrets.known ? (
+          <p className="sy-note" data-system-ferrets-unknown="">
+            {ferretsUnknown(view.ferrets.why)}
+          </p>
+        ) : view.ferrets.rows.length === 0 ? (
+          <p className="sy-note">No ferret is running.</p>
+        ) : (
+          <FerretTable open={openTime} rows={view.ferrets.rows} />
+        )}
+        <p className="sy-note">
+          Memory is read every 30 seconds. Memory includes files kept in memory for the ferret. CPU per ferret is not
+          known yet; Time, Calls shows it per command.
+          {view.ferrets.known
+            ? ` Last read at ${clockText(Date.parse(view.ferrets.readAt), zone, { seconds: false, day: false })}.`
+            : ''}
+        </p>
+      </Section>
+      <Waiting view={view} zone={zone} />
+      <Section title="More">
+        <div className="sy-links">
+          {(
+            [
+              ['Ferret limits', daemonLimitsPath(daemon)],
+              ['Warden', daemonWardenPath(daemon)],
+              ['Performance', daemonPerformancePath(daemon)],
+            ] as const
+          ).map(([label, path]) => (
+            <a
+              href={path}
+              key={label}
+              onClick={event => {
+                event.preventDefault();
+                onNavigate(path);
+              }}
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+      </Section>
+    </div>
+  );
+}

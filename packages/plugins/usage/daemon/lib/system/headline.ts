@@ -4,7 +4,7 @@ import type { SystemView } from '../../../contract/index.ts';
 const percent = (ratio: number): number => Math.min(100, Math.max(0, Math.round(ratio * 100)));
 
 /** `6.4 GB`, `820 MB`: two units are plenty for a sentence a person reads in a second. */
-export function bytesWords(bytes: number): string {
+function bytesWords(bytes: number): string {
   const gb = bytes / 1024 ** 3;
   if (gb >= 10) return `${Math.round(gb)} GB`;
   if (gb >= 1) return `${gb.toFixed(1)} GB`;
