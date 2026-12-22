@@ -354,6 +354,41 @@ describe('the sankey graph', () => {
     expect(nodeSentence(more, col(more, 2).find(node => node.name === 'Tests') as SankeyNode)).not.toContain('program');
   });
 
+  it('never says "Only X" of a floor, names a flow of several kinds after none, and says what a "N more" holds', () => {
+    const pack = buildSankey(
+      [
+        { ferret: 'a', name: 'milo', rows: [row({ kind: 'build', command: 'test', target: 'bun', ms: 40 * MIN })] },
+        { ferret: 'b', name: 'tess', rows: [row({ kind: 'build', other: true, ms: 5 * MIN })] },
+      ],
+      all,
+    );
+    const tests = col(pack, 2).find(node => node.name === 'Tests') as SankeyNode;
+    expect(nodeSentence(pack, tests)).toContain('milo at least 40 min.');
+    expect(nodeSentence(pack, tests)).not.toContain('Only milo');
+    // a band into "N more" that gathers several kinds is named after none of them
+    const many = one([
+      ...Array.from({ length: 12 }, (_, n) =>
+        row({
+          kind: n % 2 === 0 ? 'build' : 'command',
+          tool: `t${String(n).padStart(2, '0')}`,
+          ms: n < 2 ? 40 * MIN : 1_000 + n,
+        }),
+      ),
+    ]);
+    const more = col(many, 3).find(node => node.more !== undefined) as SankeyNode;
+    const into = many.links.filter(link => link.to === more.id || link.to === `t:more`);
+    expect(into.length).toBeGreaterThan(0);
+    for (const link of many.links.filter(each => each.from === 't:more')) {
+      expect(linkSentence(many, link)).toMatch(/^\d+ more programs or tools: /);
+    }
+    // a flow into a "N more" node says what it holds, never "more"
+    const toMore = many.links.find(
+      link => link.to === more.id && !many.columns.flat().find(node => node.id === link.from)?.through,
+    );
+    if (toMore !== undefined)
+      expect(linkSentence(many, toMore)).toContain(`to ${String(more.more)} more programs or tools`);
+  });
+
   it('counts a ferret as read only when something of it is drawn, says "time" when idle is counted, and "at least" for what is left out beside "Other names"', () => {
     const pack = buildSankey(
       [
@@ -387,9 +422,25 @@ describe('the sankey graph', () => {
       left,
     );
     expect(leftOutLine(floor)).toContain('Tests at least 40 min');
-    // another ferret's exact names stay exact: tess has no "Other names" cell
-    const tess = col(floor, 2).find(node => node.name === 'Lint');
-    expect(tess?.floor).toBeUndefined();
+    // the diagram adds the ferrets up and asks by the kind alone: tess's Lint sits beside milo's "Other names", so it is a floor there
+    expect(col(floor, 2).find(node => node.name === 'Lint')?.floor).toBe(true);
+    // the list asks per ferret: tess has no "Other names" cell, so her rows are exact
+    const list = buildSankeyTree(
+      [
+        {
+          ferret: 'a',
+          name: 'milo',
+          rows: [
+            row({ kind: 'build', command: 'test', target: 'bun', ms: 40 * MIN }),
+            row({ kind: 'build', other: true, ms: MIN }),
+          ],
+        },
+        { ferret: 'b', name: 'tess', rows: [row({ kind: 'build', command: 'lint', target: 'x', ms: MIN })] },
+      ],
+      all,
+    );
+    expect(list.filter(each => each.name === 'Lint').every(each => each.floor === undefined)).toBe(true);
+    expect(list.filter(each => each.name === 'Tests').every(each => each.floor === true)).toBe(true);
   });
 
   it('keeps every node inside the picture and every band with a width, for random closed graphs at 288, 358 and 1280', () => {
@@ -438,20 +489,45 @@ describe('the sankey graph', () => {
     const input: SankeyInput[] = [{ ferret: undefined, name: 'x', rows }];
     const closed = buildSankeyTree(input, all);
     expect(closed.some(each => each.more !== undefined && each.column === 3)).toBe(true);
-    const next = revealMore(input, all, 3, new Set(), new Set());
-    expect([...next.open]).toEqual(['/k:command']);
-    const shown = buildSankeyTree(input, all, next.open, next.toggled);
-    expect(shown.filter(each => each.parent === '/k:command' && each.fewer !== true).length).toBe(20);
-    // over a pack, the ferret above it is opened too (every one but the biggest starts closed)
+    const foldedIds = (inputs: readonly SankeyInput[]): ReadonlySet<string> =>
+      new Set(
+        buildSankey(inputs, all)
+          .columns.flat()
+          .flatMap(node => node.members ?? [])
+          .map(member => member.id),
+      );
+    // every folded id is visible after the tap: one ferret, one ferret with 20 more, and a pack
+    const visible = (inputs: readonly SankeyInput[]): number => {
+      const ids = foldedIds(inputs);
+      const next = revealMore(inputs, all, ids, new Set(), new Set());
+      const shown = buildSankeyTree(inputs, all, next.open, next.toggled);
+      const seen = new Set(shown.map(each => each.id.slice(each.id.lastIndexOf('/') + 1)));
+      expect(ids.size).toBeGreaterThan(0);
+      return [...ids].filter(id => seen.has(id)).length - ids.size;
+    };
+    expect(visible(input)).toBe(0);
     const pack: SankeyInput[] = [
       { ferret: 'a', name: 'milo', rows },
       { ferret: 'b', name: 'tess', rows: rows.map(each => ({ ...each, ms: 1 })) },
     ];
-    const both = revealMore(pack, all, 3, new Set(), new Set());
-    const list = buildSankeyTree(pack, all, both.open, both.toggled);
-    expect(list.filter(each => each.column === 3 && each.fewer !== true).length).toBe(40);
-    // a column with nothing folded changes nothing
-    expect(revealMore(input, all, 1, new Set(), new Set()).open.size).toBe(0);
+    expect(visible(pack)).toBe(0);
+    // thin programs under 3% the list does not fold, in a pack of ferrets of different sizes
+    const thin: SankeyInput[] = [2.2, 1.3, 0.55, 0.3].map((k, at) => ({
+      ferret: `f${String(at)}`,
+      name: `n${String(at)}`,
+      rows: [
+        row({ kind: 'ci', waiting: true, command: 'ci', target: 'gh', ms: Math.round(42 * k * MIN) }),
+        row({ kind: 'build', command: 'test', target: 'bun', ms: Math.round(17 * k * MIN) }),
+        row({ kind: 'build', command: 'lint', target: 'biome', ms: Math.round(2 * k * MIN) }),
+        row({ kind: 'command', tool: 'Read', ms: Math.round(3 * k * MIN) }),
+        row({ kind: 'command', tool: 'Edit', ms: Math.round(4 * k * MIN) }),
+        row({ kind: 'command', command: 'git', target: 'git', ms: Math.round(5 * k * MIN) }),
+        row({ kind: 'model', ms: Math.round(30 * k * MIN) }),
+      ],
+    }));
+    expect(visible(thin)).toBe(0);
+    // nothing folded: nothing is opened
+    expect(revealMore(input, all, new Set(), new Set(), new Set()).open.size).toBe(0);
   });
 
   it('says what it covers: the whole time, or only what was read so far, and how many ferrets of a pack are shown', () => {
@@ -743,12 +819,12 @@ describe('the words on the picture', () => {
       new Set(['/k:build/w:build:c:test']),
     );
     expect(rows.filter(each => each.floor === true).map(each => each.name)).toEqual(['Tests', 'bun']);
-    // an "Other names" cell stands for one kind AND one waiting state: a named cell of the other waiting state is exact
+    // a type or a program adds up both waiting states, so an "Other names" cell makes the names of its KIND a floor, whichever state they were in
     const mixed = one([
       row({ kind: 'build', command: 'test', target: 'bun', ms: MIN, waiting: true }),
       row({ kind: 'build', other: true, ms: MIN }),
     ]);
-    expect(col(mixed, 2).find(node => node.name === 'Tests')?.floor).toBeUndefined();
+    expect(col(mixed, 2).find(node => node.name === 'Tests')?.floor).toBe(true);
     // a node is a floor once any cell in it is
     const either = one([
       row({ kind: 'build', command: 'test', target: 'bun', ms: MIN, waiting: true }),

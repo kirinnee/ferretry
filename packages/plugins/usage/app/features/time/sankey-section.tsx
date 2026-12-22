@@ -111,7 +111,13 @@ function Body({
         onListShown={setListShown}
         onShowInList={node => {
           // the list opens with what the "N more" node folds visible: its parents in full, and every row above them open
-          const next = revealMore(inputs, left, node.column, openParents, toggled);
+          const next = revealMore(
+            inputs,
+            left,
+            new Set((node.members ?? []).map(member => member.id)),
+            openParents,
+            toggled,
+          );
           setOpenParents(next.open);
           setToggled(next.toggled);
           setListShown(true);

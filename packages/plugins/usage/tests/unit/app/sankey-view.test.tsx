@@ -391,7 +391,7 @@ describe('the sankey view', () => {
     await view.unmount();
   });
 
-  it('follows only what is still in the picture: a pick that a filter takes away lights nothing and fades nothing, and focus goes to the nearest node', async () => {
+  it('follows only what is still in the picture: a pick that a filter takes away lights nothing and fades nothing, and nothing is moved', async () => {
     widthOf(1000);
     function Filtering() {
       const [left, setLeft] = useState<Filters>(startFilters());
@@ -430,8 +430,8 @@ describe('the sankey view', () => {
     expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toBe(
       'Tap or focus a node or a flow to follow it.',
     );
-    // focus is on something that exists
-    expect((document.activeElement as HTMLElement | null)?.closest('[data-node]')).not.toBeNull();
+    // the focus is not moved to any node: nothing was picked
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-node]') ?? null).toBeNull();
     await view.unmount();
   });
 

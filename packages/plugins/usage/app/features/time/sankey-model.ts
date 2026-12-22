@@ -56,7 +56,12 @@ export interface SankeyNode {
   /** Set on a type or a program of a kind that has an "Other names" cell: the names beyond the 200 largest were poured into it, so this is AT LEAST its time. */
   readonly floor?: true;
   /** On a "N more" node: what is folded into it, largest first. */
-  readonly members?: readonly { readonly name: string; readonly ms: number; readonly floor?: true }[];
+  readonly members?: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly ms: number;
+    readonly floor?: true;
+  }[];
 }
 
 export interface SankeyLink {
@@ -71,6 +76,8 @@ export interface SankeyCell {
   readonly ms: number;
   /** The program (never a tool, never "Other names") the cell ended in, even when it is folded into a "N more" node. */
   readonly program?: string;
+  /** The kind of work of the cell, kept when its kind is folded into a "N more" node. */
+  readonly kind?: TimeKind;
   /** The cell is an "Other names" cell: names that were poured together, so it can hold a program bigger than any named one. */
   readonly other?: true;
 }
@@ -173,8 +180,11 @@ const stepsOf = (
     )
     .slice(single ? 1 : 0);
 
-/** An "Other names" cell stands for one kind AND one waiting state: the named cells of the same two are floors. */
-const floorKey = (row: Pick<TimeBreakdownRow, 'kind' | 'waiting'>): string => `${row.kind}:${String(row.waiting)}`;
+/**
+ * What an "Other names" cell makes a floor: its KIND (as the flame chart's `kindsWithOther`). A type or a program adds up both waiting
+ * states, so the names of the kind are a floor whichever state the poured names were in.
+ */
+const floorKey = (row: Pick<TimeBreakdownRow, 'kind'>): string => row.kind;
 
 /** The (kind, waiting) pairs that have an "Other names" cell among the cells that are counted: what is named beside them is a floor. */
 const floorKeysOf = (inputs: readonly SankeyInput[], left: Filters): ReadonlySet<string> =>
@@ -219,17 +229,20 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
   const shift = single ? 1 : 0;
   const nodes = new Map<string, Draft>();
   const links = new Map<string, { from: string; to: string; ms: number }>();
-  const raw = new Map<string, { path: string[]; ms: number; program: string | undefined; other: boolean }>();
+  const raw = new Map<
+    string,
+    { path: string[]; ms: number; program: string | undefined; other: boolean; kind: TimeKind }
+  >();
   const names = new Map<string, string>();
   const out = new Map<string, number>();
   let total = 0;
   const outFloors = new Set<string>();
+  // the diagram adds the ferrets up, so a kind that has an "Other names" cell in ANY ferret makes its names a floor (the list asks per ferret)
+  const floorKeys = floorKeysOf(inputs, left);
   let idleCounted = false;
   for (const input of inputs) {
     const ferret = { id: `f:${input.ferret ?? 'self'}`, name: input.name };
     names.set(ferret.id, input.name);
-    // a floor belongs to the ferret that has the "Other names" cell: another ferret's exact names stay exact
-    const floorKeys = floorKeysOf([input], left);
     for (const row of input.rows) {
       if (isLeftOut(left, row)) {
         if (row.ms > 0) {
@@ -249,8 +262,14 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
         finish !== undefined && finish.id.startsWith('p:') && finish.tool !== true && finish.name !== 'Other names'
           ? finish.name
           : undefined;
-      const key = `${path.map(step => step.id).join('>')}|${program ?? ''}|${row.other === true ? 'o' : ''}`;
-      const cell = raw.get(key) ?? { path: path.map(step => step.id), ms: 0, program, other: row.other === true };
+      const key = `${path.map(step => step.id).join('>')}|${program ?? ''}|${row.other === true ? 'o' : ''}|${row.kind}`;
+      const cell = raw.get(key) ?? {
+        path: path.map(step => step.id),
+        ms: 0,
+        program,
+        other: row.other === true,
+        kind: row.kind,
+      };
       cell.ms += row.ms;
       raw.set(key, cell);
       path.forEach((step, index) => {
@@ -329,6 +348,7 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
         waiting: false,
         ...(rest.some(draft => draft.floor) ? { floor: true as const } : {}),
         members: rest.map(draft => ({
+          id: draft.id,
           name: draft.name,
           ms: draft.ms,
           ...(draft.floor ? { floor: true as const } : {}),
@@ -389,9 +409,10 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
   const cells = new Map<string, SankeyCell>();
   for (const cell of raw.values()) {
     const path = cell.path.map(idOf).filter(id => !dropped.has(id));
-    const key = `${path.join('>')}|${cell.program ?? ''}|${cell.other ? 'o' : ''}`;
+    const key = `${path.join('>')}|${cell.program ?? ''}|${cell.other ? 'o' : ''}|${cell.kind}`;
     cells.set(key, {
       path,
+      kind: cell.kind,
       ms: (cells.get(key)?.ms ?? 0) + cell.ms,
       ...(cell.program === undefined ? {} : { program: cell.program }),
       ...(cell.other ? { other: true as const } : {}),
@@ -565,7 +586,7 @@ export function buildSankeyTree(
 export function revealMore(
   inputs: readonly SankeyInput[],
   left: Filters,
-  column: number,
+  folded: ReadonlySet<string>,
   open: ReadonlySet<string>,
   toggled: ReadonlySet<string>,
 ): { readonly open: ReadonlySet<string>; readonly toggled: ReadonlySet<string> } {
@@ -574,7 +595,9 @@ export function revealMore(
   const nextOpen = new Set(open);
   const nextToggled = new Set(toggled);
   for (const row of rows) {
-    if (row.more === undefined || row.column !== column) continue;
+    // a row whose own step is one of the folded nodes: its parent is opened in full
+    if (row.more !== undefined || row.fewer === true || !folded.has(row.id.slice(row.id.lastIndexOf('/') + 1)))
+      continue;
     nextOpen.add(row.parent);
     // the parent and every row above it must be open: the biggest root starts open, every other row starts closed
     const parts = row.parent.split('/').slice(1);
@@ -899,7 +922,7 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
   // a ferret's share of a floor is a floor too: the names beyond the largest were poured into "Other names"
   if (node.byFerret !== undefined && node.column > 0)
     parts.push(
-      node.byFerret.length === 1
+      node.byFerret.length === 1 && node.floor !== true
         ? `Only ${(node.byFerret[0] as { name: string }).name}.`
         : `${listOf(node.byFerret.map(each => ({ ...each, ...(node.floor === true ? { floor: true as const } : {}) })))}.`,
     );
@@ -924,9 +947,9 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
     const programs = new Map<string, number>();
     let others = 0;
     // a picked type: names poured into "Other names" never pass through the type's node, so all of its KIND's "Other names" may hold it
-    const kindId = node.column === 2 && node.kind !== undefined ? `k:${node.kind}` : undefined;
+    const ofKind = node.column === 2 && node.kind !== undefined ? node.kind : undefined;
     for (const cell of graph.cells) {
-      if (cell.other === true && (cell.path.includes(node.id) || (kindId !== undefined && cell.path.includes(kindId))))
+      if (cell.other === true && (cell.path.includes(node.id) || (ofKind !== undefined && cell.kind === ofKind)))
         others += cell.ms;
       if (!cell.path.includes(node.id) || cell.program === undefined) continue;
       programs.set(cell.program, (programs.get(cell.program) ?? 0) + cell.ms);
@@ -945,24 +968,34 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
   return parts.join(' ');
 }
 
-/** The node a flow really comes from: an invisible place is passed back, to the kind the flow began at. */
-const originOf = (graph: SankeyGraph, id: string): string => {
+/** The node a flow really comes from: an invisible place is passed back, to the kind the flow began at; none when several kinds come in. */
+const originOf = (graph: SankeyGraph, id: string): string | undefined => {
   const nodes = new Map(graph.columns.flat().map(each => [each.id, each]));
   let at = id;
   while (nodes.get(at)?.through === true) {
-    const into = graph.links.find(link => link.to === at);
-    if (into === undefined) break;
-    at = into.from;
+    const into = graph.links.filter(link => link.to === at);
+    if (into.length !== 1) return undefined;
+    at = (into[0] as SankeyLink).from;
   }
   return at;
 };
+
+/** What a node is called in a sentence: a "N more" node says what it holds. */
+const spoken = (node: SankeyNode | undefined): string =>
+  node === undefined
+    ? ''
+    : node.more === undefined
+      ? node.name
+      : `${String(node.more)} more ${COLUMN_NOUNS[node.column]}`;
 
 /** One flow in words. A flow that skips a column has its name on its whole length; into a floor it says "at least". */
 export function linkSentence(graph: SankeyGraph, link: SankeyLink): string {
   const nodes = new Map(graph.columns.flat().map(each => [each.id, each]));
   const to = nodes.get(link.to)?.through === true ? (onwardOf(graph, link.to)[0] as string) : link.to;
   const from = originOf(graph, link.from);
-  return `${nodes.get(from)?.name ?? ''} to ${nodes.get(to)?.name ?? ''}: ${atLeast(nodes.get(to) ?? {})}${duration(link.ms)}, ${String(percentOf(link.ms, graph.total))}%.`;
+  // a flow that gathers several kinds is named after none of them
+  const said = from === undefined ? spoken(nodes.get(to)) : `${spoken(nodes.get(from))} to ${spoken(nodes.get(to))}`;
+  return `${said}: ${atLeast(nodes.get(to) ?? {})}${duration(link.ms)}, ${String(percentOf(link.ms, graph.total))}%.`;
 }
 
 /** What is picked, in words; nothing when it is not in the picture any more. */

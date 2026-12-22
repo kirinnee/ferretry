@@ -103,7 +103,7 @@ already sends reach the screen: no command line, no path, no message text.
   says its short word ("CI", "Sleep", "You"); something under half a second is "under 1 s", never "0 s". Failures are counted in In order only.
 - **Sankey** (its own section, closed to start): [ferrets,] kind of work, type of command, program or tool. Widths are time, from
   `breakdown`. Over one ferret there is no ferret column. A flow with no type to say (CI, git, Edit) passes an invisible place in the type column
-  and is one unbroken band. At most 8 nodes a column, the rest one "N more" that opens and can be closed again. Over a Pack the widths add up to
+  and is one unbroken band. At most 8 nodes a column, the rest one "N more" node: a tap picks it, its sentence names what is in it, and its button "Show them in the list" opens the list with them visible (the list is per ferret). Over a Pack the widths add up to
   the time of ferrets side by side, longer than the clock, and the line over the picture says so, with what is left out. The biggest band is at
   least 150 px thick on a desktop (the picture grows up to 640 px before a band shrinks) and labels, not nodes, move apart. Where a kind has an
   "Other names" cell, the types and programs named beside it are "at least" (the same rule as the flame chart); the kind and the ferret stay exact.

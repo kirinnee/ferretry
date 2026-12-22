@@ -110,12 +110,15 @@ export function SankeyView({
   const phone = measured < PHONE_BELOW_PX;
   const [picked, setPicked] = useState<Picked | undefined>(undefined);
   const [point, setPoint] = useState<Picked | undefined>(undefined);
-  // "Show them in the list" opens the list; the focus goes to its first row once it is there
-  const [focusList, setFocusList] = useState(0);
+  // "Show them in the list" opens the list; the focus goes to the first of those rows once they are there
+  const [focusRows, setFocusRows] = useState<ReadonlySet<string> | undefined>(undefined);
   useEffect(() => {
-    if (focusList === 0) return;
-    (host.current?.querySelector('[data-sankey-list] button') as HTMLElement | null)?.focus();
-  }, [focusList]);
+    if (focusRows === undefined) return;
+    const rows = [...(host.current?.querySelectorAll('[data-sankey-list] li') ?? [])];
+    const first = rows.find(row => focusRows.has(row.getAttribute('data-step') ?? ''));
+    (first?.querySelector('.fy-sk-row') as HTMLElement | null)?.focus();
+    setFocusRows(undefined);
+  }, [focusRows]);
   const down = phone;
   const flow = down ? FLOW_PHONE : measured;
   const crowded = Math.max(0, ...graph.columns.map(column => column.length));
@@ -197,31 +200,11 @@ export function SankeyView({
   const livePicked = exists(picked);
   const livePoint = exists(point);
   const on = livePoint ?? livePicked;
-  // where the pick was, so focus can go to the nearest thing that still exists when it is gone
-  const lastAt = useRef<{ column: number; b: number } | undefined>(undefined);
+  // a pick that is gone lights nothing and moves nothing: it is only forgotten
   useEffect(() => {
-    if (livePicked !== undefined && 'node' in livePicked) {
-      const placed = layout.byId.get(livePicked.node);
-      if (placed !== undefined) lastAt.current = { column: placed.node.column, b: placed.b };
-    }
-    if (picked !== undefined && livePicked === undefined) {
-      setPicked(undefined);
-      const from = lastAt.current;
-      const active = document.activeElement;
-      if (from !== undefined && (active === null || active === document.body)) {
-        const near = layout.nodes
-          .filter(each => each.node.through !== true)
-          .sort(
-            (a, b) =>
-              Math.abs(a.node.column - from.column) - Math.abs(b.node.column - from.column) ||
-              Math.abs(a.b - from.b) - Math.abs(b.b - from.b),
-          )[0];
-        if (near !== undefined)
-          (host.current?.querySelector(`[data-node="${near.node.id}"]`) as HTMLElement | null)?.focus();
-      }
-    }
+    if (picked !== undefined && livePicked === undefined) setPicked(undefined);
     if (point !== undefined && livePoint === undefined) setPoint(undefined);
-  }, [picked, point, livePicked, livePoint, layout]);
+  }, [picked, point, livePicked, livePoint]);
   const trace = useMemo(() => (on === undefined ? undefined : traceOf(graph, on)), [graph, on]);
   const sentence = on === undefined ? undefined : pickSentence(graph, on);
   const chosen: SankeyLook = look ?? (phone ? 'list' : 'diagram');
@@ -419,7 +402,7 @@ export function SankeyView({
                     data-sankey-show-list=""
                     onClick={() => {
                       onShowInList(pickedMore);
-                      setFocusList(count => count + 1);
+                      setFocusRows(new Set((pickedMore.members ?? []).map(member => member.id)));
                     }}
                     type="button"
                   >
@@ -586,6 +569,7 @@ function SankeyTree({
         return (
           <li
             data-depth={row.depth}
+            data-step={row.id.slice(row.id.lastIndexOf('/') + 1)}
             data-waiting={row.waiting ? '' : undefined}
             key={row.id}
             style={{ ['--depth' as string]: row.depth }}
@@ -620,7 +604,7 @@ function SankeyTree({
                 </span>
               </button>
             ) : (
-              <span className="fy-sk-row">
+              <span className="fy-sk-row" tabIndex={-1}>
                 <span className="fy-sk-name">
                   <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: rowTone(row) }} />
                   {row.name}
