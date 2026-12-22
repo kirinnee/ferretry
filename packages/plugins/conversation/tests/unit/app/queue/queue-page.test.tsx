@@ -256,7 +256,12 @@ describe('QueuePageView', () => {
     const log: string[] = [];
     const row = () => mounted!.root.findByProps({ 'data-queue-row': 'u1' });
     const groups = [
-      group([queued('u1', 'unconfirmed'), queued('u22', 'unconfirmed', { deliveredAs: 'u1' }), queued('q1', 'queued')]),
+      group([
+        queued('u1', 'unconfirmed'),
+        queued('lead', 'unconfirmed', { deliveredAs: 'lead' }),
+        queued('member', 'unconfirmed', { deliveredAs: 'lead' }),
+        queued('q1', 'queued'),
+      ]),
     ];
     mounted = view({
       groups,
@@ -266,8 +271,8 @@ describe('QueuePageView', () => {
       'Not sure it arrived · the agent has not shown it',
     );
     expect(text(row())).not.toContain('yped');
-    // A member of a combined turn has no send of its own to repeat, and a waiting message needs none.
-    for (const other of ['u22', 'q1'])
+    // Repeating one member of a combined turn, the first included, would repeat them all; a waiting message needs none.
+    for (const other of ['lead', 'member', 'q1'])
       expect(buttons(mounted.root.findByProps({ 'data-queue-row': other }), 'Send again')).toHaveLength(0);
 
     run(() => buttons(row(), 'Send again')[0]?.props.onClick());

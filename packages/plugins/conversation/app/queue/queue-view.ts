@@ -84,9 +84,8 @@ export const queueRowOf = (daemonId: string, ferretId: string, ferret: string, m
     origin: originOf(message),
     ...(message.holdUntil === undefined ? {} : { holdUntil: message.holdUntil }),
     editable: message.state === 'queued',
-    ...(message.state === 'unconfirmed' && (message.deliveredAs ?? message.id) === message.id
-      ? { resendable: true as const }
-      : {}),
+    // Every member of a combined turn names it, the first one too: its send is the whole turn, so repeating it repeats them all.
+    ...(message.state === 'unconfirmed' && message.deliveredAs === undefined ? { resendable: true as const } : {}),
     ...(message.waitReason === undefined ? {} : { waitReason: message.waitReason }),
     ...(sender === undefined ? {} : { sender }),
   };
