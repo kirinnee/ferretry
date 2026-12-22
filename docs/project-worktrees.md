@@ -117,7 +117,7 @@ A worktree is removable only when **all** of these hold:
 Refused, whatever the reason: detached worktrees, a branch with no PR or an open or closed one, a PR state that could
 not be read (GitHub unreachable, budget used up), and a worktree that changed while it was being checked.
 
-**One-by-one or in bulk.** `POST /v1/tidy/worktrees/:project/remove` and `…/clean-merged` take only the rows a person
+**In bulk.** `POST /v1/tidy/worktrees/:project/clean-merged` takes only the rows a person
 reviewed, each bound to its identity (record, branch ref, checkout, HEAD). Each is re-checked and removed or skipped
 with its reason; the answer lists both. Nothing is removed that the review did not name. Tidy never sends the
 override confirmations (`discard changes`, `accept unpushed`), so dirty or unpushed work cannot be lost through it.

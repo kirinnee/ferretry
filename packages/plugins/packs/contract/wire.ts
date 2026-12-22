@@ -10,7 +10,7 @@
  * - `POST /v1/pack/recommend` — the routing prompt and the models usable on this machine NOW.
  * - `fy new` is Ferrets' verb; {@link PackNewOutcome} stays only so the app can read the `fy new` answers a transcript
  *   already holds.
- * - `GET /v1/ferrets/:ferretId/result` — what a finished helper reported.
+ * - `PacksApi.result` — the internal read of what a finished helper reported.
  * - `PATCH /v1/ferrets/:ferretId/pack` — one ferret's own switch.
  *
  * Data only: model ids, labels and limits — never a credential.
@@ -438,8 +438,6 @@ export const PackNewOutcomeSchema = z.discriminatedUnion('outcome', [
     note: NonEmpty.optional(),
     /** The helper's board task, when its start made or took one. */
     task: PackChildCardSchema.optional(),
-    /** What `task` was called in an answer a transcript holds from before the rename (`oldSpelling`); read, never written. */
-    card: PackChildCardSchema.optional(),
   }),
   z.strictObject({
     outcome: z.literal('refused'),
@@ -451,7 +449,7 @@ export type PackNewOutcome = z.infer<typeof PackNewOutcomeSchema>;
 
 // ── Result and the per-ferret switch ────────────────────────────────────────────────────────────
 
-/** `GET /v1/ferrets/:ferretId/result`: what a finished ferret reported with `signal done`; `finished` is a stopped ferret. */
+/** `PacksApi.result`: what a finished ferret reported with `signal done`; `finished` is a stopped ferret. */
 export const FerretResultSchema = z.strictObject({
   id: NonEmpty,
   state: FerretStateSchema,

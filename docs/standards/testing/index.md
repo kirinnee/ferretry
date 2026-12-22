@@ -141,7 +141,8 @@ lcov + text reports under `coverage/<tier>/`.
 the unit config ignores `src/adapters/**`, the integration config ignores `src/lib/**`, and
 every config ignores `bin/**` and `tests/**`. A domain line exercised through an adapter test still does not satisfy
 the unit ledger, and an adapter cannot borrow coverage from the domain. A line uncovered in its tier's ledger still
-fails that ledger, even when another blocking tier runs it. These checks have not changed.
+fails that ledger, even when another blocking tier runs it. These checks have not changed. An adapter's cases live in
+the integration tier only; never copy them to unit.
 
 **CI runs the unit and integration tiers in test groups, judged per file.** `config/test-groups.json`
 splits each tier into shares that run as isolated parallel processes in one job (`./scripts/ci/test.sh <unit|int> <group>`); each test

@@ -4,14 +4,14 @@
  */
 import { useOptionalRouter } from '@ferretry/app';
 import { Loading, useNow } from '@ferretry/app/ui';
-import type { ListClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { FILTER_WORDS, FILTERS } from './model.ts';
 import { currentAddress, readScope, withScope } from './list-url.ts';
 import { ProjectBlock } from './project-block.tsx';
 import { useStoredOverview } from './use-stored-overview.ts';
 
 export interface ProjectPullsProps {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   readonly project: string;
   readonly onNavigate: (to: string) => void;

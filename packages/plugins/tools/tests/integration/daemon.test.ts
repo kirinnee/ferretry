@@ -151,11 +151,7 @@ describe('a daemon with tools', () => {
       skillFiles: 2,
       installs: 2,
     });
-    expect((await call(host, 'GET', '/v1/tools/sign-ins')).json.rows[0]).toMatchObject({
-      kind: 'tool',
-      name: 'aws · personal',
-      state: 'needed',
-    });
+    expect(listed.json.installs[0]).toMatchObject({ label: 'aws · personal', signIn: 'needed' });
 
     expect((await call(host, 'POST', '/v1/tools/use', { tool: 'aws', install: 'work' })).status).toBe(200);
     expect(await readFile(join(home, 'config/tool-installs', `${PROJECT.id}.yaml`), 'utf8')).toMatch(/default: work/u);

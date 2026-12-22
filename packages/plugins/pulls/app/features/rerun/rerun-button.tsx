@@ -7,7 +7,7 @@ import { Button, useHeldLoading } from '@ferretry/app/ui';
 import { Check, RotateCw, TriangleAlert } from 'lucide-react';
 import type { CiRun } from '../../../contract/wire.ts';
 import type { CiScope } from '../ci-run/ci-api.ts';
-import type { RerunClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import {
   BUTTON_WORDS,
   canRerun,
@@ -21,7 +21,7 @@ import {
 import { shownPhase, useOnline, useRerun } from './use-rerun.ts';
 
 export interface RerunButtonProps {
-  readonly client: RerunClient;
+  readonly client: PullsClient;
   readonly scope: CiScope;
   readonly run: CiRun;
   /** A re-run went out (or may have): look at the run again soon, until the new attempt shows. */

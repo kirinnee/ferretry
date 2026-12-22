@@ -10,7 +10,7 @@ import manifest from '../../../manifest.ts';
 
 interface Daemon {
   document: WritingDocument;
-  readonly calls: { route: string; body?: unknown }[];
+  readonly calls: { route: string; body?: unknown; quiet?: boolean; signal?: AbortSignal }[];
   /** A message to throw from the next PUT (the file moved, a refusal). */
   failPut?: string;
   failGet?: string;
@@ -23,8 +23,8 @@ interface Daemon {
 function daemon(over: Partial<WritingDocument> = {}): { state: Daemon; client: PluginClient } {
   const state: Daemon = { document: fakeWritingDocument(over), calls: [] };
   const client = {
-    call: async (route: string, init?: { body?: unknown }) => {
-      state.calls.push({ route, ...(init?.body === undefined ? {} : { body: init.body }) });
+    call: async (route: string, init?: { body?: unknown; quiet?: boolean; signal?: AbortSignal }) => {
+      state.calls.push({ route, ...init });
       if (route === 'GET /v1/writing') {
         if (state.failGet !== undefined) throw new Error(state.failGet);
         if (state.failNextGet !== undefined) {
@@ -81,12 +81,25 @@ async function open(client: PluginClient) {
 
 describe('Settings › Writing', () => {
   test('shows the prompt in effect and says it is the built-in one', async () => {
-    const { client } = daemon({ text: 'Built-in words.' });
+    const { state, client } = daemon({ text: 'Built-in words.' });
     const { view, editor } = await open(client);
     await waitFor(() => editor.value === 'Built-in words.', 'the prompt to load');
+    expect(state.calls[0]).toEqual({ route: 'GET /v1/writing', signal: expect.any(AbortSignal) });
     expect(textOf(view.container)).toContain('built-in prompt');
     expect(textOf(view.container)).toContain('Durian Markdown');
     expect((button(view.container, 'Use the built-in prompt') as HTMLButtonElement).disabled).toBe(true);
+    await view.unmount();
+  });
+
+  test("switching machines starts the editor from that machine's prompt", async () => {
+    const first = daemon({ text: "First machine's prompt." });
+    const next = daemon({ text: "Next machine's prompt." });
+    const { view, editor } = await open(first.client);
+    await waitFor(() => editor.value === "First machine's prompt.", 'the first prompt');
+    await type(editor, 'A draft for the first machine.');
+    await view.render(<WritingSettings connection={{ key: 'next', client: next.client }} />);
+    await waitFor(() => editor.value === "Next machine's prompt.", 'the next prompt');
+    expect(editor.value).not.toContain('first machine');
     await view.unmount();
   });
 

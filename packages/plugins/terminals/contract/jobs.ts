@@ -241,3 +241,10 @@ export const JobDetachAllViewSchema = z.strictObject({ detached: NonNegativeInte
  * reading for the CLI, the Processes view and the move gate.
  */
 export { claudeTaskId } from '@ferretry/std';
+
+/** `DELETE …/job-attachments/:attachmentId`: the attachment is gone. */
+export const JobAttachmentRemovedSchema = z.strictObject({ ok: z.literal(true) });
+
+/** `POST …/job-attachments/detach`: every attachment of the ferret, or of one job when `jobId` names it. */
+export const JobDetachRequestSchema = z.object({ jobId: JobKeySchema.optional() });
+export type JobDetachRequest = z.infer<typeof JobDetachRequestSchema>;

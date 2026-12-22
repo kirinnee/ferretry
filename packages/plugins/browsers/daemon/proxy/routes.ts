@@ -1,11 +1,6 @@
 import { claimOwnerOnly, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
-import { jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
-import {
-  type BrowserStateView,
-  BrowserProxyTestRequestSchema,
-  type LoopbackFirewallStateSchema,
-} from '../../contract/index.ts';
-import { parseBody } from '../pages/body.ts';
+import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
+import { type BrowserStateView, BrowsersEndpoints, type LoopbackFirewallStateSchema } from '../../contract/index.ts';
 import type { BrowserProxyTester } from './proxy-test.ts';
 import type { z } from 'zod';
 
@@ -28,17 +23,19 @@ export interface BrowserProxySubsystem {
  * act, there is no restore, and a test that then fails has used the proof up.
  */
 export function proxyRoutes(subsystem: BrowserProxySubsystem) {
-  return {
-    'GET /v1/browser/state': (async () => {
-      const firewall = await subsystem.firewall?.().catch(() => undefined);
-      return jsonResponse(firewall === undefined ? subsystem.state() : { ...subsystem.state(), firewall });
-    }) satisfies RouteHandler,
-    'POST /v1/browser/proxy/test': (async call => {
-      const request = await parseBody(call.request, BrowserProxyTestRequestSchema);
-      const refused = claimOwnerOnly(call, 'test the browser proxy', STEP_UP_ACTS.testBrowserProxy);
-      if (refused !== undefined) return refused;
-      const result = await subsystem.tester.test(request);
-      return jsonResponse(result);
-    }) satisfies RouteHandler,
-  } as const;
+  const { state, proxyTest } = BrowsersEndpoints;
+  return serveEndpoints(
+    { state, proxyTest },
+    {
+      state: async () => {
+        const firewall = await subsystem.firewall?.().catch(() => undefined);
+        return firewall === undefined ? subsystem.state() : { ...subsystem.state(), firewall };
+      },
+      proxyTest: async ({ call, body }) => {
+        const refused = claimOwnerOnly(call, 'test the browser proxy', STEP_UP_ACTS.testBrowserProxy);
+        if (refused !== undefined) return rawAnswer(refused);
+        return await subsystem.tester.test(body);
+      },
+    },
+  );
 }

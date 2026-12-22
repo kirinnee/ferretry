@@ -233,7 +233,7 @@ describe('the reading verbs', () => {
     expect(out.join('')).toContain('fy-render');
   });
 
-  test('render guide answers for the task type, and still for the card name an older agent types', async () => {
+  test('render guide answers for the task and board types', async () => {
     const { verbs, out } = harness();
     expect(await run(verbs['render guide'], [])).toBe(0);
     expect(out.join('')).toContain('fy render guide task');
@@ -244,9 +244,6 @@ describe('the reading verbs', () => {
     expect(task).toContain('`task` and `board` point at tasks on the board');
     out.length = 0;
     expect(await run(verbs['render guide'], ['board'])).toBe(0);
-    expect(out.join('')).toBe(task);
-    out.length = 0;
-    expect(await run(verbs['render guide'], ['card'])).toBe(0);
     expect(out.join('')).toBe(task);
   });
 

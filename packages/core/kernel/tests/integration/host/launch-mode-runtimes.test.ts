@@ -27,11 +27,11 @@ import { daemonImplementations } from '../../../src/generated/plugins.ts';
 import { diskFolders, type TestHost, testHost } from '../../../testing/index.ts';
 
 /**
- * THE OWNER'S CASE THROUGH THE REAL DAEMON (PR 2346): a machine whose one runtime is an OLD document that still says
- * `agent: false`, plus logins with no runtime of their own. The REAL Ferrets, Runtimes and Claude Code halves, as the
+ * THE OWNER'S CASE THROUGH THE REAL DAEMON (PR 2346): a machine with one configured runtime
+ * plus logins with no runtime of their own. The REAL Ferrets, Runtimes and Claude Code halves, as the
  * generated registry builds them, derive the roster and start a ferret by the route the New ferret page POSTs to:
  *
- *  - the old runtime is listed (nothing about an old `agent` field hides it) beside one derived per READY login, and a login
+ *  - the configured runtime is listed beside one derived per READY login, and a login
  *    that needs sign-in yields none;
  *  - Create in `auto` mode reaches the runner exactly once, with the pane told `FY_SESSION_MODE=auto`;
  *  - an `interactive` launch is told `interactive` EVEN when a launch part carries `FY_SESSION_MODE=auto`, so nothing a
@@ -157,9 +157,9 @@ async function boot(runner: RecordingRunner): Promise<TestHost> {
       runnerPlugin(runner),
       modePartPlugin(),
     ],
-    // The owner's one runtime: an OLD file that still carries `agent: false` (read, the field dropped, nothing migrated).
+    // The owner's one configured runtime.
     config: {
-      runtimes: { 'claude-default': { login: 'claude-you', profile: 'plain', agent: false } },
+      runtimes: { 'claude-default': { login: 'claude-you', profile: 'plain' } },
       profiles: { plain: { contents: [] } },
     },
     gate: new StandInAdmission(() => ownerStanding()),
@@ -205,7 +205,7 @@ const start = async (h: TestHost, mode: 'auto' | 'interactive') => {
   });
 };
 
-test('the daemon derives the roster: the old agent:false runtime and one per ready login, none for a login that needs sign-in', async () => {
+test('the daemon derives the roster: the configured runtime and one per ready login, none for a login that needs sign-in', async () => {
   const runner = new RecordingRunner();
   const h = await boot(runner);
   try {
@@ -217,7 +217,7 @@ test('the daemon derives the roster: the old agent:false runtime and one per rea
   }
 });
 
-test('Create in auto mode on the old agent:false runtime reaches the runner exactly once, told FY_SESSION_MODE=auto', async () => {
+test('Create in auto mode on the configured runtime reaches the runner exactly once, told FY_SESSION_MODE=auto', async () => {
   const runner = new RecordingRunner();
   const h = await boot(runner);
   try {

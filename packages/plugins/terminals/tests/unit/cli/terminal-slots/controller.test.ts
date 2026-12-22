@@ -1,3 +1,5 @@
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../../../../contract/index.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { CloseFinishedTerminalsResponse, TerminalHoldersView } from '../../../../contract/index.ts';
@@ -22,7 +24,7 @@ const CLOSED: CloseFinishedTerminalsResponse = {
 function harness(reply: unknown) {
   const { calls, client } = recordingClient(() => reply);
   const io = capturedIo();
-  return { calls, io, sut: new TerminalSlotsController(client, io) };
+  return { calls, io, sut: new TerminalSlotsController(endpointsClient(TerminalsEndpoints, client), io) };
 }
 
 const lines = (printed: readonly string[]): string[] => printed.join('').trimEnd().split('\n');

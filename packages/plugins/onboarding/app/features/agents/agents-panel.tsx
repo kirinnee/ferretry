@@ -1,10 +1,9 @@
 /** The `onboarding.step` panel of the "Which AI tools" page, made for one machine's client (drawn by the setup flow). */
-import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import { ToolInstallProgressSchema, ToolInstallResultSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { useScanAhead, readSetupScanAhead } from '../setup-flow/machine-scan.ts';
-import { z } from 'zod';
-import { HarnessViewSchema } from '../../../contract/index.ts';
+import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { type Harness, type Provider, PresetCatalogSchema, hostToolsOf, providersOf } from './agents-model.ts';
 import { AgentsPage, type InstallTarget } from './agents-page.tsx';
 import { installFailureSentence } from './install-failure.ts';
@@ -17,9 +16,7 @@ const readProviders =
 
 /** The harnesses the registry lists (`GET /v1/onboarding` `harnesses`), each with its install fact when the daemon has it, read quietly. */
 const readHarnesses = (client: PluginClient) => async (): Promise<readonly Harness[]> =>
-  z
-    .object({ harnesses: z.array(HarnessViewSchema).optional() })
-    .parse(await client.call('GET /v1/onboarding', { quiet: true })).harnesses ?? [];
+  (await endpointsClient(OnboardingEndpoints, client).view({ quiet: true })).harnesses ?? [];
 
 /**
  * Installs the ticked tools through the machine's ONE install route (`POST /v1/runtimes/machine/tools/install`), naming the command each

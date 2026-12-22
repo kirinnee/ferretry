@@ -2,17 +2,16 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   type AccountIndexDocument,
+  AccountIndexDocumentSchema,
   accountIndexProblems,
-  kindPartsOf,
-  upgradedKind,
 } from '../../../contract/routes/index.ts';
 import { AccountDirectory, AccountVault, LoginStoreLock, maskRoleOf } from './lib.ts';
 import { CLOCK, FakeSecretCipher, MemoryLoginIndex, MemorySecretDocuments } from './support.ts';
 
 /**
  * KINDS OF ACCOUNT (W3-1): each kind stores and reads back; a sealed field is only ever said to exist, in the list and
- * everywhere else; a recovery code is crossed off when typed and never typed twice; the one-time upgrade gives every
- * existing account a kind, drops nothing and runs once.
+ * everywhere else; a recovery code is crossed off when typed and never typed twice; changing a kind keeps all
+ * existing fields sealed and preserves the account.
  */
 
 const PRIVATE = 'tok-private-value-9f3a';
@@ -152,6 +151,7 @@ describe('a sealed field is only said to exist', () => {
         A: {
           key: `L${'1'.padStart(24, '0')}`,
           label: 'A',
+          kind: 'login',
           seals: {},
           createdAt: 'x',
           updatedAt: 'x',
@@ -226,100 +226,48 @@ describe('recovery codes', () => {
   });
 });
 
-describe('the one-time kinds upgrade', () => {
-  /** An index as the store wrote it before kinds existed: no `kind` anywhere. */
-  async function legacy() {
+describe('stored account kinds', () => {
+  it('should write a kind for every new account and refuse a stored record that has none', async () => {
+    const w = world();
+    await w.directory.putAccount('GITHUB', { label: 'GitHub', username: 'me' });
+    should(w.index.accounts.accounts.GITHUB?.kind).equal('login');
+    const { kind: _kind, ...withoutKind } = w.index.accounts.accounts.GITHUB!;
+    should(
+      AccountIndexDocumentSchema.safeParse({
+        ...w.index.accounts,
+        accounts: { GITHUB: withoutKind },
+      }).success,
+    ).equal(false);
+  });
+
+  it('should change only the kind, drop nothing, and leave a sealed field sealed', async () => {
     const w = world();
     await w.directory.putAccount('GITHUB', { label: 'GitHub', username: 'me', password: 'github-password-1' });
     await w.directory.addSignIn('GITHUB', { place: { kind: 'site', domains: ['github.com'], match: ['github.com'] } });
-    await w.directory.putAccount('TOKEN', { label: 'A token', password: 'a-lone-token-value' });
+    await w.directory.putAccount('TOKEN', { label: 'A token', password: 'a-lone-token-value', kind: 'api-key' });
     await w.directory.putAccount('EMPTY', { label: 'Empty' });
     await w.directory.putAccount('KEPT', { label: 'Kept', kind: 'secure-note' });
-    const stripped: AccountIndexDocument = {
-      ...w.index.accounts,
-      accounts: Object.fromEntries(
-        Object.entries(w.index.accounts.accounts).map(([handle, account]) => {
-          const { kind, ...rest } = account;
-          return [handle, handle === 'KEPT' ? { ...rest, kind } : rest];
-        }),
-      ),
-    };
-    w.index.document = stripped;
-    return w;
-  }
-  const marker = () => {
-    const state = { done: false, marks: 0 };
-    return {
-      state,
-      port: {
-        done: async () => state.done,
-        mark: async () => {
-          state.done = true;
-          state.marks += 1;
-        },
-      },
-    };
-  };
-
-  it('should read an account with no kind written down as a login', async () => {
-    const w = await legacy();
-    should((await w.directory.list()).accounts.find(account => account.id === 'GITHUB')?.kind).equal('login');
-  });
-
-  it('should give every account a kind, drop nothing, and leave a sealed field sealed', async () => {
-    const w = await legacy();
     const before = JSON.stringify(await w.sealed.read());
-    const m = marker();
-    await w.directory.upgradeKinds(m.port);
+    await w.directory.putAccount('GITHUB', { kind: 'api-key' });
     const kinds = Object.fromEntries((await w.directory.list()).accounts.map(account => [account.id, account.kind]));
-    // A token and nothing else is an API key; a login with a username and a sign-in, or an empty one, is a login;
-    // an account that already has a kind keeps it.
-    should(kinds).eql({ GITHUB: 'login', TOKEN: 'api-key', EMPTY: 'login', KEPT: 'secure-note' });
+    should(kinds).eql({ GITHUB: 'api-key', TOKEN: 'api-key', EMPTY: 'login', KEPT: 'secure-note' });
     const github = (await w.directory.list()).accounts.find(account => account.id === 'GITHUB');
     should(github?.username).equal('me');
     should(github?.fields.password).equal(true);
     should(github?.signIns).have.length(1);
     should(JSON.stringify(await w.sealed.read())).equal(before);
-    should(m.state.done).equal(true);
   });
 
-  it('should run once: a second boot finds the marker and writes nothing', async () => {
-    const w = await legacy();
-    const m = marker();
-    await w.directory.upgradeKinds(m.port);
-    const written = w.index.document;
-    await w.directory.putAccount('LATER', { label: 'Later', kind: 'authenticator' });
-    const after = w.index.document;
-    await w.directory.upgradeKinds(m.port);
-    should(w.index.document).equal(after);
-    should(m.state.marks).equal(1);
-    should(written).not.equal(after);
-  });
-
-  it('should change nothing a second time even with no marker, and set none when the write fails', async () => {
-    const w = await legacy();
-    await w.directory.upgradeKinds(marker().port);
-    const once = JSON.stringify(w.index.document);
-    await w.directory.upgradeKinds(marker().port);
-    should(JSON.stringify(w.index.document)).equal(once);
-
-    const failing = await legacy();
-    const m = marker();
-    failing.index.write = async () => {
+  it('should leave the stored account and its sealed fields unchanged when a kind write fails', async () => {
+    const w = world();
+    await w.directory.putAccount('GITHUB', { label: 'GitHub', password: 'github-password-1' });
+    const before = JSON.stringify(w.index.document);
+    const sealed = JSON.stringify(await w.sealed.read());
+    w.index.write = async () => {
       throw new Error('disk full');
     };
-    await failing.directory.upgradeKinds(m.port).catch(() => undefined);
-    should(m.state.done).equal(false);
-  });
-
-  it('should name the kind an old account holds, from the account alone', () => {
-    const base = { seals: {}, hasSignIns: false } as const;
-    should(upgradedKind({ ...base, seals: { password: 'L_PASSWORD_00000000' } })).equal('api-key');
-    should(upgradedKind({ ...base, seals: { password: 'x' }, username: 'me' })).equal('login');
-    should(upgradedKind({ ...base, seals: { password: 'x' }, hasSignIns: true })).equal('login');
-    should(upgradedKind({ ...base, seals: { password: 'x' }, factors: [{}] })).equal('login');
-    should(upgradedKind(base)).equal('login');
-    should(upgradedKind({ ...base, kind: 'secure-note' })).equal('secure-note');
-    should(kindPartsOf({}).kind).equal('login');
+    await should(w.directory.putAccount('GITHUB', { kind: 'api-key' })).be.rejectedWith('disk full');
+    should(JSON.stringify(w.index.document)).equal(before);
+    should(JSON.stringify(await w.sealed.read())).equal(sealed);
   });
 });

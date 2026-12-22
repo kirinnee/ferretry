@@ -83,7 +83,6 @@ export const WardenInvestigationConfigSchema = z.strictObject({ effort: z.enum([
 export const WardenReviveConfigSchema = z.strictObject({
   enabled: z.boolean(),
   windowMinutes: Positive,
-  cooldownMinutes: Positive,
   waveSize: z.number().int().min(1).max(3),
   waveGapSeconds: z.number().int().min(10),
   breakerMinutes: Positive,
@@ -91,7 +90,6 @@ export const WardenReviveConfigSchema = z.strictObject({
 export const DEFAULT_WARDEN_REVIVE = {
   enabled: true,
   windowMinutes: 15,
-  cooldownMinutes: 30,
   waveSize: 3,
   waveGapSeconds: 10,
   breakerMinutes: 30,
@@ -416,8 +414,6 @@ export const WardenFlagSchema = z.strictObject({
   subject: z.string().min(1).optional(),
   /** The board task an orphaned-task flag is about. */
   task: z.strictObject({ id: z.string().min(1) }).optional(),
-  /** The key this flag carried one release ago; read, never written (`task` is the one the daemon sends). */
-  card: z.strictObject({ id: z.string().min(1) }).optional(),
 });
 export type WardenFlag = z.infer<typeof WardenFlagSchema>;
 

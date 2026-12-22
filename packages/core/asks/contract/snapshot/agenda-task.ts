@@ -54,9 +54,6 @@ import { plainLabel } from './plain-label.ts';
 export const YES_LABEL = 'Yes';
 export const NO_LABEL = 'No';
 
-/** Where Yes and No sit, left to right, on every surface: No ←, Yes →. */
-export const YES_NO_ORDER: readonly [typeof NO_LABEL, typeof YES_LABEL] = [NO_LABEL, YES_LABEL];
-
 /** Whether these labels are exactly Yes and No, in either order and case. */
 const isYesNoPair = (labels: readonly string[]): boolean => {
   if (labels.length !== 2) return false;
@@ -88,36 +85,6 @@ const DEFAULT_ANSWER_LABELS: Readonly<Record<Exclude<AgendaAnswerEffect, 'choose
 /** The one answer a to-do offers: the owner did the steps. */
 const MARK_DONE_LABEL = 'Mark as done';
 
-/**
- * The words each effect was given by default before (and the to-do's and info's own words): an item stored with
- * one of them still reads as worded by default, so its answer is never mistaken for one its ferret wrote.
- */
-const OTHER_DEFAULT_LABELS: Readonly<Partial<Record<AgendaAnswerEffect, readonly string[]>>> = {
-  approve: ['Allow'],
-  good: ['Looks good'],
-  clarify: ['Needs changes'],
-  done: ['Got it', MARK_DONE_LABEL],
-};
-
-/** Whether an answer carries its effect's default words (now or before), rather than its ferret's own. */
-export const isDefaultAnswerLabel = (does: AgendaAnswerEffect, label: string): boolean => {
-  if (does === 'choose') return false;
-  const wanted = label.trim().toLowerCase();
-  return [DEFAULT_ANSWER_LABELS[does], ...(OTHER_DEFAULT_LABELS[does] ?? [])].some(
-    word => word.toLowerCase() === wanted,
-  );
-};
-
-/**
- * The fixed answer EVERY task a ferret raised carries besides its own (at most three): talk it through
- * before answering. It never takes one of the three direction slots — the app gives it its own button (docs/agenda.md, "Discuss").
- */
-export const DISCUSS_LABEL = 'Discuss';
-
-/** Whether the owner can ask to discuss an item: only one a ferret raised has a ferret to talk to. */
-export const agendaCanDiscuss = (item: { readonly raisedBy: 'human' | 'agent' | 'daemon' }): boolean =>
-  item.raisedBy === 'agent';
-
 /** Whether an open item is in discussion: still being talked through in chat, not yet surfaced to the owner's queue. */
 export const agendaInDiscussion = (item: {
   readonly waitingOn?: 'ferret' | undefined;
@@ -126,9 +93,6 @@ export const agendaInDiscussion = (item: {
 
 /** The label `info`'s one answer carries: it resolves the item, acknowledged. */
 export const GOT_IT_LABEL = 'Got it';
-
-/** The chip of a task waiting for the owner to try the work (a gate in a verify lane): it is a choice, but it asks for a test. */
-export const TEST_KIND_LABEL = 'Test';
 
 /** The order the answer bar lays answers out in: the same order the swipes point. */
 const ANSWER_DIRECTIONS: readonly AgendaDirection[] = ['left', 'up', 'right'];
@@ -167,26 +131,6 @@ export const kindOfAsk = (ask: AgendaAsk | undefined): AgendaKind => {
 /** The task's kind: the one it was raised with, else the one its ask means. */
 export const agendaTaskKind = (item: Pick<AgendaTaskSource, 'kind' | 'ask'>): AgendaKind =>
   item.kind ?? kindOfAsk(item.ask);
-
-/**
- * The chip each kind wears, in plain words for what the OWNER does with the task (docs/agenda.md, "The kind chip").
- * The one map every surface reads — the task's pill, the Inbox chip, the header and the row's meta line.
- */
-export const AGENDA_KIND_LABELS: Readonly<Record<AgendaKind, string>> = {
-  reply: 'Question',
-  choice: 'Decision',
-  yesno: 'Decision',
-  task: 'To do',
-  permission: 'Approve',
-  info: 'FYI',
-  review: 'Review',
-  form: 'Fill in',
-  input: 'Type in',
-};
-
-/** The chip word of an item or a request: the kind's plain word. */
-export const agendaKindLabel = (item: Pick<AgendaTaskSource, 'kind' | 'ask'>): string =>
-  AGENDA_KIND_LABELS[agendaTaskKind(item)];
 
 /** The ask each kind is raised with; `choice` and `yesno` need their options, `info` asks nothing. */
 export const askForKind = (kind: AgendaKind, options: readonly AgendaAskOption[] = []): AgendaAsk | undefined => {
@@ -510,17 +454,3 @@ export const agendaTurn = (item: {
       : item.waitingOn === 'ferret'
         ? 'ferret'
         : 'owner';
-
-/** What a task's history reason and the agenda line both begin with when the daemon closes a task with nothing to try. */
-export const NOTHING_TO_TRY_PREFIX = 'Nothing to try: ';
-
-const NOTHING_TO_TRY_LINE = /^&[A-Z]+[1-9][0-9]*: Nothing to try: \S.*$/u;
-
-/**
- * The plain line the daemon writes on an agenda item that carried a task it just closed with nothing to try
- * (`&F12: Nothing to try: its PRs change only docs and tests`), as an ordinary `updated` activity entry's note. An app
- * shows this note as it is, in place of the generic "<ferret> updated it"; `undefined` for any other note, which stays
- * the generic line. It asks nothing, and writing it never wakes the item.
- */
-export const nothingToTryLine = (note: string | undefined): string | undefined =>
-  note !== undefined && NOTHING_TO_TRY_LINE.test(note) ? note : undefined;
