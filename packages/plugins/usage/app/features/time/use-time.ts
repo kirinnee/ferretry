@@ -6,7 +6,8 @@ import { fetchTime, type TimeWindowQuery } from './time-api.ts';
 
 export type TimeRead =
   | { readonly kind: 'loading'; readonly previous: TimeAnalysis | undefined }
-  | { readonly kind: 'ready'; readonly analysis: TimeAnalysis }
+  /** `since` is when this page was last read, set only when a later read failed and this page is the last good one. */
+  | { readonly kind: 'ready'; readonly analysis: TimeAnalysis; readonly since?: number }
   | { readonly kind: 'refused'; readonly why: string; readonly busy: boolean };
 
 /** Why a read failed, in a sentence a person can act on. A daemon that is busy says so and is asked again. */
@@ -32,9 +33,16 @@ const WINDOW_SETTLE_MS = 350;
  * The whole timeline of one ferret. It reads when the ferret changes, when it is shown and on `reload`, and again while it is
  * shown. While a read is under way the last answer stays on screen, and one that fails once keeps the page it had.
  */
-export function useTimeAnalysis(client: UsageClient, ferret: string, shown: boolean) {
+export function useTimeAnalysis(
+  client: UsageClient,
+  ferret: string,
+  shown: boolean,
+  pollMs: number | undefined = undefined,
+) {
   const [read, setRead] = useState<TimeRead>({ kind: 'loading', previous: undefined });
-  const latest = useRef<{ readonly ferret: string; readonly analysis: TimeAnalysis } | undefined>(undefined);
+  const latest = useRef<
+    { readonly ferret: string; readonly analysis: TimeAnalysis; readonly readAt: number } | undefined
+  >(undefined);
   const [round, setRound] = useState(0);
   // Which round the last read was made for: "Try again" starts a new one, and the effect below is re-run by it.
   const readRound = useRef(0);
@@ -46,21 +54,24 @@ export function useTimeAnalysis(client: UsageClient, ferret: string, shown: bool
     let timer: ReturnType<typeof setTimeout> | undefined;
     setRead({ kind: 'loading', previous: latest.current?.ferret === ferret ? latest.current.analysis : undefined });
     const load = (): void => {
-      let next = LIVE_POLL_MS;
+      let next = pollMs ?? LIVE_POLL_MS;
       fetchTime(client, ferret, undefined, controller.signal)
         .then(
           analysis => {
             if (controller.signal.aborted) return;
-            latest.current = { ferret, analysis };
-            next = analysis.live ? LIVE_POLL_MS : IDLE_POLL_MS;
+            latest.current = { ferret, analysis, readAt: Date.now() };
+            next = pollMs ?? (analysis.live ? LIVE_POLL_MS : IDLE_POLL_MS);
             setRead({ kind: 'ready', analysis });
           },
           (error: unknown) => {
             if (controller.signal.aborted) return;
             const refusal = timeRefusal(error);
-            // A busy daemon is asked again; the page it had stays up meanwhile.
-            if (refusal.busy && latest.current?.ferret === ferret) return;
-            setRead({ kind: 'refused', ...refusal });
+            const page = latest.current?.ferret === ferret ? latest.current : undefined;
+            // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
+            if (refusal.busy && page !== undefined) return;
+            // One failed read keeps the last good page and says since when it is old. The error page is for a ferret never read.
+            if (page !== undefined) setRead({ kind: 'ready', analysis: page.analysis, since: page.readAt });
+            else setRead({ kind: 'refused', ...refusal });
           },
         )
         .finally(() => {
@@ -72,7 +83,7 @@ export function useTimeAnalysis(client: UsageClient, ferret: string, shown: bool
       controller.abort();
       clearTimeout(timer);
     };
-  }, [client, ferret, round, visible]);
+  }, [client, ferret, round, visible, pollMs]);
   const reload = useCallback(() => setRound(previous => previous + 1), []);
   return { read, reload };
 }

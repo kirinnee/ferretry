@@ -52,10 +52,19 @@ function stateSentence(analysis: TimeAnalysis): string | undefined {
   return undefined;
 }
 
-export function TimePanel({ client, subject }: { readonly client: UsageClient; readonly subject: string | undefined }) {
+export function TimePanel({
+  client,
+  subject,
+  pollMs,
+}: {
+  readonly client: UsageClient;
+  readonly subject: string | undefined;
+  /** How often a ferret is read again; a suite shortens it. */
+  readonly pollMs?: number;
+}) {
   const ferret = subject ?? '';
   const { ref, shown } = useContextPanelVisible(ferret);
-  const { read, reload } = useTimeAnalysis(client, ferret, shown);
+  const { read, reload } = useTimeAnalysis(client, ferret, shown, pollMs);
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const { zone } = useInsightsTimeZone();
   const [unit, setUnit] = useState<TimeUnit>('time');
@@ -129,6 +138,11 @@ export function TimePanel({ client, subject }: { readonly client: UsageClient; r
           value={unit}
         />
         {busy && analysis !== undefined ? <span className="tm-mut">reading…</span> : null}
+        {read.kind === 'ready' && read.since !== undefined ? (
+          <span className="tm-mut" data-time-stale="">
+            Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+          </span>
+        ) : null}
       </div>
       {read.kind === 'refused' ? (
         <div className="tm-refused" role="alert">
@@ -185,7 +199,12 @@ export function TimePanel({ client, subject }: { readonly client: UsageClient; r
             {unit === 'time' ? (
               <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />
             ) : (
-              <DearestTurns clock={offset => clockAt(offset)} onShow={showTurn} turns={dearestTurns(analysis, 10)} />
+              <>
+                <DearestTurns clock={offset => clockAt(offset)} onShow={showTurn} turns={dearestTurns(analysis, 10)} />
+                {analysis.turnsTotal > analysis.turns.length ? (
+                  <p className="tm-cap">From the newest {analysis.turns.length} turns.</p>
+                ) : null}
+              </>
             )}
           </Section>
         </>

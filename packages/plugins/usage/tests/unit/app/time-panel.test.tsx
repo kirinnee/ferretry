@@ -111,6 +111,34 @@ describe('usage#0 Time page (ferret.side)', () => {
     }
   });
 
+  it('keeps the last good page when a later read fails, and says since when; the error page is for a ferret never read', async () => {
+    let calls = 0;
+    const client = fakeClient({
+      [ROUTE]: () => {
+        calls += 1;
+        if (calls > 1) throw new DaemonCallError(500, 'broken', 'the daemon could not read it');
+        return timeAnalysis();
+      },
+    });
+    const view = await mount(<TimePanel client={client} pollMs={30} subject={FERRET} />);
+    await pause(150);
+    expect(calls).toBeGreaterThan(1);
+    expect(text(view.container)).toContain('went on builds');
+    expect(view.container.querySelector('[data-time-stale]')?.textContent).toMatch(
+      /^Not updated since \d{1,2}:\d{2} [AP]M$/,
+    );
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('says the dearest turns come from the newest ones when the daemon cut the list', async () => {
+    const base = timeAnalysis();
+    const { view } = await open(() => ({ ...base, turnsTotal: 300 }));
+    await click(view.container, '[data-segment="cost"]');
+    expect(text(view.container)).toContain('From the newest 4 turns.');
+    await view.unmount();
+  });
+
   it('has a sentence for every state: reading, partial, unreadable, no events yet and refused', async () => {
     const reading = await mount(
       <TimePanel client={fakeClient({ [ROUTE]: () => new Promise(() => undefined) })} subject={FERRET} />,
