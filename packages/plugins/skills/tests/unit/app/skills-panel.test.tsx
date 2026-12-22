@@ -44,7 +44,7 @@ describe('DOM tests: the Skills panel of a ferret', () => {
       '2 active in this ferret · Claude · inserts /name · account claude-default',
     );
     expect(pageText()).toContain('Not active: the skill of the same name in This account wins');
-    expect(calls[0]?.init).toEqual({ params: { ferretId: 'f1' } });
+    expect(calls[0]?.init).toEqual({ params: { ferretId: 'f1' }, signal: expect.any(AbortSignal) });
   });
 
   it('uses the Codex spelling for a Codex ferret', async () => {
@@ -123,6 +123,7 @@ describe('DOM tests: the Skills panel of a ferret', () => {
     expect(pageText()).toContain('Review it');
     expect(calls.at(-1)?.init).toEqual({
       query: { path: '/home/me/.claude/skills/review/SKILL.md', ferretId: 'f1' },
+      signal: expect.any(AbortSignal),
     });
   });
 

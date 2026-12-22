@@ -345,13 +345,6 @@ describe('fy-render task and board blocks', () => {
     should(block.type).equal('task');
   });
 
-  test('should still read a block an older message spelled card, as the task block it became', () => {
-    const block = embedOf('type: card', 'alt: The lane move', '---', '&F12');
-    should(block.embed).eql({ kind: 'card', id: 'F12' });
-    should(block.type).equal('task');
-    should(block.source).containEql('type: card');
-  });
-
   test('should read a board block as a list, or as a parent', () => {
     should(embedOf('type: board', 'alt: Open work', '---', '&F1 &F2').embed).eql({ kind: 'cards', ids: ['F1', 'F2'] });
     should(embedOf('type: board', 'alt: Open work', '---', 'parent: &F9').embed).eql({

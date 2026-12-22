@@ -5,10 +5,13 @@
  * What a manifest declares it consumes: the providers of its `needs` and `uses`, the offerers of the hooks it takes,
  * the registrar of every ask source and reference prefix it renders, every taker of an `input.targets` kind it
  * drives, and the owners of the routes its app actions call. A route a half
- * calls (`client.call('GET /v1/x')`, a literal) must be its own or one of those packages'. `fetch`, `WebSocket`,
+ * calls (`client.call('GET /v1/x')`, a literal) must be its own or one of those packages'. A call through an endpoint
+ * table (`endpointsClient(NotesEndpoints, client)`) names no route, so the table is judged instead: a contract lists only
+ * its own package's routes, and reaching another package's table takes that import. `fetch`, `WebSocket`,
  * `EventSource` and `XMLHttpRequest` in a client half bypass the generated client and its hash guard.
  */
 import { type Check, type Finding, memberPath, parseFile, runMain, walk } from '../gen/lib/check.ts';
+import { endpointTables } from '../gen/lib/endpoints.ts';
 import { consumedBy } from '../gen/lib/hashes.ts';
 import { areaOf } from '../gen/lib/imports.ts';
 import { sourceFiles } from '../gen/lib/workspace.ts';
@@ -78,6 +81,14 @@ export const check: Check = {
           });
         else allowed.add(owner);
       }
+      for (const { table, rows } of await endpointTables(s.pkg))
+        for (const [name, key] of rows)
+          if (routeOwner.get(key) !== s.id)
+            findings.push({
+              check,
+              where: s.id,
+              message: `${table}.${name} is ${key}, which is not a route of ${s.id}`,
+            });
       for (const edge of model.edges) {
         if (edge.fromPkg !== s.pkg || (edge.fromArea !== 'app' && edge.fromArea !== 'cli')) continue;
         const to = edge.toPkg?.id;

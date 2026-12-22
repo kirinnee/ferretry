@@ -542,7 +542,7 @@ between them are byte-identical**. A reader that saw revision 7 refuses a signed
 
 Exactly one registry's revision rises for a rename, a description, an add (new or existing), a withdrawal or a relist. A new version raises the revision of **every registry that lists the item live** (one write carries all of them, whichever route published it), and leaves a registry that withdrew the item alone. Making a registry the default changes no manifest, so no revision rises.
 
-A registry serves the versions from the one it joined at (or was relisted at) onward: the entry's optional `sinceVersion` (absent means 1, so registries made before 3c-2 serve every version) is set to the item's current version when an existing item is added or relisted, and `frozenItem` refuses any older version as `item_unknown`, so **a registry never serves a version below its `sinceVersion`**. Publishing a new version leaves `sinceVersion` alone. `sinceVersion` is a floor, not a ceiling: when an item is added or relisted while newer versions already exist (the current version was rolled back), the entry also stores `joinedAtMax`, the newest version that existed then, because the person who added it reviewed `sinceVersion` and was never shown the ones between. **A registry may serve its `sinceVersion`, its current version, and any version after `joinedAtMax`; never one in between.** `joinedAtMax` is absent (no gap) unless a newer version existed, so entries from before 3d-2 carry none; see the declared gap below. A live entry's `sinceVersion` can never be newer than the item's current version: the document is refused as damaged if it is. Only the current version is exported. The first call on a 3d-2 daemon raises the file to **`schemaVersion: 3`** (same shape, nothing else changes) and keeps the old file as `registries.v2.json`, so a 3c-1 or 3d-1 daemon, which only reads versions it knows, refuses it (`store_damaged`) and never writes. A downgrade needs the file restored: stop the daemon, `mv registries.v2.json registries.json` ([Going back from version 3](#upgrading-from-version-2)). Without that, a 3d-1 build would have read the file, ignored `joinedAtMax` and retirement, and written entries back without them.
+A registry serves the versions from the one it joined at (or was relisted at) onward: the entry's optional `sinceVersion` (absent means 1, so registries made before 3c-2 serve every version) is set to the item's current version when an existing item is added or relisted, and `frozenItem` refuses any older version as `item_unknown`, so **a registry never serves a version below its `sinceVersion`**. Publishing a new version leaves `sinceVersion` alone. `sinceVersion` is a floor, not a ceiling: when an item is added or relisted while newer versions already exist (the current version was rolled back), the entry also stores `joinedAtMax`, the newest version that existed then, because the person who added it reviewed `sinceVersion` and was never shown the ones between. **A registry may serve its `sinceVersion`, its current version, and any version after `joinedAtMax`; never one in between.** `joinedAtMax` is absent (no gap) unless a newer version existed, so entries from before 3d-2 carry none; see the declared gap below. A live entry's `sinceVersion` can never be newer than the item's current version: the document is refused as damaged if it is. Only the current version is exported.
 
 The publisher name the manifest carries is **stored with the registry** when it is made (the machine's
 name then: the owner's, set with `fy daemon name`, else the host name) and signed from the store at every export, so renaming the machine does not change the bytes
@@ -708,13 +708,6 @@ as `retirement`.
 verified with, and a manifest older than the revision of that registry the app has already seen is refused, so a stale or
 replayed list cannot install an older version.
 
-**Declared gap.** An entry written before 3d-2 has a `sinceVersion` but no `joinedAtMax`, and the 2→3 upgrade does not
-invent one. That is safe because the window needs a rollback, no released build could roll an item back, and so such an
-entry never sat below a newer version. The one way to open it is to run a 3d-1 build on a file that a 3d-2 build had
-already rolled back (3d-1 would add entries without `joinedAtMax`). The version 3 file stops that: a 3d-1 build refuses
-it (`store_damaged`) and never writes. It happens only if the owner restores `registries.v2.json` over a file that holds a
-rollback, which the downgrade note above warns against.
-
 ### One item in many registries, and the default (registries 3c-2)
 
 An item is kept once and can be listed in any number of registries. `POST /items` with `{itemId, version}` lists an item
@@ -852,7 +845,7 @@ every route above except the two reads. Governed remote callers also need a pass
 
 Under `<FY_HOME>/state/registry/`, directory `0700`, files `0600`, written atomically:
 
-- `registries.json` (**schema version 3**): one shared **item table** and the registries that list its items.
+- `registries.json` (**schema version 1**): one shared **item table** and the registries that list its items.
   An item holds its kind, name, source and a line per version. A registry holds its own settings, its
   `revision` and an ordered list of `entries` (`itemId`, `addedAt`, `withdrawnAt` once withdrawn). A
   version carries two digests:
@@ -868,13 +861,11 @@ Under `<FY_HOME>/state/registry/`, directory `0700`, files `0600`, written atomi
 
 - `blobs/<hex>.json`: one frozen item version each, **content-addressed**: the name is the SHA-256 of the
   file's text, so a file that holds other text is replaced with the right text on the next write (see the gap
-  below). Version 2 stores the **shared copy**, named by the hex of its `contentDigest` (no `sha256:` prefix
+  below). It stores the **shared copy**, named by the hex of its `contentDigest` (no `sha256:` prefix
   in the file name), once per version. Reading it for a
   registry sets the three placeholder fields back (a pure step), and **every read checks both**: the
   shared copy against its `contentDigest`, and the re-identified item against that registry's
   `bindings[registryId].digest`. A blob is written before the document that lists it.
-- `registries.v1.json`: the version 1 file as it was, kept by the upgrade (see below). Nothing reads it.
-- `registries.v2.json`: the version 2 file as it was, kept by the 2→3 upgrade (see below). Nothing reads it.
 
 Mutations are serialised, so two requests never interleave a read-modify-write. A new version of an item
 raises the `revision` of **every** registry that lists it live, in one document write; a registry where it
@@ -882,59 +873,6 @@ is withdrawn is not raised, but still gets a binding so it can be listed again l
 
 Deleting a registry removes it and its bindings and **keeps the items and versions** it listed (and their
 shared copies); the route still answers as before. Nothing yet removes an item no registry lists.
-
-#### Upgrading from version 1
-
-A version 1 `registries.json` listed items inside each registry, with one blob per registry version. The
-first call that finds one upgrades it, **inside the write queue**, so two first calls upgrade once. The
-steps run in this order and each is safe to run again:
-
-1. Read every version 1 blob and **verify it against the digest the file lists**. Any blob that is
-   missing, not JSON, not an item, not the item the file says it is, or that no longer hashes to its
-   digest stops the upgrade with `store_damaged` naming `blobs/<hex>.json`. **Nothing is written.** The
-   next call tries again; restore the file, or install the previous Ferretry version.
-2. Write the shared copies (`blobs/<hex of contentDigest>.json`, no `sha256:` prefix).
-3. Write `registries.v1.json` with the exact text of the old file.
-4. Write the version 2 `registries.json`.
-
-A crash between any two steps leaves the version 1 file in place, and the next call repeats the upgrade
-to the same bytes. The upgrade is pure and deterministic: a version 2 file is left alone. It changes
-**nothing a member or an installer can see**: the signed manifests, the per-registry items, their digests
-and the revisions are byte-identical before and after, and the next export equals the one before.
-The version 1 per-registry blobs stay on disk.
-
-**One thing does change: a preview held across the upgrade is stale.** A version 1 `contentDigest` kept the
-registry's real id; a version 2 one is registry-independent (the shared copy carries placeholder ids). A
-preview taken before the upgrade and sent back after it is therefore answered `409 changed_since_preview`;
-take a new preview and send that. Nothing is published by the refusal.
-
-**Going back.** A previous daemon only reads `schemaVersion: 1`; it refuses the version 2 file and never
-writes to it (`store_damaged`). To go back: stop the daemon, move `registries.v1.json` over `registries.json`
-(`mv registries.v1.json registries.json`), then start the previous version. **Caveat:** everything changed
-since the upgrade is lost, and revision numbers may be **reused**, which an installer that saw the newer
-revision refuses ([the revision rule](#the-revision-rule)). The refusal's advice to "move the file
-aside" is the wrong way back: the previous daemon then starts with no registries, and the next upgrade
-would write a new `registries.v1.json` over the backup.
-
-**If the version 2 file was already moved aside** and the previous daemon has run since, stop the daemon
-first. Copy `registries.v1.json` somewhere safe if it is the backup you want to keep. Then either put the
-moved-aside file back as `registries.json` (it is a whole, valid version 2 file, so the newer daemon reads
-it as it was, with every shared copy still in `blobs/`), or, to go back to version 1, move your saved
-`registries.v1.json` over `registries.json` as above. Anything the previous daemon published in between is in
-the file it wrote and is lost either way; keep that file too if you need it.
-
-#### Upgrading from version 2
-
-Version 3 has the same shape as version 2. It exists so that a build that does not know `joinedAtMax` or retirement
-cannot read the file and write it back without them. The first call that finds a version 2 file, inside the write
-queue, writes `registries.v2.json` with the exact text of the old file, then writes the version 3 `registries.json`. A
-crash between the two leaves the version 2 file in place and the next call repeats both to the same bytes. A version 3
-file is left alone.
-
-**Going back from version 3.** A 3c-1 or 3d-1 daemon refuses the version 3 file and never writes to it
-(`store_damaged`). To go back: stop the daemon, `mv registries.v2.json registries.json`, then start the previous version.
-Everything changed since the upgrade is lost and revision numbers may be reused, as for version 1. Copy
-`registries.v2.json` somewhere safe first if you want to keep it: a later upgrade writes a new one over it.
 
 ### Audit
 
@@ -2343,15 +2281,11 @@ What this does **not** protect against, said plainly (more in design §4.8):
   a folder replaced by a link in that instant is followed for that one read. The attacker must already be
   the same user on the publisher, and the content is shown in the preview and bound by its digest.
 - **A damaged shared copy is healed only when something writes it again.** A blob's name is the digest of its
-  text, so writing one replaces a file that holds other text (atomically, 0600). The upgrade and a new
-  version write the shared copies they need, so a damaged one is repaired then. A copy no write touches stays
+  text, so writing one replaces a file that holds other text (atomically, 0600). A new version writes the
+  shared copies it needs, so a damaged one is repaired then. A copy no write touches stays
   damaged until it is needed: every read checks it against its `contentDigest` and answers `store_damaged`,
   so nothing wrong is served. Restore the file from a backup in the meantime.
-- **One damaged version 1 blob stops the upgrade for every registry** (it fails closed rather than
-  upgrade some). Nothing is written, and the daemon keeps answering `store_damaged` for registries until
-  the file is restored or the previous version is installed.
-- **Going back loses changes and can reuse revisions** ([Storage](#upgrading-from-version-1)). Orphaned
-  items (a deleted registry's, or the old per-registry blobs) are kept; nothing collects them yet.
+- **Orphaned items are kept.** Nothing collects items left by a deleted registry yet.
 - **Retiring hides a version, it does not recall one.** A retired version stays in the store and in anything already
   installed from it, and a member who already holds its bytes keeps them. It stops being offered by the list and
   the item route. The owner's app shows retired versions (3d-4); nothing installs from the version list yet (3d-3).

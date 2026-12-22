@@ -10,7 +10,7 @@ import { Loading, RouteLink } from '@ferretry/app/ui';
 import { useEffect, useMemo } from 'react';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
-import type { ListClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { CI_ROW_WORDS } from './model.ts';
 import { CI_STATUS } from './pull-row.tsx';
 import { type ChecksReading, checksReading, pullsWithCi, redChecks } from './project-ci-model.ts';
@@ -18,7 +18,7 @@ import { projectPagePath } from '../../lib/paths.ts';
 import { useStoredOverview } from './use-stored-overview.ts';
 
 interface Props {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   readonly project: string;
 }

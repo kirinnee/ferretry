@@ -3,7 +3,7 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import should from 'should';
 import { RunnerSessionGit } from '../../../../../daemon/adapters/session/filesystem/index.ts';
-import { testDiffScratch } from '../../../../support/daemon/session-filesystem/index.ts';
+import { testDiffScratch } from '../../../../support/daemon/diff-scratch.ts';
 import { testGitRunner } from '../../../../support/daemon/host-io.ts';
 import { cleanupTempDirectories, setupGit, tempDirectory, tempRepository } from '../../support/repository.ts';
 

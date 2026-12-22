@@ -1,13 +1,9 @@
 import type { ConversationSource, FerretId, StagedConversation } from '@ferretry/core-ferrets/contract';
 import type { Instant, Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
-import type { z } from 'zod';
 import type {
   KeepRequest,
-  ForeignHistoryEntrySchema,
   KeepResult,
-  HistoryQuery,
-  LinkableConversation,
   LinkListing,
   LinkPreview,
   LinkQuery,
@@ -81,28 +77,6 @@ export interface LinkServiceNeeds {
    */
   readonly keepInSync?: () => boolean;
 }
-
-/** The most messages a foreign history entry shows. */
-const HISTORY_MESSAGES = 200;
-
-type ForeignHistoryEntry = z.infer<typeof ForeignHistoryEntrySchema>;
-type ForeignHistoryList = {
-  readonly entries: readonly ForeignHistoryEntry[];
-  readonly next?: string;
-  readonly skipped: number;
-  readonly skippedBy?: Readonly<Record<string, number>>;
-};
-type ForeignHistoryDetail = { readonly entry: ForeignHistoryEntry; readonly messages: LinkPreview['messages'] };
-
-/** A listed conversation as the read-only history names it. */
-const historyEntryOf = (row: LinkableConversation): ForeignHistoryEntry => ({
-  id: row.id,
-  harness: row.harness,
-  ...(row.name === undefined ? {} : { title: row.name }),
-  at: row.lastActivityAt,
-  turns: row.turns,
-  ...(row.turnsAtLeast === true ? { turnsAtLeast: true as const } : {}),
-});
 
 /** The words a search must all find (lower-case), or none. The index applies them, as the matcher always did. */
 const wordsOfQuery = (query: Pick<LinkQuery, 'q'>): readonly string[] =>
@@ -219,35 +193,6 @@ export class LinkService {
     } finally {
       if (!handedToStart) this.#staging.delete(key);
     }
-  }
-
-  /** The read-only foreign history (the harness conversations that predate Ferretry): the same index, never resumable. */
-  async history(query: HistoryQuery = {}): Promise<ForeignHistoryList> {
-    await this.needs.index.ready();
-    const answer = this.needs.index.query({
-      harness: query.harness,
-      words: wordsOfQuery(query),
-      limit: query.limit ?? LINK_PAGE_DEFAULT,
-      cursor: query.cursor,
-    });
-    return {
-      entries: answer.conversations.map(({ row }) => historyEntryOf(row)),
-      ...(answer.next === undefined ? {} : { next: answer.next }),
-      skipped: answer.skipped,
-      ...(answer.skipped > 0 ? { skippedBy: answer.skippedBy } : {}),
-    };
-  }
-
-  async historyEntry(id: string): Promise<ForeignHistoryDetail | undefined> {
-    await this.needs.index.ready();
-    const found = this.needs.index.get(undefined, id);
-    if (found === undefined) return undefined;
-    const preview = await this.needs.previewer.preview(found, HISTORY_MESSAGES);
-    if (preview === undefined) return undefined;
-    return {
-      entry: historyEntryOf(found.row),
-      messages: preview.messages,
-    };
   }
 
   async #kept(): Promise<ReadonlyMap<string, FerretId>> {

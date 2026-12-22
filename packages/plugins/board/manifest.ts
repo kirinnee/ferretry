@@ -45,7 +45,6 @@ import {
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
   TOPIC_SPLIT_AUDIT,
-  CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
@@ -436,16 +435,6 @@ export default definePlugin({
         guard: taskText,
         summary: 'Rewrite one task’s progress (now, doneSoFar, next).',
         input: TaskProgressToolInputSchema,
-      }),
-      // The old name of task_progress, on the same handler: an old instruction still works.
-      tool('card_progress', {
-        minimum: 'authenticated',
-        caller: 'any',
-        capability: fleetUse,
-        audit: { record: TASK_ACTED_AUDIT },
-        guard: taskText,
-        summary: 'old name of task_progress',
-        input: CardProgressToolInputSchema,
       }),
     ],
     cli: [

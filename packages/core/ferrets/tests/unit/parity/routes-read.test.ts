@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { HandoverFiles, WorktreesFile } from '../../../contract/index.ts';
+import { WorktreesFile } from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import { directory, FakeRootPinner, textFile, treeOf } from '../daemon/session/filesystem/support.ts';
-import { planIdFor, receiptAt, REQUEST_ID, transferPlan } from '../daemon/moves/handover/support.ts';
 import { as, host, record } from '../daemon/ferrets/route-fixture.ts';
 
 /**
@@ -107,47 +106,6 @@ describe('the pin board', () => {
     expect(own.json<{ pins: unknown[] }>().pins).toHaveLength(1);
     const missing = await h.request('GET', '/v1/ferrets/nobody/pins');
     expect(missing.status).toBe(404);
-    await h.stop();
-  });
-});
-
-describe('the handover receipt read', () => {
-  const receiptFor = (source: string, phase: 'requested' | 'completed' = 'requested') => {
-    const planId = planIdFor(source, REQUEST_ID);
-    const plan = transferPlan(planId);
-    return receiptAt(phase, {
-      sourceSessionId: source,
-      planId,
-      plan: { ...plan, source: { ...plan.source, sessionId: source } },
-    });
-  };
-
-  test('R-0154 GET /v1/ferrets/:ferretId/handover answers 404 while no handover was begun', async () => {
-    const h = await host([record('lead')]);
-    const answer = await h.request('GET', '/v1/ferrets/lead/handover');
-    expect(answer.status).toBe(404);
-    await h.stop();
-  });
-
-  test('R-0154 GET /v1/ferrets/:ferretId/handover reads the durable receipt at its phase, for a person and for the ferret', async () => {
-    const h = await host([record('lead'), record('other')]);
-    h.state('ferrets').plant(HandoverFiles, JSON.stringify({ format: 1, ...receiptFor('lead') }), 'lead');
-    const person = await h.request('GET', '/v1/ferrets/lead/handover');
-    expect(person.status).toBe(200);
-    expect(person.headers.get('cache-control')).toContain('no-store');
-    expect(person.json()).toMatchObject({
-      sourceSessionId: 'lead',
-      requestId: REQUEST_ID,
-      phase: 'requested',
-      replacementSessionId: 'replacement-1',
-    });
-    const own = await h.request('GET', '/v1/ferrets/lead/handover', as('lead'));
-    expect(own.status).toBe(200);
-    expect(own.json<{ phase: string }>().phase).toBe('requested');
-    // A ferret that is neither the source nor its parent is refused before the receipt is read.
-    const stranger = await h.request('GET', '/v1/ferrets/lead/handover', as('other'));
-    expect(stranger.status).toBe(403);
-    expect(stranger.body).not.toContain('replacement-1');
     await h.stop();
   });
 });
