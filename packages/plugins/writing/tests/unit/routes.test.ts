@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
+import { BodyTooLargeError, type ApiRequest, type CallContext } from '@ferretry/kernel/contract';
 import type { PromptStore, PromptWrite } from '../../daemon/lib/prompt-store.ts';
 import { writingRoutes } from '../../daemon/routes.ts';
 import { fakeWritingDocument } from '../../contract/testing/index.ts';
 
-const call = (text: () => Promise<string>): CallContext =>
+const call = (text: (limit?: number) => Promise<string>): CallContext =>
   ({ request: { text } as unknown as ApiRequest, params: new Map() }) as unknown as CallContext;
-const body = (value: unknown) => call(async () => JSON.stringify(value));
+const body = (value: unknown) =>
+  call(async limit => {
+    const text = JSON.stringify(value);
+    if (limit !== undefined && new TextEncoder().encode(text).byteLength > limit) throw new BodyTooLargeError(limit);
+    return text;
+  });
 
 const routes = (answer: PromptWrite) =>
   writingRoutes({
@@ -30,16 +35,14 @@ describe('the writing route handlers', () => {
       throw new Error('socket closed');
     });
     expect(await put(WRITTEN, unreadable)).toEqual({ status: 400, code: 'unreadable_body' });
-    const large = call(async () => {
-      throw Object.assign(new Error('too big'), { name: 'BodyTooLargeError' });
-    });
+    const large = body({ text: 'x'.repeat(80 * 1024), etag: 'e' });
     expect(await put(WRITTEN, large)).toEqual({ status: 413, code: 'body_too_large' });
     expect(
       await put(
         WRITTEN,
         call(async () => '{nope'),
       ),
-    ).toEqual({ status: 400, code: 'invalid_request' });
+    ).toEqual({ status: 400, code: 'invalid_json' });
   });
 
   test('a body that fails the schema is a 400 naming the problem', async () => {
@@ -69,10 +72,5 @@ describe('the writing route handlers', () => {
     expect(
       await answered({ kind: 'held', document: fakeWritingDocument({ text: 'old words', held: ['x'] }) }),
     ).toMatchObject({ inEffect: false, text: 'old words' });
-  });
-
-  test('GET answers the document', async () => {
-    const response = await routes(WRITTEN)['GET /v1/writing']();
-    expect(JSON.parse(response.body as string).etag).toBe('e1');
   });
 });

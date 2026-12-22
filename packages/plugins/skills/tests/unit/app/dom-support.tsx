@@ -1,11 +1,14 @@
 /** Shared DOM helpers for Skills' view tests: mount, settle, click, type. */
-import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { AppComponent } from '@ferretry/kernel/manifest';
 import type { FunctionComponent, ReactElement } from 'react';
 
 let open: Mounted | null = null;
 
 export const show = async (element: ReactElement): Promise<Mounted> => {
+  // `q` and `pageText` read the whole page, and a test file that ran before in this process may have left its screens up.
+  ensureDom();
+  document.body.replaceChildren();
   open = await mount(element);
   return open;
 };

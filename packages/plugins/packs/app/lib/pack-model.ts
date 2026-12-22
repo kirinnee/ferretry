@@ -98,7 +98,7 @@ export function prChip(pr: NonNullable<PackRow['pr']>): PrChip {
 }
 
 /** A node's task reference as the board writes it (`&F11924`), or `undefined`. */
-export const taskRef = (row: Member): string | undefined => (row.task ?? row.card)?.ref;
+export const taskRef = (row: Member): string | undefined => row.task?.ref;
 
 /** The model's short name for a tight card: provider prefixes and date stamps cut, the rest as written. */
 export const shortModel = (model: string): string =>

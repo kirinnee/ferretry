@@ -46,7 +46,7 @@ test('a PR shows CI while it is live and its state once it is not', () => {
   expect(prCell(undefined)).toBe('-');
 });
 
-test('a row from a daemon that still says the former key is read as a task, and a task row is the one written', () => {
+test('a task row shows its lane when supplied and its reference when no lane is supplied', () => {
   const row = {
     id: ferretId('ada'),
     name: 'ada',
@@ -57,7 +57,7 @@ test('a row from a daemon that still says the former key is read as a task, and 
   } as const;
   const lines = renderSubtreeTable(
     view([
-      { ...row, card: { ref: '&F1', lane: 'Plan' } },
+      { ...row, task: { ref: '&F1', lane: 'Plan' } },
       { ...row, id: ferretId('bo'), name: 'bo', task: { ref: '&F2' } },
     ]),
     NOW,

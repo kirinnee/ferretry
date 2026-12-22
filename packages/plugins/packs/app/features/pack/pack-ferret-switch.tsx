@@ -12,9 +12,10 @@
  */
 
 import { X } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { useCallback, useMemo, useState } from 'react';
+import { PacksEndpoints } from '../../../contract/endpoints.ts';
 import { type PacksClient, refusalSentence } from '../../lib/client.ts';
-import { patchFerretPack } from '../../lib/pack-api.ts';
 import { cn } from '../../ui.ts';
 
 export interface PackFerretSwitch {
@@ -46,6 +47,7 @@ export function PackNote({ note, dismiss }: { readonly note: string | null; read
 }
 
 export function usePackFerretSwitch({ client }: { readonly client: PacksClient }): PackFerretSwitch {
+  const api = useMemo(() => endpointsClient(PacksEndpoints, client), [client]);
   const [note, setNote] = useState<string | null>(null);
   const [answered, setAnswered] = useState<ReadonlyMap<string, boolean>>(new Map());
 
@@ -55,14 +57,14 @@ export function usePackFerretSwitch({ client }: { readonly client: PacksClient }
     async (ferretId: string, next: boolean) => {
       setNote(null);
       try {
-        const result = await patchFerretPack(client, ferretId, next);
+        const result = await api.setSwitch({ params: { ferretId }, body: { enabled: next } });
         setAnswered(current => new Map(current).set(ferretId, next));
         setNote(result.note);
       } catch (reason) {
         setNote(`Pack mode could not be switched: ${refusalSentence(reason)}`);
       }
     },
-    [client],
+    [api],
   );
 
   const dismiss = useCallback(() => setNote(null), []);

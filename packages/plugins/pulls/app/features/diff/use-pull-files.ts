@@ -1,21 +1,12 @@
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import { readPress } from '@ferretry/app/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { budgetSentence, PullFilesAnswerSchema, type PullFilesAnswer, type RepoRef } from '../../../contract/index.ts';
-import { repoSegment } from '../../../contract/repo-segment.ts';
-
-const FILES_ROUTE = 'GET /v1/pulls/:project/:repo/:number/files';
-
-/** The generated per-daemon client, narrowed to what this view uses. */
-export type PullsClient = Pick<PluginClient, 'call'>;
+import { useRead } from '@ferretry/app';
+import { useEffect, useRef } from 'react';
+import { budgetSentence, type PullFilesAnswer, type RepoRef } from '../../../contract/index.ts';
+import { pullParams, pullsApi, type PullsClient } from '../../lib/client.ts';
 
 type FilesState =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly answer: PullFilesAnswer }
   | { readonly status: 'failed'; readonly message: string };
-
-/** A read's answer, tagged with the PR it is for, so a different PR never shows the last one's files. */
-type Held = { readonly key: string; readonly state: FilesState };
 
 /** What a refusal says to the person: GitHub's pause in the one sentence every screen uses, anything else as worded. */
 export function describeFailure(cause: unknown, formatTime: (ms: number) => string): string {
@@ -42,33 +33,22 @@ export function usePullFiles(
   number: number,
   outside = 0,
 ) {
-  const [held, setHeld] = useState<Held>({ key: '', state: { status: 'loading' } });
-  const [round, setRound] = useState(0);
-  // Set by Try again, spent by the very next read: only that one is the person's press.
-  const pressed = useRef(false);
-  const segment = repoSegment({ owner, name });
-  const key = `${project}/${segment}/${number}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `round` is the reload trigger; the effect does not read it
+  const api = pullsApi(client);
+  const { value, error, reload, refresh } = useRead(
+    call => api.files({ params: pullParams({ project, owner, name, number }), ...call }),
+    [api, project, owner, name, number],
+  );
+  const seen = useRef(outside);
   useEffect(() => {
-    let live = true;
-    const press = readPress(pressed.current);
-    pressed.current = false;
-    client
-      .call(FILES_ROUTE, { params: { project, repo: segment, number: String(number) }, ...press })
-      .then(raw => {
-        if (live) setHeld({ key, state: { status: 'ready', answer: PullFilesAnswerSchema.parse(raw) } });
-      })
-      .catch((cause: unknown) => {
-        if (live) setHeld({ key, state: { status: 'failed', message: describeFailure(cause, localTime) } });
-      });
-    return () => {
-      live = false;
-    };
-  }, [client, key, project, segment, number, round, outside]);
-  const reload = useCallback(() => {
-    pressed.current = true;
-    setRound(value => value + 1);
-  }, []);
-  const state: FilesState = held.key === key ? held.state : { status: 'loading' };
+    if (seen.current === outside) return;
+    seen.current = outside;
+    void refresh();
+  }, [outside, refresh]);
+  const state: FilesState =
+    error !== undefined
+      ? { status: 'failed', message: describeFailure(error, localTime) }
+      : value === undefined
+        ? { status: 'loading' }
+        : { status: 'ready', answer: value };
   return { state, reload } as const;
 }

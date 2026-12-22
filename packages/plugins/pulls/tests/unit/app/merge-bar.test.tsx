@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import type { PullAddress, PullsClient } from '../../../app/features/compose/api.ts';
+import type { PullAddress, PullsClient } from '../../../app/lib/client.ts';
 import { MergeBar } from '../../../app/features/merge/merge-bar.tsx';
 import {
   canOfferMerge,

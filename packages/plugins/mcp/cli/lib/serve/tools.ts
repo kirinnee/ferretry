@@ -935,29 +935,26 @@ const WEB_SEARCH_TOOLS: readonly McpToolDefinition[] = [
   },
 ];
 
-/** The task progress tool (Board's `task_progress`) and its old name `card_progress`, which takes the old `task` key. */
-const idOf = (word: string): Record<string, unknown> => ({
-  type: 'string',
-  pattern: '^[BFIC][1-9][0-9]{0,8}$',
-  description: `The ${word} id, like F12 (letter B, F, I or C, then a number).`,
-});
-const progress = (name: string, key: 'task' | 'card', description: string): McpToolDefinition => ({
-  name,
-  plugin: 'board',
-  description,
-  inputSchema: object(
-    {
-      [key]: idOf(key),
-      now: { type: 'string', maxLength: 8_192 },
-      doneSoFar: { type: 'string', maxLength: 8_192 },
-      next: { type: 'string', maxLength: 8_192 },
-    },
-    [key],
-  ),
-});
+/** Board's task progress tool. */
 const TASK_TOOLS: readonly McpToolDefinition[] = [
-  progress('task_progress', 'task', 'Rewrite one task’s progress (now, doneSoFar, next).'),
-  progress('card_progress', 'card', 'Old name of task_progress: rewrite one task’s progress (now, doneSoFar, next).'),
+  {
+    name: 'task_progress',
+    plugin: 'board',
+    description: 'Rewrite one task’s progress (now, doneSoFar, next).',
+    inputSchema: object(
+      {
+        task: {
+          type: 'string',
+          pattern: '^[BFIC][1-9][0-9]{0,8}$',
+          description: 'The task id, like F12 (letter B, F, I or C, then a number).',
+        },
+        now: { type: 'string', maxLength: 8_192 },
+        doneSoFar: { type: 'string', maxLength: 8_192 },
+        next: { type: 'string', maxLength: 8_192 },
+      },
+      ['task'],
+    ),
+  },
 ];
 
 /**

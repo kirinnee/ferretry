@@ -3,7 +3,7 @@ import type { SessionId } from '../session-id.ts';
 
 /**
  * The pieces of OTHER plugins a move leans on, as the smallest structural ports Ferrets (core) can name (§2.1: core
- * imports no plugin): the transcript reader (Conversation) and the host's signalling. Each is described by exactly the
+ * imports no plugin): the transcript reader (Conversation). Each is described by exactly the
  * calls a move makes. The host binds each to its owner; an unbound one is a fail-closed skeleton that refuses the move
  * before anything is written (the module lists them in `SessionMoveNeeds`).
  *
@@ -23,20 +23,4 @@ import type { SessionId } from '../session-id.ts';
  */
 export interface MoveTranscriptTail {
   tail(request: { readonly sessionId: SessionId; readonly harness: Harness }): Promise<readonly unknown[]>;
-}
-
-// ─── the host ────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** The signal a stopped job is sent. */
-type ProcessStopSignal = 'SIGTERM' | 'SIGKILL';
-
-/**
- * Signalling a process, and which processes are never signalled. The kernel hands a plugin no way to signal a pid it
- * did not start, so this is the host's: one signal to one pid, answering whether it was delivered.
- */
-export interface ProcessSignalPort {
-  /** Whether the signal was delivered; a process already gone, or one this daemon may not signal, is `false`. */
-  signal(pid: number, signal: ProcessStopSignal): boolean;
-  /** Never these, whatever a pane's tree claims: init, this daemon, and what started it. */
-  protectedPids(): ReadonlySet<number>;
 }

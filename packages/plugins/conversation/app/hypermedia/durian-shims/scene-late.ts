@@ -1,15 +1,7 @@
 /**
- * DURIAN'S SCENE COMPILER, REACHED THROUGH A DOOR THAT OPENS WHEN THE ANIMATION ARRIVES (r12 H8 fix, lead decision on size).
- *
- * Durian's parser compiles an animation fence's scene while it parses (`core/dh-lib.ts` `animOf`, `document.ts`), and the
- * compiler is ~23 KB gzip of the 36 KB the 2D animation costs a first load, for a message that almost never has one. The parser
- * stays eager and synchronous; `vite-durian.ts` resolves the scene import the PARSER makes to this module, and the real
- * compiler stays in the animation's own chunk (the 2D stage imports it from there). That chunk, once loaded, registers the
- * compiler here (`bindScene`, appended to the compiler's own module by the plugin), and a message with an animation is parsed
- * only after that (`animation-engine.ts`: until then its fence is shown as code, so nothing is lost and nothing throws).
- *
- * A build that does not go through the plugin (Bun's own bundler, `bun test`) never imports this file: Durian reads its own
- * compiler there and the gate's "ready" simply follows the chunk's load.
+ * DURIAN'S SCENE COMPILER BOUNDARY. Animation fences are held as code before parsing, so the parser never compiles them.
+ * The build adapter redirects the parser's scene imports here to keep the compiler out of the worker and first load.
+ * An accidental compiler call fails closed while no scene module is bound. Bun tests use Durian's own compiler.
  */
 
 interface Scene {

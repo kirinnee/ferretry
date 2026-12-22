@@ -55,7 +55,7 @@ const JSON_OPTION = { flag: '--json', help: 'print the answer as JSON' } as cons
  * Browsers (§2.3): gives ferrets a browser to drive, and lets you take over a page.
  *
  * Routes copied from today's `runtime/mounts/{browser,browser-login,browser-proxy}.ts` (the login window and the
- * per-ferret browser are placed with Accounts by file name in placement.tsv; they are the browser's, see the slice
+ * per-ferret browser are placed with Accounts by file name; they are the browser's, see the slice
  * report) and the browser surface control and owner-tools routes of `agent-tools.ts`. Every tool names its `Op`
  * (§4.7); the per-tool input schemas are copied by the port.
  */

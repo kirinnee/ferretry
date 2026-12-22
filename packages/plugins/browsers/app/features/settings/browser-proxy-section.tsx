@@ -2,10 +2,9 @@ import { type ChangeAuthority, SetupNote, SetupSection, useSecretField } from '@
 import { SettingFieldset, SettingSaveBar } from '@ferretry/app';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
 import { useEffect, useId, useRef, useState } from 'react';
-import { PROXY_SECRET_NAMES, type BrowserProxySetting } from '../../../contract/index.ts';
-import { type CallClient, listSecretNames, putSecret, reasonOf, removeSecret } from '../../lib/clients.ts';
+import { BrowsersEndpoints, PROXY_SECRET_NAMES, type BrowserProxySetting } from '../../../contract/index.ts';
+import { browsersApi, type CallClient, listSecretNames, putSecret, reasonOf, removeSecret } from '../../lib/clients.ts';
 import { ChangeAuthorityNote, machineInSentence, mayChange, type SaveOutcome } from './browser-mode-section.tsx';
-import { testBrowserProxy } from './browser-proxy-api.ts';
 import { type BrowserProxyDraft, draftOf, isSecretName, nameTyped, settingOf } from './browser-proxy-draft.ts';
 import { BrowserProxyCredential } from './browser-proxy-credential.tsx';
 import { BrowserProxyTestBlock } from './browser-proxy-test-block.tsx';
@@ -128,7 +127,9 @@ export function BrowserProxySection({
     setShown(null);
     let next: ProxyTestShown;
     try {
-      next = { kind: 'result', result: await testBrowserProxy(client, body.proxy) };
+      // Checked here, before it is sent: nothing is sent for the saved proxy (`{}`).
+      const request = BrowsersEndpoints.proxyTest.request.parse(body.proxy === undefined ? {} : { proxy: body.proxy });
+      next = { kind: 'result', result: await browsersApi(client).proxyTest({ body: request }) };
     } catch (caught) {
       next = { kind: 'refused', sentence: reasonOf(caught) };
     }

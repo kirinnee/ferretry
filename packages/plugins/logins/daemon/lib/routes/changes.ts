@@ -39,11 +39,6 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
         async () => await subsystem.stage(await parseBody(call.request, LoginChangeSchema)),
         value => LoginChangeViewSchema.parse(value),
       )) satisfies RouteHandler,
-    'GET /v1/logins/changes/:changeId': (async call =>
-      await answer(
-        () => subsystem.view(changeId(call.params)),
-        value => LoginChangeViewSchema.parse(value),
-      )) satisfies RouteHandler,
     'POST /v1/logins/changes/:changeId/apply': (async call => {
       try {
         const id = changeId(call.params);
