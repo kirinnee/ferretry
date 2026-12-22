@@ -31,6 +31,8 @@ interface Shape {
   readonly acceptedAt?: string;
   readonly attemptAt?: string;
   readonly inputs?: readonly ObservedHumanInput[];
+  /** A durable floor, as a repair of taken-back text writes it. */
+  readonly evidenceNotBefore?: string;
 }
 
 async function world(shape: Shape = {}) {
@@ -49,6 +51,7 @@ async function world(shape: Shape = {}) {
     attempt: shape.attempt ?? 1,
     attemptAt: shape.attemptAt ?? shape.acceptedAt ?? PENDING_AT,
     fate: shape.fate ?? 'accepted',
+    ...(shape.evidenceNotBefore === undefined ? {} : { evidenceNotBefore: shape.evidenceNotBefore }),
   } as never);
 
   let now = RETRY_AT;
@@ -169,5 +172,35 @@ describe('EVIDENCE FLOOR: the ledger line', () => {
     await ledger.accept(F1, { ...line, evidenceNotBefore: RETRY_AT } as never);
     const reopened = new StateSendLedger(state, { now: () => ENTER_AT as never });
     expect((await reopened.list(F1))[0]?.evidenceNotBefore).toBe(RETRY_AT);
+  });
+});
+
+describe('EVIDENCE FLOOR: a floor (a repair of taken-back text) has no slack', () => {
+  test('an input written before the floor, even inside the ordinary slack, does not prove the send', async () => {
+    const w = await world({
+      acceptedAt: RETRY_AT,
+      attemptAt: RETRY_AT,
+      evidenceNotBefore: ENTER_AT,
+      inputs: [input('rewound', OLD_INPUT_AT)],
+    });
+    expect((await w.row()).evidenceNotBefore).toBe(ENTER_AT);
+    await w.look(1_000);
+    const saved = await w.row();
+    expect(saved.fate).not.toBe('delivered');
+    expect(saved.evidence).toBeUndefined();
+  });
+
+  test('an input written at or after the floor proves it', async () => {
+    const after = '2026-11-11T01:00:33.000Z';
+    const w = await world({
+      acceptedAt: RETRY_AT,
+      attemptAt: RETRY_AT,
+      evidenceNotBefore: ENTER_AT,
+      inputs: [input('after-enter', after)],
+    });
+    await w.look(4_000);
+    const saved = await w.row();
+    expect(saved.fate).toBe('delivered');
+    expect(saved.evidence?.key).toBe('after-enter');
   });
 });
