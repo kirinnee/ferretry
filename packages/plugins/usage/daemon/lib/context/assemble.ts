@@ -1,7 +1,9 @@
+import { commandCostOf } from './command-cost.ts';
 import { costOfFolds } from './figures.ts';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import {
   type AddedItem,
+  mergeCommandCosts,
   CONTEXT_ESTIMATED_FIELDS,
   type ContextAnalysis,
   type ContextCompaction,
@@ -277,6 +279,7 @@ export function assembleContext(input: {
         totals.turns > 0 && cost.unpricedCalls === 0 ? Math.round(cost.usdMicros / totals.turns) : null,
     }),
     inputSources: sourcesOf(folded),
+    commands: mergeCommandCosts(folded.map(({ fold }) => commandCostOf(fold))),
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
   };
 }

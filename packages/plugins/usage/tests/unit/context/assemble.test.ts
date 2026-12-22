@@ -72,6 +72,14 @@ describe('assembling the Context answer', () => {
     expect(answer.estimatedFields).toContain('tools[].returned');
   });
 
+  test('answers commands: all input dollars so far belong to no command, and they are the cost the page shows', () => {
+    const { parts } = lead().fold.totals;
+    const input = parts.cached + parts.rebuilt + parts.fresh;
+    expect(input).toBeGreaterThan(0);
+    expect(answer.commands).toEqual({ rows: [], inputUsdMicros: input, otherInputUsdMicros: input, partial: null });
+    expect(answer.estimatedFields).toContain('commands.rows[].usdFirst');
+  });
+
   test('totals what was billed, what the cache served and what it cost', () => {
     expect(answer.kpis).toMatchObject({
       ferrets: 1,
