@@ -26,7 +26,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createAgentsPanel } from '../../../app/features/agents/agents-panel.tsx';
 import { useScan } from '../../../app/features/setup-flow/machine-scan.ts';
 import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx';
-import { type HarnessView, sideOf } from '../../../contract/index.ts';
+import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
@@ -371,6 +371,8 @@ function setup(options: {
   readonly failAnswers?: boolean;
   /** Step ids whose answer the machine refuses (a test may empty it to let a retry through). */
   readonly failSteps?: Set<string>;
+  /** Step ids the machine no longer knows (their plugin was turned off meanwhile). */
+  readonly goneSteps?: ReadonlySet<string>;
   /** Machines whose steps read never answers (parked behind a passkey unlock). */
   readonly hangReads?: ReadonlySet<string>;
   /** Machines whose steps read is refused until the set is emptied. */
@@ -454,6 +456,8 @@ function setup(options: {
         await options.gate?.(request?.body?.state ?? '', request?.params?.stepId ?? '');
         if (options.failAnswers === true || options.failSteps?.has(request?.params?.stepId ?? '') === true)
           throw new Error('refused');
+        if (options.goneSteps?.has(request?.params?.stepId ?? '') === true)
+          throw Object.assign(new Error('There is no such step.'), { code: ONBOARDING_CODES.unknownStep });
         answers.push({
           daemon: machine.id,
           plugin: request?.params?.plugin ?? '',
@@ -666,6 +670,17 @@ describe('the setup flow', () => {
     await settle();
     expect(pageKey()).toBe('fake-pack.welcome');
     expect(view.container.querySelector('[data-flow-unsaved]')?.textContent).toContain('That answer was not saved');
+  });
+
+  it('a step whose plugin was turned off meanwhile is as good as answered: it moves on, once, and says nothing', async () => {
+    const run = setup({ goneSteps: new Set(['name']) });
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.welcome');
+    expect(view.container.querySelector('[data-flow-unsaved]')).toBeNull();
+    expect(run.arrived.map(each => each.step)).toEqual(['name']);
   });
 
   it('closes with what was set up, and a quiet Settings link for each segment left for later', async () => {

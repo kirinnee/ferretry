@@ -112,8 +112,8 @@ export default implementDaemon(manifest, {
 
     /**
      * Today's `pack.result`: the finished ferret's `summary.md`, read through Ferrets (`FerretsApi.summary`, NOT masked),
-     * then masked whole inside ONE `Redaction.read` before anything keeps or serves it: the result route,
-     * `PacksApi.result` and Clean up's rewrite all read it here. A redactor that fails withholds it: this throws
+     * then masked whole inside ONE `Redaction.read` before anything keeps or serves it: `PacksApi.result`
+     * and Clean up's rewrite all read it here. A redactor that fails withholds it: this throws
      * {@link ResultUncheckedError} rather than hand back text that was not checked.
      */
     const result = async (ferret: string): Promise<FerretResult | undefined> => {
@@ -328,7 +328,6 @@ export default implementDaemon(manifest, {
               undo: async () => await guideFile.undo(),
             },
           },
-          result,
           table,
           events,
           setSwitch,

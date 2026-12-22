@@ -112,15 +112,6 @@ export default definePlugin({
         audit: { skip: 'a read: it starts nothing' },
         guard: { none: 'the routing prompt and model ids; no pane text' },
       }),
-      route('GET /v1/ferrets/:ferretId/result', {
-        minimum: 'operator',
-        caller: 'any',
-        // c58-sec1: what a finished ferret reported is its words, so a device narrowed off `fleet.use` is refused.
-        capability: cap('fleet', 'use'),
-        noStore: true,
-        audit: { skip: 'a read of what a finished ferret reported' },
-        guard: 'secrets',
-      }),
       route('GET /v1/ferrets/:ferretId/pack', {
         minimum: 'operator',
         caller: 'any',

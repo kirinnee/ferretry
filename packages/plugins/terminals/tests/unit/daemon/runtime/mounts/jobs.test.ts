@@ -156,7 +156,7 @@ describe('the job mount', () => {
 
       const detached = await half.call('POST', `${ATTACH}/detach`, { jobId: job.id });
       should(jsonBody(detached)).deepEqual({ detached: 1 });
-      should(jsonBody(await half.call('POST', `${ATTACH}/detach`))).deepEqual({ detached: 0 });
+      should(jsonBody(await half.call('POST', `${ATTACH}/detach`, {}))).deepEqual({ detached: 0 });
 
       should((await half.call('DELETE', `${ATTACH}/${id}`)).status).equal(200);
       should(JobAttachmentListViewSchema.parse(jsonBody(await half.call('GET', ATTACH))).attachments).have.length(0);
