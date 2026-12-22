@@ -57,13 +57,35 @@ export class SessionInput {
         // A GET the page asked for in words (a form with no method at all may be a script-handled page form) would put the old and the new password in the URL.
         const stated = submitter.hasAttribute('formmethod') ? submitter.formMethod : form.hasAttribute('method') ? form.method : 'unstated';
         if (String(stated).toLowerCase() === 'get') return 'refused';
+        const unstated = stated === 'unstated';
         const accounts = (${loginEvidenceSource([this.expected.sessionAccount])})().accounts;
         if (!Array.isArray(accounts) || accounts.length !== 1 || accounts[0] !== 0) return 'refused';
         began = true;
         ${
           inserting
             ? "if (!Document.prototype.execCommand.call(doc, 'insertText', false, value)) return 'refused';"
-            : 'HTMLFormElement.prototype.requestSubmit.call(form, submitter);'
+            : `// A form with no method at all is a page form whose script should handle the submit. If that script did not run (it failed
+              // to load) or stopped the event, the browser's own submission would be a GET with every value in the URL: refuse it
+              // after the page's handlers (bubble phase on the window), and as a backstop make it a POST for this one call.
+              let stopped = false;
+              const guard = event => {
+                if (event.target !== form || event.defaultPrevented) return;
+                event.preventDefault();
+                stopped = true;
+              };
+              if (unstated) {
+                window.addEventListener('submit', guard, false);
+                form.setAttribute('method', 'post');
+              }
+              try {
+                HTMLFormElement.prototype.requestSubmit.call(form, submitter);
+              } finally {
+                if (unstated) {
+                  window.removeEventListener('submit', guard, false);
+                  form.removeAttribute('method');
+                }
+              }
+              if (stopped) return 'uncertain';`
         }
         return 'acted';
       } catch { return began ? 'uncertain' : 'refused'; }
