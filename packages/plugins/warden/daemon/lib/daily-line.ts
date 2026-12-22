@@ -55,9 +55,11 @@ const COUNTED: Readonly<Partial<Record<WardenActionKind, string>>> = {
   failover: 'moved',
 };
 
-/** How long, said short: `45 s`, `12 min`, `3 h 5 min`. `floored` cuts the odd seconds off instead of rounding: a floor never says more than it knows. */
+/** How long, said short: `45 s`, `12 min`, `3 h 5 min`. `floored` cuts the odd seconds off instead of rounding, and under a second says `under 1 s`: a floor never says more than it knows. */
 export function shortSpan(ms: number, floored = false): string {
   const round = floored ? Math.floor : Math.round;
+  // A floor that is under a second says so: it never claims the second it has not seen.
+  if (floored && ms < 1000) return 'under 1 s';
   if (ms < 60_000) return `${Math.max(1, round(ms / 1000))} s`;
   const minutes = round(ms / 60_000);
   if (minutes < 60) return `${minutes} min`;
@@ -121,6 +123,13 @@ function weeklyHigh(readings: readonly WeeklyReading[], nowMs: number): readonly
   return [...named.values()].toSorted((left, right) => (right.usedPercent ?? 0) - (left.usedPercent ?? 0));
 }
 
+/** What the line says of the downtime: exact, or (the ledger lost its oldest entries) a floor, which under a second is not "at least" anything. */
+function downSaid(down: number, capped: boolean): string {
+  if (!capped) return shortSpan(down);
+  const floor = shortSpan(down, true);
+  return floor === 'under 1 s' ? `${floor} that Warden can still count` : `at least ${floor}`;
+}
+
 export interface DayFacts {
   readonly day: string;
   readonly start: number;
@@ -156,7 +165,7 @@ export function dailyLine(facts: DayFacts): MachineRaise | undefined {
   const did = [...counts].map(([word, count]) => `${word} ${count}`);
   const said = [
     did.length === 0 ? undefined : `Warden ${did.join(', ')}.`,
-    down === 0 ? undefined : `The internet was down for ${capped ? 'at least ' : ''}${shortSpan(down, capped)}.`,
+    down === 0 ? undefined : `The internet was down for ${downSaid(down, capped)}.`,
     high.length === 0
       ? undefined
       : `Above ${WEEKLY_NAMED_ABOVE_PERCENT} % of the week used: ${high.map(r => `${r.login} ${share(r.usedPercent ?? 0)} %`).join(', ')}.`,

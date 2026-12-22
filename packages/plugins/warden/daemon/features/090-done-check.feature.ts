@@ -17,6 +17,7 @@ function register({
   ladderHeld,
   boundedHold,
   currentConfig,
+  host,
   late,
 }: Pick<
   WardenContext,
@@ -30,6 +31,7 @@ function register({
   | 'ladderHeld'
   | 'boundedHold'
   | 'currentConfig'
+  | 'host'
 > & { readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop' | 'outage'> }) {
   // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
   // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
@@ -37,6 +39,7 @@ function register({
     ferrets, // its runner handle, independent of the sweep's queued launch counter
     conversation,
     focusTask: async ferret => await late.wardenBoard()?.focusCard(ferret),
+    pulls: () => host.pulls?.(),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
     held: async ferret => await boundedHold(ladderHeld(ferret)),
   };

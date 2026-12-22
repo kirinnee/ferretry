@@ -119,6 +119,41 @@ describe('the daily line', () => {
     should(line?.why).match(/^The internet was down for at least /u);
   });
 
+  it('should say "under 1 s", never "at least 1 s", when the floor is under a second: a full ledger with 500 ms of yesterday in it', () => {
+    // 20 entries: one outage that starts 500 ms before the day ends, 19 that start the next day. The ledger is full and its oldest
+    // entry begins after the day did, so what is known of the day is a floor, and the floor is 500 ms.
+    const outages = [
+      { since: END - 500, until: END + 4000 },
+      ...Array.from({ length: OUTAGES_KEPT - 1 }, (_, index) => ({
+        since: END + (index + 1) * 3_600_000,
+        until: END + (index + 1) * 3_600_000 + 1000,
+      })),
+    ];
+    const line = dailyLine({ ...day, actions: [], outages, nowMs: END + 48 * 3_600_000 });
+    should(line?.why).equal('The internet was down for under 1 s that Warden can still count.');
+    should(line?.why).not.match(/at least 1 s/u);
+    // The same, with the ledger's oldest entry beginning after the day did: the 500 ms inside the day is all that is known.
+    const late = [
+      { since: START + 3_600_000, until: START + 3_600_000 + 500 },
+      ...Array.from({ length: OUTAGES_KEPT - 1 }, (_, index) => ({
+        since: END + (index + 1) * 3_600_000,
+        until: END + (index + 1) * 3_600_000 + 1000,
+      })),
+    ];
+    const said = dailyLine({ ...day, actions: [], outages: late, nowMs: END + 48 * 3_600_000 });
+    should(said?.why).equal('The internet was down for under 1 s that Warden can still count.');
+    should(said?.why).not.match(/at least 1 s/u);
+  });
+
+  it('should floor a span under a second to "under 1 s" and a longer one to whole seconds', () => {
+    should(shortSpan(500, true)).equal('under 1 s');
+    should(shortSpan(0, true)).equal('under 1 s');
+    should(shortSpan(999, true)).equal('under 1 s');
+    should(shortSpan(1000, true)).equal('1 s');
+    should(shortSpan(1999, true)).equal('1 s');
+    should(shortSpan(500)).equal('1 s');
+  });
+
   it('should floor, never round up, a span that is only a floor: 10 min 40 s is "at least 10 min"', () => {
     const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
       since: START + (index + 1) * 3_600_000,

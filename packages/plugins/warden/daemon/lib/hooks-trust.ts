@@ -4,8 +4,9 @@
  * on each look (never from a hook report):
  *
  * - ONE standing notice per Codex login is raised when a ferret on that login first shows the screen. It never closes by itself:
- *   it stays until the owner dismisses it, and a dismissed one is raised again only when the screen is seen again on a LATER
- *   Pacific day (the day of the last raise is remembered per login);
+ *   it stays until the owner dismisses it, and a dismissed one is raised again only when the screen is seen again on a Pacific
+ *   day LATER than the day it was dismissed (the day of the last raise is remembered per login; the dismissal's own day is read
+ *   from the notice, and a notice that cannot be read is not raised again that look);
  * - a ferret that works alone is left on the screen until its login's notice has been durably raised, then the screen is declined
  *   (hooks stay off, nothing is trusted); a failed raise declines nothing and the next look tries again;
  * - a ferret whose login is unknown asks nothing and is declined nowhere.
@@ -57,7 +58,7 @@ export interface HooksScreen {
 }
 
 export interface HooksTrustPorts {
-  notices: Pick<MachineAgendaPort, 'raiseOrUpdate'>;
+  notices: Pick<MachineAgendaPort, 'raiseOrUpdate' | 'standing'>;
   /** The last raise of each login. */
   listed: ListedNoticesStore;
   journal(type: string, data: Readonly<Record<string, string>>): void;
@@ -83,6 +84,19 @@ export class HooksTrust {
 
   constructor(private readonly ports: HooksTrustPorts) {}
 
+  /** The Pacific day the cooldown of a login's notice runs from, or `unreadable` when its standing could not be read. */
+  private async cooldownFrom(login: string, raisedDay: string): Promise<string> {
+    try {
+      const standing = await this.ports.notices.standing?.(hooksTrustRef(login));
+      if (standing === undefined || standing.open || standing.closedAtMs === undefined) return raisedDay;
+      const dismissed = pacificDayOf(standing.closedAtMs);
+      return dismissed > raisedDay ? dismissed : raisedDay;
+    } catch {
+      this.ports.journal('warden.hooks_trust_standing_unreadable', { login });
+      return 'unreadable';
+    }
+  }
+
   /**
    * One look at the screens standing now (none when Warden is off). Raises the notice of each login whose screen stands and which
    * was not raised today, and answers the autonomous ferrets whose screen may now be declined: their login was raised before.
@@ -98,6 +112,10 @@ export class HooksTrust {
         if (raised.get(login) === today) continue;
         if (!this.ports.armed()) break;
         const before = raised.get(login);
+        // The cooldown runs from the later of the last raise and the owner's dismissal: a notice dismissed today is never
+        // reopened today, whatever day it was raised on. A notice that cannot be read is left as it is until the next look.
+        const since = before === undefined ? undefined : await this.cooldownFrom(login, before);
+        if (since === 'unreadable' || (since !== undefined && since >= today)) continue;
         try {
           // The member names the login AND the day: Asks re-raises a notice that is not open only when a member JOINED, so a new Pacific
           // day is a new member and the same day (or the same words while it is open) is nothing.

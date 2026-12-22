@@ -1729,6 +1729,11 @@ export class WardenSweepService {
       const anomaly = anomalyById.get(targetId);
       let target = byId.get(targetId);
       if (anomaly === undefined || target === undefined) continue;
+      // Asked again before EACH start (a start can take long, and the network can go meanwhile): the target is queued, never charged or cooled.
+      if (await this.down()) {
+        deferred.push(targetId);
+        continue;
+      }
       const reportPath = this.ports.artifacts.reportPath(input.at, targetId);
       const targetLaunch = await this.ports.remedies.handle?.(targetId).catch(() => undefined);
       // Capture the launch BEFORE reading the facts handed to this investigator.
@@ -3398,6 +3403,8 @@ export class WardenSweepService {
     if (!force && key === state.lastSpawnFingerprint)
       return { state, outcome: { message: 'anomaly set unchanged since the last escalation' } };
 
+    // A FRESH question right before the start (never the one the pass opened with): a start charged while the internet is down is wasted.
+    if (await this.down()) return { state, outcome: { message: 'the internet is down; nothing is started' } };
     const reportPath = this.ports.artifacts.reportPath(input.at);
     const result = await this.spawnOnAnyAccount(
       input.login.accounts,
