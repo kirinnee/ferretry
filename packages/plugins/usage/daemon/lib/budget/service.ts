@@ -72,7 +72,7 @@ export interface BudgetNotice {
   readonly relocated?: readonly BudgetSession[];
   /** Sessions it could not stop this tick: tried again at the next one. */
   readonly failed: readonly BudgetSession[];
-  /** A runtime of the same kind on a login within its budget, to suggest for `fy migrate`, when there is one. */
+  /** A runtime of the same kind on a login within its budget, to suggest for `fy ferret move`, when there is one. */
   readonly alternative?: string;
 }
 
