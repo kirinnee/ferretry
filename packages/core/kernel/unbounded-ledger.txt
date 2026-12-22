@@ -24,3 +24,4 @@
 1 packages/core/kernel/host/state/file-operations.ts::whole-read  # today: whole file read
 1 packages/core/kernel/host/state/host-fs.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/core/kernel/plugin.ts::unmarked-write  # agent/tools and agent/config run whatever tool the body names: no repeat rule can be claimed for the route
+1 packages/core/kernel/host/helper-channel.ts::whole-read  # ScratchDirectory.readFile of the sealed config.json: the port stops at 1 MiB + 1 byte and refuses more

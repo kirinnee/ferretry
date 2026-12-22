@@ -314,6 +314,9 @@ export function effectivePermissions(plugin: string, declared: readonly Permissi
  */
 export const REVEAL_MINTED_PLUGINS: readonly string[] = ['mcp', 'chatgpt-signin'];
 
+/** The only plugin that may declare `permissions.helperChannel` (docker's credential helper, docs/secrets.md). */
+export const HELPER_CHANNEL_PLUGINS: readonly string[] = ['accounts'];
+
 /**
  * Refuses, at boot and before the plugin builds, a manifest that declares a permission only one plugin may hold: marks
  * it failed with the reason and answers `true`. It reads the manifest alone, so it holds whether the plugin needs the
@@ -323,6 +326,13 @@ export async function refusedPermission(
   manifest: Pick<Manifest, 'id' | 'title' | 'permissions'>,
   failed: (id: string, why: string) => Promise<void>,
 ): Promise<boolean> {
+  if (manifest.permissions?.helperChannel === true && !HELPER_CHANNEL_PLUGINS.includes(manifest.id)) {
+    await failed(
+      manifest.id,
+      `${manifest.title} declares permissions.helperChannel, which only ${HELPER_CHANNEL_PLUGINS.join(' and ')} may hold.`,
+    );
+    return true;
+  }
   if (manifest.permissions?.revealMinted !== true || REVEAL_MINTED_PLUGINS.includes(manifest.id)) return false;
   await failed(
     manifest.id,
