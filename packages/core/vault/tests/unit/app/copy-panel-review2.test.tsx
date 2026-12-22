@@ -318,6 +318,10 @@ describe('6. the passkey prompt’s id, only where it is true, beside its own pr
     expect(one?.textContent).toContain(DESK);
     expect(one?.textContent).not.toContain(HERE);
     expect(two?.textContent).toContain(HERE);
+    // The exact sentence the sheet's other side (access, step-up-shell.test.tsx) keeps as a literal: PROMPT_SHOWS_THIS(machine).
+    expect(two?.textContent).toContain(
+      `The passkey prompt on Home Desk shows this fingerprint for this machine: ${HERE}`,
+    );
     expect(two?.textContent).not.toContain(DESK);
     expect(q('[data-copy-sentence]')?.textContent).not.toMatch(/fingerprint/iu);
   });

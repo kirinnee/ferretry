@@ -52,7 +52,8 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
 - Other harnesses than Claude Code and Codex give no conversation file: no timeline.
 - A **permission wait** happens inside a call and sits in the call's time (the harness does not record it).
 - A background command's end that Claude queues while busy (an attachment record) is read for the timeline only: it closes the
-  command beside and counts once, at the first report; the chat never shows it and Context's numbers ignore it.
+  command beside and counts once, at the first report; the chat never shows it and Context's numbers ignore it. The bar ends at the time the report itself
+  carries, never at the later record it was written beside (a 3 s command is 3 s, not the 596 s of the record after it).
 - A background command whose end report did not reach the transcript, or a poll of one Claude's `TaskOutput` answers, is
   `endKnown: false`; a subagent's end report is not matched to anything.
 - Before a file moved (a conversation replaced), only the current file is read.
