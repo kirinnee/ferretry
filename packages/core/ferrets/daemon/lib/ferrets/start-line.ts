@@ -1,0 +1,251 @@
+import type { MachineHold } from '@ferretry/kernel/contract';
+import type { FerretId, FerretWaiting, LaunchOrigin, StartRequest } from '../../../contract/index.ts';
+import type { QueuedStart, QueueWaitingFor } from '../../../contract/state/start-queue.state.ts';
+import type { StartAdmission } from './start-admission.ts';
+
+/** The most starts that may wait on one machine; one more is refused as it is today (nobody waits without a bound). */
+export const START_LINE_MAX = 200;
+
+/** What each wait is for, in a person's words (`waiting for memory: 2 ahead of you`). */
+const WAITING_FOR_WORDS: Readonly<Record<QueueWaitingFor, string>> = {
+  memory: 'memory',
+  disk: 'disk space',
+  load: 'the machine to be less busy',
+  daemon: 'Ferretry to free its memory',
+  delay: 'the machine to catch up',
+};
+
+/** The words a queued ferret shows everywhere: what it waits for and where it stands. Pure. */
+export function lineWords(waitingFor: QueueWaitingFor, ahead: number): string {
+  const place = ahead <= 0 ? 'you are next' : `${String(ahead)} ahead of you`;
+  return `waiting for ${WAITING_FOR_WORDS[waitingFor]}: ${place}`;
+}
+
+/** What the machine's own hold says a start waits for (the hold's reason, no new measuring); `undefined`: it is not holding. */
+export function waitingForOf(hold: MachineHold | undefined): QueueWaitingFor | undefined {
+  if (hold?.holdStarts !== true) return undefined;
+  switch (hold.reason) {
+    case 'disk':
+      return 'disk';
+    case 'memory':
+      return 'memory';
+    case 'daemon-memory':
+      return 'daemon';
+    case 'load':
+      return 'load';
+    case 'delay':
+      return 'delay';
+    default:
+      return undefined;
+  }
+}
+
+/** What the line needs from outside: the queue file, the words a summary shows, the clock. */
+export interface StartLinePorts {
+  readonly save: (ferret: FerretId, queued: QueuedStart) => Promise<void>;
+  readonly read: (ferret: FerretId) => Promise<QueuedStart | undefined>;
+  readonly remove: (ferret: FerretId) => Promise<void>;
+  /** Shows (or, with `undefined`, clears) the words in the ferret's summary; never a declared wait. */
+  readonly show: (ferret: FerretId, waiting: FerretWaiting | undefined) => void;
+  readonly now: () => string;
+  readonly max?: number;
+}
+
+interface Waiting {
+  readonly id: FerretId;
+  readonly since: string;
+  readonly waitingFor: QueueWaitingFor;
+  readonly parent?: FerretId;
+}
+
+/** A started or stopped ferret leaving the line, as the caller needs it (the asker to tell, how long it waited). */
+export interface LeftLine {
+  readonly since: string;
+  readonly waitingFor: QueueWaitingFor;
+  readonly parent?: FerretId;
+}
+
+/**
+ * THE START LINE: ferrets whose start waited for the machine, first come first served. The order and the words live here;
+ * the whole request of each lives in its own `start-queue.json`, so the line survives a restart and holds no brief in
+ * memory. Plain state behind constructor-injected ports; it measures nothing and starts nothing (the job that owns the tick
+ * reads the machine's hold and calls the service).
+ */
+export class StartLine {
+  private readonly order: Waiting[] = [];
+  private readonly max: number;
+
+  constructor(private readonly ports: StartLinePorts) {
+    this.max = ports.max ?? START_LINE_MAX;
+  }
+
+  size(): number {
+    return this.order.length;
+  }
+
+  has(ferret: FerretId): boolean {
+    return this.order.some(each => each.id === ferret);
+  }
+
+  /** Whether one more may wait. */
+  admits(): boolean {
+    return this.order.length < this.max;
+  }
+
+  /** How many are ahead of `ferret` (0: next); `undefined` when it is not waiting. */
+  ahead(ferret: FerretId): number | undefined {
+    const at = this.order.findIndex(each => each.id === ferret);
+    return at < 0 ? undefined : at;
+  }
+
+  /** The oldest waiting ferret: the next one the machine may take. */
+  next(): FerretId | undefined {
+    return this.order[0]?.id;
+  }
+
+  /** The waiting ferrets of a lead, oldest first. */
+  ofLead(lead: FerretId): readonly FerretId[] {
+    return this.order.filter(each => each.parent === lead).map(each => each.id);
+  }
+
+  /** Every waiting ferret that has a lead, oldest first (the sweep that stops those whose lead is gone). */
+  led(): readonly { readonly id: FerretId; readonly parent: FerretId }[] {
+    return this.order.flatMap(each => (each.parent === undefined ? [] : [{ id: each.id, parent: each.parent }]));
+  }
+
+  /** What the status line says: how many wait and since when. */
+  summary(): { readonly count: number; readonly since?: string; readonly waitingFor?: QueueWaitingFor } {
+    const first = this.order[0];
+    return first === undefined
+      ? { count: 0 }
+      : { count: this.order.length, since: first.since, waitingFor: first.waitingFor };
+  }
+
+  /** Puts a start at the back of the line: its request is on disk first, then it counts and shows its words. */
+  async hold(ferret: FerretId, queued: QueuedStart): Promise<void> {
+    await this.ports.save(ferret, queued);
+    this.order.push({
+      id: ferret,
+      since: queued.since,
+      waitingFor: queued.waitingFor,
+      ...(queued.request.parent === undefined ? {} : { parent: queued.request.parent }),
+    });
+    this.reshow(ferret);
+  }
+
+  /**
+   * Rebuilds the line after a restart from the queue files of the given ferrets, oldest first (ties by id). A file that
+   * cannot be read is not in the line (the caller stops that ferret). Releases nothing. Answers the ferrets it took in.
+   */
+  async rebuild(candidates: readonly FerretId[]): Promise<readonly FerretId[]> {
+    const found: { readonly ferret: FerretId; readonly queued: QueuedStart }[] = [];
+    for (const ferret of candidates) {
+      if (this.has(ferret)) continue;
+      const queued = await this.ports.read(ferret).catch(() => undefined);
+      if (queued !== undefined) found.push({ ferret, queued });
+    }
+    found.sort((a, b) => a.queued.since.localeCompare(b.queued.since) || a.ferret.localeCompare(b.ferret));
+    for (const { ferret, queued } of found)
+      this.order.push({
+        id: ferret,
+        since: queued.since,
+        waitingFor: queued.waitingFor,
+        ...(queued.request.parent === undefined ? {} : { parent: queued.request.parent }),
+      });
+    for (const { ferret } of found) this.reshow(ferret);
+    return found.map(each => each.ferret);
+  }
+
+  /** The stored request of a waiting ferret (read from its file; `undefined` when it cannot be read). */
+  async queued(ferret: FerretId): Promise<QueuedStart | undefined> {
+    return await this.ports.read(ferret).catch(() => undefined);
+  }
+
+  /**
+   * Takes a ferret out of the line for its start (or its cancel): out of the order at once, so no second tick can take it,
+   * and its words are cleared. Its file stays until {@link finish}, so a crash while it starts leaves it in the line.
+   */
+  leave(ferret: FerretId): LeftLine | undefined {
+    const at = this.order.findIndex(each => each.id === ferret);
+    if (at < 0) return undefined;
+    const [left] = this.order.splice(at, 1);
+    if (left === undefined) return undefined;
+    this.ports.show(ferret, undefined);
+    this.reshowFrom(at);
+    return {
+      since: left.since,
+      waitingFor: left.waitingFor,
+      ...(left.parent === undefined ? {} : { parent: left.parent }),
+    };
+  }
+
+  /** The start (or cancel) is over: the file goes. */
+  async finish(ferret: FerretId): Promise<void> {
+    await this.ports.remove(ferret).catch(() => undefined);
+  }
+
+  private reshowFrom(index: number): void {
+    for (let at = index; at < this.order.length; at += 1) {
+      const waiting = this.order[at];
+      if (waiting !== undefined) this.reshow(waiting.id);
+    }
+  }
+
+  private reshow(ferret: FerretId): void {
+    const at = this.order.findIndex(each => each.id === ferret);
+    const waiting = this.order[at];
+    if (waiting === undefined) return;
+    this.ports.show(ferret, {
+      since: waiting.since as FerretWaiting['since'],
+      condition: lineWords(waiting.waitingFor, at),
+    });
+  }
+}
+
+/** What a start asked of the machine's line: waits only when an agent's own start was held by the machine's own hold. Pure. */
+export function queueableFor(
+  request: StartRequest,
+  origin: LaunchOrigin,
+  admission: StartAdmission,
+  line: Pick<StartLine, 'admits'> | undefined,
+  hold: (() => MachineHold | undefined) | undefined,
+): QueueWaitingFor | undefined {
+  if (line === undefined || !line.admits()) return undefined;
+  // Housekeeping (the Warden, a loop, the board) and a person's own start keep today's answers; only an agent's helper waits.
+  if (origin.kind !== 'agent' || (request.by !== 'ferret' && request.by !== 'pack')) return undefined;
+  if (request.relocated !== undefined || request.conversationSource !== undefined || request.machine !== undefined)
+    return undefined;
+  if (admission.linked !== undefined) return undefined;
+  try {
+    return waitingForOf(hold?.());
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a waiting start keeps of its request: the part a start that can wait carries, and who asked. Pure. */
+export function queuedOf(
+  name: string,
+  request: StartRequest,
+  origin: LaunchOrigin,
+  admission: StartAdmission,
+  waitingFor: QueueWaitingFor,
+  now: string,
+  notice: string | undefined,
+): QueuedStart {
+  const { machine: _machine, relocated: _relocated, conversationSource: _source, detach: _detach, ...kept } = request;
+  return {
+    since: now as QueuedStart['since'],
+    waitingFor,
+    name,
+    origin,
+    request: kept as QueuedStart['request'],
+    ...(notice === undefined ? {} : { notice }),
+    ...(admission.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
+  };
+}
+
+/** The request a released start runs: what it kept, as the request it was. */
+export function requestOf(queued: QueuedStart): StartRequest {
+  return queued.request as unknown as StartRequest;
+}

@@ -308,6 +308,29 @@ your user slice caps memory at 48 GiB (set in /etc/systemd/system/user-1000.slic
 owner; without it the ferrets simply get the budget minus 4 GiB. On a box with no such cap there is no step.
 (The measured box has had it applied by hand and needs none.)
 
+## When the machine is full: the start line
+
+A ferret that **another ferret** asks for (`fy new`, a pack) while the machine is holding starts (its memory, disk,
+load or Ferretry's own memory is too high: the load guard's own opinion, nothing new is measured) is not refused any
+more. It is **put in line**:
+
+- it gets its real id and callsign at once, and `fy new` answers at once with
+  `queued nova (<id>): waiting for memory: 2 ahead of you`;
+- the line is **first come, first served**; every 5 seconds the daemon looks at the load guard and, when it is no
+  longer holding starts, starts the **oldest** one (one per look, so the guard has re-read the machine before the next);
+- when it starts, the ferret that asked gets **one message**: `nova started after waiting 6 min for memory.`;
+- `fy stop <id>` cancels it before anything launches; its lead ending cancels it too (it would report to nobody);
+- it is visible as the words **waiting for memory: 2 ahead of you** in `fy new`, `fy ps`, `fy status <id>`, the
+  app's ferret list and `fy daemon status` (`start line  3 waiting …`);
+- it survives a daemon restart (its request is a `start-queue.json` beside its record, `0600`; the line is rebuilt
+  from those files and a restart releases nothing by itself);
+- the Warden does not treat it as a stalled start, and it counts as a helper of its lead against the lead's limit.
+
+A person's own start, a recovery and the Warden's, the board's and loops' starts are **never** put in line: they keep
+today's behaviour. At most 200 starts wait; the 201st is refused as before. The per-lead limit (`limit_reached`) and
+`depth_exceeded` are still refusals. The plan this was cut from, and what v1 left out, is
+[design/ferret-capacity.md](design/ferret-capacity.md).
+
 ## Declared gaps
 
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several

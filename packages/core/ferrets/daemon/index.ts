@@ -979,6 +979,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     newId: () => service.core.ports.newId(),
     record: ferret => registry.get(ferret),
     runnerOf,
+    queued: ferret => late.startLine?.has(ferret) === true,
   });
 
   // The transcript, through the harness that wrote it (U5): the proof of WHICH file is a ferret's is the harness's, so
