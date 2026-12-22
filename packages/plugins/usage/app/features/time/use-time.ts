@@ -14,7 +14,7 @@ export type TimeRead =
 export function timeRefusal(error: unknown): { why: string; busy: boolean } {
   const refusal = callRefusal(error);
   // A daemon that is busy says so in one sentence of ours, whatever words it used: the page asks again by itself.
-  if (refusal !== undefined && refusal.code.endsWith('_busy'))
+  if (refusal?.code?.endsWith('_busy') === true)
     return { why: 'The machine is busy reading another ferret. Try again in a moment.', busy: true };
   if (refusal !== undefined) return { why: refusal.message, busy: false };
   return {
