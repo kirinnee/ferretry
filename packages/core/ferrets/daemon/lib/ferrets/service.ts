@@ -531,6 +531,8 @@ export interface FerretSessionPort extends SessionLaunchReads {
    * modification time; `undefined` when absent, unreadable or over the bound. Reads only. Unbound: no question is seen.
    */
   askedQuestion?(ferret: FerretId): Promise<{ readonly payload: string; readonly writtenAt: Instant } | undefined>;
+  /** A failed stop fences runtime input until a later stop confirms the pane is gone. Written while the mutation queue is held. */
+  recordStop?(ferret: FerretId, outcome: 'failed' | 'confirmed', reason: string): Promise<void>;
   /**
    * Port-only (not on the contract): whether a ferret started under `parent` would be stamped into the Warden's
    * lineage, decided from the SAME source and rule the start's stamp uses (the session documents, `resolveWardenLineage`),
@@ -1344,18 +1346,32 @@ export class FerretsService
     }
     this.ports.stopping?.(ferret);
     this.stopListeners.tell(ferret, 'stop', record.handle);
-    const harness = this.ports.harness(record.harness);
-    const runner = this.ports.runner(ferret);
-    if (record.handle !== undefined && (harness === undefined || runner === undefined))
-      throw new ApiError(503, 'the harness or runner needed to stop this ferret is unavailable', 'plugin_unavailable');
-    if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
-      // Its own terminal already gone: the handle the record kept names nobody (or, after a server restart, another
-      // ferret's pane), so there is nothing to read or stop.
-      if (!(await this.terminalGone(ferret, runner))) {
-        await this.keepLastScreen(ferret, runner, record.handle as RunnerHandle);
-        await harness.stop(ferret, record.handle as RunnerHandle, runner, how);
+    try {
+      const harness = this.ports.harness(record.harness);
+      const runner = this.ports.runner(ferret);
+      if (record.handle !== undefined && (harness === undefined || runner === undefined))
+        throw new ApiError(
+          503,
+          'the harness or runner needed to stop this ferret is unavailable',
+          'plugin_unavailable',
+        );
+      if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
+        // Its own terminal already gone: the handle the record kept names nobody (or, after a server restart, another
+        // ferret's pane), so there is nothing to read or stop.
+        if (!(await this.terminalGone(ferret, runner))) {
+          await this.keepLastScreen(ferret, runner, record.handle as RunnerHandle);
+          await harness.stop(ferret, record.handle as RunnerHandle, runner, how);
+        }
       }
+    } catch (error) {
+      await this.ports.session?.recordStop?.(
+        ferret,
+        'failed',
+        `${said}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
     }
+    await this.ports.session?.recordStop?.(ferret, 'confirmed', said);
     await this.settle(record, 'stopped', 'stopped', cause);
     // Today's `session.stopped` journal event, with the reason the caller gave or the lifecycle default.
     await this.ports.history?.(ferret, 'session.stopped', { reason: reason?.trim() || DEFAULT_STOP_REASON });

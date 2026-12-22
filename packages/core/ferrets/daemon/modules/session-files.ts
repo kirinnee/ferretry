@@ -198,6 +198,30 @@ export class SessionFiles {
       write: async (id, environment) => await this.environmentStore(id).write(id, environment),
     };
     this.port = {
+      recordStop: async (ferret, outcome, reason) => {
+        const id = parseSessionId(ferret);
+        // A normal stop already follows the registry. Only a confirmed retry clears an earlier failed stop.
+        if (outcome === 'confirmed') {
+          const current = await deps.storage.readState(id);
+          if (
+            typeof current !== 'object' ||
+            current === null ||
+            !('status' in current) ||
+            current.status !== 'kill_failed'
+          )
+            return;
+        }
+        await deps.storage.updateState(id, current => {
+          const state = typeof current === 'object' && current !== null && !Array.isArray(current) ? current : {};
+          if (outcome === 'confirmed' && (!('status' in state) || state.status !== 'kill_failed')) return current;
+          return {
+            ...state,
+            status: outcome === 'failed' ? 'kill_failed' : 'stopped',
+            reason,
+            ...(outcome === 'confirmed' ? { finishedAt: deps.clock.now() } : {}),
+          };
+        });
+      },
       launchFacts: ferret => launchFacts(this.deps.storage, ferret),
       prepare: async ferret => await this.prepare(ferret),
       stamp: async request => await this.stampAtStart(request),

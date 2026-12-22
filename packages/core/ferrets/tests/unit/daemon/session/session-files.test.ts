@@ -30,6 +30,7 @@ import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { createSessionEvent, encodeSessionEvent } from '../../../../daemon/lib/storage/journal.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
+import { liveSession } from '../../../support/daemon/live-session.ts';
 
 const NOW = '2026-11-08T10:00:00.000Z';
 const FERRET = parseSessionId('mw7bp88g-50e00159');
@@ -891,3 +892,41 @@ describe('c58-28b a runtime rename re-points one ferret’s session config under
     });
   });
 });
+
+test.each([new Error('runner refused'), 'runner refused'])(
+  'a failed stop durably fences runtime input, preserves terminal evidence, and only a confirmed stop clears it (%s)',
+  async failure => {
+    const world = await liveSession();
+    try {
+      await world.start();
+      const id = parseSessionId(world.id);
+      await world.storage.updateState(id, current => ({
+        ...(current as Record<string, unknown>),
+        finishedAt: NOW,
+        exitCode: 137,
+      }));
+      const stop = world.runner.stop.bind(world.runner);
+      world.runner.stop = async () => {
+        throw failure;
+      };
+      await expect(world.service.stop(world.id, 'now', 'operator stop')).rejects.toBe(failure);
+      expect(world.registry.get(world.id)?.state).toBe('working');
+      expect(await world.storage.readState(id)).toMatchObject({
+        status: 'kill_failed',
+        reason: 'operator stop: runner refused',
+        finishedAt: NOW,
+        exitCode: 137,
+      });
+      world.runner.stop = stop;
+      await world.service.stop(world.id, 'now', 'confirmed stop');
+      expect(await world.storage.readState(id)).toMatchObject({
+        status: 'stopped',
+        reason: 'confirmed stop',
+        exitCode: 137,
+      });
+      expect(world.registry.get(world.id)?.state).toBe('stopped');
+    } finally {
+      await world.close();
+    }
+  },
+);
