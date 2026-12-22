@@ -231,6 +231,8 @@ export interface ReviveSubject {
   readonly diedAt: string;
   /** The login it was on when it died; absent when its record names none (it then never moves to another login). */
   readonly login?: string;
+  /** Its cause record was read cleanly and holds no stop for this death: nobody asked for it, so it is a crash (lifecycle case 15). */
+  readonly unrecorded?: true;
 }
 
 /** A session as the planner sees the fleet: enough to walk ancestry. */
