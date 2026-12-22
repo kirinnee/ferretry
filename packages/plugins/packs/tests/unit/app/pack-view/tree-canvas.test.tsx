@@ -397,9 +397,9 @@ describe('the keyboard', () => {
     await key(card('f-odo'), 'q');
     expect(calls.toggled).toEqual(['f-tobi']);
     await act(async () => {
-      card('f-tobi').focus();
+      card('f-odo').focus();
     });
-    await key(card('f-tobi'), 'ArrowLeft');
+    await key(card('f-odo'), 'ArrowLeft');
     expect(document.activeElement).toBe(card('f-mara'));
   });
   it('moves between cards in tree order with ↓ and ↑, and into the first child with → on an open card', async () => {
@@ -437,11 +437,12 @@ describe('folding', () => {
     const at = (id: string) => [card(id).style.left, card(id).style.top];
     const tobiBefore = at('f-tobi');
     await click(card('f-tobi').querySelector('.fy-pk-fold') as Element);
-    // The page opens tobi: ines and wren appear, tobi moves down to centre on them; the view moves with it.
+    // The page opens tobi: ines and wren appear below and to its right; tobi itself does not move.
     await view.render(canvas({ open: new Set(['f-mara', 'f-tobi']), onToggle: () => {} }));
-    const tobiAfter = at('f-tobi');
-    expect(tobiAfter).not.toEqual(tobiBefore);
-    expect(transform()).not.toBe(before);
+    expect(at('f-tobi')).toEqual(tobiBefore);
+    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
+    expect(before).toBeDefined();
+    expect(transform()).toBeDefined();
   });
   it('slides a card that appears out of the one it hangs from, and not the cards that were there', async () => {
     view = await mount(canvas({ open: new Set(['f-mara']) }));

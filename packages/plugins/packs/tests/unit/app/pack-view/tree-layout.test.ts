@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { type ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
+import { ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
 import {
   belowOf,
   CHIP_H,
@@ -23,7 +23,7 @@ import {
   panBy,
   zoomAt,
 } from '../../../../app/features/pack-tree/tree-layout.ts';
-import { bigPack, mockupPack } from '../../support/pack-fixtures.ts';
+import { abovePack, bigPack, mockupPack } from '../../support/pack-fixtures.ts';
 
 /** The whole tree, every card open, unless an open set is named. */
 const layoutOf = (table = mockupPack(), limit?: number, open?: ReadonlySet<string>) => {
@@ -95,7 +95,9 @@ describe('the view', () => {
     const small = fitView(layout, { width: layout.width / 2, height: 4_000 });
     expect(small.scale).toBeCloseTo(0.5, 2);
     expect(fitView(layout, { width: 0, height: 0 })).toEqual({ x: 0, y: 0, scale: 1 });
-    expect(fitView({ nodes: [], links: [], width: 0, height: 0 }, { width: 100, height: 100 }).scale).toBe(1);
+    expect(
+      fitView({ nodes: [], links: [], rails: [], width: 0, height: 0, cut: 0 }, { width: 100, height: 100 }).scale,
+    ).toBe(1);
     const tall = fitView(layoutOf(bigPack(60, 300)), { width: 700, height: 300 });
     expect(tall.scale).toBeGreaterThanOrEqual(MIN_SCALE);
     expect(tall.scale).toBeLessThan(READ_SCALE);
@@ -177,11 +179,14 @@ describe('folding', () => {
     // An open card below a folded one is not reached.
     expect(ids(['f-tobi'])).toEqual(['f-mara']);
   });
-  it('re-centres a parent when its branch opens, and never overlaps two cards in a column', () => {
+  it('keeps every card where it was when a branch opens (only later ones are pushed down), and never overlaps two in a column', () => {
     const folded = layoutTree(tree.root, tree.nodes, new Set(['f-mara']));
     const open = layoutTree(tree.root, tree.nodes, new Set(['f-mara', 'f-tobi']));
     const y = (laid: typeof folded, id: string) => laid.nodes.find(node => node.id === id)?.y ?? Number.NaN;
-    expect(y(open, 'f-tobi')).not.toBe(y(folded, 'f-tobi'));
+    expect(y(open, 'f-tobi')).toBe(y(folded, 'f-tobi'));
+    expect(y(open, 'f-mara')).toBe(y(folded, 'f-mara'));
+    // odo stood level with the second row and is pushed below tobi's new children.
+    expect(y(open, 'f-odo')).toBeGreaterThan(y(folded, 'f-odo'));
     expect(open.height).toBeGreaterThan(folded.height);
     for (const a of open.nodes)
       for (const b of open.nodes)
