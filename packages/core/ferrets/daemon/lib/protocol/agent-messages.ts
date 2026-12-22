@@ -11,7 +11,8 @@
  *
  * THE PARSERS ARE TOLERANT IN ONE DIRECTION ONLY. An unrecognised shape is left as ordinary text
  * rather than half-stripped, so a daemon/app version skew degrades to "shows extra text" and never to
- * "silently eats the first paragraph of a message".
+ * "silently eats the first paragraph of a message". The banner an older daemon wrote is still read, so
+ * a transcript recorded before the rewording keeps rendering as the ferret that sent it.
  *
  * The contract — the wording, the kinds, and what each Chat shows — is docs/ferret-messages.md.
  */
@@ -115,6 +116,10 @@ export interface PeerEnvelope {
  */
 const PEER_BANNER =
   /^\[(?:(\d+)\/(\d+) · )?(message|question|reply)(?: · (blocker|action|fyi))? from ferret ([^\s(\]]+)([^\]]*)\] ((?:To reply: |[^\n]+ is waiting for your answer\. Reply with: )[^\n]*)\n/u;
+/** The two-line banner with a blank line after it, written until the one-line form; read, never written. */
+const TWO_LINE_PEER_BANNER = /^\[(message|question|reply) from ferret ([^\s(\]]+)([^\]]*)\]\n(.*?)\n\n/su;
+/** The wording a daemon wrote before peers were called ferrets; read, never written. */
+const OLDER_PEER_BANNER = /^\[peer message from teammate ([^\s(\]]+)([^\]]*)\]\n(.*?)\n\n/su;
 const PEER_SESSION = /\(session ([^\s)]+)\)/u;
 
 const envelopeOf = (
@@ -155,7 +160,17 @@ export function parsePeerEnvelope(text: string): { readonly envelope: PeerEnvelo
       index === undefined || total === undefined ? undefined : { index: Number(index), total: Number(total) };
     return { envelope: envelopeOf(name, rest, kind, note, label, part), body: text.slice(banner.length) };
   }
-  return null;
+  const current = TWO_LINE_PEER_BANNER.exec(text);
+  if (current !== null) {
+    const [banner, kind, name, rest, note] = current as unknown as [string, PeerMessageKind, string, string, string];
+    return { envelope: envelopeOf(name, rest, kind, note), body: text.slice(banner.length) };
+  }
+  const older = OLDER_PEER_BANNER.exec(text);
+  if (older === null) return null;
+  const [banner, name, rest, note] = older as unknown as [string, string, string, string];
+  // The older wording said a parked sender was "PARKED"; it had no word for a reply.
+  const kind: PeerMessageKind = note.includes('PARKED') ? 'question' : 'message';
+  return { envelope: envelopeOf(name, rest, kind, note), body: text.slice(banner.length) };
 }
 
 /** One message of a combined delivery: who sent it and what it says. */

@@ -86,6 +86,54 @@ describe('the peer envelope', () => {
     }
   });
 
+  it('should still read the two-line banner with a blank line that daemons wrote until the one-line form', () => {
+    should(
+      parsePeerEnvelope(
+        '[message from ferret torrey (session s1) — not from the owner]\nTo reply: fy send torrey "<reply>"\n\nhello',
+      ),
+    ).deepEqual({
+      envelope: {
+        name: 'torrey',
+        sessionId: 's1',
+        kind: 'message',
+        replyExpected: false,
+        note: 'To reply: fy send torrey "<reply>"',
+      },
+      body: 'hello',
+    });
+    const question = 'torrey is waiting for your answer. Reply with: fy send torrey "<reply>"';
+    should(
+      parsePeerEnvelope(`[question from ferret torrey (session s1) — not from the owner]\n${question}\n\nwhy?`),
+    ).deepEqual({
+      envelope: { name: 'torrey', sessionId: 's1', kind: 'question', replyExpected: true, note: question },
+      body: 'why?',
+    });
+  });
+
+  it('should still read the banner an older daemon wrote, both ways', () => {
+    const note = 'No reply is required; torrey has carried on. Reply with `fy send torrey "…"` if useful.';
+    should(
+      parsePeerEnvelope(
+        `[peer message from teammate torrey (session mvb0sw7d-27f71326) — not from the human lead]\n${note}\n\nhi`,
+      ),
+    ).deepEqual({
+      envelope: { name: 'torrey', sessionId: 'mvb0sw7d-27f71326', kind: 'message', replyExpected: false, note },
+      body: 'hi',
+    });
+    const parked = 'torrey is PARKED waiting for your reply and cannot continue until it arrives.';
+    should(
+      parsePeerEnvelope(`[peer message from teammate torrey (session s1) — not from the human lead]\n${parked}\n\nq?`)
+        ?.envelope,
+    ).deepEqual({ name: 'torrey', sessionId: 's1', kind: 'question', replyExpected: true, note: parked });
+  });
+
+  it('should read an older banner that names no session', () => {
+    should(parsePeerEnvelope('[peer message from teammate nero]\nFYI\n\nthe rail landed')).deepEqual({
+      envelope: { name: 'nero', kind: 'message', replyExpected: false, note: 'FYI' },
+      body: 'the rail landed',
+    });
+  });
+
   it('should leave anything else alone', () => {
     should(parsePeerEnvelope('hello')).be.null();
     should(parsePeerEnvelope('[peer message from an unknown shape]\nbody')).be.null();
@@ -144,7 +192,7 @@ describe('a peer banner inside a combined delivery', () => {
     );
   });
 
-  it('should read a labelled and a placed banner back', () => {
+  it('should read a labelled and a placed banner back, and leave old banners unchanged', () => {
     const line = peerEnvelopePreamble({ ...sender, kind: 'question', label: 'blocker', part: { index: 1, total: 2 } });
     const parsed = parsePeerEnvelope(`${line}Please decide.`);
     should(parsed?.envelope.label).equal('blocker');
@@ -154,6 +202,10 @@ describe('a peer banner inside a combined delivery', () => {
     const plain = parsePeerEnvelope(`${peerEnvelopePreamble(sender)}hi`);
     should(plain?.envelope.part).be.undefined();
     should(plain?.envelope.label).be.undefined();
+    const older = parsePeerEnvelope(
+      '[message from ferret sada (session s1) — not from the owner]\nNo reply needed. To reply: fy send sada "<reply>"\n\nbody',
+    );
+    should(older?.body).equal('body');
   });
 
   it('should have a label for each of blocker, action and fyi', () => {

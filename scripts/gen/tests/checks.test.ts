@@ -17,7 +17,7 @@ import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
-import { routeSecurityFindings } from '../../validate/route-security.ts';
+import { looseningFindings, routeSecurityFindings } from '../../validate/route-security.ts';
 import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
 import {
   check as guarantees,
@@ -1187,45 +1187,71 @@ describe('pins', () => {
 // ─── route security, guarantees ───────────────────────────────────────────────────────────────────────────────────
 
 describe('route-security', () => {
+  const S = 'scripts/validate/route-security.json';
   const snapshot = [
-    { table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', caller: 'person', noStore: true },
-    { table: 'route' as const, key: 'GET /v1/gone', minimum: 'authenticated', caller: 'any' },
+    {
+      table: 'route' as const,
+      key: 'GET /v1/a',
+      minimum: 'operator',
+      caller: 'person',
+      noStore: true,
+      guard: 'secrets',
+    },
+    { table: 'route' as const, key: 'GET /v1/gone', minimum: 'authenticated', caller: 'any', guard: 'none' },
+    {
+      table: 'route' as const,
+      key: 'POST /v1/c',
+      capability: { capability: 'fleet', axis: 'configure' },
+      demand: { capability: 'fleet', axis: 'configure' },
+      guard: 'none',
+    },
     { table: 'tool' as const, key: 'x_read', capability: { capability: 'terminal', axis: 'use' } },
   ];
-  test('planted: a lowered minimum, a dropped capability, a dropped noStore, a new route and a gone one', () => {
+  test('planted: a lowered minimum, a dropped noStore, a lost secrets guard, a new route and a gone one', () => {
     const now = [
-      { table: 'route' as const, key: 'GET /v1/a', minimum: 'authenticated', caller: 'person' },
-      { table: 'route' as const, key: 'GET /v1/new', minimum: 'authenticated', caller: 'any' },
+      { table: 'route' as const, key: 'GET /v1/a', minimum: 'authenticated', caller: 'person', guard: 'none' },
+      { table: 'route' as const, key: 'GET /v1/new', minimum: 'authenticated', caller: 'any', guard: 'none' },
+      snapshot[2]!,
       { table: 'tool' as const, key: 'x_read' },
     ];
     const found = messages(routeSecurityFindings(snapshot, now, []));
-    expect(found).toContain('route GET /v1/a: loosened: minimum operator → authenticated; noStore true → ∅');
-    expect(found).toContain('tool x_read: loosened: capability');
-    expect(found).toContain('route GET /v1/new: not in scripts/validate/route-security.json');
+    expect(found).toContain(
+      `route GET /v1/a: loosened against ${S}: minimum operator → authenticated; noStore true → ∅; guard secrets → none`,
+    );
+    expect(found).toContain(`tool x_read: loosened against ${S}: capability`);
+    expect(found).toContain(`route GET /v1/new: not in ${S}`);
     expect(found).toContain('route GET /v1/gone: gone');
+  });
+  test('planted: a proof field of the demand changes while the capability row stays the same', () => {
+    const now = [
+      snapshot[0]!,
+      snapshot[1]!,
+      { ...snapshot[2]!, demand: { capability: 'fleet', axis: 'configure', promptsAsUse: true } },
+      snapshot[3]!,
+    ];
+    expect(messages(routeSecurityFindings(snapshot, now, []))).toContain(
+      `route POST /v1/c: loosened against ${S}: demand`,
+    );
+  });
+  test('the base snapshot catches a loosening that was also written into the committed snapshot', () => {
+    const now = [{ ...snapshot[0]!, minimum: 'authenticated' }];
+    expect(routeSecurityFindings(now, now, [])).toEqual([]);
+    expect(messages(looseningFindings(snapshot, now, 'origin/base', []))).toContain(
+      'route GET /v1/a: loosened against origin/base: minimum operator → authenticated',
+    );
   });
   test('a tightening passes, consultsGrants added does not, and a LOOSENINGS line excuses exactly its field', () => {
     const tighter = [
-      {
-        table: 'route' as const,
-        key: 'GET /v1/a',
-        minimum: 'admin-token',
-        caller: 'person',
-        noStore: true,
-        privilegedOnly: true,
-      },
-      {
-        table: 'route' as const,
-        key: 'GET /v1/gone',
-        minimum: 'authenticated',
-        caller: 'person',
-        capability: { capability: 'fleet', axis: 'use' },
-      },
-      { table: 'tool' as const, key: 'x_read', capability: { capability: 'terminal', axis: 'use' } },
+      { ...snapshot[0]!, minimum: 'admin-token', privilegedOnly: true },
+      { ...snapshot[1]!, caller: 'person', guard: 'secrets', capability: { capability: 'fleet', axis: 'use' } },
+      snapshot[2]!,
+      snapshot[3]!,
     ];
     expect(routeSecurityFindings(snapshot, tighter, [])).toEqual([]);
-    const granted = [...tighter.slice(0, 2), { ...tighter[2]!, consultsGrants: true }];
-    expect(messages(routeSecurityFindings(snapshot, granted, []))).toContain('tool x_read: loosened: consultsGrants');
+    const granted = [...tighter.slice(0, 3), { ...tighter[3]!, consultsGrants: true }];
+    expect(messages(routeSecurityFindings(snapshot, granted, []))).toContain(
+      `tool x_read: loosened against ${S}: consultsGrants`,
+    );
     const accepted = [{ table: 'tool', key: 'x_read', field: 'consultsGrants', reason: 'owner ok' }];
     expect(routeSecurityFindings(snapshot, granted, accepted)).toEqual([]);
     const other = [{ table: 'tool', key: 'x_read', field: 'noStore', reason: 'a different field' }];

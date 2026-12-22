@@ -115,6 +115,8 @@ export interface PeerEnvelope {
  */
 const PEER_BANNER =
   /^\[(?:(\d+)\/(\d+) · )?(message|question|reply)(?: · (blocker|action|fyi))? from ferret ([^\s(\]]+)([^\]]*)\] ((?:To reply: |[^\n]+ is waiting for your answer\. Reply with: )[^\n]*)\n/u;
+/** The two-line banner with a blank line after it, written until the one-line form; read, never written. */
+const TWO_LINE_PEER_BANNER = /^\[(message|question|reply) from ferret ([^\s(\]]+)([^\]]*)\]\n(.*?)\n\n/su;
 const PEER_SESSION = /\(session ([^\s)]+)\)/u;
 
 const envelopeOf = (
@@ -154,6 +156,11 @@ export function parsePeerEnvelope(text: string): { readonly envelope: PeerEnvelo
     const part =
       index === undefined || total === undefined ? undefined : { index: Number(index), total: Number(total) };
     return { envelope: envelopeOf(name, rest, kind, note, label, part), body: text.slice(banner.length) };
+  }
+  const current = TWO_LINE_PEER_BANNER.exec(text);
+  if (current !== null) {
+    const [banner, kind, name, rest, note] = current as unknown as [string, PeerMessageKind, string, string, string];
+    return { envelope: envelopeOf(name, rest, kind, note), body: text.slice(banner.length) };
   }
   return null;
 }

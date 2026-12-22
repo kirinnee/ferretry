@@ -3,32 +3,85 @@
  * 5.0 snapshot, `scripts/validate/route-security.json`. It replaces `descriptor-parity`, which compared every descriptor
  * with the 4.x table; 5.0 keeps no compatibility with 4.x, so the baseline is now 5.0 itself.
  *
- * Compared fields are `COMPARED` (packages/core/kernel/testing/parity.ts): `minimum`, `caller`, `ferretDoor`,
- * `privilegedOnly`, `unlockExempt`, `principal`, `capability`, `consultsGrants`, `wardenRemedy`, `noStore`, `compress`,
- * `precedence`, `available`, `member`, `registry`. A difference is fine only when it can only REFUSE more callers
- * (`isTightening`); anything else is a finding, unless `LOOSENINGS` names that exact field on that exact route with the
- * owner's reason. A route the snapshot does not have, or one it has that is gone, is a finding until the snapshot is
- * rewritten:
+ * Compared fields are `COMPARED` (packages/core/kernel/testing/parity.ts) plus `guard` (the dispatcher's output guard)
+ * and `demand` (the whole capability demand: `narrowing`, `promptsAsUse`, `boundProof`, `act`). A difference is fine only
+ * when it can only REFUSE more callers (`isTightening`); anything else is a finding, unless `LOOSENINGS` names that exact
+ * field on that exact route with the owner's reason. Rows are compared with the committed snapshot AND with the BASE's
+ * committed snapshot (`--base`, CI's `FY_CHECK_BASE`, else origin/rebuild/5.0-after), so a diff that loosens a route and
+ * rewrites the snapshot together still fails. A route the snapshot does not have, or one it has that is gone, is a
+ * finding until the snapshot is rewritten:
  *
  *   bun scripts/validate/route-security.ts --write    rewrites the snapshot; refuses while any route is loosened
  *
  * So a new route lands with its descriptor in the PR's diff, a removed one leaves it, and a loosening can only land by a
  * reviewed `LOOSENINGS` line.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type DescriptorRow, type FieldDiff, fieldDiffs, rowsOf } from '../../packages/core/kernel/testing/parity.ts';
+import type { Manifest } from '../../packages/core/kernel/manifest/types.ts';
+import { COMPARED, type DescriptorRow, rowsOf } from '../../packages/core/kernel/testing/parity.ts';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 
 export const SNAPSHOT = 'scripts/validate/route-security.json';
+/** The snapshot's shape: format 2 adds `guard` and the full capability demand (`demand`) to every row. */
+export const SNAPSHOT_FORMAT = 2;
 const CHECK = 'route-security';
+
+/** Every compared field: the descriptor's, plus the output guard and the whole capability demand (its proof fields too). */
+export const FIELDS = [...COMPARED, 'guard', 'demand'] as const;
+export type Field = (typeof FIELDS)[number];
+
+export interface FieldDiff {
+  readonly field: Field;
+  readonly before: string;
+  readonly after: string;
+}
+
+const canonical = (value: unknown): string =>
+  value === undefined || value === false
+    ? '∅'
+    : typeof value === 'object' && value !== null
+      ? JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))))
+      : String(value);
+
+/** Every compared field that differs between the snapshot row and the current one. */
+export function fieldDiffs(was: DescriptorRow, now: DescriptorRow): FieldDiff[] {
+  const out: FieldDiff[] = [];
+  for (const field of FIELDS)
+    if (canonical(was[field]) !== canonical(now[field]))
+      out.push({ field, before: canonical(was[field]), after: canonical(now[field]) });
+  return out;
+}
+
+/**
+ * One manifest's rows: `rowsOf`, plus `guard` (`secrets`, or `none` whatever its reason) and `demand`, the capability
+ * demand as declared (`narrowing`, `promptsAsUse`, `boundProof` and `act` decide which proof Gate asks for).
+ */
+export function securityRowsOf(manifest: Manifest): DescriptorRow[] {
+  const actions = manifest.actions;
+  const raw = [
+    ...(actions?.routes ?? []),
+    ...(actions?.sockets ?? []),
+    ...(actions?.memberRoutes ?? []),
+    ...(actions?.agentTools ?? []),
+  ] as unknown as readonly Record<string, unknown>[];
+  return rowsOf(manifest).map((row, index) => {
+    const declared = raw[index] ?? {};
+    const extra: Record<string, unknown> = {};
+    if (declared.guard !== undefined) extra.guard = declared.guard === 'secrets' ? 'secrets' : 'none';
+    if (declared.capability !== undefined) extra.demand = declared.capability;
+    return { ...row, ...extra };
+  });
+}
 
 const MINIMUM_RANK: Readonly<Record<string, number>> = { none: 0, authenticated: 1, operator: 2, 'admin-token': 3 };
 
 /**
  * A difference that can only REFUSE more callers: minimum rank up, caller any → person, a capability, `noStore`,
- * `privilegedOnly` or a `registry` resolver added. `consultsGrants` added is NOT one: it hands the handler a grant
- * standing it can act on, and a handler that fails closed without one can succeed with it.
+ * `privilegedOnly` or a `registry` resolver added, a guard from `none` to `secrets`. `consultsGrants` added is NOT one:
+ * it hands the handler a grant standing it can act on. A demand that CHANGES (any proof field) is never one: it needs
+ * a reviewed `LOOSENINGS` line.
  */
 export function isTightening(diff: FieldDiff, was: DescriptorRow, now: DescriptorRow): boolean {
   switch (diff.field) {
@@ -39,7 +92,10 @@ export function isTightening(diff: FieldDiff, was: DescriptorRow, now: Descripto
       );
     case 'caller':
       return (was.caller === undefined || was.caller === 'any') && now.caller === 'person';
+    case 'guard':
+      return diff.before === 'none' && diff.after === 'secrets';
     case 'capability':
+    case 'demand':
     case 'noStore':
     case 'privilegedOnly':
     case 'registry':
@@ -61,50 +117,83 @@ export const LOOSENINGS: readonly Loosening[] = [];
 
 const keyOf = (row: DescriptorRow): string => `${row.table}\t${row.key}`;
 
-/** Every finding of `now` against `snapshot`; `accepted` excuses one field on one route each. */
-export function routeSecurityFindings(
-  snapshot: readonly DescriptorRow[],
+/** The loosenings of `now` against `before`, for every row both hold; `against` names the baseline in the sentence. */
+export function looseningFindings(
+  before: readonly DescriptorRow[],
   now: readonly DescriptorRow[],
+  against: string,
   accepted: readonly Loosening[] = LOOSENINGS,
 ): Finding[] {
+  const was = new Map(before.map(row => [keyOf(row), row] as const));
   const out: Finding[] = [];
-  const was = new Map(snapshot.map(row => [keyOf(row), row] as const));
-  const next = new Map(now.map(row => [keyOf(row), row] as const));
-  for (const [key, row] of next) {
-    const where = `${row.table} ${row.key}`;
-    const before = was.get(key);
-    if (before === undefined) {
-      out.push({
-        check: CHECK,
-        where,
-        message: `not in ${SNAPSHOT}; run bun ${'scripts/validate/route-security.ts'} --write`,
-      });
-      continue;
-    }
-    const loose = fieldDiffs(before, row).filter(
+  for (const row of now) {
+    const old = was.get(keyOf(row));
+    if (old === undefined) continue;
+    const loose = fieldDiffs(old, row).filter(
       diff =>
-        !isTightening(diff, before, row) &&
+        !isTightening(diff, old, row) &&
         !accepted.some(a => a.table === row.table && a.key === row.key && a.field === diff.field),
     );
     if (loose.length > 0)
       out.push({
         check: CHECK,
-        where,
-        message: `loosened: ${loose.map(d => `${d.field} ${d.before} → ${d.after}`).join('; ')} (a loosening needs a LOOSENINGS line with the owner's reason)`,
+        where: `${row.table} ${row.key}`,
+        message: `loosened against ${against}: ${loose.map(d => `${d.field} ${d.before} → ${d.after}`).join('; ')} (a loosening needs a LOOSENINGS line with the owner's reason)`,
       });
   }
-  for (const [key, row] of was)
-    if (!next.has(key))
+  return out;
+}
+
+/** Every finding of `now` against the committed `snapshot`: loosenings, and rows it lacks or no longer has. */
+export function routeSecurityFindings(
+  snapshot: readonly DescriptorRow[],
+  now: readonly DescriptorRow[],
+  accepted: readonly Loosening[] = LOOSENINGS,
+): Finding[] {
+  const out = looseningFindings(snapshot, now, SNAPSHOT, accepted);
+  const was = new Set(snapshot.map(keyOf));
+  const next = new Set(now.map(keyOf));
+  for (const row of now)
+    if (!was.has(keyOf(row)))
       out.push({
         check: CHECK,
         where: `${row.table} ${row.key}`,
-        message: `gone; run bun scripts/validate/route-security.ts --write`,
+        message: `not in ${SNAPSHOT}; run bun scripts/validate/route-security.ts --write`,
+      });
+  for (const row of snapshot)
+    if (!next.has(keyOf(row)))
+      out.push({
+        check: CHECK,
+        where: `${row.table} ${row.key}`,
+        message: 'gone; run bun scripts/validate/route-security.ts --write',
       });
   return out;
 }
 
+interface Snapshot {
+  readonly format?: number;
+  readonly rows: readonly DescriptorRow[];
+}
+
+/**
+ * The BASE's committed snapshot, so a change cannot loosen a route and rewrite the snapshot in the same diff: `ref`'s
+ * file, or undefined when the base has none of this format yet (the change that introduces it). A base that was NAMED
+ * (`--base`, CI's `FY_CHECK_BASE`) but is not in this clone throws, as `after-merge` does.
+ */
+export function readBaseSnapshot(root: string, ref: string, named: boolean): Snapshot | undefined {
+  const known = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: root });
+  if (known.status !== 0) {
+    if (named) throw new Error(`the base ${ref} is not in this clone, so nothing proves no route loosened; fetch it`);
+    return undefined;
+  }
+  const shown = spawnSync('git', ['show', `${ref}:${SNAPSHOT}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (shown.status !== 0) return undefined;
+  const parsed = JSON.parse(shown.stdout) as Snapshot;
+  return parsed.format === SNAPSHOT_FORMAT ? parsed : undefined;
+}
+
 /** Whether a finding blocks `--write`: a loosening does, a new or removed route does not. */
-const blocksWrite = (finding: Finding): boolean => finding.message.startsWith('loosened:');
+const blocksWrite = (finding: Finding): boolean => finding.message.startsWith('loosened');
 
 /** The snapshot rows in a stable order, so a rewrite only shows what moved. */
 export const sorted = (rows: readonly DescriptorRow[]): DescriptorRow[] =>
@@ -112,17 +201,34 @@ export const sorted = (rows: readonly DescriptorRow[]): DescriptorRow[] =>
 
 export const check: Check = {
   name: CHECK,
-  summary: 'no route, socket, member route or tool loosens its security descriptor against the 5.0 snapshot',
+  summary:
+    'no route, socket, member route or tool loosens its security descriptor against the 5.0 snapshot or the base',
   async run(ctx) {
     const model = await ctx.model();
-    const now = model.loaded.flatMap(s => rowsOf(s.manifest));
+    const now = model.loaded.flatMap(s => securityRowsOf(s.manifest));
     const file = join(ctx.root, SNAPSHOT);
-    const snapshot = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { rows: DescriptorRow[] }).rows : [];
-    const findings = routeSecurityFindings(snapshot, now);
+    const committed = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Snapshot) : { rows: [] };
+    const findings: Finding[] =
+      committed.format === SNAPSHOT_FORMAT
+        ? routeSecurityFindings(committed.rows, now)
+        : [
+            {
+              check: CHECK,
+              where: SNAPSHOT,
+              message: `is not format ${SNAPSHOT_FORMAT}; run bun scripts/validate/route-security.ts --write`,
+            },
+          ];
+    const ref = ctx.base ?? 'origin/rebuild/5.0-after';
+    try {
+      const base = readBaseSnapshot(ctx.root, ref, ctx.base !== undefined);
+      if (base !== undefined) findings.push(...looseningFindings(base.rows, now, ref));
+    } catch (error) {
+      findings.push({ check: CHECK, where: SNAPSHOT, message: error instanceof Error ? error.message : String(error) });
+    }
     if (process.argv.includes('--write')) {
       const blocking = findings.filter(blocksWrite);
       if (blocking.length > 0) return blocking;
-      writeFileSync(file, `${JSON.stringify({ rows: sorted(now) }, null, 2)}\n`);
+      writeFileSync(file, `${JSON.stringify({ format: SNAPSHOT_FORMAT, rows: sorted(now) }, null, 2)}\n`);
       return [];
     }
     return findings;
