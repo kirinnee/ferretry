@@ -2,9 +2,18 @@
 import { describe, expect, it } from 'bun:test';
 import { PALETTE_PACKS } from '../../src/generated/theme-packs.ts';
 import { DEFAULT_PALETTE, PALETTE_IDS, PALETTES } from '../../src/theme/catalog.ts';
-import { readPaletteCss } from '../../src/testing/theme-css.ts';
+import { readPaletteCss, readStylePackCss } from '../../src/testing/theme-css.ts';
 
-const NEW_PALETTES = ['vaporwave', 'hacker', 'vintage', 'mesh', 'aurora', 'afterglow', 'briefing'] as const;
+const NEW_PALETTES = [
+  'vaporwave',
+  'hacker',
+  'vintage',
+  'mesh',
+  'aurora',
+  'afterglow',
+  'briefing',
+  'watercolour',
+] as const;
 const MODES = ['light', 'dark'] as const;
 
 const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//gu, '');
@@ -82,6 +91,23 @@ for (const id of NEW_PALETTES)
           expect(ratio(hexOf(`tool-${tool}`), hexOf('surface')), `tool ${tool}`).toBeGreaterThanOrEqual(3);
       });
     });
+
+describe('Paint keeps text readable where a page scrolls it over the hills', () => {
+  const near = /var\(--accent\) (\d+)%, var\(--bg\)\) 100%/u.exec(readStylePackCss('paint'));
+  for (const mode of MODES)
+    it(`${mode}: every ink is 4.5:1 on the strongest colour the hills can reach`, () => {
+      const tokens = block('watercolour', mode);
+      const share = Number(near?.[1]) / 100;
+      const at = (name: string, shift: number): number =>
+        (Number.parseInt((tokens[name] as string).slice(1), 16) >> shift) & 255;
+      const mixed = [16, 8, 0].map(shift =>
+        Math.round(at('--accent', shift) * share + at('--bg', shift) * (1 - share)),
+      );
+      const hill = `#${mixed.map(value => value.toString(16).padStart(2, '0')).join('')}`;
+      for (const ink of ['fg', 'muted', 'accent', 'ok', 'warn', 'err'])
+        expect(ratio(tokens[`--${ink}`] as string, hill), `${ink} on ${hill}`).toBeGreaterThanOrEqual(4.5);
+    });
+});
 
 describe('palettes are packs: one folder each, discovered, nothing listed by hand (G2 U3)', () => {
   it('discovers every palette from its folder, in picker order, with exactly one default', () => {

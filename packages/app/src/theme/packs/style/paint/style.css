@@ -1,0 +1,81 @@
+/* ============================================================================
+   PAINT — the landing page's painted paper, as an app theme (owner, 2026-12-21).
+   What carries it in any palette: torn-paper HILLS along the foot of the page, a hand-drawn serif on headings only, and
+   buttons whose four corners are not quite the same. Everything a person reads for long (body, code, terminals, menus,
+   panels) stays plain: the hills are one still layer UNDER the page, so they show only where no panel paints.
+   `hills.webp` holds no colour: it is a grey mask (white = pigment, black = bare paper) and the palette supplies the ink.
+   ============================================================================ */
+:root[data-style='paint'],
+[data-swatch][data-style='paint'] {
+  --font-display: 'Averia Serif Libre', Georgia, 'Times New Roman', serif;
+  --tracking-display: -0.01em;
+  --weight-display: 700;
+  --radius-xs: 4px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-control: 12px;
+  --radius-panel: 14px;
+  --radius-input: 11px;
+  --bubble-fg: var(--fg);
+  --bubble-border: var(--border-soft);
+  --bubble-stroke: 1px;
+  --bubble-radius: 16px 13px 7px 15px;
+  --bubble-shadow: var(--shadow-sm);
+  --bg-pattern: none;
+  --hm-radius: 12px;
+}
+
+/* THE HILLS. Fixed, inert and never animated, so scrolling repaints nothing. The colour runs down the page from
+   lilac on the far hill to the accent on the near one, and the mask cuts the hills and their torn edges out of it. The mixes
+   are capped so that text a page scrolls over the darkest spot keeps 4.5:1 (measured in the watercolour palette). */
+:root[data-style='paint']::after {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--src-computer) 34%, var(--bg)) 18%,
+    color-mix(in srgb, var(--accent) 22%, var(--bg)) 55%,
+    color-mix(in srgb, var(--accent) 25%, var(--bg)) 100%
+  );
+  content: '';
+  height: clamp(120px, 24vh, 300px);
+  inset: auto 0 0;
+  mask: url('./hills.webp') 50% 100% / max(100%, 1100px) 100% no-repeat;
+  mask-mode: luminance;
+  pointer-events: none;
+  position: fixed;
+  z-index: -1;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-style='paint']::after {
+    display: none;
+  }
+}
+
+/* The storybook face is for headings a person reads at a glance: a page's title. The 10 to 12px group labels go back to the
+   body face, where a hand-drawn serif turns rough. */
+[data-style='paint'] h1:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  font-family: var(--font-display);
+  font-weight: var(--weight-display);
+}
+[data-style='paint']
+  :is(.kt-label, .kt-navgroup__title, .fy-sbar__project):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  font-family: var(--font-body);
+}
+
+/* Hand-cut corners on the one filled button. */
+[data-style='paint'] .kt-btn[data-variant='primary']:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-radius: 12px 15px 11px 16px / 15px 11px 16px 12px;
+}
+
+@media (max-width: 640px) {
+  :root[data-style='paint'] {
+    --text-2xs: 12.5px;
+    --text-xs: 14px;
+    --text-sm: 15px;
+    --text-base: 16px;
+    --text-md: 17px;
+    --text-lg: 19px;
+    --text-display: 1.45rem;
+    --label-size: 12.5px;
+  }
+}
