@@ -1427,7 +1427,7 @@ row. (The request body that carried the text is a JavaScript string the runtime 
 the held bytes, which is a declared limit, not a wipe of every copy the process ever made.)
 
 **The passkey** is `import-accounts`, asked of EVERY caller (the machine's own admin token holds no passkey, so `fy account
-import` shows the preview and says to finish in the app). Its subject is `imp_` and 24 hex digits of the SHA-256 of the import's
+import` shows the preview and says to finish in the app). Its subject is `imp_` and the whole SHA-256 of the import's
 id and the exact selection: which rows, which duplicates replace a password, and which rows' seeds go. The daemon derives it
 from the staged import and names it in the `403 grant_step_up_required`, so a proof for one selection saves that selection
 only; rows whose seeds would actually be saved change the subject when seeds are turned on. The daemon's bound summary

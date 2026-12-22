@@ -46,8 +46,8 @@ export function copyAccountsWords(target: CopyAccountsTarget): string {
 }
 
 /**
- * What an `import-accounts` proof is bound to when the accounts arrive by a COPY from another machine: `imp_` and 24 hex digits of
- * the SHA-256 of the import id, the accounts it names and whether seeds are saved. It has its own label, so it can never equal
+ * What an `import-accounts` proof is bound to when the accounts arrive by a COPY from another machine: `imp_` and the whole
+ * SHA-256 of the import id, the accounts it names and whether seeds are saved. It has its own label, so it can never equal
  * the subject of an export-file import; the ids and the seeds flag are read from the bundle's authenticated header, so a carrier
  * that edits either asks for another proof.
  */
@@ -62,7 +62,8 @@ export function cloneImportSubject(input: {
     sorted(input.accounts),
     input.seeds,
   ]);
-  return `imp_${createHash('sha256').update(text).digest('hex').slice(0, 24)}`;
+  // Whole, never shortened: the source picks the list.
+  return `imp_${createHash('sha256').update(text).digest('hex')}`;
 }
 
 /** The words the target's passkey prompt shows: how many accounts, from which machine, with or without seeds. Never a value. */
