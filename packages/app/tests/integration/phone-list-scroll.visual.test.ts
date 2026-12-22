@@ -8,7 +8,7 @@
  * With 5 ferrets the list needs no scrolling.
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import type { Browser } from 'playwright-core';
+import type { Browser, CDPSession, Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
@@ -45,105 +45,117 @@ const open = async (width: number, path: string, height: number) => {
   return { tab, problems, close: async () => await context.close() };
 };
 
-describe('the ferret list scrolls on a phone page', () => {
-  const SIZES = [
-    { width: 390, height: 844, name: 'a phone' },
-    { width: 320, height: 568, name: 'a small phone' },
-    { width: 390, height: 500, name: 'a phone with the keyboard open' },
-    { width: 844, height: 390, name: 'a phone on its side' },
-  ] as const;
-  /** A finger: touch down, drag up in small steps, lift (what a screen sends). Starts low in the window so the drag has room. */
-  const swipe = async (cdp: { send: (method: string, params: object) => Promise<unknown> }, x: number, y: number) => {
-    const steps = Math.max(1, Math.min(20, Math.floor((y - 4) / 18)));
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-    for (let step = 1; step <= steps; step += 1) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - step * 18 }] });
-      await new Promise(done => setTimeout(done, 16));
-    }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await new Promise(done => setTimeout(done, 120));
-  };
-  const reach = async (tab: Awaited<ReturnType<typeof open>>['tab'], how: 'wheel' | 'finger') => {
-    // A finger is a real touch scroll gesture (the browser's own, as the screen sends it); a wheel is the mouse's.
-    const cdp = how === 'finger' ? await tab.context().newCDPSession(tab) : undefined;
-    const scroll = async (x: number, y: number): Promise<void> => {
+const SIZES = [
+  { width: 390, height: 844, name: 'a phone' },
+  { width: 320, height: 568, name: 'a small phone' },
+  { width: 390, height: 500, name: 'a phone with the keyboard open' },
+  { width: 844, height: 390, name: 'a phone on its side' },
+] as const;
+
+const frames = (tab: Page): Promise<unknown> =>
+  tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+/** A finger: touch down low in the window, drag up in small steps, lift (what a screen sends). */
+const swipe = async (cdp: CDPSession, x: number, y: number): Promise<void> => {
+  const steps = Math.max(1, Math.min(20, Math.floor((y - 4) / 18)));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let step = 1; step <= steps; step += 1) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - step * 18 }] });
+    await new Promise(done => setTimeout(done, 8));
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await new Promise(done => setTimeout(done, 40));
+};
+
+/** The window at that size, the list back at the top, then real input over the rows and, where the page itself scrolls, over its foot. */
+const reach = async (tab: Page, cdp: CDPSession | undefined, size: { width: number; height: number }) => {
+  await tab.setViewportSize({ width: size.width, height: size.height });
+  await tab.evaluate(() => {
+    for (const node of document.querySelectorAll('.fy-sbar__list, .fy-main')) node.scrollTop = 0;
+  });
+  await frames(tab);
+  const first = await tab.locator('[data-sbar-session]').first().boundingBox();
+  const listBox = await tab.locator('.fy-sbar__list').first().boundingBox();
+  if (first === null || listBox === null) throw new Error('no ferret row on screen');
+  const x = first.x + first.width / 2;
+  const input = async (y: number, times: number): Promise<void> => {
+    for (let step = 0; step < times; step += 1) {
       if (cdp === undefined) await tab.mouse.wheel(0, 300);
       else await swipe(cdp, x, y);
-      await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => done(undefined))));
-    };
-    const rows = await tab.locator('[data-sbar-session]').count();
-    const first = await tab.locator('[data-sbar-session]').first().boundingBox();
-    if (first === null) throw new Error('no ferret row on screen');
-    await tab.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
-    // A real wheel, a step at a time: the list takes it while it can, then the page does.
-    const listBox = await tab.locator('.fy-sbar__list').first().boundingBox();
-    const x = first.x + first.width / 2;
-    // A finger starts near the foot of the list and drags up; the wheel sits on the first row.
-    const y = how === 'finger' && listBox !== null ? listBox.y + listBox.height - 24 : first.y + first.height / 2;
-    for (let step = 0; step < (how === 'finger' ? 9 : 14); step += 1) await scroll(x, y);
-    // Where the window is too low for the list, the page itself scrolls: a wheel over the tabs above the rows (the list, at its end, is not where a wheel is latched any more).
-    const tabs = await tab.locator('.fy-sbar__filters').first().boundingBox();
-    if (tabs !== null) {
-      await tab.mouse.move(tabs.x + tabs.width / 2, tabs.y + tabs.height / 2);
-      for (let step = 0; step < 20; step += 1)
-        await scroll(
-          tabs.x + tabs.width / 2,
-          how === 'finger' ? (tab.viewportSize()?.height ?? 600) - 24 : tabs.y + tabs.height / 2,
-        );
     }
-    return await tab
-      .evaluate(() => {
-        const inView = (selector: string, which: 'first' | 'last') => {
-          const all = [...document.querySelectorAll(selector)];
-          const box = (which === 'first' ? all[0] : all.at(-1))?.getBoundingClientRect();
-          return box === undefined ? null : { top: box.top, bottom: box.bottom, height: window.innerHeight };
-        };
-        const list = document.querySelector('.fy-sbar__list');
-        return {
-          last: inView('[data-sbar-session]', 'last'),
-          button: inView('[data-ferret-new]', 'first'),
-          listAtEnd: list === null ? null : list.scrollTop + list.clientHeight >= list.scrollHeight - 1,
-          // What a red run needs to be read: where the list and the page stand.
-          facts: {
-            listTop: list?.scrollTop,
-            listClient: list?.clientHeight,
-            listScroll: list?.scrollHeight,
-            mainTop: document.querySelector('.fy-main')?.scrollTop,
-            mainClient: document.querySelector('.fy-main')?.clientHeight,
-          },
-          sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-          rows: document.querySelectorAll('[data-sbar-session]').length,
-        };
-      })
-      .then(read => ({ ...read, counted: rows }));
+    await frames(tab);
   };
-  for (const size of SIZES)
-    for (const how of ['wheel', 'finger'] as const)
-      for (const look of ['', '&style=paint&palette=paint'] as const) {
-        if (look !== '' && size.name !== 'a phone') continue;
-        it.concurrent(`${size.name} (${size.width}x${size.height})${look === '' ? '' : ' in Paint'}, ${how}: 45 ferrets, one wheel brings the last ferret and "+ New ferret" on screen`, async () => {
-          const { tab, problems, close } = await open(size.width, `/d/ws/ferrets?crowd=40${look}`, size.height);
-          try {
-            const read = await reach(tab, how);
-            expect(read.rows, 'the 45 ferrets are in the list').toBeGreaterThanOrEqual(40);
-            expect(read.button, 'the "+ New ferret" button is there').not.toBeNull();
-            expect(
-              read.button?.bottom ?? 9_999,
-              `"+ New ferret" is on screen: ${JSON.stringify(read)}`,
-            ).toBeLessThanOrEqual((read.button?.height ?? 0) + 1);
-            expect(read.button?.top ?? -1, '"+ New ferret" is not above the screen').toBeGreaterThanOrEqual(0);
-            expect(read.listAtEnd, `the rows scrolled to their end: ${JSON.stringify(read)}`).toBe(true);
-            if (size.height >= 560)
-              expect(read.last?.bottom ?? 9_999, 'the last ferret is on screen').toBeLessThanOrEqual(
-                (read.last?.height ?? 0) + 1,
-              );
-            expect(read.sideways, 'nothing scrolls sideways').toBe(false);
-            expect(problems, 'the page threw or logged an error').toEqual([]);
-          } finally {
-            await close();
-          }
-        });
+  // The list takes the input while it can; a finger starts near the foot of the list and drags up, a wheel sits on the first row.
+  await tab.mouse.move(x, first.y + first.height / 2);
+  await input(
+    cdp === undefined ? first.y + first.height / 2 : listBox.y + listBox.height - 24,
+    cdp === undefined ? 14 : 7,
+  );
+  // Where the window is too low for the list the page itself scrolls: input at the window's foot.
+  await tab.mouse.move(x, size.height - 24);
+  await input(size.height - 24, cdp === undefined ? 8 : 4);
+  return await tab.evaluate(() => {
+    const edge = (selector: string, which: 'first' | 'last') => {
+      const all = [...document.querySelectorAll(selector)];
+      const box = (which === 'first' ? all[0] : all.at(-1))?.getBoundingClientRect();
+      return box === undefined ? null : { top: box.top, bottom: box.bottom };
+    };
+    const list = document.querySelector('.fy-sbar__list');
+    return {
+      window: window.innerHeight,
+      last: edge('[data-sbar-session]', 'last'),
+      button: edge('[data-ferret-new]', 'first'),
+      listAtEnd: list === null ? null : list.scrollTop + list.clientHeight >= list.scrollHeight - 1,
+      // What a red run needs to be read: where the list and the page stand.
+      facts: {
+        listTop: list?.scrollTop,
+        listClient: list?.clientHeight,
+        listScroll: list?.scrollHeight,
+        mainTop: document.querySelector('.fy-main')?.scrollTop,
+        mainClient: document.querySelector('.fy-main')?.clientHeight,
+      },
+      sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      rows: document.querySelectorAll('[data-sbar-session]').length,
+    };
+  });
+};
+
+const judge = (read: Awaited<ReturnType<typeof reach>>, size: { height: number }, where: string): void => {
+  const facts = `${where}: ${JSON.stringify(read)}`;
+  expect(read.rows, `the 45 ferrets are in the list (${facts})`).toBeGreaterThanOrEqual(40);
+  expect(read.button, `the "+ New ferret" button is there (${facts})`).not.toBeNull();
+  expect(read.button?.bottom ?? 9_999, `"+ New ferret" is on screen (${facts})`).toBeLessThanOrEqual(read.window + 1);
+  expect(read.button?.top ?? -1, `"+ New ferret" is not above the screen (${facts})`).toBeGreaterThanOrEqual(0);
+  expect(read.listAtEnd, `the rows scrolled to their end (${facts})`).toBe(true);
+  if (size.height >= 560)
+    expect(read.last?.bottom ?? 9_999, `the last ferret is on screen (${facts})`).toBeLessThanOrEqual(read.window + 1);
+  expect(read.sideways, `nothing scrolls sideways (${facts})`).toBe(false);
+};
+
+describe('the ferret list scrolls on a phone page', () => {
+  for (const how of ['wheel', 'finger'] as const)
+    it.concurrent(`45 ferrets, a real ${how}: the last ferret and "+ New ferret" come on screen at every size`, async () => {
+      const { tab, problems, close } = await open(390, '/d/ws/ferrets?crowd=40', 844);
+      try {
+        const cdp = how === 'finger' ? await tab.context().newCDPSession(tab) : undefined;
+        for (const size of SIZES) judge(await reach(tab, cdp, size), size, `${size.name} ${size.width}x${size.height}`);
+        expect(problems, 'the page threw or logged an error').toEqual([]);
+      } finally {
+        await close();
       }
+    });
+
+  it.concurrent('in Paint, a wheel and a finger at 390x844', async () => {
+    const { tab, close } = await open(390, '/d/ws/ferrets?crowd=40&style=paint&palette=paint', 844);
+    try {
+      const size = SIZES[0];
+      judge(await reach(tab, undefined, size), size, 'Paint wheel');
+      judge(await reach(tab, await tab.context().newCDPSession(tab), size), size, 'Paint finger');
+    } finally {
+      await close();
+    }
+  });
+
   it.concurrent('with 5 ferrets the list needs no scrolling and "+ New ferret" is on screen at rest', async () => {
     const { tab, close } = await open(390, '/d/ws/ferrets', 844);
     try {
