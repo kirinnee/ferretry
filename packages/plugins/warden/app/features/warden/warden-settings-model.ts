@@ -9,6 +9,7 @@
  */
 
 import {
+  NOT_ACTIVE_TRIGGERS,
   WARDEN_AUTO_MOVE_HEADROOM_RANGE,
   WARDEN_AUTO_MOVE_MOVES_RANGE,
   WARDEN_AUTO_MOVE_WAIT_RANGE,
@@ -114,9 +115,13 @@ const AUTO_MOVE_TRIGGER_WORDS: Readonly<Record<WardenAutoMoveTrigger, string>> =
  */
 export const autoMoveSummary = (config: WardenConfig): string => {
   const moving = config.autoMove;
-  if (!moving.enabled || moving.when.length === 0) return '';
+  if (!moving.enabled || moving.when.every(trigger => NOT_ACTIVE_TRIGGERS.includes(trigger))) return '';
   const errors = autoMoveErrors(config);
-  const when = moving.when.map(trigger => AUTO_MOVE_TRIGGER_WORDS[trigger]).join(' or ');
+  // A trigger that is not active yet (`budget_exceeded`) is never promised in the summary, even when the file names it.
+  const when = moving.when
+    .filter(trigger => !NOT_ACTIVE_TRIGGERS.includes(trigger))
+    .map(trigger => AUTO_MOVE_TRIGGER_WORDS[trigger])
+    .join(' or ');
   const where =
     moving.targets.length === 0
       ? 'another ready login of the same kind and provider'

@@ -32,6 +32,8 @@ interface World {
   live: BudgetSession[];
   republished: number;
   stopped: string[];
+  /** The reason each stop was given, in order: it is what the ferret's cause record says. */
+  reasons: string[];
   failing: Set<string>;
   notices: BudgetNotice[];
   told: string[];
@@ -82,9 +84,10 @@ function serviceOver(
             return true;
           },
         }),
-    stop: async session => {
+    stop: async (session, reason) => {
       if (world.failing.has(session.id)) throw new Error('pane refused to die');
       world.stopped.push(session.id);
+      world.reasons.push(reason);
       world.live = world.live.filter(entry => entry.id !== session.id);
     },
     alternative: async () => 'home',
@@ -121,6 +124,7 @@ const freshWorld = (): World => ({
   ],
   republished: 0,
   stopped: [],
+  reasons: [],
   failing: new Set(),
   notices: [],
   told: [],
@@ -224,6 +228,10 @@ describe('BudgetService', () => {
     ledger.spend('2026-10-30T09:00:00Z', 61);
     await service.tick();
     should(world.stopped).eql(['s1', 's2']);
+    // The cause record says WHY: the login's spend cap, naming the login and the limit.
+    should(world.reasons).eql(
+      Array(2).fill('login spend limit: "liftoff" spent $61.00 this day on this machine, past its $60.00 hard limit'),
+    );
     should(world.notices).have.length(1);
     should(world.notices[0]).match({
       login: 'liftoff',
@@ -411,7 +419,9 @@ describe('budgetNoticeText', () => {
   it('should name the spend on this machine, the ferrets stopped and the way forward', () => {
     const text = budgetNoticeText(notice, 'fy', 'Liftoff EC2');
     should(text.ref).equal(budgetNoticeRef(notice));
-    should(text.title).equal('liftoff hit its hard limit');
+    should(text.title).equal('liftoff hit its $60.00 daily spend limit');
+    should([text.limit, text.resets]).eql(['$60.00', 'Sat 00:00 (America/Los_Angeles)']);
+    should(text.body).match(/raise the limit: `fy login budget liftoff --daily-hard <amount>`/u);
     should(text.summary).match(/\$61\.23 today on Liftoff EC2, past its \$60\.00 hard limit/u);
     should(text.body).match(/Stopped, with their turns saved: :hadi, :marin\./u);
     should(text.body).match(/such as home\. Ferretry does not move them for you/u);

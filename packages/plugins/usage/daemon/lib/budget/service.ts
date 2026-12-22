@@ -220,7 +220,7 @@ export class BudgetService {
     const over = period === undefined ? undefined : state.periods[period];
     if (period === undefined || over === undefined || over.limit.hard === undefined) return;
     const live = await this.ports.liveSessions(new Set(state.agents));
-    const reason = `its login "${state.id}" spent ${usdWords(over.spentUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine, past its ${usdWords(over.limit.hard)} hard limit`;
+    const reason = `login spend limit: "${state.id}" spent ${usdWords(over.spentUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine, past its ${usdWords(over.limit.hard)} hard limit`;
     const stopped: BudgetSession[] = [];
     const failed: BudgetSession[] = [];
     const relocated: BudgetSession[] = [];

@@ -1,4 +1,5 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import { MAX_WHY, NOTICE_BUZZ_URGENCY, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
@@ -248,7 +249,7 @@ export default implementDaemon(manifest, {
         published = holds;
       },
       liveSessions: async logins => await sessions.live(logins),
-      stop: async session => await sessions.stop(session),
+      stop: async (session, reason) => await sessions.stop(session, reason),
       recentSession: async logins => await sessions.recent(logins),
       alternative: async (login, holds) => {
         const list = await needs.logins.list().catch(() => undefined);
@@ -264,6 +265,19 @@ export default implementDaemon(manifest, {
           'fy',
           (await needs.logins.list().catch(() => undefined))?.machine ?? 'this machine',
         );
+        // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
+        // (a failed raise throws: nothing is told yet, and the next tick tries again).
+        await needs.asks.raise(
+          {
+            kind: 'notice',
+            title: text.title,
+            why: text.body.slice(0, MAX_WHY),
+            urgency: NOTICE_BUZZ_URGENCY,
+            about: { kind: 'machine' },
+            raisedBy: 'daemon',
+          },
+          { requestId: `usage.budget:${text.ref}`, raiseKey: RaiseKeySchema.parse(text.ref) },
+        );
         kernel.events.publish(BudgetReached, {
           ref: text.ref,
           login: notice.login,
@@ -272,6 +286,9 @@ export default implementDaemon(manifest, {
           title: text.title,
           summary: text.summary,
           body: text.body,
+          limit: text.limit,
+          resets: text.resets,
+          stopped: notice.stopped.map(({ id, name }) => ({ id, name })),
         });
       },
       remember: async holds => {

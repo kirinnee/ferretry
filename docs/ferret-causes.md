@@ -55,10 +55,21 @@ happens: if its cause cannot be written the journal says `session.cause_unrecord
 `fy status <ferret>` prints the latest five causes (`GET /v1/ferrets/:ferretId/causes`, a read like the ferret's own
 summary). The cause lines are deliberately **not** journal events: the journal's sequence numbers are other owners'.
 
-## Not yet (slice 2)
+## What is built, and what is not
 
-The no-cause alert (an unwanted start held, an unwanted stop treated as a crash). The reboot revive by boot id and the
-cut-off command record are built (Warden's `reboot.ts`, `boot-revive.ts`, `cut-command.ts`). Linger on Linux is not turned on
+**The no-cause alert is built.** A ferret that died with a clean cause record that ends in a start or revive, and never in a
+stop, is a death nobody asked for: the Warden treats it as a crash, revives it **once** (a repeat of the same self-crash is
+not revived again), and tells its lead — the lead's message says "No stop was recorded for it, so nobody asked for this" (an
+unwanted **start** with no cause is held, above). A record the Warden cannot read at all (damaged or missing where it should be
+there) is held, never guessed at (`reboot.ts`: "it has no cause record, so whether somebody stopped it cannot be told").
+The reboot revive by boot id and the cut-off command record are built too (Warden's `reboot.ts`, `boot-revive.ts`,
+`cut-command.ts`).
+
+**A stop for a login's spend cap says so.** Usage stops a ferret at its login's hard spend limit as the `usage` plugin, with the
+reason `login spend limit: "<login>" spent $A this day|week on this machine, past its $B hard limit` — not "stopped by
+client". It is a recorded stop, not a crash, so the Warden does not revive it ([budgets.md](budgets.md)).
+
+**Not built:** Linger on Linux is not turned on
 by setup (it may ask for a password): the doctor's `linger` row warns while it is off and names the one command
 (`loginctl enable-linger $USER`), read from `/var/lib/systemd/linger/<user>` with nothing launched (a missing marker on a running systemd means off; the sentence says systemd _normally_ stops the service at logout, since logind can be set to keep it). A stop made through another plugin on the owner's behalf (the Board's stop
 button) is recorded as that plugin's and so does not stick.
