@@ -264,4 +264,79 @@ describe('copying accounts to another machine', () => {
     should(account).not.have.property('uses');
     should((await t.directory.listAll()).signIns.every(signIn => signIn.recipe === undefined)).equal(true);
   });
+
+  // BLOCKER 4 of the review of #4121: duplicates are judged against what the target held BEFORE this import, and "no username" is no match.
+  describe('accounts at one site', () => {
+    async function twoAt(github: { one?: string; two?: string }) {
+      const w = machine();
+      for (const [id, username] of [
+        ['ONE', github.one],
+        ['TWO', github.two],
+      ] as const) {
+        await w.directory.putAccount(id, {
+          label: id,
+          kind: 'api-key',
+          password: `${id}-secret-value`,
+          ...(username === undefined ? {} : { username }),
+        });
+        await w.directory.addSignIn(id, { place: site('github.com') });
+      }
+      return w;
+    }
+    const ask = { ids: ['ONE', 'TWO'], seeds: false };
+
+    it('copies two picked accounts with no username at one site to an empty machine: both arrive', async () => {
+      const w = await twoAt({});
+      const t = machine();
+
+      const filed = await t.clone.file(await carried(w, false, ask.ids), ask);
+
+      should(filed).deepEqual({ imported: ['ONE', 'TWO'], skipped: [] });
+      should((await t.vault.copyOut(['TWO'], false)).accounts[0]?.password).equal('TWO-secret-value');
+    });
+
+    it('copies two picked accounts with the same username at one site: both arrive', async () => {
+      const w = await twoAt({ one: 'kirin', two: 'Kirin' });
+      const t = machine();
+
+      const filed = await t.clone.file(await carried(w, false, ask.ids), ask);
+
+      should(filed).deepEqual({ imported: ['ONE', 'TWO'], skipped: [] });
+    });
+
+    it('still skips an account the target held BEFORE this import at the same site and username', async () => {
+      const w = await twoAt({ one: 'kirin', two: 'someone' });
+      const t = machine();
+      await t.directory.putAccount('MINE', { label: 'Mine', username: 'kirin', password: 'other-password-1' });
+      await t.directory.addSignIn('MINE', { place: site('github.com') });
+
+      const filed = await t.clone.file(await carried(w, false, ask.ids), ask);
+
+      should(filed).deepEqual({ imported: ['TWO'], skipped: [{ id: 'ONE', as: 'MINE', why: 'already-here' }] });
+    });
+
+    it('does not take two missing usernames for a match with an account the target already held', async () => {
+      const w = await twoAt({});
+      const t = machine();
+      await t.directory.putAccount('OLD', { label: 'Old', kind: 'api-key', password: 'old-secret-value-1' });
+      await t.directory.addSignIn('OLD', { place: site('github.com') });
+
+      const filed = await t.clone.file(await carried(w, false, ask.ids), ask);
+
+      should(filed.skipped).deepEqual([]);
+      should(filed.imported).deepEqual(['ONE', 'TWO']);
+    });
+
+    it('gives a second account with a taken handle the next free one (_2) and keeps its own value', async () => {
+      const w = await twoAt({});
+      const t = machine();
+      await t.directory.putAccount('ONE', { label: 'Other', username: 'x', password: 'other-password-1' });
+      await t.directory.addSignIn('ONE', { place: site('gitlab.com') });
+
+      const filed = await t.clone.file(await carried(w, false, ask.ids), ask);
+
+      should(filed.imported).deepEqual(['ONE_2', 'TWO']);
+      should((await t.vault.copyOut(['ONE_2'], false)).accounts[0]?.password).equal('ONE-secret-value');
+    });
+  });
 });
