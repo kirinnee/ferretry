@@ -241,7 +241,7 @@ export function CallsView({
       <Section title="By tool">
         <ToolTable calls={calls} />
         <p className="tm-cap">
-          Tokens and dollars per tool are in{' '}
+          Memory is the largest single process, at least. Tokens and dollars per tool are in{' '}
           {openContext === undefined ? (
             "Context's tool table"
           ) : (

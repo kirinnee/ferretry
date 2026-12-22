@@ -124,13 +124,15 @@ function medianOf(stat: ToolStat): number | null {
   if (stat.known === 0) return null;
   const rank = Math.ceil(stat.known / 2);
   let seen = 0;
+  let at = 0;
   for (const bucket of Object.keys(stat.buckets)
     .map(Number)
     .sort((a, b) => a - b)) {
+    at = bucket;
     seen += stat.buckets[bucket] ?? 0;
-    if (seen >= rank) return Math.min(Math.round(middleOf(bucket)), stat.slowestMs);
+    if (seen >= rank) break;
   }
-  return stat.slowestMs;
+  return Math.min(Math.round(middleOf(at)), stat.slowestMs);
 }
 
 /** What the meter said of one call, by place: only the numbers. */

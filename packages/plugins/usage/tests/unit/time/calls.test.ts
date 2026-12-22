@@ -2,13 +2,20 @@ import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent, ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import type { CallMeterApi, CallMeterRow } from '@ferretry/plugin-terminals/contract';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import { TIME_CALLS_LIMITS, TimeCallsSchema } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
-import { emptyRuns, heaviestRows, MAX_TOOLS, recordRun, toolRows } from '../../../daemon/lib/time/calls.ts';
+import {
+  emptyRuns,
+  heaviestRows,
+  MAX_TOOLS,
+  type Reading,
+  recordRun,
+  toolRows,
+} from '../../../daemon/lib/time/calls.ts';
 import { TimeCallsAnalyzer } from '../../../daemon/lib/time/calls-analyzer.ts';
 import { timeCallsHandler } from '../../../daemon/routes/time.ts';
 import { CATALOG, T0 } from '../../support/context-fixtures.ts';
@@ -17,7 +24,7 @@ import { Scenario } from '../../support/time-fixtures.ts';
 const run = (tool: string, ms: number | undefined, offset = 0) =>
   ({ tool, group: 'tool', from: 0, ms, failed: false, offset, waiting: false }) as const;
 
-function rig(events: ContextEvent[], meter?: () => CallMeterApi | undefined) {
+function rig(events: ContextEvent[], meter?: () => CallMeterApi | undefined, unreadable = false) {
   const summary = {
     id: 'a',
     name: 'a',
@@ -27,7 +34,18 @@ function rig(events: ContextEvent[], meter?: () => CallMeterApi | undefined) {
     state: 'stopped',
   } as FerretSummary;
   const read = async () =>
-    ok({ v: 1, spendFromOffset: 0, file: 'f', checkpoint: 'c', from: 0, end: 1, size: 1, events } as ContextEventPage);
+    unreadable
+      ? err({ code: 'not_found', message: 'no transcript' } as never)
+      : ok({
+          v: 1,
+          spendFromOffset: 0,
+          file: 'f',
+          checkpoint: 'c',
+          from: 0,
+          end: 1,
+          size: 1,
+          events,
+        } as ContextEventPage);
   const clock = { nowMs: () => T0 + 10_000_000, yieldToLoop: async () => undefined };
   const analyzer = new TimeAnalyzer({
     events: read,
@@ -117,6 +135,21 @@ describe('the Calls answer', () => {
       );
   });
 
+  test('a ferret whose transcript cannot be read has no calls, says why, and the meter is not asked', async () => {
+    let asked = 0;
+    const meter: CallMeterApi = {
+      rows: async () => {
+        asked += 1;
+        return [];
+      },
+    };
+    const answer = await rig(story(), () => meter, true).analyze('a' as FerretId);
+    expect(TimeCallsSchema.parse(answer)).toEqual(answer);
+    expect([answer.status, answer.startedAt, answer.slowest, answer.callsTotal]).toEqual(['unreadable', null, [], 0]);
+    expect(answer.note).toContain('no timeline');
+    expect(asked).toBe(0);
+  });
+
   test('a caller outside the ferret’s lineage is refused BEFORE the meter is asked', async () => {
     let asked = 0;
     const analyzer = rig(story(), () => ({
@@ -187,11 +220,11 @@ describe('heaviest, waiting and what was left out', () => {
   test('25 by CPU and 25 by memory, no run twice, and a run without a number never listed', () => {
     const runs = emptyRuns();
     for (let at = 0; at < 100; at += 1) recordRun(runs, shell(at, 20_000 + at));
-    const readings = new Map([
+    const readings = new Map<number, Reading>([
       ...Array.from({ length: 99 }, (_, at) => seen(at, at, 99 - at)),
-      [99, { how: 'shared', cpuMs: null, peakBytes: null, why: 'other' }] as const,
+      [99, { how: 'shared', cpuMs: null, peakBytes: null, why: 'other' }],
     ]);
-    const heaviest = heaviestRows(runs, 0, readings as never);
+    const heaviest = heaviestRows(runs, 0, readings);
     expect(heaviest).toHaveLength(50);
     expect(new Set(heaviest.map(row => row.offset)).size).toBe(50);
     expect(heaviest.some(row => row.offset === 99)).toBe(false);

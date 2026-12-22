@@ -26,7 +26,7 @@ export const CallReadingSchema = z.strictObject({
   how: z.enum(['seen', 'shared', 'none']),
   /** AT LEAST this much CPU, in ms; null when there is no reading. */
   cpuMs: Count.nullable(),
-  /** AT LEAST this much resident memory seen at one look; null when there is no reading. */
+  /** AT LEAST this much resident memory: the largest SINGLE process of the command, seen at one look; null when there is no reading. */
   peakBytes: Count.nullable(),
   /** `together` ran side by side, `other` other work ran beside it, `running` went on after its call, `short` too short to measure; null: not measured. */
   why: z.enum(['together', 'other', 'running', 'short']).nullable(),
