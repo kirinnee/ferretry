@@ -22,8 +22,6 @@ export interface TimelineBar {
   readonly label: string;
   /** The words when only a few letters fit; `label` is cut with an ellipsis when this is absent. */
   readonly short?: string;
-  /** What a bar too narrow for a name says on itself (a letter); nothing under 12 px. */
-  readonly tiny?: string;
   /** A CSS colour, from the theme's tokens. */
   readonly tone: string;
   /** Drawn with stripes: the bar stands for waiting, not working. */
@@ -194,6 +192,28 @@ export function overviewBlocks(bars: readonly OverviewBar[], length: number): re
   }));
 }
 
+/**
+ * Which axis labels to leave out so no two touch: `boxes` are the labels as drawn (left and right edge in pixels, in order),
+ * `gap` the clear space wanted between two. The first and the last always stay; the others are kept from the left while they
+ * clear the one before and the last. Measured widths, not a fixed "every other".
+ */
+export function droppedTicks(
+  boxes: readonly { readonly left: number; readonly right: number }[],
+  gap: number,
+): readonly number[] {
+  const last = boxes.at(-1);
+  const first = boxes[0];
+  if (first === undefined || last === undefined || boxes.length < 3) return [];
+  const dropped: number[] = [];
+  let end = first.right;
+  boxes.forEach((box, index) => {
+    if (index === 0 || index === boxes.length - 1) return;
+    if (box.left >= end + gap && box.right + gap <= last.left) end = box.right;
+    else dropped.push(index);
+  });
+  return dropped;
+}
+
 /** The offsets the axis labels, spread evenly across the window, `count + 1` of them. */
 export const axisTicks = (window: TimelineWindow, count: number): readonly number[] =>
   Array.from({ length: count + 1 }, (_, index) => window.from + (windowSpan(window) * index) / count);
@@ -201,12 +221,10 @@ export const axisTicks = (window: TimelineWindow, count: number): readonly numbe
 /** Below this many pixels a bar carries no words (it keeps its ✕ when it failed and there is room for one). */
 const MIN_LABEL_PX = 44;
 const MIN_MARK_PX = 14;
-const MIN_TINY_PX = 12;
 
 /** What a bar of `px` pixels says on itself: its words, a ✕ alone, or nothing. `0` means "not measured yet": the words. */
-export function barText(bar: Pick<TimelineBar, 'label' | 'short' | 'tiny' | 'failed'>, px: number): string {
+export function barText(bar: Pick<TimelineBar, 'label' | 'short' | 'failed'>, px: number): string {
   const mark = bar.failed === true ? '✕ ' : '';
-  if (bar.tiny !== undefined && px >= MIN_TINY_PX && px < MIN_LABEL_PX) return `${mark.trim()}${bar.tiny}`;
   if (px <= 0 || px >= 110) return `${mark}${bar.label}`;
   if (px >= MIN_LABEL_PX) return `${mark}${bar.short ?? bar.label}`;
   return bar.failed === true && px >= MIN_MARK_PX ? '✕' : '';

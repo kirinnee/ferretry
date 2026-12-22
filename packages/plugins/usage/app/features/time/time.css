@@ -290,7 +290,9 @@
 .tm-hand-head b {
   text-align: center;
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  font-weight: inherit;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .tm-hand ol {
   margin: 0;

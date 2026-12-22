@@ -2,8 +2,9 @@
  * `GET /v1/ferrets/:ferretId/time/pack`: a lead and everything under it, one lane per ferret on one clock.
  *
  * A lane is placed by its OWN first event against the pack's earliest one. Its `totals` are exact (from the ferret's own fold)
- * and add up to `to - from`; its `spans` are that fold drawn in at most {@link TIME_PACK_LIMITS}.lanePieces pieces, and folding
- * never joins waiting with working and never loses a failure. What a limit left out says so (`status`, `cut`), never a guess.
+ * and add up to `to - from`; its `spans` are that fold drawn in at most {@link TIME_PACK_LIMITS}.lanePieces pieces. Folding goes
+ * strictly first (waiting is not joined with working); a lane still over its share is folded the way Time folds (the longest kind
+ * wins). It never loses a failure. What a limit left out says so (`status`, `cut`), never a guess.
  *
  * NUMBERS AND FIXED WORDS ONLY, and the names Ferrets already shows. No command, message text or path. A ferret sees only its
  * own lineage here, and no count of anything outside it.

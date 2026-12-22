@@ -63,7 +63,7 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
 The same row as Context's (operator, any, `fleet.use`, no-store) and the same reach: a ferret reads itself and its
 helpers, never its lead or a sibling. Two answers at once on the daemon at most (`429 time_busy`, a sentence says so),
 one read per ferret, 256 MB and 20 seconds per answer, then it answers with what it has (`status: partial`) and reads on at
-the next request. The fold has its own cache of at most 64 ferrets and 64 MB (a fold nobody asked for in 15 minutes is dropped when the next is stored), held in memory only; Context's cache is
+the next request. The fold has its own cache of at most 64 ferrets and 64 MB (a fold nobody asked for in 15 minutes is dropped when the next is stored), held in memory only; Context's cache (128 MB) is
 never given spans.
 
 ## The pack
@@ -83,9 +83,8 @@ of them.
   and always the parents of a kept one. `lanesTotal` counts every ferret the caller may read; `cut` says `lanes`.
 - **One limit for the whole answer**, Context's: 256 MB and 20 s, three ferrets at once, the root read first. A lane the limit
   did not reach is `unread`, one that was read only to a point is `partial` (`cut: time`); the next request reads on, and the page
-  polls by itself. The 256 MB counts the bytes folded, checked between pages (a page ends on a whole record); Time and Context's
-  cost are two folds of one file, so the disk is read about 1.5 times that on a real pack (measured: 410 MB read for 270 MB
-  counted). A hard byte cap on the disk reads is not made.
+  polls by itself. Measured on a real pack of 88 ferrets: up to 256 MB counted, about 410 MB read from the disk. The disk
+  reads are not capped by this limit.
 - **A pack of ferrets that are running costs nothing to poll once read.** Their folds sit in Time's own cache (64 ferrets, 64 MB,
   a fold nobody asked for in 15 minutes is dropped): with fewer than the pack, every poll would read every transcript from byte 0.
 - **Finished lanes are kept.** A ferret that is stopped and was read to its end keeps its folded lane in a small memory cache

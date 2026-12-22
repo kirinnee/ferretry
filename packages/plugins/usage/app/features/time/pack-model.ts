@@ -106,9 +106,33 @@ export function costHeadline(pack: TimePack): Headline {
 
 const notRead = (lane: PackLane): boolean => lane.status === 'unread' || lane.status === 'unreadable';
 
+/**
+ * A name cut in the middle to at most `max` characters, so the end that tells ferrets apart stays ("helper-12" → "he…r-12"). The
+ * full name is always in the readout and for a screen reader.
+ */
+export function middleCut(name: string, max: number): string {
+  if (name.length <= max) return name;
+  const head = max <= 6 ? 1 : 2;
+  return `${name.slice(0, head)}…${name.slice(name.length - (max - head - 1))}`;
+}
+
+/** A name that goes before "(not read)" keeps the note whole on one line in the 120 px name column. */
+const NOT_READ_NAME = 5;
+
+/** Handoff columns are one eighth of a phone each. */
+const COLUMN_NAME = 6;
+
+/** "a", "a and b", "a, b and c", "a, b, c and 4 more": the first three names, then how many are left. */
+export function nameList(names: readonly string[]): string {
+  const shown = names.slice(0, 3);
+  const more = names.length - shown.length;
+  if (more > 0) return `${shown.join(', ')} and ${String(more)} more`;
+  return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1) ?? ''}`;
+}
+
 /** The lane's name as the picture sets it: under its parent with └, and said when nothing of it was read. */
 const laneName = (lane: PackLane): string =>
-  `${lane.depth > 0 ? '└ ' : ''}${lane.name}${notRead(lane) ? `${NBSP}(not${NBSP}read)` : ''}`;
+  `${lane.depth > 0 ? '└ ' : ''}${notRead(lane) ? `${middleCut(lane.name, NOT_READ_NAME)}${NBSP}(not${NBSP}read)` : lane.name}`;
 
 /** The duration chart: one lane per ferret; tapping a name opens that ferret's own Time. */
 export function durationLanes(
@@ -162,7 +186,6 @@ export function costLanes(pack: TimePack): { readonly lanes: readonly TimelineLa
         to: from + cost.withHelpers,
         label: `${lane.name}${children.has(lane.ferret) ? ' and helpers' : ''} ${usdText(cost.withHelpers)}`,
         short: lane.name,
-        tiny: lane.name.slice(0, 1),
         tone: DEPTH_TONE[Math.min(lane.depth, DEPTH_TONE.length - 1)] as string,
         readout: `${lane.name} · ${cost.atLeast ? 'at least ' : ''}${usdText(cost.withHelpers)} with its helpers\n${own} · ${String(Math.max(1, Math.round((cost.withHelpers / length) * 100)))}% of the pack`,
         group: lane.ferret,
@@ -231,11 +254,13 @@ export function handoffDiagram(pack: TimePack, clock: (offset: number) => string
     };
   });
   return {
-    ferrets: ferrets.map(lane => lane.name),
+    ferrets: ferrets.map(lane => ({ name: lane.name, cut: middleCut(lane.name, COLUMN_NAME) })),
     arrows,
     hiddenFerrets: pack.lanesTotal - ferrets.length,
     hiddenArrows: pack.handoffs.length - arrows.length,
     /** Helpers shown that never said they were done and are not still running. */
-    notDone: pack.lanes.filter(lane => lane.parent !== undefined && !lane.live && !finished.has(lane.ferret)).length,
+    notDone: pack.lanes
+      .filter(lane => lane.parent !== undefined && lane.status === 'read' && !lane.live && !finished.has(lane.ferret))
+      .map(lane => lane.name),
   };
 }

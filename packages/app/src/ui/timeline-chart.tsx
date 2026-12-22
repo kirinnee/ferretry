@@ -9,13 +9,24 @@
  *
  * Nothing is told by colour alone: striped means waiting, ✕ means failed (both in the legend). Colours are the caller's tokens.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import { useTimelineGestures } from './timeline-chart-gestures.ts';
 import { TimelineLaneView } from './timeline-chart-lane.tsx';
 import {
   axisTicks,
   clampWindow,
   dragOverview,
+  droppedTicks,
   grabOffset,
   isWhole,
   overviewBlocks,
@@ -37,6 +48,7 @@ import { useMotionAllowed } from './use-motion-allowed.ts';
 
 export type { OverviewBar, TimelineBar, TimelineLane, TimelineWindow } from './timeline-chart-model.ts';
 export { clampWindow, isWhole, windowOnBar } from './timeline-chart-model.ts';
+export { useElementWidth } from './timeline-chart-width.ts';
 
 export interface TimelineChartProps {
   /** What the chart is, for a screen reader ("Timeline of what the ferret was doing"). */
@@ -92,6 +104,8 @@ export function TimelineChart(props: TimelineChartProps) {
   const strip = useRef<HTMLDivElement | null>(null);
   const grab = useRef<number | undefined>(undefined);
   const lanePx = useElementWidth(area);
+  const axis = useRef<HTMLDivElement | null>(null);
+  const [dropped, setDropped] = useState<readonly number[]>([]);
 
   const byKey = useMemo(() => new Map(lanes.flatMap(lane => lane.bars.map(bar => [bar.key, bar] as const))), [lanes]);
   const blocks = useMemo(
@@ -144,6 +158,20 @@ export function TimelineChart(props: TimelineChartProps) {
   // As many labels as fit side by side with room between them, judged by the longest the axis will write.
   const labelPx = Math.max(formatAxis(window.from).length, formatAxis(window.to).length) * 6.6 + 24;
   const ticks = axisTicks(window, lanePx > 0 ? Math.max(1, Math.min(6, Math.floor(lanePx / labelPx) - 1)) : 6);
+
+  // Axis labels are measured as drawn and the ones that would touch are left out (they stay in the layout, so what is measured stays true).
+  const tickKey = `${ticks.join(',')}|${String(lanePx)}`;
+  useLayoutEffect(() => {
+    const row = axis.current;
+    if (row === null || tickKey === '') return;
+    const base = row.getBoundingClientRect().left;
+    const boxes = [...row.children].map(child => {
+      const box = child.getBoundingClientRect();
+      return { left: box.left - base, right: box.right - base };
+    });
+    const next = droppedTicks(boxes, 10);
+    setDropped(previous => (previous.join() === next.join() ? previous : next));
+  }, [tickKey]);
 
   const onCursor = useCallback(
     (laneKey: string, bar: TimelineBar): void => {
@@ -307,10 +335,11 @@ export function TimelineChart(props: TimelineChartProps) {
           {props.crowded ?? 'Too many to read. Zoom in.'}
         </p>
       ) : null}
-      <div className="fy-tl-axis" aria-hidden="true">
+      <div className="fy-tl-axis" aria-hidden="true" ref={axis}>
         {ticks.map((tick, index) => (
           <span
             data-edge={index === 0 ? 'start' : index === ticks.length - 1 ? 'end' : undefined}
+            data-hidden={dropped.includes(index) ? '' : undefined}
             key={tick}
             style={{ left: `${String(((tick - window.from) / span) * 100)}%` }}
           >

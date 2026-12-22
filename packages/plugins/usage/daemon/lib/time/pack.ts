@@ -197,11 +197,12 @@ export class TimePackAnalyzer {
     const shown = chooseLanes(order, now, TIME_PACK_LIMITS.lanes);
     const members = order.filter(member => shown.has(member.id));
     const rates = await deps.rates();
+    const stamp = stampOf(rates);
     const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: now + CONTEXT_LIMITS.elapsedMs };
     const reads = new Map<string, LaneRead>();
     // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
     const readOne = async (member: FerretSummary): Promise<void> => {
-      reads.set(member.id, await this.#read(member, stampOf(rates), budget, now));
+      reads.set(member.id, await this.#read(member, stamp, budget, now));
     };
     await readOne(summary);
     const rest = members.filter(member => member.id !== summary.id);

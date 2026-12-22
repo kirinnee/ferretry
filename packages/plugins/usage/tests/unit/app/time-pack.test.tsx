@@ -7,6 +7,8 @@ import {
   countWord,
   durationHeadline,
   handoffDiagram,
+  middleCut,
+  nameList,
 } from '../../../app/features/time/pack-model.ts';
 import { fakeClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
@@ -66,7 +68,13 @@ describe('usage#0 Time: the pack', () => {
     const pack = timePack({ lanesTotal: 6 });
     const diagram = handoffDiagram(pack, offset => `@${String(offset)}`);
     expect(diagram.arrows.map(arrow => arrow.word[0]).join('')).toBe('ssfsssff');
-    expect([diagram.hiddenFerrets, diagram.hiddenArrows, diagram.notDone]).toEqual([0, 0, 2]);
+    expect([diagram.hiddenFerrets, diagram.hiddenArrows, nameList(diagram.notDone)]).toEqual([0, 0, 'otto and pax']);
+    // a name cut in the middle keeps the end that tells ferrets apart; a list names three and counts the rest
+    expect([middleCut('helper-12', 6), middleCut('milo', 7), nameList(['a', 'b', 'c', 'd', 'e'])]).toEqual([
+      'h…r-12',
+      'milo',
+      'a, b, c and 2 more',
+    ]);
     // more ferrets than columns: the count of what is left out comes from the pack's whole size
     expect(handoffDiagram(timePack({ lanesTotal: 63 }), offset => String(offset)).hiddenFerrets).toBe(57);
   });
@@ -93,6 +101,11 @@ describe('usage#0 Time: the pack', () => {
     expect(view.container.querySelector('[data-time-say]')?.textContent?.replaceAll('\u00a0', ' ')).toBe(
       '6 ferrets. Three waited 2 h 10 min for other ferrets.',
     );
+    await click(view.container, '[data-segment="cool"]');
+    expect(view.container.querySelector('[data-pack-handoffs]')?.textContent).toContain(
+      'otto and pax did not say they were done.',
+    );
+    await click(view.container, '[data-segment="practical"]');
     expect(view.container.querySelectorAll('[data-pack-table] tbody tr')).toHaveLength(6);
     await click(view.container, '[data-pack-table] .tm-link');
     await pause(20);

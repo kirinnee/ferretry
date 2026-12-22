@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   barText,
+  droppedTicks,
   clampWindow,
   crowding,
   dragOverview,
@@ -97,8 +98,13 @@ describe('timeline chart maths', () => {
     expect(barText(wide, 20)).toBe('');
     expect(barText({ ...wide, failed: true }, 60)).toBe('✕ Tests');
     expect(barText({ ...wide, failed: true }, 14)).toBe('✕');
-    // A bar that carries a letter shows it from 12 px, and nothing under that.
-    expect([barText({ ...wide, tiny: 't' }, 20), barText({ ...wide, tiny: 't' }, 11)]).toEqual(['t', '']);
+  });
+
+  it('drops the axis labels that would touch, by their measured widths, keeping the first and the last', () => {
+    const box = (left: number, width: number) => ({ left, right: left + width });
+    expect(droppedTicks([box(0, 60), box(100, 60), box(200, 60), box(300, 70)], 10)).toEqual([]);
+    expect(droppedTicks([box(0, 60), box(70, 60), box(150, 60), box(200, 70)], 10)).toEqual([2]);
+    expect(droppedTicks([box(0, 60), box(65, 60), box(215, 60)], 10)).toEqual([1]);
   });
 
   it('says when most bars on screen are too thin to read', () => {

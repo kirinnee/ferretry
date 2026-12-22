@@ -16,6 +16,7 @@ import {
   durationHeadline,
   durationLanes,
   handoffDiagram,
+  nameList,
   type PackCost,
   packRows,
 } from './pack-model.ts';
@@ -92,8 +93,10 @@ function Handoffs({ pack, clock }: { readonly pack: TimePack; readonly clock: (o
   return (
     <div className="tm-hand" data-pack-handoffs="" style={{ ['--n' as string]: diagram.ferrets.length }}>
       <div className="tm-hand-head" aria-hidden="true">
-        {diagram.ferrets.map(name => (
-          <b key={name}>{name}</b>
+        {diagram.ferrets.map(({ name, cut }) => (
+          <b key={name} title={name}>
+            {cut}
+          </b>
         ))}
       </div>
       <ol>
@@ -120,7 +123,7 @@ function Handoffs({ pack, clock }: { readonly pack: TimePack; readonly clock: (o
       <p className="tm-cap">
         Blue: work handed down. Green: a result handed back.
         {left.length === 0 ? '' : ` Not drawn: ${left.join(' and ')}.`}
-        {diagram.notDone === 0 ? '' : ` ${String(diagram.notDone)} did not say they were done.`}
+        {diagram.notDone.length === 0 ? '' : ` ${nameList(diagram.notDone)} did not say they were done.`}
       </p>
     </div>
   );
