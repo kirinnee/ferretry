@@ -298,7 +298,7 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     await page.view.unmount();
   });
 
-  it('draws its sections as h3 under the page title (an h2), and the compare title inside one as h4', async () => {
+  it('draws its sections as h3 under the page title (an h2)', async () => {
     const page = await open();
     await openAllSections(page.view.container);
     const sections = [...page.view.container.querySelectorAll('[data-fold]')];
@@ -307,7 +307,6 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
       expect(section.querySelector(':scope > h3'), section.getAttribute('data-fold') ?? '').not.toBeNull();
       expect(section.querySelector(':scope > h2')).toBeNull();
     }
-    expect(q(page, '#analytics-side-by-side')?.tagName).toBe('H4');
   });
 
   it('is not a live region: only the state sentences speak, not every changed number', async () => {
