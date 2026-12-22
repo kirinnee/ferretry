@@ -532,7 +532,7 @@ const next = () => press('[data-step-next]');
 const pageKey = (): string | null | undefined =>
   view?.container.querySelector('[data-flow-page]')?.getAttribute('data-flow-page');
 const progressText = (): string | null | undefined =>
-  view?.container.querySelector('.fy-sp-progress__text')?.textContent;
+  view?.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext');
 const buttonText = (label: string): HTMLElement | undefined =>
   [...(view?.container.querySelectorAll<HTMLElement>('button') ?? [])].find(
     button => button.textContent?.trim() === label,
@@ -560,6 +560,17 @@ describe('the setup flow', () => {
     await press('[data-step-back]');
     expect(pageKey()).toBe('fake-pack.welcome');
     expect(view.container.querySelector('[data-flow-page]')?.getAttribute('data-direction')).toBe('back');
+  });
+
+  it('the first page says which machine this is in the place of its line, and no later page does', async () => {
+    view = await mount(setup({}).tree);
+    await settle();
+    const lineOf = () => view?.container.querySelector('.fy-spf__line')?.textContent ?? null;
+    // The "Connected to <machine>" toast is not drawn on setup pages, so the first page says it: the machine's name as the app shows it.
+    expect(lineOf()).toBe('Connected to Studio.');
+    await next();
+    await settle();
+    expect(lineOf()).toBeNull();
   });
 
   it('draws no chrome of its own beyond the frame: no nav, no drawer', async () => {
@@ -605,7 +616,7 @@ describe('the setup flow', () => {
     await next(); // name: Next is "done"
     await settle();
     await next(); // welcome
-    await click('Finish later'); // choose: later
+    await click('Skip for now'); // choose: later
     await settle();
     expect(run.answers).toEqual([
       { daemon: A, plugin: 'onboarding', step: 'name', state: 'done' },
@@ -620,7 +631,7 @@ describe('the setup flow', () => {
     await settle();
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
-    await click('Finish later');
+    await click('Skip for now');
     await settle();
     expect(run.answers).toEqual([]); // client steps are never recorded on the machine
     const ledger = JSON.parse(run.store.get(CLIENT_LEDGER_KEY) ?? '{}') as { steps: Record<string, unknown> };
@@ -687,7 +698,7 @@ describe('the setup flow', () => {
     view = await mount(setup({}).tree);
     await settle();
     await next(); // name: done
-    await click('Finish later'); // welcome: later
+    await click('Skip for now'); // welcome: later
     await next(); // choose (skips itself only with mode everything: here it shows) -> done via Next
     await next(); // finish
     await next(); // appearance
@@ -724,7 +735,7 @@ describe('the setup flow', () => {
   it('sends a skipped device page, and the closing Settings link of a device-only run, INSIDE the machine’s Settings', async () => {
     view = await mount(setup({ search: '?phase=client' }).tree);
     await settle();
-    await click('Finish later'); // appearance: later
+    await click('Skip for now'); // appearance: later
     await next(); // look
     await next(); // finish
     await settle();
@@ -785,7 +796,7 @@ describe('Later is not final', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later
+    await click('Skip for now'); // welcome: later
     await settle();
     expect(pageKey()).toBe('fake-pack.choose');
     await press('[data-step-back]');
@@ -805,7 +816,7 @@ describe('Later is not final', () => {
     const run = setup({ search: '?phase=client' });
     view = await mount(run.tree);
     await settle();
-    await click('Finish later'); // appearance: later
+    await click('Skip for now'); // appearance: later
     await settle();
     expect(pageKey()).toBe('fake-pack.look');
     expect(Object.keys((JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object }).steps)).toEqual([
@@ -1010,7 +1021,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later is held in flight
+    await click('Skip for now'); // welcome: later is held in flight
     await settle();
     await press('[data-step-back]');
     await next(); // welcome: done is queued behind it
@@ -1033,7 +1044,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later is refused
+    await click('Skip for now'); // welcome: later is refused
     await settle();
     expect(view.container.querySelector('[data-flow-unsaved]')).not.toBeNull();
     failSteps.delete('welcome');
@@ -1721,7 +1732,7 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
     await walkTo('claude-code.ready');
     expect(headline()).toBe('Claude Code is ready');
     await walkTo('codex.sign-in');
-    await click('Finish later');
+    await click('Skip for now');
     await settle();
     await walkTo('codex.ready');
     expect(headline()).toBe('No runtime was made for Codex');
@@ -2050,12 +2061,18 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     }
   };
 
+  /** The ferret on the end page's ledge. */
+  const endPose = (): string | null | undefined =>
+    view?.container.querySelector('[data-flow-end] .fy-spf__ferret, .fy-spf__ferret')?.getAttribute('data-pose');
+
   it('the done page does not tick Runtimes when no runtime was made', async () => {
     view = await mount(setup({ machines: [withStart()] }).tree);
     await walkToEnd();
     expect(ended()).toBe(true);
     expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('later');
     expect(row('daemon:runtimes')?.querySelector('[data-mark="done"]')).toBeNull();
+    // Something is left: the ferret sits, it does not cheer.
+    expect(endPose()).toBe('sit');
   });
 
   it('and does not tick a page that was shown and left with nothing decided (Lessons, Shells), but ticks the rest', async () => {
@@ -2105,6 +2122,8 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     await walkToEnd();
     expect(ended()).toBe(true);
     expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('done');
+    // Everything is done: the ferret cheers (the deleted end-mascot test was the only one that named it).
+    expect(endPose()).toBe('cheer');
   });
 
   it('the same device whose project page was left for later (Skip for now) also ends', async () => {

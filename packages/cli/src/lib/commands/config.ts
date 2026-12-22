@@ -12,6 +12,7 @@
  * published under `config/.schema/`. GAP: `check` and the schema LIST still ask the daemon (any `fy` command starts
  * one), because only it holds the plugins' declarations that say which files exist and what each must contain.
  */
+import { heldSaveInTerminal } from '@ferretry/kernel/contract';
 import { SCHEMA_FOLDER, SCHEMA_MANIFEST } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { daemonUrlPinned } from '../address.ts';
@@ -31,7 +32,11 @@ const IssueSchema = z.looseObject({
 });
 type Issue = z.infer<typeof IssueSchema>;
 
-const PendingSchema = z.looseObject({ path: NonEmpty, etag: NonEmpty, changes: z.array(NonEmpty).min(1) });
+const PendingSchema = z.looseObject({
+  path: NonEmpty,
+  etag: NonEmpty,
+  changes: z.array(NonEmpty).min(1),
+});
 type Pending = z.infer<typeof PendingSchema>;
 
 const StatusSchema = z.looseObject({
@@ -60,10 +65,20 @@ export const PutSchema = z.looseObject({
 });
 
 /** What a write of `file` came to, in one sentence: in effect, or held for the owner with the command that confirms it. */
-export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string, bin: string): string =>
+export const writtenSentence = (
+  written: z.infer<typeof PutSchema>,
+  file: string,
+  bin: string,
+  joined = false,
+): string =>
   written.outcome === 'applied'
     ? `Wrote ${file}; it is in effect (etag ${written.etag}).`
-    : `Wrote ${file}; it waits for your confirmation: ${(written.pending?.changes ?? []).join('; ')}.\n  confirm: ${bin} config confirm ${file}`;
+    : heldSaveInTerminal({
+        file,
+        binary: bin,
+        sentences: written.pending?.changes ?? [],
+        joined,
+      });
 
 const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 const DiscardSchema = z.looseObject({ path: NonEmpty, discarded: z.boolean() });
@@ -113,6 +128,10 @@ export const KERNEL = 'kernel' as const;
 
 const readStatus = async (ctx: ShellContext): Promise<Status> =>
   StatusSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/status'));
+
+/** What waits in one file (the sentences of `GET /v1/config/status`); empty when the daemon cannot say. */
+export const waitingSentences = async (ctx: ShellContext, path: string): Promise<readonly string[]> =>
+  (await readStatus(ctx).catch(() => undefined))?.pending.find(item => item.path === path)?.changes ?? [];
 
 export const readFile = async (ctx: ShellContext, path: string): Promise<z.infer<typeof FileSchema>> =>
   FileSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/file', { query: { path } }));
@@ -283,7 +302,8 @@ export const configWriteVerb: ShellVerb = async ctx => {
       }),
     );
     ctx.world.io.out(`${writtenSentence(written, file, binary(ctx))}\n`);
-    return EXIT.ok;
+    // A write that waits for the owner is not in effect: the exit code says so.
+    return written.outcome === 'pending' ? EXIT.failure : EXIT.ok;
   } catch (error) {
     const invalid = error instanceof DaemonRefusal ? InvalidBodySchema.safeParse(error.body) : undefined;
     if (invalid?.success !== true) throw error;

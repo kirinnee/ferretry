@@ -27,6 +27,8 @@ const ConfigFileViewSchema = z.looseObject({
   exists: z.boolean(),
   text: z.string(),
   etag: NonEmpty,
+  /** `pending` while an edit of the file waits for the owner: what is on disk is then not what is in effect. */
+  state: z.string().optional(),
   issues: z.array(ConfigIssueSchema).optional(),
 });
 export type ConfigFileView = z.infer<typeof ConfigFileViewSchema>;
