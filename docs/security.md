@@ -316,7 +316,8 @@ Said plainly, because "zero trust" sounds like more than it is:
 - **A saved file can change code that runs later.** A device that may _configure_ `filesystem` can save any text file a read could
   serve in a ferret's folder (scripts, hooks, CI files included), and nothing there asks for a second look. A save is refused
   when the file changed since it was opened, when it holds a private value, and when it is the state home or has a second name.
-  A ferret writing in the instant between the last look and the rename is not prevented and not detected
+  A save can also edit `.gitignore` and then read what its line hid (the deny list and the masking of private values still hold).
+  A ferret writing in the roughly one millisecond between the last look and the rename is not prevented and not detected
   ([details](grants.md#save-file)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.

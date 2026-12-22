@@ -282,6 +282,19 @@ async function file(
 }
 
 /**
+ * THE ONE VERDICT that a file "holds a private value", for the read (which then masks it and gives it no version) and for
+ * the save (which then refuses it). A value is private when the text is MASKED (`redactedFile`: a vault value, or something
+ * that looks like a credential) or when the bytes hold one in any encoding (`fileHoldsValue`). The two disagree on some
+ * files (`password=Voilà98765`: scanned as latin1, the second byte of `à` ends the value early), so neither alone is the
+ * answer, and a read and a save must never ask different questions. `masked`: what the caller already found masking the text.
+ */
+async function holdsPrivateValue(bytes: Uint8Array, scope: RedactionScope, masked?: boolean): Promise<boolean> {
+  const covered =
+    masked ?? (await redactedFile(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes), scope)).covered;
+  return covered || (await fileHoldsValue(bytes, scope));
+}
+
+/**
  * A person's save: the whole text, if the file still has `version`. Answers the version of what is on disk now.
  * `path` is the only query parameter: a `rev`, a `scope` or a `format` names a read, never a save.
  */
@@ -301,7 +314,7 @@ async function save(
   try {
     const version = await filesystem.saveFile(cwd, target, body, {
       locks,
-      holdsValue: async bytes => await deps.redaction.read(async scope => await fileHoldsValue(bytes, scope)),
+      holdsValue: async bytes => await deps.redaction.read(async scope => await holdsPrivateValue(bytes, scope)),
     });
     return { version };
   } catch (error) {
@@ -322,11 +335,13 @@ async function fileResponse(view: FsFileView, scope: RedactionScope, agent: bool
   const redacted = text?.covered === true || bytes?.covered === true;
   if (redacted && agent) throw holdsSecret(view.path);
   const { version, readOnly, ...served } = view;
-  // NEVER the hash of a file that holds a vault value: a hash can confirm a guess. The person is shown masks, so the file is
-  // read-only; the scan is the save's own (every encoding), not only what was masked in the text.
+  // NEVER the hash of a file that holds a private value: a hash can confirm a guess. The person is shown masks, so the file is
+  // read-only. The verdict is the one a save asks ({@link holdsPrivateValue}), so a file is masked for a read exactly when a
+  // save of it is refused.
   const masked =
     version !== undefined &&
-    (redacted || (view.content !== undefined && (await fileHoldsValue(Buffer.from(view.content, 'utf8'), scope))));
+    view.content !== undefined &&
+    (await holdsPrivateValue(Buffer.from(view.content, 'utf8'), scope, redacted));
   return jsonResponse({
     ...served,
     ...(masked ? { readOnly: 'masked' } : readOnly === undefined ? {} : { readOnly }),

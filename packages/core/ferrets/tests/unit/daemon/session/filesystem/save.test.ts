@@ -20,7 +20,9 @@ const sha = (text: string): string => createHash('sha256').update(text, 'utf8').
 
 class FakeWriter implements SessionFileWriter {
   readonly calls: { readonly rel: string; readonly bytes: Uint8Array }[] = [];
-  async replace(rel: string, bytes: Uint8Array): Promise<void> {
+  async replace(rel: string, bytes: Uint8Array, lastLook?: () => Promise<void>): Promise<void> {
+    // The kernel asks the last look after the new file is made and right before the rename; a throw replaces nothing.
+    await lastLook?.();
     this.calls.push({ rel, bytes });
   }
 }
@@ -98,6 +100,36 @@ describe('SessionFilesystem.saveFile', () => {
     });
     should(error.code).eql('changed');
     should(error.current).be.undefined();
+    should(writer.calls).eql([]);
+  });
+
+  it('should refuse a change made after the early look, at the last look, and write nothing', async () => {
+    const file = textFile(OLD);
+    const { filesystem, writer } = saver(treeOf(['a.txt', file]));
+    const hooks = hooksOf(false, {
+      afterEarlyLook: async () => {
+        (file.bytes as Uint8Array)[0] = 0x58;
+      },
+    });
+    const error = await refusal(SaveRefusal, async () => {
+      await filesystem.saveFile(CWD, 'a.txt', { content: 'mine', version: sha(OLD) }, hooks);
+    });
+    should(error.code).eql('changed');
+    should(writer.calls).eql([]);
+  });
+
+  it('should refuse a name that walks to another file at the last look, even when the bytes are the same', async () => {
+    const tree = treeOf(['a.txt', textFile(OLD)]);
+    const { filesystem, writer } = saver(tree);
+    const hooks = hooksOf(false, {
+      afterEarlyLook: async () => {
+        tree.set('a.txt', textFile(OLD, { identities: [{ dev: 9n, ino: 9n, ctimeNs: 1n, mode: 0o40755 }] }));
+      },
+    });
+    const error = await refusal(SaveRefusal, async () => {
+      await filesystem.saveFile(CWD, 'a.txt', { content: 'mine', version: sha(OLD) }, hooks);
+    });
+    should(error.code).eql('changed');
     should(writer.calls).eql([]);
   });
 
@@ -192,6 +224,45 @@ describe('SessionFilesystem.saveFile', () => {
       await filesystem.saveFile(CWD, 'a.txt', { content: 'x', version: sha(OLD) }, hooksOf());
     });
     should(error.code).eql('unsupported');
+  });
+});
+
+describe('one save at a time per real file, whatever root names it', () => {
+  it('should hold a save of /repo/sub/f.txt and a save of f.txt from a root at /repo/sub to one lock', async () => {
+    const tree = () => treeOf(['f.txt', textFile(OLD)], ['sub/f.txt', textFile(OLD)]);
+    const outer = saver(tree(), { rootReal: '/repo' });
+    const inner = saver(tree(), { rootReal: '/repo/sub' });
+    const locks = new SaveLocks();
+    const seen: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(open => {
+      release = open;
+    });
+    const first = outer.filesystem.saveFile(
+      CWD,
+      'sub/f.txt',
+      { content: 'a', version: sha(OLD) },
+      {
+        locks,
+        holdsValue: async () => false,
+        beforeWrite: async () => {
+          seen.push('outer');
+          await gate;
+        },
+      },
+    );
+    while (!seen.includes('outer')) await new Promise(next => setTimeout(next, 2));
+    const second = inner.filesystem.saveFile(
+      CWD,
+      'f.txt',
+      { content: 'b', version: sha(OLD) },
+      { locks, holdsValue: async () => false, beforeWrite: async () => void seen.push('inner') },
+    );
+    await new Promise(next => setTimeout(next, 30));
+    should(seen).eql(['outer']);
+    release();
+    await Promise.all([first, second]);
+    should(seen).eql(['outer', 'inner']);
   });
 });
 

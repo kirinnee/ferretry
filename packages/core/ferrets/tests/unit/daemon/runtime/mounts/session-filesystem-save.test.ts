@@ -131,6 +131,25 @@ describe('PUT fs/file', () => {
     expect(subject.written).toEqual([]);
   });
 
+  test('a password the read masks is refused to a save too, and no text or version comes back', async () => {
+    // `à` ends a latin1 scan early: the read masks this file, so the save must refuse it (one verdict for both).
+    const file = 'password=Voilà98765\n';
+    const subject = mount(textFile(file));
+    const read = await subject.read();
+    expect([read.readOnly, read.version]).toEqual(['masked', undefined]);
+    const error = (await subject
+      .save({ content: 'x', version: '0'.repeat(64) })
+      .catch((caught: unknown) => caught)) as {
+      status: number;
+      code: string;
+      extra: unknown;
+      message: string;
+    };
+    expect([error.status, error.code, error.extra]).toEqual([403, 'holds_secret', undefined]);
+    expect(error.message.includes('Voilà')).toBe(false);
+    expect(subject.written).toEqual([]);
+  });
+
   test('a read-only query word or a version that is not a hash is refused before any work', async () => {
     const subject = mount(textFile(OLD));
     for (const query of [{ rev: 'head' }, { scope: 'media' }, { format: 'base64' }] as Record<string, string>[])

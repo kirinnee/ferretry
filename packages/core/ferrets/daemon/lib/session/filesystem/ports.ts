@@ -430,5 +430,9 @@ export type AfterValidationHook = () => Promise<void>;
  * write, behind the gates the service ran; the kernel's root does the replacing, so no temp-and-rename lives here.
  */
 export interface SessionFileWriter {
-  replace(rel: string, bytes: Uint8Array): Promise<void>;
+  /**
+   * `lastLook` is asked after the new file is written and synced and right before it is renamed over the name; a throw
+   * from it drops the new file and replaces nothing, and is raised as it is.
+   */
+  replace(rel: string, bytes: Uint8Array, lastLook?: () => Promise<void>): Promise<void>;
 }
