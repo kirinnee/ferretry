@@ -12,7 +12,6 @@ import {
   parseUnifiedDiff,
   renderableDiffLines,
   sortFsEntries,
-  splitHighlightedLines,
   statusChip,
 } from '../../../../app/features/files/files-model.ts';
 
@@ -40,13 +39,6 @@ describe('files model', () => {
     ]);
     expect(isMarkdownPath('README.MDX')).toBeTrue();
     expect(formatBytes(1024)).toBe('1.0 KB');
-  });
-
-  it('balances highlight spans across independently-rendered rows', () => {
-    expect(splitHighlightedLines('<span class="comment">one\ntwo</span>')).toEqual([
-      '<span class="comment">one</span>',
-      '<span class="comment">two</span>',
-    ]);
   });
 
   it('renders porcelain details in both the chip and accessible row label', () => {

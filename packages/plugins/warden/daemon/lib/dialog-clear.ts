@@ -155,6 +155,11 @@ export interface DialogClearPorts {
    * nothing new is pressed (unsure: a missed key is acceptable, a second one is not). Absent: there are none.
    */
   readonly inherited?: Pick<MachineMembersStore, 'read'>;
+  /**
+   * Warden Activity: ONE line per dismissal (a permission prompt declined with Esc is a `refuse_command`), called once after the confirming key went (never per retry, never when nothing
+   * was sent). `detail` names the harness, the kind and the rule's id, never pane text.
+   */
+  acted(sessionId: string, action: 'dismiss_dialog' | 'refuse_command', outcome: 'done', detail: string): void;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
 
@@ -431,6 +436,16 @@ export class WardenDialogClear {
     const nudge = this.ports.nudgeOf?.(rule.id);
     if (nudge !== undefined && !((await this.ports.offlineNow?.().catch(() => false)) === true))
       this.ports.nudge(sessionId, nudge);
+    // Esc on a permission prompt declines a command: it reads as such in Activity, not as a dismissed screen.
+    if (dialog.kind === 'permission')
+      this.ports.acted(sessionId, 'refuse_command', 'done', `Declined a command prompt (rule ${rule.id}).`);
+    else
+      this.ports.acted(
+        sessionId,
+        'dismiss_dialog',
+        'done',
+        `Dismissed a ${rule.harness} ${dialog.kind} screen (rule ${rule.id}).`,
+      );
     this.ports.record('fleet.warden_dialog_autocleared', {
       sessionId,
       harness: rule.harness,

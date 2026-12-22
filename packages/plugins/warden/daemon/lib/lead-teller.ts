@@ -50,7 +50,8 @@ export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
 const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set(['lead_prompt_stuck', 'lead_ci_wait']);
 const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
-const leadOnly = (payload: { readonly anomalyKind: string }): boolean => LEAD_ONLY_KINDS.has(payload.anomalyKind);
+const leadOnly = (payload: { readonly anomalyKind: string; readonly leadOnly?: true }): boolean =>
+  payload.leadOnly === true || LEAD_ONLY_KINDS.has(payload.anomalyKind);
 
 /** Masked report retained for delivery recovery and handoff when its recipient finishes. */
 interface LeadPayload {
@@ -60,6 +61,8 @@ interface LeadPayload {
   readonly why: string;
   readonly sourceRef: string;
   readonly ownerItem?: string;
+  /** The caller says the owner already has this told elsewhere: kept for the lead alone, never an owner fallback. */
+  readonly leadOnly?: true;
   readonly anomalyKind: string;
   readonly unresolved: boolean;
   readonly from?: string;
@@ -105,6 +108,7 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       ) &&
       typeof p.unresolved === 'boolean' &&
       (p.from === undefined || typeof p.from === 'string') &&
+      (p.leadOnly === undefined || p.leadOnly === true) &&
       (p.still === undefined || isStill(p.still))
         ? (p as unknown as LeadPayload)
         : undefined;
@@ -167,6 +171,8 @@ export interface LeadRequest {
   readonly causeKey: string;
   /** Legacy caller hint; never suppresses fallback without a verified ownerItem. */
   readonly ownerFallback?: boolean;
+  /** The owner is told elsewhere (the mover's own notice, or the Logins item): this report is for the lead alone, retried at a bounded pace. */
+  readonly leadOnly?: true;
   /** Exact existing approval/notice for this incident, checked at delivery; a boolean alone is never coverage. */
   readonly ownerItem?: string;
   /** A committed answer replaces the earlier proposal, including a pending or handoff report. */
@@ -362,6 +368,7 @@ export class WardenLeadTeller {
         why: await this.ports.mask(notice.why),
         sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
+        ...(request.leadOnly === true ? { leadOnly: true as const } : {}),
         ...(request.still === undefined ? {} : { still: request.still }),
         anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),

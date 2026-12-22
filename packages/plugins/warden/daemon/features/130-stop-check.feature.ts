@@ -10,11 +10,15 @@ function register({
   ferrets,
   nowMs,
   stopIf,
+  terminals,
   ladderHeld,
   boundedHold,
   currentConfig,
   late,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'ladderHeld' | 'boundedHold' | 'currentConfig'> & {
+}: Pick<
+  WardenContext,
+  'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'terminals' | 'ladderHeld' | 'boundedHold' | 'currentConfig'
+> & {
   readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop' | 'outage'>;
 }) {
   const stopCheck = new WardenStopCheck({
@@ -26,6 +30,15 @@ function register({
       const found = await ferrets.get(ferret as FerretId).catch(() => 'unreadable' as const);
       if (found === 'unreadable') return 'unknown';
       return found === undefined || found.state === 'stopped' ? 'ended' : 'live';
+    },
+    // Terminals' read-only look at the pane the attach proof names: a readable screen, or a tool command under it.
+    // Nothing proved (no Terminals, a pane that could not be read) is nothing: it never reads as a survivor.
+    survivor: async ferret => {
+      const sample = await terminals()
+        ?.liveness(ferret as FerretId)
+        .catch(() => undefined);
+      if (sample?.subprocessAlive === true) return 'a command is still running under its pane';
+      return sample?.paneHash !== undefined || sample?.pane !== undefined ? 'its pane is still open' : undefined;
     },
     launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.

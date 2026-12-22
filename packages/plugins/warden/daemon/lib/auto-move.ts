@@ -46,7 +46,7 @@ import {
   type WardenConfig,
 } from './protocol.ts';
 import { z } from 'zod';
-import { LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
+import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
@@ -491,6 +491,7 @@ export interface AutoMoveSessionMemory {
   /** The last reason it was held for the owner ({@link autoMoveHoldKey}): a standing reason is told once. */
   readonly held?: string;
   readonly retry?: z.infer<typeof MoveRetrySchema>;
+  readonly failedMoves?: z.infer<typeof FailedMovesSchema>;
   readonly launchReadHold?: z.infer<typeof LaunchReadHoldSchema>;
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
@@ -601,6 +602,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       session.stay === undefined &&
       session.asked === undefined &&
       session.held === undefined &&
+      session.failedMoves === undefined &&
       session.proposed === undefined &&
       session.resumed === undefined &&
       session.waiting === undefined &&
@@ -646,6 +648,7 @@ const AutoMoveMemorySchema = z.object({
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
       held: z.string().min(1).optional(),
       retry: MoveRetrySchema.optional(),
+      failedMoves: FailedMovesSchema.optional(),
       launchReadHold: LaunchReadHoldSchema.optional(),
       proposed: z
         .object({

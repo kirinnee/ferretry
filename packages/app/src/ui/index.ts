@@ -4,9 +4,13 @@
  * Trusted Types policies (the shell owns them: a browser refuses a second policy of the same name). The stylesheet
  * (`design-system.css`) and Tailwind's utilities are loaded once by the shell; a plugin imports no CSS of this kit.
  */
+import { lazyFerret } from './ferret/lazy-ferret.tsx';
 export * from './primitives.tsx';
 export * from './bottom-sheet.tsx';
 export * from './brand-mark.tsx';
+export type { FerretProps } from './ferret/ferret.tsx';
+/** The mascot. Its drawing is a lazy chunk (`ferret/lazy-ferret.tsx`), so it is not in the entry chunk. */
+export const Ferret = lazyFerret(() => import('./ferret/ferret.tsx'));
 export * from './cache-updating.tsx';
 export * from './chunk-error-boundary.tsx';
 export * from './command-bar.tsx';
@@ -87,3 +91,8 @@ export * from './action-row.tsx';
 export * from './action-button.tsx';
 export * from './hooks/use-busy-action.ts';
 export * from './owner-reveal.tsx';
+export * from './data-view.tsx';
+export * from './donut-chart.tsx';
+export * from './link-graph.tsx';
+export * from './radar-chart.tsx';
+export * from './viz-tone.ts';

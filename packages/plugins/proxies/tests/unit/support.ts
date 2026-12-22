@@ -5,8 +5,8 @@ export const GOOD = {
   pool: {
     us1: {
       url: 'http://proxy.example:8080',
-      username: '${secret:PROXY_US1_USER}',
-      password: '${secret:PROXY_US1_PASS}',
+      username: '${secret:PROXY_POOL_US1_USER}',
+      password: '${secret:PROXY_POOL_US1_PASS}',
     },
     eu1: { url: 'socks5://eu.example:1080' },
   },

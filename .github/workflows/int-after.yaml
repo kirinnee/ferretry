@@ -216,6 +216,36 @@ jobs:
           path: coverage/perf/
           if-no-files-found: warn
 
+  # THE FULL COUNTS, nightly: the tests that run a sample in the blocking run and the whole family with FY_TEST_FULL=1 (config/full-tests.txt:
+  # 8 integration files, 5 unit files; ~18 min one after another, ~7 side by side on this runner). Never blocks a merge; a red job makes the
+  # night red and the verdict files the issue. It runs on a DISPATCH only, never on a push to the base branch (owner, like every other red night). A new full version must be listed: Static fails otherwise.
+  full-counts:
+    name: Full Counts
+    needs: gate
+    # NOT on a push: a train lands every ~90 min and the preview waits for the verdict. A dispatch (the lane lead's daily one) runs it.
+    if: ${{ needs.gate.outputs.run == 'true' && github.event_name == 'workflow_dispatch' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-8x16-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      - name: Run the full counts
+        env:
+          FY_FULL_PARALLEL: '4'
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/full-tests.sh
+
   # THE JUDGE, named "Integration Tests" because that is the job the gate, the guard and the verdict read from a run (a covering
   # run's conclusion is THIS job's). It runs the 100% ledger, the guarantee proof and the parity ticks over every group of all four
   # parts, and it is red when a part was (a part that timed out or was cancelled is red here, never "skipped").
@@ -253,7 +283,7 @@ jobs:
   # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
-    needs: [gate, int-shards, int, perf]
+    needs: [gate, int-shards, int, perf, full-counts]
     if: ${{ always() && (needs.int.result != 'skipped' || github.event_name == 'push') }}
     concurrency:
       group: ${{ github.workflow }}-verdict
@@ -281,6 +311,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FY_NIGHTLY_PERF_RESULT: ${{ needs.perf.result }}
+          FY_NIGHTLY_FULL_RESULT: ${{ needs.full-counts.result }}
       - name: Upload the per-shard file lists
         if: always()
         continue-on-error: true

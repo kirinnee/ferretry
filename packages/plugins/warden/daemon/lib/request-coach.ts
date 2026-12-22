@@ -19,6 +19,7 @@
  *
  * Pure but for its ports.
  */
+import { OfflineRefusedError } from './offline-guard.ts';
 import {
   coachCandidate,
   coachMessage,
@@ -220,6 +221,11 @@ export class WardenRequestCoach {
         remember(id, turnKey, 'coached');
         coached.push(id);
       } catch (error) {
+        // Refused at the call because the internet went: nothing was typed, so the turn is given back and coached online.
+        if (error instanceof OfflineRefusedError) {
+          await giveBack();
+          return { coached, checked, failed };
+        }
         // A send that threw (the Mailbox refuses a stopped ferret) is not repeated this turn.
         ports.record('fleet.warden_request_coach_failed', { sessionId: id, reason: String(error).slice(0, 200) });
         remember(id, turnKey, 'failed');
