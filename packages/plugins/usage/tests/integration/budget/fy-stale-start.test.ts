@@ -217,6 +217,23 @@ test('R3c --json after a saved budget and a failed zone read: outcome failed, th
   await w.host.stop();
 });
 
+test('N1e --json after a 409 whose read again fails: no budget is named (null), never the old one', async () => {
+  const w = await world();
+  let patched = false;
+  w.setHook(async (route: string) => {
+    if (route.startsWith('PATCH') && !patched) {
+      patched = true;
+      await w.host.request('PATCH', '/v1/usage/budget', {
+        body: { login: 'work', budget: { daily: { hard: 20 }, weekly: { hard: 60 } } },
+      });
+    } else if (patched && route.startsWith('GET /v1/usage/budgets')) throw new Error('the daemon went away');
+  });
+  await w.fy({ 'daily-hard': '10', json: true });
+  const out = JSON.parse(w.out.at(-1) ?? '{}') as Record<string, unknown>;
+  expect(out).toMatchObject({ outcome: 'failed', budget: null });
+  await w.host.stop();
+});
+
 test('N1a the VIEW alone pairs limits and etag of the SAME text: after a hand edit, before the watcher, it gives the new limits', async () => {
   const w = await world();
   await w.fs.writeAtomic(PATH, SEED.replace('100', '50'), 0o600);

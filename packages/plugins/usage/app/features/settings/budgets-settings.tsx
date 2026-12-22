@@ -86,13 +86,19 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   // panel: the editors stay, with what was typed in them, until a read succeeds. Only the first read may show "could not load".
   const newest = useRef(0);
   /** `false` when THIS read failed (what is shown is then the older read): a caller that must not call it current says so. */
-  const reload = useCallback(async (): Promise<boolean> => {
+  const newestRead = useRef<Promise<boolean>>(Promise.resolve(true));
+  const reload = useCallback((): Promise<boolean> => {
     newest.current += 1;
     const mine = newest.current;
-    const next = await read();
-    if (mine !== newest.current) return true;
-    setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
-    return next.status !== 'failed';
+    const run = (async (): Promise<boolean> => {
+      const next = await read();
+      // A read the newer one overtook says what the NEWEST says: an old answer is never called current.
+      if (mine !== newest.current) return await newestRead.current;
+      setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
+      return next.status !== 'failed';
+    })();
+    newestRead.current = run;
+    return run;
   }, [read]);
 
   return (

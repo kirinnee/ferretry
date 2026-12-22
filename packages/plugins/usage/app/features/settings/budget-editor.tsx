@@ -31,6 +31,8 @@ import {
   budgetZoneWords,
   DRAFT_KEYS,
   limitsDraft,
+  KEEP_WAITING_WORDS,
+  keepLabel,
   REPLACES_WAITING_WORDS,
   waitingLimitWords,
 } from '../../lib/budget-model.ts';
@@ -333,8 +335,9 @@ export function BudgetEditor({
     setConfirming('idle');
   };
 
-  const saveBudget = async (): Promise<void> => {
-    if (problem !== null || !changed || saving) return;
+  /** `keep`: nothing is typed, and the person says the limits IN EFFECT are what they want: it is sent as their own word, which replaces what waits. */
+  const saveBudget = async (keep = false): Promise<void> => {
+    if (problem !== null || (!changed && !keep) || saving) return;
     setSave({ status: 'saving' });
     setNotes(null);
     let answer: Awaited<ReturnType<typeof saveLoginBudget>>;
@@ -498,8 +501,15 @@ export function BudgetEditor({
           </p>
           {thisLoginWaits ? (
             <p className="m-0 text-meta leading-base text-warn" data-budget-replaces="">
-              {REPLACES_WAITING_WORDS}
+              {changed ? REPLACES_WAITING_WORDS : KEEP_WAITING_WORDS}
             </p>
+          ) : null}
+          {thisLoginWaits && !changed && problem === null && online ? (
+            <div>
+              <Button type="button" data-budget-keep="" disabled={saving} onClick={() => void saveBudget(true)}>
+                {keepLabel(waitingBeside, inEffectDraft)}
+              </Button>
+            </div>
           ) : null}
         </li>
         {!sayAfterSave && !fileProblem ? null : (

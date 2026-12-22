@@ -777,7 +777,7 @@ describe('the Agents tab', () => {
     await flip(named.container, 'Page scripts');
     await click(named.container, '[data-change-submit]');
     expect(must(named.container.querySelector('[data-agent-control-note]'), 'note').textContent).toContain(
-      'A change is waiting: agents may now control page scripts.',
+      'A change is waiting: “agents may now control page scripts”.',
     );
 
     const refused = await open({ routes: { [SAVE]: new Error('Not allowed.') } });

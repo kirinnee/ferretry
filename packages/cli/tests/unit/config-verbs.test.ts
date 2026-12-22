@@ -351,7 +351,7 @@ describe('fy config write (V-0197)', () => {
     );
     should(await runFy(['config', 'write', 'warden.yaml'], w)).equal(1);
     should(io.stdout())
-      .containEql('this change needs your confirmation: the Warden may act alone')
+      .containEql('this change needs your confirmation: “the Warden may act alone”')
       .and.containEql('See what waits: fy config confirm');
   });
 

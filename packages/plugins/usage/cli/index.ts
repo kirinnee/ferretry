@@ -210,6 +210,8 @@ export default implementCli(manifest, {
             let waits = false;
             let failed = false;
             let problemLine: string | undefined;
+            /** A 409 whose read again failed: what is in effect now is NOT known, so `--json` names no budget (`null`), never the old one. */
+            let unknownNow = false;
 
             /**
              * One call of the route, always with the etag read with what it is built on. A 409 (the file moved): read again ONCE
@@ -241,9 +243,11 @@ export default implementCli(manifest, {
                       // The call that moved is said, never thrown over what was already saved.
                       reason = readError;
                       unread = true;
+                      unknownNow = true;
                     }
                     if (fresh !== undefined) {
                       view = fresh;
+                      unknownNow = false;
                       etag = view.etag;
                       zoneNow = view.timeZone ?? "the host's own zone";
                       zoneFrom = view.timeZone ?? null;
@@ -342,7 +346,8 @@ export default implementCli(manifest, {
             result.waiting = last.waiting;
             result.replaced = replacedAll;
             result.problem = last.problem;
-            result.budget = result.budget ?? current ?? null;
+            result.budget =
+              unknownNow && result['budgetOutcome'] === undefined ? null : (result.budget ?? current ?? null);
             if (problemLine !== undefined) lines.unshift(problemLine);
             io.out(`${wantsJson(invocation) ? JSON.stringify(result, null, 2) : lines.join('\n')}\n`);
             // What was asked is NOT in effect (held, or a call failed): the exit code says so. A file with a problem elsewhere

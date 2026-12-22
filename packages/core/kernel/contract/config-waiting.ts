@@ -15,7 +15,9 @@
 
 import { terminalLine } from './terminal-line.ts';
 
-const plainList = (sentences: readonly string[]): string => sentences.map(terminalLine).join('; ');
+/** The waiting sentences, each QUOTED the way the words of what was taken out are: a sentence about what agents may do reads as what waits, never as what is already so. */
+const plainList = (sentences: readonly string[]): string =>
+  sentences.map(sentence => `“${terminalLine(sentence)}”`).join('; ');
 
 /**
  * What a form says when it was only told that the save is held, with no sentence of what waits to show: it never says
@@ -79,9 +81,7 @@ export const savedBesideWaitingWords = (sentences: readonly string[]): string =>
 
 /** What a field save took out of a waiting change because it named the same field: the person's newer word won. Never a value. */
 export const replacedWaitingWords = (sentences: readonly string[]): string =>
-  sentences.length === 0
-    ? ''
-    : `Taken out of what was waiting, it never took effect: ${sentences.map(sentence => `“${terminalLine(sentence)}”`).join('; ')}.`;
+  sentences.length === 0 ? '' : `Taken out of what was waiting, it never took effect: ${plainList(sentences)}.`;
 
 /** A terminal's version of {@link savedBesideWaitingWords}: in effect, WHAT still waits, and only then the command that lists it. */
 export const savedBesideWaitingInTerminal = (input: {

@@ -59,7 +59,7 @@ it); 1 when it is held or a call failed.
 **"In effect" is what the kernel says, never the meter.** `GET /v1/usage/budgets` answers `limits` (and `timeZone`, `publicFeed`)
 from the version of `usage.yaml` in effect, with the `etag` of the text on disk they were read with, and `budgets`, the METER
 (spend, level, pause: the last measurement, which lags a save). A save is built on `limits`, never on the meter, and always
-sends that `etag`: a stale one is a 409 and nothing is written, so a limit someone just lowered can never go back up through
+sends that `etag` (the route REQUIRES it: a save without one is a 400, so no caller can write over a lowering it did not see): a stale one is a 409 and nothing is written, so a limit someone just lowered can never go back up through
 a stale copy. After a 409 `fy` reads again once and applies only the fields the person named to the new values (a second
 409 is said, nothing saved); the form keeps what was typed, shows the new values and waits for Save again.
 
@@ -181,3 +181,5 @@ back at boot, so a fleet published before the first count of the week finishes c
   service with its tick (`service.ts`) and the notice (`notice.ts`).
 - `packages/daemon/src/adapters/budget/ports.ts`: sessions from storage, sub-agent transcripts, the told
   record.
+
+When a raise waits for a login and nothing is typed there is nothing to save, so the form offers `Keep $300` (the limits in effect, sent as the person's own word, which takes the waiting change out of the file); with something typed, `Saving replaces it` stays. A read that a newer read overtook answers what the newest one says, so "Now in effect" is never an old value after a failed newer read; `fy login budget --json` names no `budget` (null) after a 409 whose read again failed.
