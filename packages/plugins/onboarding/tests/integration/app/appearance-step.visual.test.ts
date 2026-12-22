@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { PALETTES, STYLES } from '@ferretry/app';
-import { demoScroll, pinnedStrip, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, demoScroll, pinnedStrip, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -71,6 +71,20 @@ interface Variant {
   readonly scheme: 'light' | 'dark';
 }
 
+/** Waits `count` animation frames: the shortest window in which a live sweep would already have moved. */
+const frames = async (tab: Page, count: number): Promise<void> => {
+  await tab.evaluate(async total => {
+    for (let at = 0; at < total; at += 1) await new Promise<void>(done => requestAnimationFrame(() => done()));
+  }, count);
+};
+
+/** The sampled cells: one phone-light and one desktop-dark by default, every variant under FY_VISUAL_GRID=full. */
+const PHONES = cells(VARIANTS).filter(variant => variant.phone);
+const PHONE_SCHEMES = PHONES.map(variant => variant.scheme);
+const WIDE_SCHEMES = cells(VARIANTS)
+  .filter(variant => !variant.phone)
+  .map(variant => variant.scheme);
+
 /** The most characters the page may say, not counting the card titles (owner line 3). */
 const TEXT_LIMIT = 160;
 
@@ -92,7 +106,7 @@ const open = async (variant: Variant) => {
   tab.on('pageerror', error => problems.push(error.message));
   await tab.goto(`${origin}/?theme=studio-${variant.scheme}`);
   await tab.waitForSelector('[data-flow-slot]:not([hidden]) [data-choice-cards]');
-  await tab.waitForTimeout(400);
+  await settled(tab);
   return { tab, problems, close: async () => await context.close() };
 };
 
@@ -167,7 +181,7 @@ describe('the live sample shows text size and motion (C59 O6)', () => {
       const sizes: Record<string, Awaited<ReturnType<typeof sample>>> = {};
       for (const choice of ['default', 'large', 'larger']) {
         await tab.locator(`[aria-label="Text size"] .fy-cc__card[data-choice="${choice}"]`).click();
-        await tab.waitForTimeout(250);
+        await settled(tab);
         sizes[choice] = await sample(tab);
       }
       const [a, b, c] = [sizes.default, sizes.large, sizes.larger] as [
@@ -189,13 +203,13 @@ describe('the live sample shows text size and motion (C59 O6)', () => {
 
   // The phone's demo column is at most 140px tall and clips what does not fit: every part of the sample, the motion strip
   // included, must be inside it at every text size (it was cut at its foot).
-  for (const variant of [VARIANTS[2], VARIANTS[3]])
+  for (const variant of PHONES)
     it(`nothing of the sample is clipped by the phone's 140px column, at every text size (${variant.name})`, async () => {
       const { tab, close } = await open(variant);
       try {
         for (const choice of ['default', 'large', 'larger']) {
           await tab.locator(`[aria-label="Text size"] .fy-cc__card[data-choice="${choice}"]`).click();
-          await tab.waitForTimeout(250);
+          await settled(tab);
           const fit = await tab.evaluate(() => {
             const column = (document.querySelector('[data-step-demo]') as HTMLElement).getBoundingClientRect();
             const parts = [...document.querySelectorAll<HTMLElement>('[data-appearance-demo] .fy-ad__window *')].filter(
@@ -236,15 +250,21 @@ describe('the live sample shows text size and motion (C59 O6)', () => {
           () => getComputedStyle(document.querySelector('[data-appearance-demo] .fy-ad__run i') as Element).transform,
         );
       const first = await frame();
-      await tab.waitForTimeout(350);
-      expect(await frame()).not.toBe(first);
+      // Wait for the change itself (the sweep is live), not for a fixed time.
+      await tab.waitForFunction(
+        before =>
+          getComputedStyle(document.querySelector('[data-appearance-demo] .fy-ad__run i') as Element).transform !==
+          before,
+        first,
+      );
       await tab.locator('[aria-label="Motion"] .fy-cc__card[data-choice="reduced"]').click();
-      await tab.waitForTimeout(250);
+      await settled(tab);
       const still = await sample(tab);
       expect(still.moving).toBe('false');
       expect(still.sweep).toBe('none');
       const rest = await frame();
-      await tab.waitForTimeout(350);
+      // Proof that nothing moves: a sweep that still ran would change its transform within a few frames (its period is seconds, linear).
+      await frames(tab, 8);
       expect(await frame()).toBe(rest);
       console.log(
         `MEASURED motion: sweep ${moving.sweep} -> ${still.sweep}; spinner ${moving.spinner} -> ${still.spinner}`,
@@ -258,7 +278,7 @@ describe('the live sample shows text size and motion (C59 O6)', () => {
     const { tab, close } = await open(VARIANTS[0]);
     try {
       await tab.emulateMedia({ reducedMotion: 'reduce' });
-      await tab.waitForTimeout(250);
+      await settled(tab);
       const still = await sample(tab);
       expect(still.moving).toBe('false');
       expect(still.sweep).toBe('none');
@@ -269,7 +289,7 @@ describe('the live sample shows text size and motion (C59 O6)', () => {
 });
 
 describe('the new palettes on the Appearance page (C59 O6)', () => {
-  for (const variant of VARIANTS)
+  for (const variant of cells(VARIANTS))
     for (const palette of ['mesh', 'aurora', 'afterglow', 'briefing'])
       it(`${palette} restyles the page and the sample, draws its own named card, and keeps the page readable (${variant.name})`, async () => {
         const { tab, close } = await open(variant);
@@ -291,7 +311,7 @@ describe('the new palettes on the Appearance page (C59 O6)', () => {
           const card = tab.locator(`[aria-label="Palette"] .fy-cc__card[data-choice="${palette}"]`);
           await card.scrollIntoViewIfNeeded();
           await card.click();
-          await tab.waitForTimeout(500);
+          await settled(tab);
           const after = await read();
           expect(after.palette).toBe(palette);
           expect(after.accent).not.toBe(before.accent);
@@ -385,7 +405,7 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
           const card = tab.locator(`[aria-label="Style"] .fy-cc__card[data-choice="${style.id}"]`);
           await card.scrollIntoViewIfNeeded();
           await card.click();
-          await tab.waitForTimeout(450); // past the pick's own pop (260ms at most), even on a loaded machine
+          await settled(tab);
           const seen = await probe(tab);
           expect(seen.cut, `${style.id}: a card title is cut`).toEqual([]);
           expect(seen.outside, `${style.id}: a card pokes outside the page by ${seen.lean}px`).toEqual([]);
@@ -405,12 +425,12 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
     const { tab, close } = await open(VARIANTS[2]);
     try {
       await tab.locator('[aria-label="Text size"] .fy-cc__card[data-choice="larger"]').click();
-      await tab.waitForTimeout(250);
+      await settled(tab);
       for (const style of ['studio', 'briefing', 'raw', 'pixel']) {
         const card = tab.locator(`[aria-label="Style"] .fy-cc__card[data-choice="${style}"]`);
         await card.scrollIntoViewIfNeeded();
         await card.click();
-        await tab.waitForTimeout(450); // past the pick's own pop (260ms at most), even on a loaded machine
+        await settled(tab);
         const seen = await probe(tab);
         expect(seen.cut, `${style}: a card title is cut at Larger`).toEqual([]);
         expect(seen.overflow, `${style}: horizontal overflow at Larger`).toBeLessThanOrEqual(0);
@@ -421,13 +441,13 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
   });
   // C59 O8-7 review: the phone pins the sample to the top and the footer to the bottom, so a card a KEY scrolls into view must come to
   // rest between them, never under either (End and Home on a list, and Tab into the next list), at the smallest screen at Larger text.
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of PHONE_SCHEMES)
     for (const height of [568, 480])
       it(`keeps the card a key moves to clear of the pinned sample and footer (320x${height} ${scheme}, Larger text)`, async () => {
         const { tab, close } = await open({ name: `320-${scheme}`, width: 320, height, phone: true, scheme });
         try {
           await tab.locator('[aria-label="Text size"] .fy-cc__card[data-choice="larger"]').click();
-          await tab.waitForTimeout(250);
+          await settled(tab);
           const hidden = async (label: string): Promise<string[]> =>
             (
               await tab.evaluate(() => {
@@ -453,14 +473,14 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
           for (const list of ['Style', 'Palette']) {
             await tab.locator(`[aria-label="${list}"] input:checked`).focus();
             await tab.keyboard.press('End');
-            await tab.waitForTimeout(150);
+            await settled(tab);
             expect(await hidden(list), `${list}: after End`).toEqual([]);
             await tab.keyboard.press('Home');
-            await tab.waitForTimeout(150);
+            await settled(tab);
             expect(await hidden(list), `${list}: after Home`).toEqual([]);
             for (let step = 0; step < 6; step += 1) {
               await tab.keyboard.press('ArrowDown');
-              await tab.waitForTimeout(100);
+              await settled(tab);
               expect(await hidden(list), `${list}: after ArrowDown ${step + 1}`).toEqual([]);
             }
           }
@@ -468,12 +488,12 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
           await tab.locator('[aria-label="Style"] input:checked').focus();
           for (let step = 0; step < 4; step += 1) {
             await tab.keyboard.press('Tab');
-            await tab.waitForTimeout(100);
+            await settled(tab);
             expect(await hidden('tab'), `after Tab ${step + 1}`).toEqual([]);
           }
           for (let step = 0; step < 3; step += 1) {
             await tab.keyboard.press('Shift+Tab');
-            await tab.waitForTimeout(100);
+            await settled(tab);
             expect(await hidden('shift-tab'), `after Shift+Tab ${step + 1}`).toEqual([]);
           }
         } finally {
@@ -488,7 +508,7 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
           const card = tab.locator(`[aria-label="Palette"] .fy-cc__card[data-choice="${palette.id}"]`);
           await card.scrollIntoViewIfNeeded();
           await card.click();
-          await tab.waitForTimeout(450); // past the pick's own pop (260ms at most), even on a loaded machine
+          await settled(tab);
           const seen = await probe(tab);
           expect(seen.cut, `${palette.id}: a card title is cut`).toEqual([]);
           expect(seen.outside, `${palette.id}: a card pokes outside the page`).toEqual([]);
@@ -503,13 +523,13 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
 });
 
 describe("the Briefing style and palette match the owner's reference (C59 O6b)", () => {
-  for (const variant of VARIANTS)
+  for (const variant of cells(VARIANTS))
     it(`Poppins 600 headings over a Poppins 400 body, blue and pink on navy / lavender-grey (${variant.name})`, async () => {
       const { tab, close } = await open(variant);
       try {
         await tab.locator('[aria-label="Style"] .fy-cc__card[data-choice="briefing"]').click();
         await tab.locator('[aria-label="Palette"] .fy-cc__card[data-choice="briefing"]').click();
-        await tab.waitForTimeout(500);
+        await settled(tab);
         const read = await tab.evaluate(() => {
           const heading = document.querySelector('.fy-astep__name') as HTMLElement;
           const root = getComputedStyle(document.documentElement);
@@ -556,7 +576,7 @@ describe("the Briefing style and palette match the owner's reference (C59 O6b)",
 });
 
 describe('the onboarding Appearance step (r11 G2)', () => {
-  for (const variant of VARIANTS)
+  for (const variant of cells(VARIANTS))
     it(`draws the choices as a grid of small cards, puts the live demo beside them, and says little (${variant.name})`, async () => {
       const { tab, problems, close } = await open(variant);
       try {
@@ -638,17 +658,17 @@ describe('the onboarding Appearance step (r11 G2)', () => {
         });
       const before = await read();
       await tab.locator('[aria-label="Palette"] .fy-cc__card[data-choice="vaporwave"]').click();
-      await tab.waitForTimeout(300);
+      await settled(tab);
       const afterPalette = await read();
       expect(afterPalette.palette).toBe('vaporwave');
       expect(afterPalette.accent).not.toBe(before.accent);
       expect(afterPalette.checked).toContain('vaporwave');
       await tab.locator('[aria-label="Light or dark"] .fy-cc__card[data-choice="dark"]').click();
-      await tab.waitForTimeout(300);
+      await settled(tab);
       expect((await read()).mode).toBe('dark');
       await tab.locator('[aria-label="Style"] .fy-cc__card[data-choice="neo"]').click();
       // Let the pick's pop finish, then keep the picture of the picked look (palette, then Dark, then the Neo style).
-      await tab.waitForTimeout(800);
+      await settled(tab);
       await tab.evaluate(() => window.scrollTo(0, 0));
       await shot(tab, variant, 'picked-vaporwave-dark-neo');
       expect((await read()).style).toBe('neo');
@@ -657,10 +677,10 @@ describe('the onboarding Appearance step (r11 G2)', () => {
         await tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--fy-text-scale').trim());
       const defaultScale = await scale();
       await tab.locator('[aria-label="Text size"] .fy-cc__card[data-choice="larger"]').click();
-      await tab.waitForTimeout(200);
+      await settled(tab);
       expect(await scale()).not.toBe(defaultScale);
       await tab.locator('[aria-label="Motion"] .fy-cc__card[data-choice="reduced"]').click();
-      await tab.waitForTimeout(200);
+      await settled(tab);
       expect(await tab.locator('[aria-label="Motion"] input:checked').getAttribute('value')).toBe('reduced');
     } finally {
       await close();
@@ -673,7 +693,7 @@ describe('the onboarding Appearance step (r11 G2)', () => {
     try {
       for (const style of ['studio', 'neo', 'mission', 'pixel']) {
         await tab.locator(`[aria-label="Style"] .fy-cc__card[data-choice="${style}"]`).click();
-        await tab.waitForTimeout(300);
+        await settled(tab);
         const probe = await tab.evaluate(() => {
           const found: string[] = [];
           for (const element of document.querySelectorAll('*')) {
@@ -706,16 +726,16 @@ describe('the pinned Appearance strip (O9)', () => {
     phone: false,
     scheme,
   });
-  for (const scheme of ['light', 'dark'] as const) {
+  for (const scheme of PHONE_SCHEMES) {
     const phone = VARIANTS.find(v => v.phone && v.scheme === scheme) as Variant;
     for (const where of ['top', 'mid', 'bottom'] as const)
       it(`keeps nothing behind the pinned heading and sample (390 ${scheme}, scrolled to ${where})`, async () => {
         const { tab, close } = await open(phone);
         try {
           await tab.locator('[aria-label="Style"] .fy-cc__card[data-choice="pixel"]').click();
-          await tab.waitForTimeout(450);
+          await settled(tab);
           const strip = await pinnedStrip(tab, where);
-          await tab.waitForTimeout(150);
+          await settled(tab);
           expect(strip.scrollable, 'the page scrolls').toBeGreaterThan(200);
           expect(strip.opaque, 'the strip is opaque').toBe(true);
           expect(strip.pin.left, 'the strip starts at the screen edge').toBeLessThanOrEqual(0.5);
@@ -729,6 +749,8 @@ describe('the pinned Appearance strip (O9)', () => {
           await close();
         }
       });
+  }
+  for (const scheme of WIDE_SCHEMES) {
     it(`keeps the sample beside the cards and pinned (1440 ${scheme})`, async () => {
       const { tab, close } = await open(WIDE(scheme));
       try {
@@ -753,7 +775,7 @@ describe('the pinned Appearance strip (O9)', () => {
 
 /** O9 round 2: a wide screen under 560 px tall pins no sample (it scrolls away with the page); at 900 px tall it stays pinned. */
 describe('the Appearance sample and the height guard (O9 round 2)', () => {
-  for (const scheme of ['light', 'dark'] as const) {
+  for (const scheme of WIDE_SCHEMES) {
     it(`does not pin the sample on a 559 px tall wide screen (${scheme})`, async () => {
       const variant: Variant = { name: `1440x559-${scheme}`, width: 1_440, height: 559, phone: false, scheme };
       const { tab, close } = await open(variant);
@@ -787,13 +809,13 @@ describe('the Appearance sample and the height guard (O9 round 2)', () => {
 
 /** O9 round 2: the stacked layout holds above a phone's width too (650 px): the strip is pinned, opaque and clean at the end of the page. */
 describe('the pinned Appearance strip at 650 px (O9 round 2)', () => {
-  for (const scheme of ['light', 'dark'] as const) {
+  for (const scheme of WIDE_SCHEMES) {
     it(`pins the heading and sample over an opaque strip (650 ${scheme}, scrolled to the end)`, async () => {
       const variant: Variant = { name: `650x844-${scheme}`, width: 650, height: 844, phone: false, scheme };
       const { tab, close } = await open(variant);
       try {
         const strip = await pinnedStrip(tab, 'bottom');
-        await tab.waitForTimeout(150);
+        await settled(tab);
         expect(strip.scrollable, 'the page scrolls').toBeGreaterThan(200);
         expect(strip.opaque, 'the strip is opaque').toBe(true);
         expect(strip.pin.top, 'the strip is pinned at the top').toBeLessThanOrEqual(0.5);
@@ -810,7 +832,7 @@ describe('the pinned Appearance strip at 650 px (O9 round 2)', () => {
 // Ruling C-5 (O10 Q4): a style's default palette applies only until the owner picks a palette; a chosen one is never overridden.
 describe('a picked palette survives a later style change (C-5, O10 Q4)', () => {
   // Shot at 390 and 1440, light and dark.
-  for (const base of VARIANTS) {
+  for (const base of cells(VARIANTS)) {
     const variant: Variant = base.phone
       ? base
       : { ...base, name: base.name.replace('1280', '1440'), width: 1_440, height: 900 };
@@ -827,7 +849,7 @@ describe('a picked palette survives a later style change (C-5, O10 Q4)', () => {
         await tab.locator('[aria-label="Palette"] .fy-cc__card[data-choice="hacker"]').click();
         expect(await axes()).toEqual({ style: 'neo', palette: 'hacker' });
         await tab.locator('[aria-label="Style"] .fy-cc__card[data-choice="geist"]').click();
-        await tab.waitForTimeout(300);
+        await settled(tab);
         expect(await axes()).toEqual({ style: 'geist', palette: 'hacker' });
         // Two shots, so each pick is in view on a phone: the style that was last picked, then the palette that was kept.
         await tab.locator('[aria-label="Style"] .fy-cc__card[data-choice="geist"]').scrollIntoViewIfNeeded();
