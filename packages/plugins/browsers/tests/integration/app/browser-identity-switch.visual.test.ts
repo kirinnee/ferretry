@@ -8,7 +8,6 @@ const FRAME =
 type Fixture = { sent: { pageId?: string }[]; frame(p: string, n: string): void; show(p: string): void };
 const sentPages = (page: import('playwright-core').Page) =>
   page.evaluate(() => (window as unknown as { fixture: Fixture }).fixture.sent.map(message => message.pageId));
-
 describe('a display handed from one identity’s page to another’s (phone)', () => {
   it('sends no input to the new page until its frame is painted, then names it', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
@@ -29,7 +28,6 @@ describe('a display handed from one identity’s page to another’s (phone)', (
       const box = (await page.locator('.fy-remote-browser-canvas').boundingBox()) ?? { x: 0, y: 0 };
       await page.mouse.click(box.x + 40, box.y + 40);
       const whileA = await sentPages(page);
-      // The session moves to the other identity's page; its first frame arrives but its image is held.
       await page.evaluate(() => (window as unknown as { fixture: Fixture }).fixture.show('work-p1'));
       await page.evaluate(
         async () => await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
