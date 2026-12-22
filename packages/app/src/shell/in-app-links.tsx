@@ -52,7 +52,8 @@ export const inAppTarget = (
   const route = parse(url.pathname);
   if (route.kind === 'not-found') return null;
   // A machine this browser never paired is not ours to open in place: the browser (and the app's own page for it) decides.
-  if ('daemon' in route && !isPaired(route.daemon)) return null;
+  const daemon = 'daemon' in route ? route.daemon : undefined;
+  if (daemon !== undefined && !isPaired(daemon)) return null;
   return `${url.pathname}${url.search}${url.hash}`;
 };
 
