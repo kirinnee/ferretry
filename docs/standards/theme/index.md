@@ -62,6 +62,30 @@ Closing the top restores the lower one, and the page stays locked until the last
 
 This is the primitive only: the vault input/Requests migration is a separate change.
 
+## Outer room: each style says how far it paints beyond a box
+
+A hard shadow (3px to 12px in Neo, Anti-Posh, Gen Z, Pixel), a soft one, a glow and a focus ring all paint **outside** their box,
+and any ancestor that cuts (`overflow` other than visible, `contain: paint`, `clip-path`) shaves them off. Owner, 22 Dec 2026:
+"each theme needs to describe its own space" (the "+ New ferret" button, its shadow and corner cut off by the list around it).
+
+1. **A style declares its room**, per side, beside its shadows in `style.css`: `--room-control-{top,right,bottom,left}` for a button,
+   chip or row, `--room-panel-*` for a card or bubble. `tokens/base-style.css` defaults every one to `0px`. A soft shadow counts by
+   offset + spread + **half** its blur; a hard shadow and an outline count in full.
+2. **A test holds the declaration** (`tests/unit/theme-outer-room.test.ts`): for every style, light and dark, it reads the style's own
+   `--shadow-*`, `--bubble-shadow`, `--card-shadow`, `--ghost-shadow`, `--nav-sel-shadow`, `--md-code-shadow` and focus tokens and fails
+   by name and side when a declared room is smaller. A new style that forgets fails. A shadow is never shrunk to pass.
+3. **A box that cuts gives the room back inside itself** with ONE class, `fy-outer-room` ([`styles/outer-room.css`](../../../packages/app/src/styles/outer-room.css)):
+   padding by the room, taken back by a negative margin, so content stays at the same x and y and a style with room 0 changes nothing. A
+   box with its own padding says so (`--room-pad`, `--room-pad-x` ...) and only the missing part is added; a box with its own edge,
+   background or border sets `--room-bleed: 0` (or one side, `--room-bleed-top`), and its padding is raised instead. No page writes a pixel number.
+4. **A browser check** (`tests/support/browser/outer-room.ts`) measures it as drawn: for every painted control and panel, box + shadow +
+   outline must lie inside every ancestor that cuts, unless it is simply scrolled out. `outer-room.visual.test.ts` runs it on the real
+   ferret list (40 rows) in Studio, Neo, Anti-Posh, Gen Z and Pixel at 390 and 1280, and holds that nothing moves in Studio.
+
+What it does not judge: a tilt (a rotation grows a box by an amount that depends on the box), a `filter: drop-shadow`, a pseudo-element a
+style draws itself, a sticky header (it sticks at the scroll box's edge, so give it `top: var(--room-ex-top)`), and every cutting box not yet
+on the class (the settings pages, chip rows and sideways scrollers: found by running the check over each page).
+
 ## The gate
 
 [`tests/support/browser/round-safe.ts`](../../../packages/app/tests/support/browser/round-safe.ts) is geometric, not a human
