@@ -18,7 +18,8 @@ async function call(script: string, ready = false) {
   const at = Date.now();
   await meter.start('f', 'c', FILE, 1, at, at);
   const child = Bun.spawn([process.execPath, '-e', script], { stdout: ready ? 'pipe' : 'ignore', stderr: 'ignore' });
-  const said = ready ? new TextDecoder().decode((await child.stdout.getReader().read()).value) : '';
+  const first = ready ? await child.stdout?.getReader().read() : undefined;
+  const said = first?.value === undefined ? '' : new TextDecoder().decode(first.value);
   await Bun.sleep(2100); // the meter looks every 2 s
   await meter.tick(Date.now(), false);
   await child.exited;

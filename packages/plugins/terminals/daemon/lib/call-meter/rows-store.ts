@@ -6,7 +6,7 @@ import type { SqliteHandle } from '@ferretry/kernel/contract';
 import type { CallMeterRow } from '../../../contract/call-meter.ts';
 import type { MeterRow } from './meter.ts';
 
-export const KEEP = { days: 30, rows: 2_000_000, step: 5_000, answer: 20_000 } as const;
+const KEEP = { days: 30, rows: 2_000_000, step: 5_000, answer: 20_000 } as const;
 const HOW = ['own', 'shared', 'none'] as const;
 
 interface Stored {
