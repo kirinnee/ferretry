@@ -83,8 +83,8 @@ ferret is bound to — as if only the process had restarted:
   ferret's revive turn, so it never forgets everything in silence.
 - **Going back to the earlier conversation** (`--conversation previous`) is **not built yet (GAP)**, so the app does not
   offer it. A Restart or a move that asks for it is refused `unavailable` (503 `agent_unavailable`: "going back to an
-  earlier conversation is not built yet") before anything is written or killed, as `convert` is. Login homes share one
-  folder of conversations, so it waits for proof that a conversation was this ferret's own, never a text match.
+  earlier conversation is not built yet") before anything is written or killed, as `convert` is. The ferret homes of one
+  harness normally share one history pool, so it waits for proof that a conversation was this ferret's own, never a text match.
 
 Moving between harnesses is not a restart: a plain move stays refused (`harness_mismatch`). It is done by
 **converting** the conversation (Move to Codex…/Move to Claude…, `--convert`) — see

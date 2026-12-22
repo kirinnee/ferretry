@@ -28,8 +28,8 @@ const ApiErrorResponseSchema = z.looseObject({
  *   * `fresh` — the person chose to start a new conversation: the target's own transcript is captured
  *     as a start would, and the old conversation stays on disk untouched.
  *   * `previous` — go back to the conversation an earlier Restart left behind. NOT BUILT: a Restart and a move both refuse it
- *     (`unavailable`) before anything is written or killed, and the app does not offer it. Login homes share one folder of
- *     conversations, so it may only be built on proof that a conversation was THIS session's (what its own launches
+ *     (`unavailable`) before anything is written or killed, and the app does not offer it. The homes of one harness normally
+ *     share one history pool, so it may only be built on proof that a conversation was THIS session's (what its own launches
  *     recorded), never on a transcript that mentions the session's directory.
  *   * `convert` — move onto an account of the OTHER harness (Claude ↔ Codex): the conversation is
  *     rewritten in the target's own format under a fresh id the target owns, the target CLI is shown to
