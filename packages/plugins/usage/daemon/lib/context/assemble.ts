@@ -1,4 +1,4 @@
-import { commandCostOf } from './command-cost.ts';
+import { commandCostOf, commandFloorReasons } from './command-cost.ts';
 import { costOfFolds } from './figures.ts';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import {
@@ -282,10 +282,14 @@ export function assembleContext(input: {
     commands: mergeCommandCosts(
       folded.map(({ member, fold }) => {
         const cost = commandCostOf(fold);
-        // A transcript not read to its end (still being read, cut by a limit) makes every figure of it a floor.
+        // A transcript not read to its end (still being read, cut by a limit) makes every figure of it a floor. Each sentence is
+        // said once: the member's own note often holds the very words the fold's floor reasons do.
         if (member.status === 'read') return cost;
-        const why = member.note ?? 'A transcript was not read to its end, so figures are a floor.';
-        return { ...cost, partial: { why: cost.partial === null ? why : `${why} ${cost.partial.why}` } };
+        const said = new Set([
+          member.note ?? 'A transcript was not read to its end, so figures are a floor.',
+          ...commandFloorReasons(fold),
+        ]);
+        return { ...cost, partial: { why: [...said].join(' ') } };
       }),
     ),
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,

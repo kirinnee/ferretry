@@ -15,6 +15,7 @@ import { z } from 'zod';
 const Count = z.number().int().nonnegative();
 
 /**
+ * A call that only asks a person (a question, a plan to approve) is no command: no run, no time, no row.
  * Fixed words; the app owns the labels. `read` is a file read by a built-in tool or by a command that only prints a file;
  * `other-command` any command without a group; `tool` any other built-in tool (Edit, Write); `mcp` any MCP server's tool.
  */
@@ -51,7 +52,10 @@ export const CommandGroupRowSchema = z.strictObject({
   usdFirst: Count.nullable(),
   usdCarried: Count.nullable(),
   unpricedRequests: Count,
-  /** Why a dollar figure is null or a floor, in the sentence Context uses; absent when every request was priced. */
+  /**
+   * Why a dollar figure is null or a floor: the REASON alone ("no price for X in the rate catalog at that time"), never a count,
+   * because a pack adds counts up and a sentence cannot. The number is `unpricedRequests`. Absent when every request was priced.
+   */
   why: z.string().optional(),
 });
 export type CommandGroupRow = z.infer<typeof CommandGroupRowSchema>;

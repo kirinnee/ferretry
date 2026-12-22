@@ -877,6 +877,52 @@ describe('what each kind of command cost, through the real reader', () => {
     }
   });
 
+  test('Codex code mode: one script that starts two commands is ONE run, from its call to the LAST end, failed if any failed', async () => {
+    const script = (body: string): string => body;
+    const parts = (...texts: string[]) => [
+      { type: 'input_text', text: 'Script completed\nWall time 1.0 seconds\nOutput:\n' },
+      ...texts.map(text => ({ type: 'input_text', text })),
+    ];
+    const entry = (extra: object) =>
+      JSON.stringify({ chunk_id: 'ab12cd', wall_time_seconds: 1, original_token_count: 5, output: '…', ...extra });
+    const exec = (n: number, id: string, input: string) =>
+      record(n, 'response_item', { type: 'custom_tool_call', status: 'completed', call_id: id, name: 'exec', input });
+    const out = (n: number, id: string, output: unknown) =>
+      record(n, 'response_item', { type: 'custom_tool_call_output', call_id: id, output });
+    const { h, id } = await boot([
+      record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),
+      record(1, 'turn_context', { model: 'gpt-6.2-sol', effort: 'high' }),
+      record(2, 'event_msg', { type: 'task_started', turn_id: 'turn-one' }),
+      tokens(3, 0, 1_020),
+      exec(
+        4,
+        'c1',
+        script(
+          'tools.exec_command({"cmd":"bun test invented-a.test.ts"});\ntools.exec_command({"cmd":"bun test invented-b.test.ts"});',
+        ),
+      ),
+      out(5, 'c1', parts(entry({ session_id: 1 }), entry({ session_id: 2 }))),
+      exec(6, 'p1', script('tools.write_stdin({"session_id": 1}); tools.write_stdin({"session_id": 2});')),
+      // session 1 ended with a failure, session 2 runs on
+      out(20, 'p1', parts(entry({ exit_code: 1 }), entry({ session_id: 2 }))),
+      exec(21, 'p2', script('tools.write_stdin({"session_id": 2});')),
+      out(30, 'p2', parts(entry({ exit_code: 0 }))),
+      tokens(31, 900, 2_040),
+      record(32, 'event_msg', { type: 'task_complete', turn_id: 'turn-one' }),
+    ]);
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.failed, row.totalMs, row.endUnknown])).toEqual([
+        ['test', 1, 1, 26_000, 0],
+      ]);
+      expect(explained(view)).toBe(view.commands.inputUsdMicros);
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('Codex: a command run through exec_command is a run of its group, from its call to its output', async () => {
     const { h, id } = await boot([
       record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),

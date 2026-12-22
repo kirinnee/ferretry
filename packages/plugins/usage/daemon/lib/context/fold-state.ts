@@ -10,6 +10,10 @@ import { type CommandState, type CommandSummary, emptyCommands, summarizeCommand
  * calls and compactions are capped, with what overflows folded into a count and never lost from a total.
  */
 
+/** What a fold says when some request had incomplete usage: Context's own sentence, said by every figure built on it. */
+export const INCOMPLETE_USAGE_NOTE =
+  'Some requests have incomplete usage records. Figures are a floor for complete requests.';
+
 export const KEPT_TURNS = 300;
 /** The costliest turns that have fallen out of {@link KEPT_TURNS}: a pack of 12 000 turns still names its most expensive ones. */
 export const KEPT_COSTLY = 20;
@@ -214,6 +218,7 @@ export interface PendingCall {
   readonly group?: number;
   readonly at?: number | null;
   readonly polls?: string;
+  readonly alsoPolls?: readonly string[];
 }
 
 /** One read repeated within one stretch of context (between compactions): how often, and the size of what each returned. */

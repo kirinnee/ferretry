@@ -83,6 +83,11 @@ describe('what a shell command is for', () => {
     ['git log | head -5', 'git'],
     ['ls | head -5', undefined],
     ['cat a.ts; bun run build', 'build'],
+    // a first word that every object has (constructor, toString, valueOf) is no program of ours and must not throw
+    ['cat <<\\EOF\nconstructor of things\nEOF', undefined],
+    ['toString x', undefined],
+    ['valueOf a.ts', undefined],
+    ['__proto__ a.ts', undefined],
   ];
   test.each(table)('%j is %j', (command, kind) => {
     expect(commandKindOf(command)).toBe(kind as never);
