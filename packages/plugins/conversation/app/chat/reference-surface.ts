@@ -3,9 +3,9 @@
  * conversation proves and opens a reference with. The provider is the shell's (`@ferretry/app`); the builder is the
  * chat screen's, because only the chat knows the daemon, the ferret and what Conversation may read.
  *
- * PROOF IS STILL PER-KIND, AND ABSENCE IS HONEST (docs/reference-standard.md). A resolver is supplied only for a kind
- * this half can prove; every other kind stays prose rather than a link that goes nowhere. Conversation needs Ferrets
- * and Asks only, so the kinds other plugins own are not proved here:
+ * PROOF IS PER-KIND, AND ABSENCE IS HONEST (docs/reference-standard.md). A resolver is supplied only for a kind
+ * this daemon can prove; every other kind stays prose rather than a link that goes nowhere. Conversation itself reads Ferrets
+ * and Asks only; the kinds other plugins own are proved by those plugins (below):
  *
  *   - `:agent` ......... proved from this daemon's fleet through Ferrets' addressing rule (`provedAgentReference`, the
  *     rule the daemon applies to `fy send <name>`); an unread fleet, an unknown name and a name two ferrets hold prove
@@ -15,11 +15,13 @@
  *     gives an opener. A refused listing, a denied, ignored or escaping entry, or no hook leaves the path as prose.
  *   - `+project` ...... proved by Projects through the `conversation.reference-proof.project` hook (`@ferretry/app`'s
  *     `useProjectReferences`), on THIS daemon only; with no provider the token stays prose.
- *   - `&card`, `!ask`, `/skill`, `%terminal:`, `%browser:` ... their owners' renderers and catalogs (lead decision Q6,
- *     `reference.catalog`); not proved by the chat itself.
+ *   - `&task`, `^ask`, `/skill` and `$skill`, `%terminal:` and `%browser:` ... proved by THEIR OWNERS through the
+ *     `conversation.reference-proof.<kind>` hooks on this daemon (`useReferenceProofs`, `proofs` below): Board, Agenda, Skills, Terminals
+ *     and Browsers. A kind nobody provides stays prose, a read starts only while a text holding its kind is on screen, and a message
+ *     draws again only when an answer it uses changed (docs/reference-standard.md §6). A shell or page the owner proves gone is a
+ *     tombstone; with no listing the surface resolver answers nothing either way — the one honest state with no evidence.
  *
- * `%terminal:` / `%browser:` keep the surface resolver with NO listing, which answers nothing either way — the one
- * honest state with no evidence. fy-render blocks draw through Conversation's own fences — only where `HypermediaProse`
+ * fy-render blocks draw through Conversation's own fences — only where `HypermediaProse`
  * reads this surface's `fences`; Markdown never draws one, though this surface is spread into every Markdown in the chat — and a `card` block asks this
  * daemon's board; a media block's `src: @path` is read through the same client and the same grants an `@file` is proved
  * with. Every destination is in this daemon, so a reference cannot open another daemon's anything.
