@@ -4,7 +4,7 @@
  * spinner or a long fade. Over a tiny scene (`fixtures/visual-scene-probe.tsx`).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cells, settled, visualScene } from '../support/browser/index.ts';
+import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 const MATRIX = [
   { name: '1280-dark', width: 1_280, scheme: 'dark' },
@@ -75,7 +75,7 @@ describe('visualScene', () => {
   });
 
   it('closes the context even when the body throws, and names the page errors it saw', async () => {
-    const browser = await (await import('../support/browser/index.ts')).sharedChromium();
+    const browser = await sharedChromium();
     const before = browser.contexts().length;
     await expect(
       scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
@@ -114,6 +114,32 @@ describe('settled', () => {
       ).toBe('1');
       const running = await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length);
       expect(running, 'the spinner still runs').toBe(1);
+    });
+  });
+  it('waits for content that arrives late, so it is judged with its content', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?late=400');
+      await page.waitForSelector('[data-probe]');
+      await settled(page);
+      expect(await page.locator('[data-probe-content]').count(), 'the content is drawn once settled returns').toBe(1);
+      expect(await page.locator('[data-loading]').count()).toBe(0);
+    });
+  });
+
+  it('throws, naming what is still loading, when the content never arrives', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?stuck=1');
+      await page.waitForSelector('[data-probe]');
+      await expect(settled(page, { within: 600 })).rejects.toThrow(/still loading.*data-loading|div "Loading/s);
+    });
+  });
+
+  it('throws on a region that stays aria-busy, and returns at once for a test that judges a loading state on purpose', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?stuck=1&busy=1');
+      await page.waitForSelector('[data-probe]');
+      await expect(settled(page, { within: 600 })).rejects.toThrow('still loading');
+      await settled(page, { loading: true, within: 600 });
     });
   });
 });
