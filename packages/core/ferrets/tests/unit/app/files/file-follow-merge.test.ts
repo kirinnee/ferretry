@@ -1,0 +1,201 @@
+import { describe, expect, it } from 'bun:test';
+import { undo } from '@codemirror/commands';
+import { history } from '@codemirror/commands';
+import { ChangeSet, EditorState } from '@codemirror/state';
+import { followSpec } from '../../../../app/features/files/file-follow-editor.ts';
+import { type FollowMerge, mergeDiskChange } from '../../../../app/features/files/file-follow-merge.ts';
+
+/** A small seeded generator: the same seed is the same file and the same edits, so a failure can be run again. */
+const random = (seed: number) => {
+  let state = seed >>> 0;
+  const next = (): number => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    int: (below: number): number => Math.floor(next() * below),
+    pick: <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T,
+  };
+};
+
+type Kind = 'replace' | 'delete' | 'insert';
+interface Group {
+  readonly owner: 'mine' | 'theirs';
+  readonly kind: Kind;
+  /** First line (0-based) the group edits, and how many lines it covers. An insert covers `at` and `at + 1`. */
+  readonly at: number;
+  readonly count: number;
+  readonly words: string;
+}
+
+const baseLines = (total: number, rng: ReturnType<typeof random>): string[] =>
+  Array.from(
+    { length: total },
+    (_, at) => `line ${String(at)} ${rng.pick(['alpha', 'beta', 'gamma', 'delta'])} ${String(rng.int(1000))}`,
+  );
+
+/** The lines after the groups were applied (groups never overlap, so the order inside one text is the order of the file). */
+const apply = (lines: readonly string[], groups: readonly Group[]): string[] => {
+  const out: string[] = [];
+  let line = 0;
+  for (const group of [...groups].sort((a, b) => a.at - b.at)) {
+    while (line < group.at) out.push(lines[line++] as string);
+    if (group.kind === 'insert') {
+      out.push(lines[line++] as string, `new ${group.words}`, `new ${group.words} again`);
+    } else {
+      for (let n = 0; n < group.count; n++) {
+        const original = lines[line++] as string;
+        if (group.kind === 'replace') out.push(original.replace(/line/u, `edit ${group.words}`));
+      }
+    }
+  }
+  while (line < lines.length) out.push(lines[line++] as string);
+  return out;
+};
+
+/** Groups on a file of `total` lines, `gap` or more untouched lines between any two. */
+const groupsFor = (
+  rng: ReturnType<typeof random>,
+  total: number,
+  gap: number,
+  owners: (index: number) => 'mine' | 'theirs',
+): Group[] => {
+  const groups: Group[] = [];
+  let at = rng.int(3);
+  for (let index = 0; at + 3 < total; index++) {
+    const kind = rng.pick<Kind>(['replace', 'delete', 'insert']);
+    const count = kind === 'insert' ? 2 : 1 + rng.int(3);
+    if (at + count >= total) break;
+    groups.push({ owner: owners(index), kind, at, count, words: `w${String(rng.int(99))}` });
+    at += count + gap + rng.int(3);
+  }
+  return groups;
+};
+
+const text = (lines: readonly string[], ending: '\n' | '\r\n', finalBreak: boolean): string =>
+  lines.join(ending) + (finalBreak ? ending : '');
+
+const SEEDS = Array.from({ length: 120 }, (_, at) => at + 1);
+
+describe('mergeDiskChange: base, mine, theirs -> the merged text, or "overlap"', () => {
+  it('different lines, with a line or more between them: both changes are in the result, whichever way round, and splices make it', () => {
+    for (const seed of SEEDS) {
+      const rng = random(seed);
+      const base = baseLines(20 + rng.int(40), rng);
+      const groups = groupsFor(rng, base.length, 1, () => rng.pick(['mine', 'theirs'] as const));
+      const ending = rng.pick(['\n', '\r\n'] as const);
+      const finalBreak = rng.int(2) === 0;
+      const make = (chosen: readonly Group[]): string => text(apply(base, chosen), ending, finalBreak);
+      const baseText = make([]);
+      const mine = make(groups.filter(group => group.owner === 'mine'));
+      const theirs = make(groups.filter(group => group.owner === 'theirs'));
+      const everything = make(groups);
+      const result = mergeDiskChange(baseText, mine, theirs);
+      expect({ seed, ...(result.kind === 'merged' ? { text: result.text } : result) }).toEqual({
+        seed,
+        text: everything,
+      });
+      // The order of the two does not matter.
+      const other = mergeDiskChange(baseText, theirs, mine);
+      expect(other.kind === 'merged' ? other.text : other.kind).toBe(everything);
+      // The splices are what an editor holding `mine` applies, in its own LF lines.
+      if (result.kind !== 'merged') continue;
+      const lf = mine.replaceAll('\r\n', '\n');
+      const doc = ChangeSet.of([...result.splices], lf.length).apply(EditorState.create({ doc: lf }).doc);
+      expect(doc.toString()).toBe(everything.replaceAll('\r\n', '\n'));
+    }
+  });
+
+  it('the same lines, or lines next to each other, on both sides is "overlap"', () => {
+    for (const seed of SEEDS) {
+      const rng = random(seed);
+      const base = baseLines(20 + rng.int(20), rng);
+      const at = 2 + rng.int(10);
+      const kind = (): Kind => rng.pick<Kind>(['replace', 'delete']);
+      // The second change is on the same line, or the next one (touching).
+      const second = at + rng.int(2);
+      const mineGroup: Group = { owner: 'mine', kind: kind(), at, count: 1, words: 'one' };
+      const theirGroup: Group = {
+        owner: 'theirs',
+        kind: kind(),
+        at: second === at ? at : at + 1,
+        count: 1,
+        words: 'two',
+      };
+      const baseText = text(base, '\n', true);
+      const [mine, theirs] = [text(apply(base, [mineGroup]), '\n', true), text(apply(base, [theirGroup]), '\n', true)];
+      // Two sides that came to the very same text (both deleted the one line) have nothing to choose between.
+      if (mine === theirs) continue;
+      expect({ seed, kind: mergeDiskChange(baseText, mine, theirs).kind }).toEqual({ seed, kind: 'overlap' });
+    }
+  });
+
+  it('a line between two changes is enough to merge them (a deleted line included); none between is overlap', () => {
+    const base = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n';
+    const deleted3 = 'l1\nl2\nl4\nl5\nl6\nl7\nl8\n';
+    expect(mergeDiskChange(base, deleted3, 'l1\nl2\nl3\nl4\nX\nl6\nl7\nl8\n')).toMatchObject({
+      kind: 'merged',
+      text: 'l1\nl2\nl4\nX\nl6\nl7\nl8\n',
+    });
+    expect(mergeDiskChange(base, deleted3, 'l1\nl2\nl3\nX\nl5\nl6\nl7\nl8\n').kind).toBe('overlap');
+    expect(mergeDiskChange(base, deleted3, 'l1\nX\nl3\nl4\nl5\nl6\nl7\nl8\n').kind).toBe('overlap');
+    // Lines added between two lines meet a change of either neighbour, and nothing further off.
+    const added = 'l1\nl2\nnew\nl3\nl4\nl5\nl6\nl7\nl8\n';
+    expect(mergeDiskChange(base, added, 'l1\nX\nl3\nl4\nl5\nl6\nl7\nl8\n').kind).toBe('overlap');
+    expect(mergeDiskChange(base, added, 'l1\nl2\nX\nl4\nl5\nl6\nl7\nl8\n').kind).toBe('overlap');
+    expect(mergeDiskChange(base, added, 'l1\nl2\nl3\nX\nl5\nl6\nl7\nl8\n').kind).toBe('merged');
+  });
+
+  it('a change on one side only is just that change', () => {
+    const base = 'a\nb\nc\n';
+    expect(mergeDiskChange(base, base, 'a\nB\nc\n')).toMatchObject({ kind: 'merged', text: 'a\nB\nc\n' });
+    expect(mergeDiskChange(base, 'a\nb\nc\nd\n', base)).toMatchObject({
+      kind: 'merged',
+      text: 'a\nb\nc\nd\n',
+      splices: [],
+    });
+    expect(mergeDiskChange(base, 'x\n', 'x\n')).toMatchObject({ kind: 'merged', text: 'x\n' });
+  });
+
+  it('marks the lines the disk changed, and only those', () => {
+    const base = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
+    const result = mergeDiskChange(
+      base,
+      'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n',
+      'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n',
+    ) as Extract<FollowMerge, { kind: 'merged' }>;
+    expect(result.text).toBe('ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    expect(result.lines).toEqual([{ from: 7, to: 7 }]);
+  });
+
+  it('a BOM, a missing final newline and CRLF are kept as they were', () => {
+    const base = '\u{feff}a\r\nb\r\nc\r\nd\r\ne\r\nf';
+    const merged = mergeDiskChange(base, '\u{feff}A\r\nb\r\nc\r\nd\r\ne\r\nf', '\u{feff}a\r\nb\r\nc\r\nd\r\ne\r\nF');
+    expect(merged).toMatchObject({ kind: 'merged', text: '\u{feff}A\r\nb\r\nc\r\nd\r\ne\r\nF' });
+  });
+
+  it('line endings that differ between the three (or mix) cannot be told apart by line: overlap', () => {
+    expect(mergeDiskChange('a\nb\nc\nd\n', 'A\nb\nc\nd\n', 'a\r\nb\r\nc\r\nd\r\n').kind).toBe('overlap');
+    expect(mergeDiskChange('a\r\nb\r\n', 'A\r\nb\r\n', 'a\r\nb\nc\r\n').kind).toBe('overlap');
+    expect(mergeDiskChange('a\nb\rc\n', 'A\nb\rc\n', 'a\nb\rc\nd\n').kind).toBe('overlap');
+  });
+
+  it('undo afterwards takes back only what the person typed, never the change from disk', () => {
+    const base = 'a\nb\nc\nd\ne\nf\ng\nh\n';
+    const mine = 'a\nb\nc\nd\ne\nf\ng\nH\n';
+    const theirs = 'A\nb\nc\nd\ne\nf\ng\nh\n';
+    const result = mergeDiskChange(base, mine, theirs);
+    if (result.kind !== 'merged') throw new Error('expected a merge');
+    let state = EditorState.create({ doc: base, extensions: [history()] });
+    // The person's typing, as one history step.
+    state = state.update({ changes: { from: base.length - 2, to: base.length - 1, insert: 'H' } }).state;
+    expect(state.doc.toString()).toBe(mine);
+    state = state.update(followSpec(result.splices, result.lines)).state;
+    expect(state.doc.toString()).toBe('A\nb\nc\nd\ne\nf\ng\nH\n');
+    undo({ state, dispatch: transaction => (state = transaction.state) });
+    expect(state.doc.toString()).toBe(theirs);
+  });
+});
