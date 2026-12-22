@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { type Instant, InstantSchema } from '@ferretry/std';
 import {
   type AskRow,
   type AsksApiV2,
@@ -90,7 +91,7 @@ export interface OpenMachineNotice {
   readonly title: string;
   readonly why: string;
   readonly howToResolve: string;
-  readonly since: string;
+  readonly since: Instant;
 }
 
 /** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
@@ -541,7 +542,13 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         .map(async row => {
           const full = await this.asks.show(row.id);
           if (full === undefined) throw new Error('an open notice could not be read back');
-          return { id: row.id, title: row.title, why: full.why, howToResolve: full.howToResolve ?? '', since: row.at };
+          return {
+            id: row.id,
+            title: row.title,
+            why: full.why,
+            howToResolve: full.howToResolve ?? '',
+            since: InstantSchema.parse(row.at),
+          };
         }),
     );
   }

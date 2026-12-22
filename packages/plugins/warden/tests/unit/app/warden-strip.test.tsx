@@ -1,3 +1,4 @@
+import { InstantSchema } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import { WardenStrip } from '../../../app/features/warden/warden-strip.tsx';
 import { mount } from '@ferretry/app/testing';
@@ -185,7 +186,7 @@ describe('WardenStrip open notice line', () => {
     title: 'The disk is nearly full',
     why: 'Disk: 97% full.',
     howToResolve: 'Free disk space: delete old worktrees, caches and build output you do not need.',
-    since: '2026-07-31T11:00:00.000Z',
+    since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
   };
 
   it('should say the Warden’s open disk notice on Home, with no Agenda to read it in', async () => {
