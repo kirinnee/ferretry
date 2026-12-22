@@ -252,7 +252,8 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       },
       [snapshot],
     );
-    // The sheet of an accounts copy says where they came from by the name THIS device gave that machine (its own list).
+    // The sheet of an accounts copy says where they came from as "Name (full id)": the record is found by the exact id in
+    // THIS device's paired list, the name is what that machine calls itself, so the id always stands beside it.
     const describeLine = useMemo(
       () =>
         machineNamedLine(

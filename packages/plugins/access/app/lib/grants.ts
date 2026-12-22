@@ -139,7 +139,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-worker-proxy': 'let a worker hold a proxy sign-in in memory',
   'reveal-value': 'reveal this one value',
   'export-accounts': 'export exactly these accounts and included parts',
-  'copy-accounts': 'copy exactly these accounts, and whether their 2FA keys go, to the one machine shown',
+  'copy-accounts': 'copy exactly these accounts, and whether their 2FA codes go, to the one machine shown',
 };
 
 /**
