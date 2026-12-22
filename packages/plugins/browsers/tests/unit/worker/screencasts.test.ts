@@ -4,8 +4,8 @@ import type { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /** A tab whose first-frame scan can be held open, and whose Chrome session counts its listeners. */
-function rig(options: { readonly refuseStart?: boolean } = {}) {
-  const tab = { closed: false };
+function rig(options: { refuseStart?: boolean } = {}) {
+  const tab = { closed: false, broken: false, instant: false, resizes: 0 };
   const sent: string[] = [];
   const listeners = new Set<unknown>();
   const session = {
@@ -17,20 +17,43 @@ function rig(options: { readonly refuseStart?: boolean } = {}) {
     off: (_: string, listener: unknown) => void listeners.delete(listener),
   } as unknown as CDPSession;
   const scans: Array<() => void> = [];
+  const ended: Page[] = [];
+  const timers: Array<{ readonly work: () => void; readonly milliseconds: number; cleared: boolean }> = [];
+  let tail: Promise<unknown> = Promise.resolve();
   const capture = {
     write: async (_: Page, work: () => Promise<void>) => await work(),
-    prepareFrames: async () => await new Promise<void>(resolve => scans.push(resolve)),
+    prepareFrames: async () => await new Promise<void>(resolve => (tab.instant ? resolve() : scans.push(resolve))),
+    frame: async () => {
+      throw new Error('withheld');
+    },
     paintsOwnPixels: () => false,
+    framesEnded: (page: Page) => void ended.push(page),
   } as unknown as BrowserCapture;
   const casts = new Screencasts({
     now: () => 0,
-    timers: { set: () => 0, clear: () => undefined },
+    timers: {
+      set: (work, milliseconds) => {
+        const timer = { work, milliseconds, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clear: timer => {
+        (timer as (typeof timers)[number]).cleared = true;
+      },
+    },
     capture,
     id: () => 'page-1',
     session: async () => session,
     viewport: () => ({ width: 390, height: 700 }),
-    applyViewport: async () => undefined,
-    queue: async (_, work) => await work(),
+    applyViewport: async () => {
+      tab.resizes += 1;
+      if (tab.broken) throw new Error('the page cannot be resized');
+    },
+    queue: async (_, work) => {
+      const run = work();
+      tail = run.catch(() => undefined);
+      await run;
+    },
     send: () => undefined,
   });
   const page = { isClosed: () => tab.closed } as unknown as Page;
@@ -38,7 +61,23 @@ function rig(options: { readonly refuseStart?: boolean } = {}) {
     for (let n = 0; n < 50 && scans.length < count; n += 1) await Promise.resolve();
     expect(scans).toHaveLength(count);
   };
-  return { casts, page, tab, scans, scanning, listeners, sent };
+  /** The waits of the asks still pending; `fire` lets them pass and the work they queue finish. */
+  const pending = () => timers.filter(timer => !timer.cleared).map(timer => timer.milliseconds);
+  const fire = async () => {
+    for (const timer of timers.splice(0)) if (!timer.cleared) timer.work();
+    await tail;
+  };
+  /** A page somebody watches, whose scans answer at once from here on. */
+  const watch = async () => {
+    tab.instant = true;
+    await casts.start(page, VIEWPORT);
+  };
+  /** Chrome sends the cast a frame, and the guard withholds it. */
+  const withheldFrame = async () => {
+    for (const listener of listeners) (listener as (event: unknown) => void)({ data: 'pixels', metadata: {} });
+    for (let n = 0; n < 20; n += 1) await Promise.resolve();
+  };
+  return { casts, page, tab, scans, scanning, listeners, sent, ended, pending, fire, watch, withheldFrame };
 }
 
 const VIEWPORT = { width: 390, height: 700 };
@@ -55,6 +94,7 @@ describe('Screencasts', () => {
     r.scans[0]?.();
     // Assert
     await expect(starting).rejects.toThrow('The page closed before its picture started.');
+    expect(r.ended).toEqual([r.page]);
     expect(r.casts.has('page-1')).toBe(false);
     expect(r.listeners.size).toBe(0);
     expect(r.sent).not.toContain('Page.startScreencast');
@@ -72,6 +112,169 @@ describe('Screencasts', () => {
     // Assert
     expect(r.casts.has('page-1')).toBe(false);
     expect(r.listeners.size).toBe(0);
+    expect(r.ended).toEqual([r.page]);
+  });
+
+  it('asks again for a refused re-arm, within the same limit, and keeps the guard awake for the viewer who waits', async () => {
+    // Arrange: a frame was withheld, and the page cannot be resized when its restart is due
+    const r = rig();
+    await r.watch();
+    await r.withheldFrame();
+    expect(r.pending()).toEqual([250]);
+    r.tab.broken = true;
+    const before = r.tab.resizes;
+    // Act
+    const waits: number[] = [];
+    for (let n = 0; n < 12; n += 1) {
+      waits.push(...r.pending());
+      await r.fire();
+    }
+    // Assert: eight asks in all, the withheld frame's own included, then nothing more by itself
+    expect(waits).toEqual([250, 500, 750, 1_000, 1_250, 1_500, 1_750, 2_000]);
+    expect(r.tab.resizes - before).toBe(8);
+    expect(r.pending()).toEqual([]);
+    expect(r.ended).toEqual([]);
+    // The viewer still watches: a resize brings the picture back, and only their leaving lets the guard sleep
+    expect(r.casts.watched('page-1')).toBe(true);
+    r.tab.broken = false;
+    await r.casts.start(r.page, VIEWPORT);
+    expect(r.casts.has('page-1')).toBe(true);
+    expect(r.ended).toEqual([]);
+    await r.casts.stop('page-1');
+    expect(r.casts.watched('page-1')).toBe(false);
+    expect(r.ended).toEqual([r.page]);
+  });
+
+  it('brings the picture back by itself once a refused re-arm works again', async () => {
+    // Arrange
+    const r = rig();
+    await r.watch();
+    await r.withheldFrame();
+    r.tab.broken = true;
+    await r.fire();
+    expect(r.casts.has('page-1')).toBe(false);
+    // Act
+    r.tab.broken = false;
+    await r.fire();
+    // Assert
+    expect(r.casts.has('page-1')).toBe(true);
+    expect(r.listeners.size).toBe(1);
+    expect(r.pending()).toEqual([]);
+    expect(r.ended).toEqual([]);
+  });
+
+  it('asks again when a resize or a second viewer took a watched picture down and could not start it', async () => {
+    // Arrange
+    const r = rig();
+    await r.watch();
+    r.tab.broken = true;
+    // Act
+    await expect(r.casts.start(r.page, VIEWPORT)).rejects.toThrow('the page cannot be resized');
+    // Assert
+    expect(r.pending()).toEqual([250]);
+    expect(r.ended).toEqual([]);
+    r.tab.broken = false;
+    await r.fire();
+    expect(r.casts.has('page-1')).toBe(true);
+  });
+
+  it('asks nothing for a first start that is refused: its viewer was told, and nobody else waits', async () => {
+    // Arrange
+    const r = rig();
+    r.tab.broken = true;
+    // Act
+    await expect(r.watch()).rejects.toThrow('the page cannot be resized');
+    // Assert
+    expect(r.pending()).toEqual([]);
+    expect(r.casts.watched('page-1')).toBe(false);
+    expect(r.ended).toEqual([r.page]);
+  });
+
+  for (const end of [
+    'the last viewer leaves',
+    'the tab closes',
+    'a newer start works',
+    'the worker shuts down',
+  ] as const) {
+    it(`stops asking for a refused picture when ${end}`, async () => {
+      // Arrange
+      const r = rig();
+      await r.watch();
+      r.tab.broken = true;
+      await r.casts.start(r.page, VIEWPORT).catch(() => undefined);
+      expect(r.pending()).toEqual([250]);
+      // Act
+      r.tab.broken = false;
+      r.tab.closed = end === 'the tab closes';
+      if (end === 'a newer start works') await r.casts.start(r.page, VIEWPORT);
+      else if (end === 'the worker shuts down') await r.casts.close();
+      else await r.casts.stop('page-1');
+      const resizes = r.tab.resizes;
+      await r.fire();
+      // Assert
+      const works = end === 'a newer start works';
+      expect(r.tab.resizes).toBe(resizes);
+      expect(r.pending()).toEqual([]);
+      expect(r.casts.watched('page-1')).toBe(works);
+      expect(r.ended).toEqual(works ? [] : [r.page]);
+    });
+  }
+
+  it('asks nothing after the worker shut down while a restart was being prepared that is then refused', async () => {
+    // Arrange
+    const options = { refuseStart: false };
+    const r = rig(options);
+    await r.watch();
+    r.tab.instant = false;
+    const again = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    // Act
+    await r.casts.close();
+    options.refuseStart = true;
+    r.scans[0]?.();
+    await again.catch(() => undefined);
+    // Assert
+    expect(r.casts.watched('page-1')).toBe(false);
+    expect(r.pending()).toEqual([]);
+    expect(r.ended.length).toBeGreaterThan(0);
+  });
+
+  it('asks no more when the last viewer leaves while a refused picture is being started again', async () => {
+    // Arrange
+    const r = rig();
+    await r.watch();
+    r.tab.broken = true;
+    await r.casts.start(r.page, VIEWPORT).catch(() => undefined);
+    r.tab.broken = false;
+    r.tab.instant = false;
+    const again = r.fire();
+    await r.scanning(1);
+    // Act
+    await r.casts.stop('page-1');
+    r.scans[0]?.();
+    await again;
+    // Assert
+    expect(r.casts.watched('page-1')).toBe(false);
+    expect(r.pending()).toEqual([]);
+    expect(r.ended.length).toBeGreaterThan(0);
+  });
+
+  it('keeps the guard awake for a newer start when the one it replaced ends without a cast', async () => {
+    // Arrange
+    const r = rig();
+    const first = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    const second = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(2);
+    // Act
+    r.scans[0]?.();
+    await first;
+    // Assert
+    expect(r.ended).toEqual([]);
+    r.scans[1]?.();
+    await second;
+    expect(r.casts.has('page-1')).toBe(true);
+    expect(r.ended).toEqual([]);
   });
 
   it('takes the cast back when Chrome refuses to start it', async () => {
@@ -85,6 +288,7 @@ describe('Screencasts', () => {
     await expect(starting).rejects.toThrow('Target closed');
     expect(r.casts.has('page-1')).toBe(false);
     expect(r.listeners.size).toBe(0);
+    expect(r.ended).toEqual([r.page]);
   });
 
   it('keeps one listener for a cast that started', async () => {
@@ -97,6 +301,37 @@ describe('Screencasts', () => {
     await starting;
     // Assert
     expect(r.casts.has('page-1')).toBe(true);
+    expect(r.listeners.size).toBe(1);
+    expect(r.ended).toEqual([]);
+  });
+
+  it('tells the guard that nobody watches the page once its cast is stopped', async () => {
+    // Arrange
+    const r = rig();
+    const starting = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    r.scans[0]?.();
+    await starting;
+    // Act
+    await r.casts.stop('page-1');
+    // Assert
+    expect(r.ended).toEqual([r.page]);
+  });
+
+  it('keeps the guard awake through a restart: a resize or a second viewer is not the last one leaving', async () => {
+    // Arrange
+    const r = rig();
+    const starting = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    r.scans[0]?.();
+    await starting;
+    // Act
+    const again = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(2);
+    r.scans[1]?.();
+    await again;
+    // Assert
+    expect(r.ended).toEqual([]);
     expect(r.listeners.size).toBe(1);
   });
 });

@@ -12,6 +12,7 @@ import {
   DEFAULT_CGROUP_COMMAND_TIMEOUT_MS,
   deviceOfPath,
   hostCgroupFacts,
+  HostLeftoverSlices,
   PaneSessionMemory,
   ProcCgroupPlacements,
   SpawnCgroupCommands,
@@ -270,6 +271,7 @@ describe('measuring the host', () => {
 describe('reading the fleet slice', () => {
   const MANAGER = '/user.slice/user-1000.slice/user@1000.service';
   const SESSION = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const SCOPE = `ferretry-agent-${SESSION}-a1b2c3d4.scope`;
 
   async function fleet(): Promise<{ readonly memory: CgroupFleetMemory; readonly slice: string }> {
     const root = await mkdtemp(join(tmpdir(), 'ferretry-fleet-'));
@@ -302,7 +304,7 @@ describe('reading the fleet slice', () => {
     const { memory } = await fleet();
 
     // Act
-    const actual = await memory.read();
+    const actual = await memory.read([SCOPE]);
 
     // Assert
     should(actual?.events.oomKill).equal(1);
@@ -320,7 +322,7 @@ describe('reading the fleet slice', () => {
     const { memory } = await fleet();
 
     // Act
-    const actual = await memory.read();
+    const actual = await memory.read([SCOPE]);
 
     // Assert — `max` is "no cap", and a swap cap is only read on the slice
     should(actual?.applied).deepEqual({
@@ -346,7 +348,7 @@ describe('reading the fleet slice', () => {
     const actual = await memory.largest(`ferretry-agent-${SESSION}-a1b2c3d4.scope`);
 
     // Assert
-    should(actual).deepEqual([{ argv: 'bun test --coverage', rssBytes: 2560 * 4096 }]);
+    should(actual).deepEqual([{ argv: 'bun test --coverage', words: ['bun', 'test'], rssBytes: 2560 * 4096 }]);
   });
 
   it('should read a slice whose name nests the way systemd nests it', async () => {
@@ -624,6 +626,7 @@ describe('per-ferret slice accounting and local fleet events', () => {
         undefined,
         root,
         join(root, 'proc'),
+        async () => ['sid-one'],
       );
       const reading = await memory.read();
       should(reading?.events.high).equal(7);
@@ -640,8 +643,8 @@ describe('per-ferret slice accounting and local fleet events', () => {
         cpuPercent: 25,
       });
       should(await memory.largest(sliceName)).deepEqual([
-        { argv: 'bun test', rssBytes: 4 * 4096 },
-        { argv: 'claude', rssBytes: 2 * 4096 },
+        { argv: 'bun test', words: ['bun', 'test'], rssBytes: 4 * 4096 },
+        { argv: 'claude', words: ['claude', ''], rssBytes: 2 * 4096 },
       ]);
       await rm(join(root, fleet, 'memory.events.local'));
       await writeFile(join(root, slice, 'cpu.max'), 'unreadable-value');
@@ -654,5 +657,34 @@ describe('per-ferret slice accounting and local fleet events', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the slices an ended ferret leaves behind', () => {
+  const MANAGER = '/user.slice/user-1000.slice/user@1000.service';
+
+  it('should list ferret slices by their drop-ins, and say what each holds from its own files', async () => {
+    // Arrange
+    const root = await mkdtemp(join(tmpdir(), 'ferretry-leftover-'));
+    const runtime = join(root, 'run');
+    const fleet = join(root, 'cgroup', MANAGER, 'ferretry_fleet.slice');
+    const [empty, busy, odd, gone] = ['empty', 'busy', 'odd', 'gone'].map(id => ferretSliceName(id));
+    for (const name of [empty, busy, odd, gone, 'ferretry_fleet.slice', 'unrelated.service'])
+      await mkdir(join(runtime, 'systemd', 'user.control', `${name}.d`), { recursive: true });
+    await mkdir(join(fleet, empty as string), { recursive: true });
+    await writeFile(join(fleet, empty as string, 'cgroup.events'), 'populated 0\nfrozen 0\n');
+    await mkdir(join(fleet, busy as string, 'x.scope'), { recursive: true });
+    await mkdir(join(fleet, odd as string), { recursive: true });
+    const host = { ...unmeasuredHostFacts(), platform: 'linux', ownCgroup: `${MANAGER}/app.slice/fyd.service` };
+    const slices = new HostLeftoverSlices(host, runtime, join(root, 'cgroup'));
+
+    // Act / Assert
+    should([...(await slices.names())].sort()).deepEqual([busy, empty, gone, odd].sort());
+    should(await Promise.all([empty, busy, odd, gone].map(name => slices.look(name as string)))).deepEqual([
+      'empty',
+      'busy',
+      'unknown',
+      'gone',
+    ]);
   });
 });

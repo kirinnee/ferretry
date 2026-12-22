@@ -18,6 +18,7 @@ import { SigningAgents, type listenSigningAgent } from './adapters/signing-agent
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import type { GpgListen } from './adapters/gpg-socket.ts';
+import { SignedOutNotices } from './features/signed-out/notices.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
@@ -46,6 +47,7 @@ import { DeviceFlows } from './lib/device-flow.ts';
 import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 import { TokenConnect } from './lib/token-connect.ts';
+import { gitAccountsView } from './lib/accounts-view.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
 import { defaultBranchReader } from './features/push-check/default-branch.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
@@ -195,6 +197,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ghLocator(locatorPorts),
         (id, work) => locks.run(id, work),
       );
+      const signedOut = new SignedOutNotices({
+        asks: () => asks.current(),
+        book,
+        now: () => kernel.clock.now(),
+        warn: message => kernel.log.warn(message),
+      });
+      service.watchSignIn((id, refused) => void signedOut.changed(id, refused));
       const tokens = new TokenConnect({
         http,
         book,
@@ -315,6 +324,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           }),
         },
         hooks: {
+          // Accounts draws each connected account's public facts (W4-5): ids, scopes, public key lines; never a token or a key.
+          'accounts.git-view:git': gitAccountsView({
+            accounts: () => service.list(),
+            projectKeys: async () => (await keyService.read()).keys,
+          }),
           // A ferret in a project linked to an account pushes and signs as it (r9 B4); every ferret gets Ferretry's `gh` (B10).
           'launch.parts': () => [
             {
@@ -359,17 +373,28 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           },
           'projects.accounts-changed': projectsMoved,
           'projects.changed': projectsMoved,
-          'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
+          'git-accounts.removed': payload => {
+            void signedOut.reconcile();
+            void backup.accountGone((payload as { id: string }).id);
+          },
         },
         beforeListen: async () => {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
           // Always started; the test hook only watches it.
+          // What GitHub last refused is known before the accounts are listed: a recorded sign-out stands, and its notice
+          // matches the books. A failure here is said and never stops the keys coming back.
+          const signIn = service
+            .restore()
+            .then(() => signedOut.reconcile())
+            .catch(() => kernel.log.warn('git-accounts: the recorded sign-outs were not brought back at boot'));
           const booting = bootGitAccounts({
-            gpgAccounts: async () =>
-              (await service.list())
+            gpgAccounts: async () => {
+              await signIn;
+              return (await service.list())
                 .filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing))
-                .map(account => account.id),
+                .map(account => account.id);
+            },
             sweepLeftovers: () => agents.sweepLeftovers(),
             warmKeys: () => keyService.warm(),
             warmGpg: (ids, failed) => gpgService.warm(ids, failed),

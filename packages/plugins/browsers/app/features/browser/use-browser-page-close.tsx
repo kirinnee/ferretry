@@ -12,7 +12,7 @@ import type { SessionBrowser } from './use-session-browser.ts';
 
 export interface BrowserPageClose {
   /** `true`: the page is gone (closed, or an ended one cleared). `false`: kept, or the daemon refused. */
-  readonly requestClose: (page: BrowserPageSummary) => Promise<boolean>;
+  readonly requestClose: (page: BrowserPageSummary, asked?: boolean) => Promise<boolean>;
   readonly element: ReactNode;
 }
 
@@ -21,12 +21,12 @@ export function useBrowserPageClose(
   driverFor: (page: BrowserPageSummary) => { readonly name: string } | null,
 ): BrowserPageClose {
   const closeAsk = useCloseSurfaceAsk();
-  const requestClose = async (page: BrowserPageSummary): Promise<boolean> => {
+  const requestClose = async (page: BrowserPageSummary, asked = false): Promise<boolean> => {
     if (pages.ended.some(gone => gone.id === page.id)) {
       pages.clearEnded(page.id);
       return true;
     }
-    const request = browserPageCloseAsk(page, driverFor(page));
+    const request = asked ? undefined : browserPageCloseAsk(page, driverFor(page));
     if (request !== undefined && !(await closeAsk.ask(request))) return false;
     return (await pages.act({ action: 'close-page', pageId: page.id })) !== null;
   };

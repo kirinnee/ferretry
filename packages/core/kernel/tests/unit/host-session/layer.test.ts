@@ -41,7 +41,15 @@ test('a carrier signer enforces SIGNER_USERS: claims and tunnels only, never cat
     'connections may not ask',
   );
   await expect(
-    signer.signSecretOffer({ v: 1, importId: 'offer', publicKey: 'public', expiresAt: '2026-11-07T10:00:00Z' }),
+    signer.signSecretOffer({
+      v: 2,
+      importId: 'offer',
+      publicKey: 'public',
+      expiresAt: '2026-11-07T10:00:00Z',
+      sourceDaemonId: 'source',
+      scope: 'machine',
+      names: ['KEY'],
+    }),
   ).rejects.toThrow('connections may not ask');
   await expect(
     signer.signRelocateOffer({ v: 1, offerId: 'offer', publicKey: 'public', expiresAt: '2026-11-07T10:00:00Z' }),

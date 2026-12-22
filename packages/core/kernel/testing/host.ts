@@ -258,6 +258,8 @@ export interface TestHostOptions {
   readonly workerThreads?: boolean;
   /** Config values by `file` or `collection` (a collection is `{ name: value }`). Parsed with the declared schema. */
   readonly config?: Readonly<Record<string, unknown>>;
+  /** A real config service for tests of reload preparation and durable publication boundaries. */
+  readonly configPorts?: (plugin: string) => ConfigPort;
   /**
    * Hears a DETACHED `kernel.spawn.start` the real host's rule allowed (`host/detached.ts`), and answers its pid.
    * Without it an allowed detached start throws, as any `start` here does. A refused one never reaches it.
@@ -994,6 +996,7 @@ async function start(world: World): Promise<TestHost> {
     }
   };
   const configPort = (manifest: Manifest): ConfigPort => {
+    if (options.configPorts !== undefined) return options.configPorts(manifest.id);
     const declared = manifest.data?.config ?? [];
     const keyOf = (def: ConfigFileDef<any> | ConfigCollectionDef<any>): string =>
       def.shape === 'file' ? def.file : def.collection;
@@ -1198,6 +1201,11 @@ async function start(world: World): Promise<TestHost> {
       return { kind: 'written', etag, loosened: sentences };
     };
     return {
+      withFile: async (def, work) => {
+        assertDeclared(def);
+        const raw = world.config.get(def.file);
+        return await work(raw === undefined ? undefined : def.schema.parse(raw), etagOfValue(raw));
+      },
       file(def) {
         assertDeclared(def);
         const raw = world.config.get(def.file);
@@ -1211,6 +1219,7 @@ async function start(world: World): Promise<TestHost> {
           if (def.name.test(name)) out.set(name, def.schema.parse(value));
         return out;
       },
+      prepare: () => () => undefined,
       watch(def, listener) {
         assertDeclared(def);
         const key = keyOf(def);

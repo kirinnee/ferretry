@@ -1,5 +1,5 @@
+import type { FerretId, KernelPorts, SecretResolver } from '@ferretry/kernel/contract';
 import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
-import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { implementDaemon, type Needer, neederMayReach, perNeeder } from '@ferretry/kernel/manifest';
@@ -20,6 +20,7 @@ import {
   OutboundHttpRequestSchema,
   RedactionSources,
   ProfileSecrets,
+  type DaemonId,
   SecretScopes,
   SecretsChanged,
   type SecretName,
@@ -54,6 +55,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { createOnlyFor } from './lib/secrets/create-only.ts';
 import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
 import { admitUse, hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
@@ -85,11 +87,16 @@ import { allowedDestination, optionalSecretReferenceOf, secretReferencesIn } fro
 import { SecretDirectory, SecretVault } from './lib/secrets/vault.ts';
 
 /**
- * The machine's own identity, for copying secrets between machines. GAP (for the lead): the kernel holds the
- * identity key (spine D17) and offers no port to sign with it, so a copy answers `identity_unavailable` (503) until
- * one exists; nothing here reads `state/kernel/identity.json` around the kernel.
+ * The machine's own identity, for copying secrets between machines: the kernel keeps the key and signs an offer's fields
+ * under the secret-offer label (`kernel.signer.signSecretOffer`, allowed to the Vault alone) — nothing reads the key.
  */
-const IDENTITY_NOT_OFFERED: SecretCloneIdentitySource = { load: async () => undefined };
+const kernelCloneIdentity = (kernel: Pick<KernelPorts, 'identity' | 'signer'>): SecretCloneIdentitySource => ({
+  daemonId: async () => kernel.identity.daemonId as DaemonId,
+  signOffer: async fields => {
+    const signed = await kernel.signer.signSecretOffer({ ...fields });
+    return { ...signed, daemonId: signed.daemonId as DaemonId };
+  },
+});
 
 /** The one plugin that looks at a page's number and a terminal's prompt for a phone approval, and may ask whether a ferret steered. */
 const PHONE_APPROVAL_LOOKER = 'accounts';
@@ -260,8 +267,19 @@ export default implementDaemon(manifest, {
       limitRefusals,
     );
     const crypto = new WebCryptoCloneCrypto();
-    const imports = new SecretImportService({ crypto, identity: IDENTITY_NOT_OFFERED, directory, clock: kernel.clock });
-    const exports = new SecretExportService({ crypto, identity: IDENTITY_NOT_OFFERED, vault, clock: kernel.clock });
+    const imports = new SecretImportService({
+      crypto,
+      identity: kernelCloneIdentity(kernel),
+      directory,
+      clock: kernel.clock,
+    });
+    const exports = new SecretExportService({
+      crypto,
+      identity: kernelCloneIdentity(kernel),
+      vault,
+      directory,
+      clock: kernel.clock,
+    });
 
     let generation = 0;
     const changed = (): void => {
@@ -710,37 +728,28 @@ export default implementDaemon(manifest, {
         // does not hold yet, recorded as this plugin's write; a held name answers `exists` and nothing is touched.
         ...(needer.permissions.createSecrets === true && putNew !== undefined
           ? {
-              putNew: async (name: SecretName, value: string) => {
-                const secret = String(name);
-                // A stored key is never a name: refused before anything is created or recorded as this plugin's mint.
-                if (!isPlainName(secret)) throw new UndeclaredSecretError(needer, secret, 'write');
-                const written = await directory.putNewIdentified(secret as SecretName, value);
-                if (written.kind === 'exists') {
-                  await auditCreate(needer.id, secret, 'refused');
-                  return 'exists' as const;
-                }
-                await mints.record(needer.id, secret as SecretName, written.write);
-                changed();
-                await auditCreate(needer.id, secret, 'succeeded');
-                return 'stored' as const;
-              },
-              // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
-              // and grants no read of the name, which stays outside the plugin's minted names.
-              takeBackNew: async (name: SecretName) => {
-                if ((await openOwnMint(needer.id, name)) === undefined) return false;
-                const removed = await full.remove(name);
-                await mints.forget(name).catch(() => undefined);
-                if (removed) {
-                  changed();
-                  await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
-                }
-                return removed;
-              },
-              // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
-              filedSame: async (name: SecretName, value: string) => {
-                const opened = await openOwnMint(needer.id, name);
-                return opened !== undefined && sameText(opened.value, value);
-              },
+              ...createOnlyFor(needer, { directory, mints, changed, auditCreate }),
+              ...(needer.permissions.createSecretPrefixes === undefined
+                ? {
+                    // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
+                    // and grants no read of the name, which stays outside the plugin's minted names.
+                    takeBackNew: async (name: SecretName) => {
+                      if ((await openOwnMint(needer.id, name)) === undefined) return false;
+                      const removed = await full.remove(name);
+                      await mints.forget(name).catch(() => undefined);
+                      if (removed) {
+                        changed();
+                        await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
+                      }
+                      return removed;
+                    },
+                    // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
+                    filedSame: async (name: SecretName, value: string) => {
+                      const opened = await openOwnMint(needer.id, name);
+                      return opened !== undefined && sameText(opened.value, value);
+                    },
+                  }
+                : {}),
             }
           : {}),
         remove: async name => {

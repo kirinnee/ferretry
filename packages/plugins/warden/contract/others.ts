@@ -23,6 +23,23 @@ export interface UsageHeadroomApi {
   paneLimits?(): Promise<readonly UsagePaneLimit[]>;
   /** What one finished session cost in dollars (a keyed read of its analytics row), or `undefined` until it is priced. */
   sessionCostUsd?(session: string): Promise<number | undefined>;
+  /**
+   * Usage's shared steady-read job: it reads busy logins every 15 s and idle ones hourly, and Warden only says which are busy.
+   * A row carries `freshAt` ONLY when a provider endpoint measured it just now; a cached native reading never does.
+   */
+  readings?(request: {
+    readonly logins: readonly string[];
+    readonly busy: readonly string[];
+  }): Promise<readonly UsageSteadyReading[]>;
+}
+
+/** One login's row of {@link UsageHeadroomApi.readings}, as far as Warden reads it. */
+export interface UsageSteadyReading {
+  readonly login: string;
+  /** The reading itself, read by shape at the boundary: Warden keeps it only when it looks like a login's usage. */
+  readonly reading?: unknown;
+  readonly freshAt?: string;
+  readonly source: 'provider' | 'cached-native';
 }
 export const UsagePort = definePort<UsageHeadroomApi>('usage');
 

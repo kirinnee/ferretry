@@ -30,6 +30,7 @@ import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 're
 import { type BoardMachine, useBoardTask } from '../../hooks/use-board.ts';
 import { activityText, hasLinks, kindLabel, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
 import type { RunningOnMachine } from '../../lib/board-model.ts';
+import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
@@ -203,12 +204,13 @@ function DetailBody({
   store,
   task,
   machine,
-  names,
+  names: liveNames,
   now,
   projectName,
   siblings,
   onNavigate,
 }: BoardDetailProps & { readonly task: TaskView }) {
+  const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const category = laneCategoryOf(task.lane);

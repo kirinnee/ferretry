@@ -16,7 +16,7 @@ function secretsPort(held: Record<string, string>, refusal: OwnSecretRefusal = '
   return { port, asked };
 }
 
-const BOTH = { PROXY_US1_USER: 'carol', PROXY_US1_PASS: 'pass-1' };
+const BOTH = { PROXY_POOL_US1_USER: 'carol', PROXY_POOL_US1_PASS: 'pass-1' };
 
 describe('ProxyResolver', () => {
   test('machine() is the switch in the file', () => {
@@ -57,29 +57,29 @@ describe('ProxyResolver', () => {
   });
 
   test('a refused username makes the entry unusable, naming the secret and why, and the password is never asked', async () => {
-    const { port, asked } = secretsPort({ PROXY_US1_PASS: 'pass-1' }, 'not_declared');
+    const { port, asked } = secretsPort({ PROXY_POOL_US1_PASS: 'pass-1' }, 'not_declared');
     expect(await new ProxyResolver(goodFile, port).resolve('us1')).toEqual({
       ok: false,
       unusable: {
         name: 'us1',
         scheme: 'http',
         url: 'http://proxy.example:8080',
-        secret: 'PROXY_US1_USER',
+        secret: 'PROXY_POOL_US1_USER',
         why: 'not_declared',
       },
     });
-    expect(asked).toEqual(['PROXY_US1_USER']);
+    expect(asked).toEqual(['PROXY_POOL_US1_USER']);
   });
 
   test('a refused password makes the entry unusable, naming the secret and why', async () => {
-    const { port } = secretsPort({ PROXY_US1_USER: 'carol' });
+    const { port } = secretsPort({ PROXY_POOL_US1_USER: 'carol' });
     expect(await new ProxyResolver(goodFile, port).resolve('us1')).toEqual({
       ok: false,
       unusable: {
         name: 'us1',
         scheme: 'http',
         url: 'http://proxy.example:8080',
-        secret: 'PROXY_US1_PASS',
+        secret: 'PROXY_POOL_US1_PASS',
         why: 'not_configured',
       },
     });

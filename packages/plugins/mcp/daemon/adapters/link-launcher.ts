@@ -29,7 +29,11 @@ export function tailWrapperLink(hosted: HostedPort): TailWrapperLink | undefined
  * The launcher the wrappers are started with: each start runs in this machine's Tail host while it is up and in the fallback
  * otherwise. The host it reaches is this machine's own, so a token may be sent to it. `close` stops listening to the host.
  */
-export function chosenWrapperLauncher(deps: LinkLauncherDeps): { readonly launcher: WrapperLauncher; close(): void } {
+export function chosenWrapperLauncher(deps: LinkLauncherDeps): {
+  readonly launcher: WrapperLauncher;
+  boot?(): Promise<void>;
+  close(): void;
+} {
   const link = tailWrapperLink(deps.hosted);
   if (link === undefined) return { launcher: deps.fallback, close: () => undefined };
   const host = new LinkWrapperLauncher({
@@ -39,5 +43,5 @@ export function chosenWrapperLauncher(deps: LinkLauncherDeps): { readonly launch
     clock: deps.clock,
     say: deps.say,
   });
-  return { launcher: new HostOrSpawnLauncher(host, deps.fallback), close: () => host.close() };
+  return { launcher: new HostOrSpawnLauncher(host, deps.fallback), boot: () => host.boot(), close: () => host.close() };
 }

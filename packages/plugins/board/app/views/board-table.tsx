@@ -178,6 +178,8 @@ export interface TableViewProps {
   /** Closed tasks, read only to list what was released lately; empty until read. */
   readonly closed?: BoardModel;
   readonly env: BoardTaskEnv;
+  /** The closed read has not answered: no task is not yet known to be missing. */
+  readonly loading?: boolean;
   readonly window: SummaryWindow;
   readonly onWindow: (window: SummaryWindow) => void;
 }
@@ -245,7 +247,7 @@ function SummaryRowView({ entry, env }: { readonly entry: SummaryRow; readonly e
  * THE TABLE: the current summary, not a spreadsheet. What waits on the owner leads, then what is being worked
  * on, then two compact sections of what merged and what released lately (the time window narrows those two).
  */
-export function TableView({ model, closed, env, window, onWindow }: TableViewProps) {
+export function TableView({ model, closed, env, loading = false, window, onWindow }: TableViewProps) {
   const sections = useMemo(
     () =>
       summarySections({
@@ -256,6 +258,7 @@ export function TableView({ model, closed, env, window, onWindow }: TableViewPro
       }),
     [model, closed, window, env.now],
   );
+  const noTask = !loading && model.cards.length === 0 && (closed?.cards.length ?? 0) === 0;
   return (
     <div className="fy-board-list fy-board-summary">
       <div className="fy-board-table__tools">
@@ -278,7 +281,7 @@ export function TableView({ model, closed, env, window, onWindow }: TableViewPro
         </div>
       </div>
       {sections.length === 0 ? (
-        <p className="fy-board-empty">Nothing to show for this window.</p>
+        <p className="fy-board-empty">{(noTask ? env.emptyState : undefined) ?? 'Nothing to show for this window.'}</p>
       ) : (
         sections.map(section => (
           <section
