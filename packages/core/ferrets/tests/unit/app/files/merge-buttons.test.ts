@@ -133,3 +133,33 @@ describe('where the focus goes after a press', () => {
     expect(document.activeElement).not.toBe(content);
   });
 });
+
+describe('a key held down on the last block', () => {
+  it('types nothing into the editor: its repeats are swallowed until the key comes up', () => {
+    const editor = document.createElement('div');
+    editor.className = 'cm-editor';
+    const content = document.createElement('div');
+    content.className = 'cm-content';
+    content.tabIndex = 0;
+    const group = document.createElement('div');
+    group.className = 'cm-chunkButtons';
+    const accept = blockButton('accept', event => {
+      event.preventDefault();
+      group.remove();
+    });
+    group.append(accept);
+    editor.append(content, group);
+    document.body.append(editor);
+    accept.focus();
+    accept.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(content);
+    const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    content.dispatchEvent(repeat);
+    expect(repeat.defaultPrevented).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+    const typed = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    content.dispatchEvent(typed);
+    expect(typed.defaultPrevented).toBe(false);
+    editor.remove();
+  });
+});

@@ -182,10 +182,12 @@ export interface EditButtonProps {
   readonly onPress: () => void;
   /** Why the file cannot be edited, when it cannot. The control stays, still, with the reason on it. */
   readonly why?: string | undefined;
+  /** The machine is being asked (about a kept draft) before editing begins: the press is held, and the control says so. */
+  readonly busy?: boolean | undefined;
 }
 
 /** The Edit control of the file bar: pressable, or present and inert with the reason as its tooltip, its name and, pressed, a note. */
-export const EditButton = ({ onPress, why }: EditButtonProps) => (
+export const EditButton = ({ onPress, why, busy }: EditButtonProps) => (
   <button
     type="button"
     className="kt-fs-icon-button"
@@ -195,6 +197,8 @@ export const EditButton = ({ onPress, why }: EditButtonProps) => (
     aria-label={why === undefined ? 'Edit this file' : `Cannot edit this file. ${why}`}
     title={why ?? 'Edit'}
     data-fs-edit=""
+    aria-busy={busy === true ? true : undefined}
+    data-busy={busy === true ? 'true' : undefined}
   >
     <Pencil size={17} aria-hidden="true" />
   </button>

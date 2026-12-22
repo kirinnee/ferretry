@@ -10,7 +10,7 @@
  *   404 ────────────────────────────────────────────→ offer (the typed text, with the "deleted" words)
  *   masked, denied, 403 for this file or this device ─→ removed: the row is deleted, nothing of it is shown
  *   readable but not editable any more (not text, too large, …) ─→ offer, as a refusal: the text is KEPT, the row stays until Save or Discard
- *   offline, locked (401, a passkey step-up), 5xx, … ─→ wait: the row stays and nothing is shown
+ *   offline, locked (401, a passkey step-up), 5xx, no answer in 10 s ─→ wait: the row stays and nothing is shown
  */
 import { callFailure } from '../../lib/client.ts';
 import { editOffer, type RestoreAnswer, type StoredDraft } from './file-edit-model.ts';
@@ -42,10 +42,38 @@ const verdictOfFailure = (error: unknown): RestoreVerdict => {
   return { kind: 'wait' };
 };
 
-export const restoreVerdict = async (scope: FilesScope, path: string, stored: StoredDraft): Promise<RestoreVerdict> => {
+/** How long the machine has to answer the restore's read: the client sets no deadline of its own, and a read that never ends would hold the draft (and Edit) for ever. */
+export const RESTORE_DEADLINE_MS = 10_000;
+const NO_ANSWER = Symbol('no answer');
+
+/** The read's answer, or `NO_ANSWER` once `ms` pass (the read itself is not cancelled: its late answer, or failure, is ignored). */
+const within = (read: Promise<FsFile>, ms: number): Promise<FsFile | typeof NO_ANSWER> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(NO_ANSWER), ms);
+    read.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+
+export const restoreVerdict = async (
+  scope: FilesScope,
+  path: string,
+  stored: StoredDraft,
+  deadlineMs: number = RESTORE_DEADLINE_MS,
+): Promise<RestoreVerdict> => {
   let file: FsFile;
   try {
-    file = await fsApi.file(scope, path, undefined, undefined);
+    const answered = await within(fsApi.file(scope, path, undefined, undefined), deadlineMs);
+    // No answer is no answer: the row stays and nothing of it is shown.
+    if (answered === NO_ANSWER) return { kind: 'wait' };
+    file = answered;
   } catch (error) {
     return verdictOfFailure(error);
   }

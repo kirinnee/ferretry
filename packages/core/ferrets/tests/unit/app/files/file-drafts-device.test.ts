@@ -571,3 +571,135 @@ describe('a new pairing', () => {
     expect(registry.snapshot().offers.size).toBe(0);
   });
 });
+
+describe('an answer that is slower than the person', () => {
+  /** Every read of the file waits for `open()`. */
+  const gated = (scope: ReturnType<typeof setup>['scope']) => {
+    const call = scope.client.call.bind(scope.client);
+    let release = (): void => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let on = true;
+    (scope.client as { call: typeof call }).call = async (route, init) => {
+      if (on && route.startsWith('GET') && route.endsWith('/fs/file')) await gate;
+      return call(route, init);
+    };
+    return () => {
+      on = false;
+      release();
+    };
+  };
+
+  it('Discard while the page-back re-ask is on its way: the discarded draft stays gone', async () => {
+    const { registry, door, scope } = setup();
+    kept(door);
+    await registry.recover();
+    const open = gated(scope);
+    const again = registry.recover();
+    await later(5);
+    registry.discardOffer('a.ts');
+    open();
+    await again;
+    await later(5);
+    expect(registry.offer('a.ts')).toBeUndefined();
+  });
+
+  it('Continue then Done while the re-ask is on its way: nothing comes back', async () => {
+    const { registry, door, scope } = setup();
+    kept(door);
+    await registry.recover();
+    const open = gated(scope);
+    const again = registry.recover();
+    await later(5);
+    registry.continueEditing('a.ts');
+    registry.drop('a.ts');
+    open();
+    await again;
+    await later(5);
+    expect(registry.offer('a.ts')).toBeUndefined();
+  });
+
+  it('Continue, type, Save, Done while the re-ask is on its way: the old text is not offered against the newer save', async () => {
+    const { registry, door, scope } = setup();
+    kept(door);
+    await registry.recover();
+    const open = gated(scope);
+    const again = registry.recover();
+    await later(5);
+    registry.continueEditing('a.ts');
+    registry.type('a.ts', 'NEWER\n');
+    await registry.save('a.ts');
+    registry.drop('a.ts');
+    open();
+    await again;
+    await later(5);
+    expect(registry.offer('a.ts')).toBeUndefined();
+  });
+
+  it('a machine that never answers is "wait" after the deadline: Edit says unsure, begins nothing and the row stays', async () => {
+    const { door, scope } = setup();
+    kept(door);
+    const registry = new DraftRegistry({ keepAfterMs: 5, restoreDeadlineMs: 5 });
+    made.push(registry);
+    registry.adopt(scope);
+    gated(scope);
+    expect(await registry.prepareEdit('a.ts')).toBe('unsure');
+    expect(registry.get('a.ts')).toBeUndefined();
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+  });
+
+  it('Edit before the device’s list was read still asks, and offers the kept draft rather than overwriting it', async () => {
+    const { registry, door, scope } = setup();
+    kept(door);
+    const recovering = registry.recover();
+    const next = await registry.prepareEdit('a.ts');
+    if (next === 'clear') {
+      registry.begin(scope, 'a.ts', 'one\n', V1);
+      registry.type('a.ts', 'x');
+    }
+    await recovering;
+    await later(40);
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+    expect(next).toBe('offered');
+  });
+
+  it('Edit pressed twice on a slow machine: one draft', async () => {
+    const { registry, door, fixture, scope } = setup();
+    fixture.files = { 'a.ts': new DaemonCallError(503, 'plugin_unavailable', 'later') };
+    kept(door);
+    await registry.recover();
+    fixture.files = FILE_OK;
+    const press = () =>
+      registry.prepareEdit('a.ts').then(next => {
+        if (next === 'offered') registry.continueEditing('a.ts');
+        else if (next === 'clear') registry.begin(scope, 'a.ts', 'one\n', V1);
+        return next;
+      });
+    await Promise.all([press(), press()]);
+    expect(registry.get('a.ts')?.text).toBe('one\ntwo\n');
+  });
+
+  it('a new pairing while Edit waits: unsure, and the registry stays on the new client', async () => {
+    const { registry, door, fixture, scope } = setup();
+    fixture.files = { 'a.ts': new DaemonCallError(503, 'plugin_unavailable', 'later') };
+    kept(door);
+    await registry.recover();
+    fixture.files = FILE_OK;
+    const open = gated(scope);
+    const waiting = registry.prepareEdit('a.ts');
+    await later(5);
+    const fresh = new MapDoor();
+    const client = fsClient(() => ({ files: { 'a.ts': new DaemonCallError(403, 'grant_device_not_granted', 'no') } }));
+    noteClientDrafts(client, fresh);
+    registry.adopt(scopeOf(client, 'work'));
+    open();
+    expect(await waiting).toBe('unsure');
+    // The press that began under the old pairing must not put the registry back on it.
+    registry.begin(scope, 'a.ts', 'one\n', V1);
+    registry.type('a.ts', 'typed\n');
+    await later();
+    expect(fresh.row('a.ts')?.text).toBe('typed\n');
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+  });
+});

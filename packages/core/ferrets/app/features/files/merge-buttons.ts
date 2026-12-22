@@ -40,6 +40,30 @@ const keepFocus = (
   later(() => void place());
 };
 
+/**
+ * A key held down repeats: the first press ran the action and moved the focus (on the last block, into the text), so the repeats would
+ * land in the editor and type lines. They are swallowed until the key comes up (or the page loses focus), then the guard removes itself.
+ */
+const swallowRepeats = (key: string): void => {
+  const stop = (event: KeyboardEvent): void => {
+    if (event.key === key && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  const release = (): void => {
+    document.removeEventListener('keydown', stop, true);
+    document.removeEventListener('keyup', onUp, true);
+    window.removeEventListener('blur', release);
+  };
+  const onUp = (event: KeyboardEvent): void => {
+    if (event.key === key) release();
+  };
+  document.addEventListener('keydown', stop, true);
+  document.addEventListener('keyup', onUp, true);
+  window.addEventListener('blur', release);
+};
+
 export const blockButton = (type: 'accept' | 'reject', action: (event: MouseEvent) => void): HTMLElement => {
   const button = document.createElement('button');
   button.type = 'button';
@@ -60,7 +84,9 @@ export const blockButton = (type: 'accept' | 'reject', action: (event: MouseEven
   button.onkeydown = event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    if (!event.repeat) run(event, true);
+    if (event.repeat) return;
+    swallowRepeats(event.key);
+    run(event, true);
   };
   // Space clicks on release in some browsers: its release does nothing of its own either.
   button.onkeyup = event => {

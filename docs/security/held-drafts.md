@@ -17,8 +17,8 @@ after typing stops and at once when the page is hidden or leaves (`visibilitycha
 gone). It is **deleted** when it is saved, discarded, replaced by "Use theirs", or equal to the file again; a write already on its
 way never brings a deleted draft back (the store runs one operation after another, in the order asked). A page deletes only the
 row it wrote or resumed: a kept draft nobody has chosen yet is never deleted by closing the file's tab, by Edit followed by Done,
-or by a second tab. **Edit never starts a new draft over a kept one:** while the machine has not answered about it, Edit asks
-again and, if it still cannot be answered, begins nothing and says why.
+or by a second tab. **Edit never starts a new draft over a kept one:** Edit always asks the machine about the file's draft first (the control
+shows busy meanwhile) and, if it cannot be answered, begins nothing and says why, naming only the file it was pressed on.
 
 **How it is sealed.** Exactly as the held reads are: AES-GCM under a **non-extractable** per-machine key, additional data = the
 machine's id and the row's name. The row's name is a hash of (machine, ferret, path), so neither the ferret nor the path is in
@@ -45,10 +45,11 @@ file's text already equal to the draft: the draft is deleted, there is nothing t
 "deleted" words. **Masked, denied, ignored or `403` for this file or this device:** the row is deleted, nothing of it is shown, and
 one line (it names the file) says a draft was removed because this device may no longer read it. **Readable but no longer
 editable** (mixed line endings, over 1 MB, a hard link, not text): the text is kept, offered as a refusal with the editor's own
-reason, and its row stays until Save or Discard. **Offline, locked (`401`, a passkey step-up) or the daemon failing:** the row stays
+reason, and its row stays until Save or Discard. **Offline, locked (`401`, a passkey step-up), the daemon failing or no answer within 10 seconds:** the row stays
 and nothing of it is shown until the machine answers; an offer already on screen is taken away while the machine does not
 answer, and asked about again whenever the page comes back or the network does. The person sees "Unsaved changes from <time>"
-with **Continue editing** and **Discard** when they open the file and in the ferret's Files view. What was offered under one
+with **Continue editing** and **Discard** when they open the file and in the ferret's Files view. An answer that was already on its way when the person settled the draft (Discard, Continue editing, Save and Done) is ignored, so a
+slow machine cannot bring a discarded or saved draft back. What was offered under one
 pairing is not offered under the next: a new pairing clears the offers, ignores an answer still on its way from the old one and
 writes the drafts still open on screen again.
 
