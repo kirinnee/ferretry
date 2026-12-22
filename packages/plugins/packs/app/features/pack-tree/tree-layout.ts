@@ -84,7 +84,8 @@ export function belowOf(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<strin
         const under = out.get(child);
         const more = nodes.get(child)?.more;
         // The node that folds the waiting ones stands for `count` ferrets, and never for one that needs you.
-        below += more === undefined ? 1 + (under?.below ?? 0) : more.count;
+        // Open, the ferrets it folded are real nodes and count themselves; folded, it stands for them.
+        below += more === undefined ? 1 + (under?.below ?? 0) : more.open === true ? 0 : more.count;
         if (more !== undefined) continue;
         const member = nodes.get(child)?.member;
         needsYou ||= (member !== undefined && toneOf(member) === 'needs') || under?.needsYou === true;

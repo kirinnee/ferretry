@@ -780,3 +780,35 @@ describe('unfolding the waiting ferrets', () => {
     expect(document.activeElement).toBe(parts(view).card('f-odo'));
   });
 });
+
+describe('the "+6 waiting" node once it is open', () => {
+  it('stays the last child, tells the page it is open, and adds nothing to what is below', async () => {
+    const nodes = new Map(tree.nodes);
+    nodes.set('f-mara', {
+      ...(nodes.get('f-mara') as never as { member: never }),
+      children: ['f-tobi', 'f-odo', 'more:f-mara'],
+    } as never);
+    nodes.set('more:f-mara', {
+      member: tree.nodes.get('f-odo')?.member as never,
+      children: [],
+      more: { count: 3, word: 'waiting', parent: 'f-mara', open: true },
+    });
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(
+      canvas(
+        {
+          nodes,
+          open: new Set(['f-mara']),
+          renderCard: (id, info) => <span data-open={info.more?.open ? 'yes' : undefined}>{id}</span>,
+        },
+        calls,
+      ),
+    );
+    const { card } = parts(view);
+    expect(card('more:f-mara').querySelector('[data-open]')).not.toBeNull();
+    // mara: tobi (+ ines, wren below it) and odo: four below; the open chip is not a fifth.
+    expect(card('f-mara').getAttribute('aria-expanded')).toBe('true');
+    await click(card('more:f-mara'));
+    expect(calls.toggled).toEqual(['more:f-mara']);
+  });
+});

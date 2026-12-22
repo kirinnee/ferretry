@@ -273,7 +273,7 @@ export interface PackNode {
   readonly member: Member;
   readonly children: readonly string[];
   /** A parent with many children folds the waiting ones into one last child: this node, drawn as a small chip ('+6 waiting'). */
-  readonly more?: { readonly count: number; readonly word: string; readonly parent: string };
+  readonly more?: { readonly count: number; readonly word: string; readonly parent: string; readonly open?: boolean };
 }
 
 /**

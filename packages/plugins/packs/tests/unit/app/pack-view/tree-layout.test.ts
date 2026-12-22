@@ -415,6 +415,15 @@ describe('the node that folds the waiting ferrets, and Fit all at a readable siz
     quiet.set('f-tobi', { ...(quiet.get('f-tobi') as PackNode), children: [] });
     expect(belowOf(quiet).get('f-mara')?.needsYou).toBe(false);
   });
+  it('adds nothing for an open one: the ferrets it folded are real nodes and count themselves', () => {
+    const open = new Map(nodes);
+    open.set('more:f-mara', {
+      member: odo.member,
+      children: [],
+      more: { count: 6, word: 'waiting', parent: 'f-mara', open: true },
+    });
+    expect(belowOf(open).get('f-mara')?.below).toBe(4);
+  });
   it('stops Fit all at a size where names still read, and shows the TOP of the tree', () => {
     const big = layoutOf(bigPack(60, 300));
     const viewport = { width: 600, height: 300 };

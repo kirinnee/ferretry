@@ -69,7 +69,7 @@ export interface CardInfo {
   /** A ferret ABOVE "you are here": drawn as a small chip (name, dot, a link), no figures, no fold button. */
   readonly chip: boolean;
   /** This node folds a long row of waiting ferrets into one chip ('+6 waiting'): the whole node is the control; a press calls `onToggle`. */
-  readonly more: { readonly count: number; readonly word: string } | undefined;
+  readonly more: { readonly count: number; readonly word: string; readonly open: boolean } | undefined;
 }
 
 export function TreeCanvas({
@@ -183,7 +183,11 @@ export function TreeCanvas({
       const holding = nodes.get(id)?.more?.parent ?? id;
       const node = layoutRef.current.nodes.find(candidate => candidate.id === holding);
       // Unfolding the waiting ones reveals (and focuses) the first ferret that was folded in the chip, not the parent's first child.
-      const before = holding === id ? undefined : new Set(layoutRef.current.nodes.map(candidate => candidate.id));
+      const folded = nodes.get(id)?.more;
+      const before =
+        holding === id || folded?.open === true
+          ? undefined
+          : new Set(layoutRef.current.nodes.map(candidate => candidate.id));
       if (node !== undefined)
         hold.current = { id: holding, x: node.x, y: node.y, ...(before === undefined ? {} : { before }) };
       onToggle(id);
@@ -434,7 +438,7 @@ export function TreeCanvas({
                 needsYou: more === undefined && info.needsYou,
                 isOpen: more === undefined && isOpen,
                 chip: node.chip,
-                more: more === undefined ? undefined : { count: more.count, word: more.word },
+                more: more === undefined ? undefined : { count: more.count, word: more.word, open: more.open === true },
               })}
               {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
               {!foldable ? null : (
