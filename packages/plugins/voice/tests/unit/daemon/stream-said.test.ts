@@ -16,6 +16,7 @@ import { noteText } from '../../../contract/index.ts';
 import { createSaid, splitHeard } from '../../../daemon/lib/stream/said.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const snapshotOf = (frame: Uint8Array) => decodeDownlinkUnit('clean', frame).snapshot;
 
@@ -39,7 +40,7 @@ const fakeSpans = (samples: Float32Array): readonly VoiceSpan[] => {
 };
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 8; round += 1) await nextTurn();
 };
 
 interface Sent {

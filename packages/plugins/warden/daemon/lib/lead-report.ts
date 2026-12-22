@@ -137,6 +137,29 @@ export type LeadCause =
       /** The stop check's end (piece 32): a ferret was stopped and was still running after the grace, and the Warden's one more stop did not happen or did not take. */
       readonly kind: 'stop_unfinished';
       readonly why: StopUnfinishedWhy;
+    }
+  | {
+      /** CI waits (piece 33): a check that hung, or a base that is broken. Lead-only: never put on the owner's list. */
+      readonly kind: 'ci_wait';
+      readonly why: CiWaitWhy;
+    };
+
+/** What a lead is told about CI: one check past twice its usual time, or one check that fails on many pull requests and on the base. */
+type CiWaitWhy =
+  | {
+      readonly code: 'hung';
+      readonly check: string;
+      readonly pr: string;
+      readonly runMin: number;
+      readonly usualMin: number;
+    }
+  | {
+      readonly code: 'base_broken';
+      readonly check: string;
+      readonly repo: string;
+      readonly base: string;
+      /** When GitHub says the check failed on the base (an instant). */
+      readonly since: string;
     };
 
 /** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
@@ -160,6 +183,7 @@ export const causeDetail = (cause: LeadCause): unknown => {
     case 'move_rejected':
     case 'cannot_move':
     case 'stop_unfinished':
+    case 'ci_wait':
       return cause.why;
   }
 };
@@ -175,6 +199,8 @@ export interface LeadReport {
   readonly ferret: LeadFerret;
   readonly happened: string;
   readonly why: string;
+  /** Words that came from GitHub (a check's or a branch's name): quoted on a line of their own, never part of the Warden's sentences. */
+  readonly fromGithub?: string;
   readonly options: readonly LeadOption[];
 }
 
@@ -501,7 +527,7 @@ function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'f
       cause.unproven === true
         ? `${ferret.name} looked done (${cause.fact}) and has ended; its work is saved. Warden was about to stop it, and cannot tell whether it did.`
         : `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
-    why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
+    why: 'It sat idle at its prompt, and did not answer "Are you done?" in time (5 minutes for a reviewer, 10 for any other ferret). Its session and work folder are untouched.',
     options: [
       { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
       { label: 'Nothing else is needed if its work is done', commands: [] },
@@ -519,6 +545,37 @@ function promptStuckReport(ferret: LeadFerret): LeadReport {
       { label: 'Open its terminal and answer the prompt, or tell it to send a plain command instead', commands: [] },
       { label: 'Stop it if it is stuck for good', commands: [stop(ferret)] },
     ],
+  };
+}
+
+/**
+ * A name GitHub gave, made safe to quote: control and formatting characters stripped, at most 80 characters, in quotes.
+ * A check or branch name is written by whoever wrote the workflow, so it is never read as the Warden's own words.
+ */
+export const githubText = (text: string): string =>
+  JSON.stringify([...text.replaceAll(/[\p{Cc}\p{Cf}]/gu, '')].slice(0, 80).join('').trim());
+
+function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_wait' }>): LeadReport {
+  const { why } = cause;
+  if (why.code === 'hung')
+    return {
+      kind: 'ci_wait',
+      ferret,
+      happened: `A check on ${why.pr} (${ferret.name}) hung: it has run ${why.runMin} min, twice its usual ${why.usualMin} min.`,
+      why: 'The Warden compares a running check with the median of the last successful runs of the same check in this repository, and tells the lead at twice that. It stopped and re-ran nothing.',
+      fromGithub: `check ${githubText(why.check)}`,
+      options: [
+        { label: 'Look at the check, and re-run it if it is stuck; leave it if the job is only slow', commands: [] },
+      ],
+    };
+  const since = when(why.since);
+  return {
+    kind: 'ci_wait',
+    ferret,
+    happened: `The base of ${why.repo} looks broken by a failing check${since === undefined ? '' : ` since ${since}`}.`,
+    why: 'The same check fails on the base itself and on several open pull requests. The Warden holds nothing back and gives no advice about them.',
+    fromGithub: `check ${githubText(why.check)} on base ${githubText(why.base)}`,
+    options: [{ label: 'Look at the check on the base', commands: [] }],
   };
 }
 
@@ -574,6 +631,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return promptStuckReport(ferret);
     case 'stop_unfinished':
       return stopUnfinishedReport(ferret, cause);
+    case 'ci_wait':
+      return ciWaitReport(ferret, cause);
   }
 }
 
@@ -588,6 +647,7 @@ export function leadMessage(report: LeadReport): string {
   return [
     `Warden notice about your ferret ${report.ferret.name} (${report.ferret.id}): ${report.happened}`,
     `Why: ${report.why}`,
+    ...(report.fromGithub === undefined ? [] : [`From GitHub: ${report.fromGithub}`]),
     'What you can do:',
     ...report.options.map((option, index) => optionLine(option, index + 1)),
     'You lead this ferret. Respect any owner decision or approval above when choosing what to do. No reply is needed.',

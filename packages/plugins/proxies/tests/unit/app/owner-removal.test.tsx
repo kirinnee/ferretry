@@ -79,6 +79,7 @@ test('removal offers an unchecked owner delete with exact names and owner-list u
     expect(w.order).toEqual([]);
     const tick = w.view.container.ownerDocument.querySelector<HTMLInputElement>('[data-proxy-remove-sign-in]');
     expect(tick).not.toBeNull();
+    expect(tick!.disabled).toBe(false);
     expect(tick!.checked).toBe(false);
     const words = w.view.container.ownerDocument.body.textContent!;
     expect(words).toContain(USER);

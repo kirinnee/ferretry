@@ -1,4 +1,4 @@
-import { basename, join, resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { isAtOrUnder, isHomeOrAbove } from '../features/folders/fence.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import {
@@ -24,6 +24,7 @@ import {
   type TombstoneRef,
   ProjectPathSchema,
   type ProjectRefusal,
+  repoCommonDirectories,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
@@ -90,15 +91,16 @@ const projectsInside = (projects: readonly ProjectInfo[], root: string): Project
 const overlaps = (a: string, b: string): boolean => isAtOrUnder(a, b) || isAtOrUnder(b, a);
 
 /**
- * The Git common directories a project is known to hold: its folder's, the repositories its scan found (a main checkout keeps
- * its own `.git`), and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
+ * The Git common directories a project is known to hold: its folder's, the repositories its scan found (every checkout it lists and
+ * every directory the scan recorded, the one shared rule of `repoCommonDirectories`, not only the first checkout's own `.git`),
+ * and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
  * checkout and its linked work trees share one common directory), so a clash is judged on these, not on checkout paths alone.
  * A project that is the home folder or above lists whatever its scan reaches, which owns nothing: its scan rows are left out.
  */
 const commonDirectoriesOf = (project: ProjectInfo, home: string): string[] => [
   ...(project.git === undefined ? [] : [project.git.commonDirectory]),
-  ...(isHomeOrAbove(project.path, home) ? [] : (project.repos ?? [])).map(repo =>
-    join(project.path, repo.path, '.git'),
+  ...(isHomeOrAbove(project.path, home) ? [] : (project.repos ?? [])).flatMap(repo =>
+    repoCommonDirectories(project.path, repo),
   ),
   ...(project.extraRepos ?? []).map(extra => extra.commonDirectory),
 ];
@@ -497,15 +499,20 @@ export class ProjectRegistry {
    * `listChanged` is called when THIS record step changed the stored list. That is decided inside the serial store update,
    * against the list that step read, never against a snapshot taken before the scan: two scans that overlap each see the
    * other's write, so the one that persists a change is the one that says so.
+   *
+   * `scannedRoot` is the folder the scan read. It is compared with the project's folder INSIDE that serial update: a scan that
+   * began before a move read the old folder, so its rows are dropped (nothing is written) and the record answers as it stands.
    */
   async recordRepos(
     id: ProjectId,
     found: readonly Omit<ProjectRepo, 'account'>[],
     complete: boolean,
     listChanged: () => void = () => undefined,
+    scannedRoot?: string,
   ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     let moved = false;
     const kept = await this.change(id, project => {
+      if (scannedRoot !== undefined && project.path !== scannedRoot) return project;
       const before = project.repos ?? [];
       const seen = found.map(repo => {
         // A pin is the owner's choice for ONE repository: a different origin that now sits at the same path starts unpinned.

@@ -1,3 +1,4 @@
+import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
 import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
@@ -25,6 +26,7 @@ import {
   type SecretScope,
   SecretUseRequestSchema,
   type SecretUseCommand,
+  type SecretUseBoundary,
   type SecretUseRefusal,
   type SecretUseResult,
   type VaultApi,
@@ -308,9 +310,12 @@ export default implementDaemon(manifest, {
     const run = async (
       command: SecretUseCommand,
       ferret?: FerretId,
+      boundary?: SecretUseBoundary,
     ): Promise<Result<SecretUseResult, SecretUseRefusal>> => {
       try {
-        return ok(await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used', ferret)));
+        return ok(
+          await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used', ferret), boundary),
+        );
       } catch (error) {
         if (error instanceof SecretUseError) return err(error.refusal);
         if (error instanceof UnknownSecretError) return err('unknown_secret');
@@ -403,6 +408,7 @@ export default implementDaemon(manifest, {
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
     const copyRunner = new KernelSecretChildRunner(kernel.spawn, kernel.clock, undefined, true);
     const full: VaultApi = {
+      maskOwnerCode: code => values.hold('owner-reveal', code, 'owner reveal', 120),
       names: async () => await directory.list(),
       has: async name => (await directory.list()).some(secret => secret.name === name),
       put: async (name, value) => {
@@ -658,6 +664,7 @@ export default implementDaemon(manifest, {
         raisePhoneApproval,
         captureCommand,
         maskCopy,
+        maskOwnerCode,
         pageTakenOver,
         pageNoticed,
         inputOpen,
@@ -666,7 +673,7 @@ export default implementDaemon(manifest, {
       } = full;
       return {
         ...rest,
-        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
+        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy, maskOwnerCode } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
         // Terminals alone opens terminals and jobs, so it alone is handed the marked secrets' environment.
@@ -746,13 +753,13 @@ export default implementDaemon(manifest, {
           : {}),
         // Every narrowed call reads what the caller passed ONCE, into plain data of its own, checks that copy and uses
         // only that copy: a getter on the caller's object cannot show a declared value to the check and another to the use.
-        run: async (asked, ferret) => {
+        run: async (asked, ferret, boundary) => {
           const command = SecretUseRequestSchema.parse(asked);
           const program = command.command[0];
           if (program === undefined || !mayRunProgram(needer, program))
             throw new UndeclaredProgramError(needer, program ?? '');
           if (!secretsNamedBy(command).every(name => mayUseSecret(needer, name))) return err('unknown_secret');
-          return await full.run(command, ferret);
+          return await full.run(command, ferret, boundary);
         },
         authorizeFetch: async (name, hostAllowlist, request, placement) => {
           const secret = String(name);
@@ -797,6 +804,7 @@ export default implementDaemon(manifest, {
     return {
       doctor: { 'vault-key': keyDoctor(() => placement.report()) },
       routes: {
+        'POST /v1/secrets/reveal': secretRevealRoute(ctx.needs.gate, new SecretOwnerReveal(store, cipher)),
         ...secretRouteHandlers({
           directory,
           references: recipes,

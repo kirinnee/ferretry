@@ -1,4 +1,5 @@
 import type { TailImplementation } from '@ferretry/kernel/contract';
+export type { TailSendAccess } from './send-access.ts';
 import type { ChannelKind } from './send.ts';
 import type { RowsHalf } from './rows.ts';
 import type { TailFile } from './tail-file.ts';

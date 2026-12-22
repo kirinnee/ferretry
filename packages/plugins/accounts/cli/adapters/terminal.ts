@@ -4,13 +4,15 @@ import { Writable } from 'node:stream';
 import type { IAccountPrompt } from '../lib/account-ports.ts';
 
 /** TODO(kernel contract): lead-approved CliContext.readText(path), with '-' reading stdin. */
-export function recipeReader(ctx: { readText?: (path: string) => Promise<string> }): (path: string) => Promise<string> {
-  return async path => {
+export function recipeReader(ctx: {
+  readText?: (path: string, limitBytes?: number) => Promise<string>;
+}): (path: string, limitBytes?: number) => Promise<string> {
+  return async (path, limitBytes) => {
     if (ctx.readText === undefined)
       throw new Error(
         'this fy shell cannot read recipe files yet; update fy, or edit the recipe in Settings › Accounts',
       );
-    return await ctx.readText(path);
+    return await ctx.readText(path, limitBytes);
   };
 }
 

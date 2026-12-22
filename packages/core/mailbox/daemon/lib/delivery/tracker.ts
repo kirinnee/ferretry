@@ -30,6 +30,7 @@ import {
   type SendSettlement,
   TERMINAL_SEND_STATUSES,
 } from '../../../contract/index.ts';
+import { evidenceClaims, gateProofs, type PermittedEvidence, type SendProofGate } from '../attempts/proof-gate.ts';
 
 /**
  * Where a send WENT — the matcher the send ledger always said belonged to a monitor that did not
@@ -122,6 +123,8 @@ interface SendRoster {
 export interface SendTrackerPorts {
   readonly ledger: Pick<SendLedger, 'list' | 'settle'>;
   readonly evidence: SendEvidenceSource;
+  /** Optional mixed-cohort attribution. Without it, matching and absence use their ordinary behavior. */
+  readonly proofs?: SendProofGate;
   readonly terminal: Pick<SendTerminal, 'observe'> & {
     heldAt(id: SessionId, text: string, sendId: string): ReturnType<SendTerminal['heldAt']>;
   };
@@ -335,7 +338,9 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const oldest = Math.min(...watched.map(record => Date.parse(record.acceptedAt)));
     const since = new Date(oldest - this.settings.matchSlackMs).toISOString();
     const reading = await this.ports.evidence.read(id, since).catch(() => UNREADABLE);
-    const claimed = new Set(records.flatMap(record => (record.evidence === undefined ? [] : [record.evidence.key])));
+    const gated = await gateProofs(this.ports.proofs, { ferret: id, rows: records, inputs: reading.inputs });
+    const claimed = evidenceClaims(records);
+    for (const key of gated?.claimed ?? []) claimed.add(key);
     // Presence is proof whatever else could not be read: a record that carries the send IS the send
     // arriving. Only absence needs the whole transcript, and `expire` is where absence is decided.
     const verdicts = judgeWatchedSends(watched, claimed, reading.inputs, this.settings.matchSlackMs);
@@ -344,9 +349,27 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const lookAt = async (record: SendRecord): Promise<void> => {
       // A fresh read for an earlier send may have proved this one in the same look.
       if (freshProofs.get(record.sendId)?.delivered !== undefined) return;
-      const verdict = freshProofs.get(record.sendId) ?? verdicts.get(record.sendId);
+      const ordinary = freshProofs.get(record.sendId) ?? verdicts.get(record.sendId);
+      const permitted = record.untyped === true ? undefined : gated?.delivered.get(record.sendId);
+      const verdict =
+        permitted == null
+          ? ordinary
+          : { ...(ordinary ?? { holding: false, released: false }), delivered: permitted.evidence };
+      if (permitted === null) {
+        const queued =
+          ordinary?.queuedAt !== undefined && record.fate === 'accepted'
+            ? await this.queued(id, record, ordinary.queuedAt, 'transcript')
+            : record;
+        const held = await this.holdOff(id, queued, now);
+        if (isOpenSend(held))
+          next =
+            next === undefined
+              ? now + this.settings.busyExtensionMs
+              : Math.min(next, now + this.settings.busyExtensionMs);
+        return;
+      }
       if (verdict?.delivered !== undefined) {
-        await this.deliver(id, record, verdict);
+        await this.deliver(id, record, verdict, permitted);
         return;
       }
       if (!isOpenSend(record)) {
@@ -438,9 +461,31 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const fresh = await this.ports.evidence
       .read(id, new Date(acceptedAt - this.settings.matchSlackMs).toISOString())
       .catch(() => UNREADABLE);
-    const again = judgeWatchedSends([record], claimed, fresh.inputs, this.settings.matchSlackMs).get(record.sendId);
+    const gate =
+      this.ports.proofs === undefined
+        ? undefined
+        : await gateProofs(this.ports.proofs, {
+            ferret: id,
+            rows: await this.ports.ledger.list(id),
+            inputs: fresh.inputs,
+          });
+    const taken = new Set(claimed);
+    for (const key of gate?.claimed ?? []) taken.add(key);
+    const ordinary = judgeWatchedSends([record], taken, fresh.inputs, this.settings.matchSlackMs).get(record.sendId);
+    const permitted = record.untyped === true ? undefined : gate?.delivered.get(record.sendId);
+    if (permitted === null) {
+      const held = await this.holdOff(id, record, now);
+      return isOpenSend(held) ? now + this.settings.busyExtensionMs : undefined;
+    }
+    const again =
+      permitted == null
+        ? ordinary
+        : {
+            ...(ordinary ?? { holding: false, released: false }),
+            delivered: permitted.evidence,
+          };
     if (again?.delivered !== undefined) {
-      await this.deliver(id, record, again);
+      await this.deliver(id, record, again, permitted);
       return undefined;
     }
     if (again?.queuedAt !== undefined) return await this.channelReceived(id, record, again.queuedAt, now);
@@ -491,12 +536,28 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     return now + this.settings.busyExtensionMs;
   }
 
-  private async deliver(id: SessionId, record: SendRecord, verdict: SendVerdict): Promise<void> {
+  private async deliver(
+    id: SessionId,
+    record: SendRecord,
+    verdict: SendVerdict,
+    permitted?: PermittedEvidence,
+  ): Promise<void> {
     if (record.path === 'channel') this.ports.channel.received(id, record.sendId);
     await this.patch(id, record, {
       fate: 'delivered',
       fateAt: this.ports.clock.now(),
       evidence: verdict.delivered,
+      ...(permitted?.aliases === undefined && record.evidenceAliases === undefined
+        ? {}
+        : {
+            evidenceAliases: [
+              ...new Set([
+                ...(record.evidenceAliases ?? []),
+                ...(record.evidence === undefined ? [] : [record.evidence.key]),
+                ...(permitted?.aliases ?? []),
+              ]),
+            ],
+          }),
       deadlineAt: undefined,
       unaccountedReason: undefined,
       retryable: undefined,
@@ -791,14 +852,24 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         cancel = this.ports.after(milliseconds(5_000), () => resolve(UNREADABLE));
       });
       const fresh = await Promise.race([pending, timeout]).finally(() => cancel());
-      const claimed = new Set(latest.flatMap(row => (row.evidence === undefined ? [] : [row.evidence.key])));
-      const verdicts = judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs);
+      const gate = await gateProofs(this.ports.proofs, { ferret: id, rows: latest, inputs: fresh.inputs });
+      if (gate?.delivered.get(current.sendId) === null) return await this.holdOff(id, current, now);
+      const claimed = evidenceClaims(latest);
+      for (const key of gate?.claimed ?? []) claimed.add(key);
+      const verdicts = new Map(judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs));
       for (const row of watching) {
-        const proof = verdicts.get(row.sendId);
+        const permitted = row.untyped === true ? undefined : gate?.delivered.get(row.sendId);
+        if (permitted === null) continue;
+        const ordinary = verdicts.get(row.sendId);
+        const proof =
+          permitted == null
+            ? ordinary
+            : { ...(ordinary ?? { holding: false, released: false }), delivered: permitted.evidence };
+        if (proof !== undefined) verdicts.set(row.sendId, proof);
         if (proof?.delivered !== undefined || proof?.holding === true) freshProofs.set(row.sendId, proof);
         // Another row's changed attempt ends only that row's work, never this row's own hold-off below.
         if (proof?.delivered !== undefined)
-          await this.deliver(id, row, proof).catch((error: unknown) => {
+          await this.deliver(id, row, proof, permitted).catch((error: unknown) => {
             if (!(error instanceof ChangedSendAttempt) || row.sendId === record.sendId) throw error;
           });
       }

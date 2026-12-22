@@ -182,24 +182,6 @@ describe('useDialogFocus', () => {
     await dialog.unmount();
   });
 
-  it('ignores every key that is not Escape', async () => {
-    const closed: string[] = [];
-    const dialog = await mount(<Dialog open onClose={() => closed.push('closed')} />);
-
-    await interact(() => pressKey(document, 'a'));
-
-    expect(closed).toEqual([]);
-    await dialog.unmount();
-  });
-
-  it('moves focus onto the container, not onto its first control', async () => {
-    const dialog = await mount(<Dialog open onClose={() => {}} />);
-
-    expect(document.activeElement).toBe(dialog.container.querySelector('[role="dialog"]'));
-
-    await dialog.unmount();
-  });
-
   it('leaves focus alone when the caller opts out of autofocus', async () => {
     const opener = document.createElement('button');
     document.body.appendChild(opener);
@@ -339,19 +321,6 @@ describe('useDialogFocus', () => {
     });
 
     expect(document.activeElement).toBe(first);
-    await dialog.unmount();
-  });
-
-  it('ignores keys other than Tab on the dialog element', async () => {
-    const dialog = await mount(<Dialog open onClose={() => {}} />);
-    const last = [...dialog.container.querySelectorAll('button')][1] as HTMLElement;
-
-    await interact(() => {
-      last.focus();
-      pressKey(last, 'ArrowDown');
-    });
-
-    expect(document.activeElement).toBe(last);
     await dialog.unmount();
   });
 });

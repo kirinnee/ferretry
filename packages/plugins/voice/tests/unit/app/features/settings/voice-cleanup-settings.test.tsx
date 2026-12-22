@@ -165,6 +165,45 @@ describe('<VoiceCleanupSettings>', () => {
     expect(area.value).toBe(DEFAULT_VOICE_CLEANUP_PROMPTS.fix);
   });
 
+  it('keeps a prompt typed and not saved through Apply to another style and back', async () => {
+    const { state, saved } = fakeState(DEFAULT_VOICE_CLEANUP);
+    const c = await show(state);
+    await typeInto(
+      must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'the fix prompt'),
+      'My half-typed fix prompt',
+    );
+    await interact(() => radioFor(c, 'Polish').click());
+    await interact(() => button(c, 'Apply').click());
+    expect(saved).toEqual([{ style: 'polish' }]);
+    await shown?.render(
+      <VoiceCleanupSettings state={fakeState({ ...DEFAULT_VOICE_CLEANUP, style: 'polish' }).state} />,
+    );
+    expect(c.querySelector('#stt-cleanup-prompt-polish'), 'the polish prompt is the one drawn').not.toBeNull();
+    await interact(() => radioFor(c, 'Fix mistakes only').click());
+    await interact(() => button(c, 'Apply').click());
+    await shown?.render(<VoiceCleanupSettings state={fakeState(DEFAULT_VOICE_CLEANUP).state} />);
+    expect(
+      must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'the fix prompt again').value,
+      'the draft came back with its style',
+    ).toBe('My half-typed fix prompt');
+  });
+
+  it('keeps what was typed when the machine refuses a reset to the default, and says why', async () => {
+    const { state, saved } = fakeState(
+      { ...DEFAULT_VOICE_CLEANUP, prompts: { fix: 'Saved wording' } },
+      { kind: 'refused', message: 'The machine refused this.' },
+    );
+    const c = await show(state);
+    const area = must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'the fix prompt');
+    await typeInto(area, 'Typed over the saved wording');
+    await interact(() => button(c, 'Reset to default').click());
+    await interact(async () => {
+      await Promise.resolve();
+    });
+    expect(saved, 'the reset was asked for').toEqual([{ prompts: { fix: null } }]);
+    expect(area.value, 'a refused reset leaves the draft').toBe('Typed over the saved wording');
+    expect(c.textContent, 'the refusal is said').toContain('The machine refused this.');
+  });
   it('will not save a blank prompt', async () => {
     const { state } = fakeState(DEFAULT_VOICE_CLEANUP);
     const c = await show(state);

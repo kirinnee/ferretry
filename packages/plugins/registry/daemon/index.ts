@@ -47,6 +47,10 @@ import { WebCryptoSessionCrypto } from './adapters/web-crypto.ts';
 import { StatePasskeyStore } from './adapters/member-passkey-store.ts';
 import { StateUnlockLedger } from './adapters/member-unlocks.ts';
 import { memberVerifier } from './adapters/access.ts';
+import { guestMode } from './adapters/guest-mode.ts';
+import { LiveGuestSessions } from './lib/registry-public/sessions.ts';
+import { GuestBudget } from './lib/registry-public/budget.ts';
+import { publicGuestRoutes } from './lib/registry-public/routes.ts';
 import { memberMode } from './adapters/member-mode.ts';
 import { HttpLinkStoreClient } from './adapters/http-link-store-client.ts';
 import { ConfiguredLinkStoreLocator } from './adapters/link-store-locator.ts';
@@ -77,6 +81,7 @@ import { RegistryApprovedReaders } from './lib/registry-installs/approved-reader
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
 import { EMPTY_FIRST_SEEN, FirstSeenStateSchema } from './lib/registry-installs/first-seen.ts';
 import { RegistryInstallPrefsStateSchema, EMPTY_REGISTRY_INSTALL_PREFS } from './lib/registry-installs/prefs.ts';
+import { registryPublicRoutes } from './lib/routes/registry-public.ts';
 import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
 import { registryMemberRoutes } from './lib/routes/registry-members.ts';
 import { registryLinkRoutes } from './lib/routes/registry-links.ts';
@@ -173,6 +178,8 @@ export default implementDaemon(manifest, {
       return { ...currentIdentity(), carriers, memberUnlockDays: unlockDays() };
     };
     const live = new LiveMemberSessions();
+    const guestLive = new LiveGuestSessions();
+    const guestBudget = new GuestBudget();
     const members = new RegistryMemberService({
       members: store('members', MembersDocumentSchema, EMPTY_MEMBERS_DOCUMENT, 'member', membersDamage),
       shares: store('shares', SharesDocumentSchema, EMPTY_SHARES_DOCUMENT, 'share', membersDamage),
@@ -242,6 +249,7 @@ export default implementDaemon(manifest, {
     const member = memberMode({ members, passkeys, join, live });
     const registries = new SharedRegistryService({
       membership: members,
+      guests: guestLive,
       linkUsage: linkUsageOf(linkDocuments),
       documents: registryDocuments,
       blobs: blobStore(kernel.state, file('blobs')),
@@ -256,6 +264,26 @@ export default implementDaemon(manifest, {
       crypto,
       now,
     });
+    // Which registries are public is known before the first guest handshake, not learnt by it.
+    void registries.initPublicVisibility();
+    const guest = guestMode({
+      registries,
+      live: guestLive,
+      audit,
+      now,
+      after: (run, ms) => {
+        kernel.clock.after(milliseconds(ms), run);
+      },
+    });
+    const guestCredentials = {
+      standing: (
+        holder: Parameters<typeof member.credentials.standing>[0],
+        at: Parameters<typeof member.credentials.standing>[1],
+      ) =>
+        holder.startsWith('guest:') ? guest.credentials.standing(holder, at) : member.credentials.standing(holder, at),
+      // Both counters only ever grow, so their sum changes whenever either does: a standing re-read is due.
+      generation: () => member.credentials.generation() + guest.credentials.generation(),
+    };
     const client = new HttpLinkStoreClient(crypto, identity, {
       fetcher: async (input, init) => await kernel.fetch.request(input, init),
     });
@@ -424,6 +452,18 @@ export default implementDaemon(manifest, {
       ...linkOpenRoutes(installs),
       ...registryFindRoutes(find),
       ...sharedRegistryRoutes({ registries }),
+      ...registryPublicRoutes({
+        registries,
+        target: () => {
+          const connection = facts();
+          return shareLinkTarget(
+            connection?.advertisement,
+            kernel.identity.daemonId,
+            APP_ORIGIN,
+            connection?.discoveredRelayUrl,
+          );
+        },
+      }),
       ...registryMemberRoutes({ members }),
       ...registryLinkRoutes({ links }),
       ...registryInstallRoutes(installs),
@@ -475,6 +515,18 @@ export default implementDaemon(manifest, {
         }) satisfies MemberRouteHandler,
       ]),
     ) as Record<string, MemberRouteHandler>;
+    for (const route of publicGuestRoutes({ registries, budget: guestBudget, now })) {
+      memberRoutes[`${route.method} ${route.path}`] = (async call => {
+        if (call.principal.kind !== 'guest')
+          throw new ApiError(403, 'This route is for public registry guests.', 'forbidden');
+        return await route.handle({
+          request: call.request,
+          params: call.params,
+          holder: call.principal.holder,
+          session: call.session,
+        });
+      }) satisfies MemberRouteHandler;
+    }
     for (const route of manifest.actions.routes)
       if (routes[route.key] === undefined) throw new TypeError(`Registries has no handler for ${route.key}.`);
     for (const route of manifest.actions.memberRoutes)
@@ -561,7 +613,8 @@ export default implementDaemon(manifest, {
       routes: routes as DaemonHalf<typeof manifest>['routes'],
       memberRoutes: memberRoutes as DaemonHalf<typeof manifest>['memberRoutes'],
       hooks: {
-        'credentials:member': member.credentials,
+        'credentials:member': guestCredentials,
+        'session.modes:guest': guest.mode,
         'session.modes:member': member.mode,
       },
       provides: {
