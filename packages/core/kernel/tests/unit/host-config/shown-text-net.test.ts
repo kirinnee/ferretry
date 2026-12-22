@@ -22,6 +22,8 @@ mock.module(SECRET_WORDS, () => ({
   shownWord: (word: string) => ({ text: word, hidden: false }),
   shownWords: (words: readonly string[]) => words.map(word => ({ text: word, hidden: false })),
   looksSecretShown: () => false,
+  // The one predicate misses too: the net under the mask is what is left.
+  hiddenValue: () => false,
 }));
 
 afterAll(() => {

@@ -380,6 +380,11 @@ describe('sub-ferrets, the pin button and density', () => {
     expect(
       root.querySelector('[data-sbar-row="lead-1"] .fy-sbar__children [data-sbar-session="kid-1"]'),
     ).not.toBeNull();
+    // The nested row says whose helper it is, by the parent's title: the indent alone is easy to miss.
+    expect(root.querySelector('[data-sbar-session="kid-1"] [data-sbar-helper-of]')?.textContent).toBe(
+      'auto helper of Lead task',
+    );
+    expect(root.querySelector('[data-sbar-session="lead-1"] [data-sbar-helper-of]')).toBeNull();
     await click(root.querySelector('[data-sbar-branch-toggle]'), 'the chevron');
     expect(ids(root)).toEqual(['lead-1']);
   });
