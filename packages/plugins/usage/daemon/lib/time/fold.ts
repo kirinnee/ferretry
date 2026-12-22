@@ -29,7 +29,7 @@ interface OpenCall {
   readonly kind: TimeKind;
   readonly tool: string;
   readonly target?: string;
-  readonly command?: ContextCommandKind;
+  readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
   /** The handle of the command this call polls, when it is a poll. */
@@ -39,7 +39,7 @@ interface OpenCall {
   /** A poll whose script also starts commands (Codex): what it finds running that was not running before is its own run. */
   readonly starts?: true;
   /** What the call itself is, when a poll takes the kind of the command it waits for (a new run of its own takes this one). */
-  readonly own?: { readonly kind: TimeKind; readonly command?: ContextCommandKind };
+  readonly own?: { readonly kind: TimeKind; readonly command?: Exclude<ContextCommandKind, 'read'> };
 }
 
 /** A command that runs BESIDE the ferret: from when it was started to when its end was reported. */
@@ -49,7 +49,7 @@ export interface BesideRow {
   readonly kind: TimeKind;
   readonly tool: string;
   readonly target?: string;
-  readonly command?: ContextCommandKind;
+  readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
   failed?: true;
@@ -321,7 +321,7 @@ function followRow(fold: TimeFold, row: BesideRow, from: string, to: readonly st
 }
 
 /** What a call is itself: a poll's own kind and command word, not the one it took from the command it waits for. */
-const ownOf = (call: OpenCall): { kind: TimeKind; command?: ContextCommandKind } =>
+const ownOf = (call: OpenCall): { kind: TimeKind; command?: Exclude<ContextCommandKind, 'read'> } =>
   call.own ?? { kind: call.kind, ...(call.command === undefined ? {} : { command: call.command }) };
 
 /** What a call that started a command is, as a row beside from its start. */
@@ -384,6 +384,8 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
       if (row !== undefined) {
         row.to = Math.max(row.to, at);
         if (call.starts !== true) {
+          // A failed exit is this row's, marked before the row can be closed (a closed row is a copy).
+          if (event.exitFailed === true) failRow(row);
           if (live.includes(polled)) {
             // still running: it goes on
           } else if (live.length > 0) {
@@ -398,7 +400,6 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
             if (event.ended.failed) failRow(row);
             endHandle(fold, row, polled, at);
           }
-          if (event.exitFailed === true) failRow(row);
         } else if (live.includes(polled)) {
           // The row goes on; what else is running is the poll's own new run. A failed exit is then the new run's: a choice, since
           // a result with one exit code cannot say which command it was.
@@ -514,13 +515,15 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
       case 'tool-call': {
         if (!remember(fold.recentCalls, event.callId)) break;
         settle(fold, at, 'none', true);
+        // `read` is Context's word: Time has no such kind, so a file print is any other command here.
+        const command = event.command === 'read' ? undefined : event.command;
         // The command a poll waits for: the first of the handles it names that is a command beside.
         const waited = [event.polls, ...(event.alsoPolls ?? [])]
           .map(handle => (handle === undefined ? undefined : fold.openBeside[handle]))
           .find(row => row !== undefined);
         const own = {
-          kind: callKind(event.tool, event.command),
-          ...(event.command === undefined ? {} : { command: event.command }),
+          kind: callKind(event.tool, command),
+          ...(command === undefined ? {} : { command }),
         };
         fold.calls.push({
           id: event.callId,
@@ -530,9 +533,9 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
           tool: event.tool,
           ...(event.target === undefined ? {} : { target: event.target }),
           ...(waited === undefined
-            ? event.command === undefined
+            ? command === undefined
               ? {}
-              : { command: event.command }
+              : { command }
             : waited.command === undefined
               ? {}
               : { command: waited.command }),

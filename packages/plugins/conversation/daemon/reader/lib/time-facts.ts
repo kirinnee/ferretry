@@ -35,21 +35,136 @@ const SHELL_TOOLS = new Set([
 /** The most characters of a Codex script read for its commands. */
 const SCRIPT_MAX = 20_000;
 
+/**
+ * The text of a Codex script's command is read from its LITERAL TEXT only; nothing is ever evaluated. What it can be: a
+ * double-quoted string (JSON), a single-quoted string, a template, `String.raw`, or a `const` name holding one of those.
+ * In a template one plain word stands where each `${...}` stood, so the text around it still reads as a command. What is
+ * not read has no kind: a string that is cut off, one that goes on (`"a" + b`), an escape JSON does not know, a name that is not
+ * one plain const.
+ */
+const PLACEHOLDER = '_ph_';
+const MAX_NESTING = 16;
+const ESCAPES: Readonly<Record<string, string>> = { n: '\n', t: '\t', r: '\r', '\n': '' };
+
+/**
+ * Where the bracket that opened just before `at` closes: the index AFTER its closing bracket, counting nested brackets of every
+ * kind, strings and templates (to `MAX_NESTING` deep); -1 when it is not matched within the limit.
+ */
+function skipBracket(text: string, at: number, depth: number): number {
+  if (depth > MAX_NESTING) return -1;
+  const end = Math.min(text.length, at + SCRIPT_MAX);
+  let open = 1;
+  for (let i = at; i < end; i += 1) {
+    const char = text[i];
+    if (char === '{' || char === '(' || char === '[') open += 1;
+    else if (char === '}' || char === ')' || char === ']') {
+      open -= 1;
+      if (open === 0) return i + 1;
+    } else if (char === '"' || char === "'") {
+      for (i += 1; i < end && text[i] !== char; i += 1) if (text[i] === '\\') i += 1;
+    } else if (char === '`') {
+      i = skipTemplate(text, i + 1, end, depth + 1);
+      if (i < 0) return -1;
+    }
+  }
+  return -1;
+}
+
+/** The index of the closing backtick of the template that opened just before `at` (its `${}` skipped), or -1. */
+function skipTemplate(text: string, at: number, end: number, depth: number): number {
+  for (let i = at; i < end; i += 1) {
+    const char = text[i];
+    if (char === '\\') i += 1;
+    else if (char === '`') return i;
+    else if (char === '$' && text[i + 1] === '{') {
+      const after = skipBracket(text, i + 2, depth);
+      if (after < 0) return -1;
+      i = after - 1;
+    }
+  }
+  return -1;
+}
+
+/** After a literal only a separator may follow (`,` `}` `;` `)` or the end of the line): else it goes on and is not read. */
+const endsThere = (text: string, at: number): boolean => /^[ \t]*(?:[,};)]|\r?\n|$)/u.test(text.slice(at, at + 64));
+
+/** The text of the string, template or `String.raw` template that starts at `at`, or `undefined` (see above). */
+function literalAt(text: string, at: number): string | undefined {
+  const raw = text.startsWith('String.raw`', at);
+  const start = raw ? at + 'String.raw'.length : at;
+  const quote = text[start];
+  if (quote !== '"' && quote !== "'" && quote !== '`') return undefined;
+  const end = Math.min(text.length, start + SCRIPT_MAX);
+  let value = '';
+  for (let i = start + 1; i < end; i += 1) {
+    const char = text[i] as string;
+    if (char === '\\') {
+      const next = text[i + 1] ?? '';
+      // JSON reads its own escapes; a template or single quote reads \n \t \r and a line continuation; raw keeps the backslash.
+      value += quote === '"' || raw ? char + next : (ESCAPES[next] ?? next);
+      i += 1;
+    } else if (char === quote) {
+      if (!endsThere(text, i + 1)) return undefined;
+      if (quote !== '"') return value;
+      try {
+        const parsed: unknown = JSON.parse(`"${value}"`);
+        return typeof parsed === 'string' ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    } else if (quote === '`' && !raw && char === '$' && text[i + 1] === '{') {
+      const after = skipBracket(text, i + 2, 0);
+      if (after < 0) return undefined;
+      value += PLACEHOLDER;
+      i = after - 1;
+    } else value += char;
+  }
+  return undefined;
+}
+
+/**
+ * The value of a name used as a command: the `const` literal of this script, only when the name is declared exactly once and is
+ * nowhere a parameter or a loop name (a `let`, a second block with its own const, an arrow parameter all leave it without a kind).
+ */
+function constLiteral(text: string, name: string): string | undefined {
+  const declared = [...text.matchAll(new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`, 'gu'))];
+  const parameter = new RegExp(
+    `\\b${name}\\s*=>|\\([^()]*\\b${name}\\b[^()]*\\)\\s*=>|function\\b[^(]*\\([^)]*\\b${name}\\b`,
+    'u',
+  );
+  const found = declared[0];
+  if (declared.length !== 1 || found === undefined || !found[0].startsWith('const') || parameter.test(text))
+    return undefined;
+  const from = (found.index ?? 0) + found[0].length;
+  const equals = /^\s*=\s*/u.exec(text.slice(from, from + 64));
+  return equals === null ? undefined : literalAt(text, from + equals[0].length);
+}
+
 /** The command lines a Codex code-mode script runs through `tools.exec_command({...cmd...})`. */
 function scriptCommands(script: string): string[] {
   const commands: string[] = [];
   const text = script.length > SCRIPT_MAX ? script.slice(0, SCRIPT_MAX) : script;
+  // Each name is looked up once per script, however many calls use it: the work stays bounded.
+  const looked = new Map<string, string | undefined>();
+  const nameValue = (name: string): string | undefined => {
+    if (!looked.has(name)) looked.set(name, constLiteral(text, name));
+    return looked.get(name);
+  };
   for (const found of text.matchAll(/tools\.exec_command\s*\(/gu)) {
     const from = (found.index ?? 0) + found[0].length;
-    // The argument is an object literal; its `cmd` is a JSON string for every script the harness writes.
-    const cmd = /["']?cmd["']?\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(text.slice(from, from + SCRIPT_MAX));
-    if (cmd?.[1] === undefined) continue;
-    try {
-      const value: unknown = JSON.parse(cmd[1]);
-      if (typeof value === 'string') commands.push(value);
-    } catch {
-      // A string literal that is not JSON is left unread.
-    }
+    // The arguments of THIS call only: to its closing bracket, so another call's `cmd` is never read for it.
+    const close = skipBracket(text, from, 0);
+    if (close < 0) continue;
+    const window = text.slice(from, close - 1);
+    const key = /(?:^|[{,\s])["']?cmd["']?\s*:\s*/u.exec(window);
+    let value: string | undefined;
+    if (key !== null) {
+      const at = key.index + key[0].length;
+      const name = /^[A-Za-z_$][\w$]*(?=\s*[,}])/u.exec(window.slice(at, at + 64))?.[0];
+      // A literal, or a name that is a `const` literal of this very script; nothing else has a kind.
+      value = name === undefined ? literalAt(window, at) : nameValue(name);
+    } else if (/[{,]\s*cmd\s*[,}]/u.test(window)) value = nameValue('cmd');
+    if (value !== undefined && value.trim() !== '') commands.push(value);
   }
   return commands;
 }
@@ -71,6 +186,24 @@ export function shellCommandOf(tool: string, input: TranscriptJsonValue): string
   if (Array.isArray(named) && named.every(part => typeof part === 'string')) return named.join(' ');
   return undefined;
 }
+
+/**
+ * A Codex script (a string input of a shell tool) that starts no shell command and polls none: a patch, a file tool, any other
+ * tool called from code mode. `command` is absent for it just as for a command nobody could name, so this says which one it is.
+ */
+export function startsNoCommand(tool: string, input: TranscriptJsonValue): boolean {
+  // Empty `scriptCommands` is not enough: it is also empty when a command IS there but its text is no JSON string (a template
+  // literal, a variable, {cmd, workdir}). Only a script that never NAMES a shell call anywhere, in the whole input, is one that
+  // runs no command.
+  return typeof input === 'string' && SHELL_TOOLS.has(tool.toLowerCase()) && !SHELL_CALLS.test(input);
+}
+
+/** Whether a script NAMES `exec_command`, whether or not the command it starts can be read. */
+export const namesExecCommand = (input: TranscriptJsonValue): boolean =>
+  typeof input === 'string' && /\bexec_command\b/u.test(input);
+
+/** The calls through which a script starts or polls a command. */
+const SHELL_CALLS = /\b(?:exec_command|write_stdin|wait)\b/u;
 
 const text = (value: TranscriptJsonValue | undefined): string | undefined =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
