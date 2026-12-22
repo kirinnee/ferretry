@@ -59,8 +59,8 @@ export interface ReadBack {
   readonly accounts: readonly string[] | undefined;
 }
 
-/** An account as the person ticked it: kept with the run, so a later step never needs this machine's list again to name it. */
-export interface AskedAccount {
+/** An account as this machine listed it at Next: kept with the run, so a later step never needs this machine's list again to name it. */
+export interface ListedAccount {
   readonly id: string;
   readonly title: string;
   readonly seed: boolean;
@@ -133,8 +133,8 @@ export class CopyRun {
   constructor(
     ports: RunPorts,
     ask: CopyAsk,
-    /** The ticked accounts by title, as they were at Next. */
-    readonly accounts: readonly AskedAccount[] = [],
+    /** This machine's accounts by title, as they were at Next. */
+    readonly accounts: readonly ListedAccount[] = [],
   ) {
     this.#ports = ports;
     this.#ask = ask;

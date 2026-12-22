@@ -220,9 +220,7 @@ export function CopyPanel({
               }),
         },
         choice.ask,
-        accountRows
-          .filter(row => choice.ask.accounts?.ids.includes(row.id) === true)
-          .map(({ id, title, seed }) => ({ id, title, seed })),
+        accountRows.map(({ id, title, seed }) => ({ id, title, seed })),
       ),
     );
     setStage('send');
