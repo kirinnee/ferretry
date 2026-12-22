@@ -18,7 +18,8 @@ export const InsightsChanged = defineEvent('usage.insights-changed', z.strictObj
 /**
  * A login passed its hard limit: its ferrets were stopped (or none was running) and the owner is to be told once per
  * period. `ref` is stable per login and period start, so whoever lists what needs the owner (Agenda) never lists it
- * twice. Usage raises nothing on anyone's list itself, and moves no ferret to another login.
+ * twice. Usage raises the owner's one notice itself (an Asks notice under that `ref`) and publishes this so the
+ * Warden can tell each stopped ferret's lead; it moves no ferret to another login.
  */
 export const BudgetReached = defineEvent(
   'usage.budget-reached',
@@ -30,5 +31,10 @@ export const BudgetReached = defineEvent(
     title: z.string().min(1),
     summary: z.string().min(1),
     body: z.string().min(1),
+    /** The hard limit in words (`$50`) and when the period resets, in the owner's zone: what a lead is told. */
+    limit: z.string().min(1),
+    resets: z.string().min(1),
+    /** The ferrets it stopped (ids and names), so each one's lead is told once. Empty: none was running. */
+    stopped: z.array(z.strictObject({ id: z.string().min(1), name: z.string().min(1) })),
   }),
 );
