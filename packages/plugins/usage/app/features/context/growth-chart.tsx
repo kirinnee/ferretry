@@ -1,24 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { vizTone } from '@ferretry/app/ui';
 import type { ContextAnalysis, ContextCompaction } from '../../../contract/index.ts';
 import { axisTicks, clockText, tokensText } from './format.ts';
 import { placeCompactionLabels } from './compaction-labels.ts';
 import { GrowthData } from './growth-data.tsx';
 
-/** One colour per ferret, from the theme's chart tokens; the same order everywhere (`swatchOf`). */
-const SERIES = [
-  'var(--viz-1)',
-  'var(--viz-2)',
-  'var(--viz-3)',
-  'var(--viz-4)',
-  'var(--viz-5)',
-  'var(--viz-6)',
-] as const;
-const swatchOf = (index: number): string => SERIES[index % SERIES.length] as string;
-
 /** The colour a ferret's curve is drawn in (the order of the drawn series), or a neutral one for a ferret with no curve. */
 export const colourOfFerret = (analysis: ContextAnalysis, ferret: string): string => {
   const at = analysis.growth.series.findIndex(series => series.ferret === ferret);
-  return at < 0 ? 'var(--border-strong)' : swatchOf(at);
+  return at < 0 ? 'var(--border-strong)' : vizTone(at);
 };
 
 const HEIGHT = 190;
