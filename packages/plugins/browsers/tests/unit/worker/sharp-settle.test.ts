@@ -1129,3 +1129,236 @@ describe('shots that keep finding the same picture draw on ONE budget', () => {
     expect(r.shots.length).toBeGreaterThan(spentOut);
   });
 });
+
+describe('a change that comes back after it was once mistaken for a redraw', () => {
+  const SEEDS = 25;
+  const SHOT_MS = 30;
+
+  /**
+   * The page is on A, quiet and confirmed. It passes through B so shortly that the shot of it finds A again, which teaches the machine that
+   * B's native picture "is a redraw of A" and spends the budget. (Measured on a real Chrome on one core: 7 of 18 runs.)
+   */
+  async function learnedReal(guarded: boolean) {
+    const r = rig(guarded, guarded ? 1 : 2);
+    let answered = 0;
+    let started = Number.NaN;
+    let ended = Number.NaN;
+    /** Lets time pass while the page shows `on`: every native frame is delivered, and every shot takes a while and finds that. */
+    const live = async (on: string, until: number) => {
+      while (r.clock.now < until) {
+        r.natives.at(-1)?.resolve(`native ${on}`);
+        await r.flush();
+        if (answered < r.shots.length && Number.isNaN(started)) started = r.clock.now;
+        if (r.clock.now - started >= SHOT_MS) {
+          answered += 1;
+          await r.shot(`sharp ${on}`);
+          started = Number.NaN;
+          ended = r.clock.now;
+        }
+        r.advance(1);
+      }
+      await r.flush();
+    };
+    r.subject.arrived('A', 'A');
+    await live('A', r.clock.now + 1_500);
+    expect(r.sends.at(-1)?.pixels).toBe('sharp A');
+    // B is rendered inside the second after the last shot in which a frame may still be its redraw, and A just after that second
+    await live('A', ended + 997);
+    r.subject.arrived('B', 'B');
+    const back = r.clock.now + 5;
+    // Whatever is shot from here on finds the page back on A; A's own frame is delivered 60 ms after it was rendered
+    await live('A', back + 60);
+    r.subject.arrived('A', 'A', back / 1000);
+    await live('A', r.clock.now + 3_000);
+    expect(r.sends.at(-1)?.pixels).toBe('sharp A');
+    return { r, live };
+  }
+
+  for (const guarded of [false, true]) {
+    it(`shows a ${guarded ? 'guarded' : 'sharp'} picture of A -> B -> A -> B although B was learned as a redraw of A and the budget is spent`, async () => {
+      // Arrange
+      const { r, live } = await learnedReal(guarded);
+      // Act: the real B, for good
+      r.subject.arrived('B', 'B');
+      await live('B', r.clock.now + 5_000);
+      // Assert: the viewer is left on it, sharp, and the page is quiet
+      expect(r.sends.at(-1)).toEqual({ pixels: 'sharp B', sharp: true, event: undefined });
+      expect(r.timers.size).toBe(0);
+    });
+  }
+
+  it('sends the sharp picture again, without a shot, when late redraws leave an idle page soft and the budget is spent', async () => {
+    // Arrange: A was found by two undisturbed shots, and by one more after a late redraw
+    const r = rig();
+    await r.native('A');
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    for (let n = 0; n < 2; n += 1) {
+      r.clock.now += 1_500;
+      await r.native('X');
+      await r.native('A');
+      r.fire(SHARP_SETTLE_MS);
+      await r.shot('sharp A');
+      r.fire(SHARP_ECHO_MS);
+    }
+    r.advance(SHARP_CONFIRM_MS);
+    expect(r.shots).toHaveLength(4);
+    // Act: the last of those shots is redrawn late as well
+    await r.native('X');
+    await r.native('A');
+    expect(r.sends.at(-1)?.sharp).toBe(false);
+    r.advance(10_000);
+    // Assert: sharp, for no shot, and quiet
+    expect(r.sends.at(-1)).toEqual({ pixels: 'sharp A', sharp: true, event: undefined });
+    expect(r.shots).toHaveLength(4);
+    expect(r.timers.size).toBe(0);
+  });
+
+  it('shoots ever more rarely a page that answers every shot with a native picture never seen, and still sharpens its next change', async () => {
+    // Arrange
+    const r = rig();
+    let answered = 0;
+    let heard = 0;
+    const live = async (on: string, ms: number) => {
+      for (const end = r.clock.now + ms; r.clock.now < end; r.advance(10)) {
+        for (; heard < r.natives.length; heard += 1) r.natives[heard]?.resolve('soft');
+        await r.flush();
+        for (; answered < r.shots.length; answered += 1) {
+          await r.shot(`sharp ${on}`);
+          r.advance(SHARP_ECHO_MS * 2);
+          r.subject.arrived('X', `${on} ${String(answered)}`, null);
+        }
+      }
+    };
+    r.subject.arrived('A', 'A');
+    // Act
+    await live('A', 30_000);
+    const early = r.shots.length;
+    await live('A', 300_000);
+    // Assert: 14 in the first half minute, then fewer than one in ten seconds
+    expect(early).toBeLessThanOrEqual(16);
+    expect(r.shots.length - early).toBeLessThan(30);
+    r.subject.arrived('B', 'B', null);
+    await live('B', 60_000);
+    expect(r.sends.filter(each => each.sharp).at(-1)?.pixels).toBe('sharp B');
+  });
+
+  for (const [late, what] of [
+    [5, 'inside the window of the shot'],
+    [17, 'just after the window of the shot'],
+  ] as const) {
+    it(`ends sharp and quiet on a machine that answers every shot with a new native picture, ${what}, and still shows the next change at once`, async () => {
+      // Arrange: measured on GitHub's runner: sharp, soft 17 ms later, sharp, soft ... until the budget was spent, and soft for good
+      const r = rig();
+      let answered = 0;
+      let heard = 0;
+      const live = async (on: string, ms: number) => {
+        for (const end = r.clock.now + ms; r.clock.now < end; r.advance(1)) {
+          for (; heard < r.natives.length; heard += 1) r.natives[heard]?.resolve(`native ${on}`);
+          await r.flush();
+          for (; answered < r.shots.length; answered += 1) {
+            await r.shot(`sharp ${on}`);
+            r.advance(late);
+            r.subject.arrived('redraw', `${on} after shot ${String(answered)}`);
+          }
+        }
+        await r.flush();
+      };
+      r.subject.arrived('A', 'A');
+      // Act
+      await live('A', 5_000);
+      // Assert: sharp, few shots, no flicker, nothing left to do
+      expect(r.sends.at(-1)?.pixels).toBe('sharp A');
+      expect(r.sends.filter(each => !each.sharp).length).toBeLessThanOrEqual(3);
+      expect(r.shots.length).toBeLessThanOrEqual(6);
+      expect(r.timers.size).toBe(0);
+      const before = r.sends.length;
+      r.subject.arrived('B', 'B');
+      await live('B', 5_000);
+      expect(r.sends[before]?.pixels).toBe('native B');
+      expect(r.sends.at(-1)?.pixels).toBe('sharp B');
+      expect(r.timers.size).toBe(0);
+    });
+  }
+
+  /**
+   * A whole page, simulated from a seed: it moves between three pictures at uneven times, and this machine is slow by a factor. A shot sees
+   * what the page shows half way through it and makes a redraw (which goes back to the native picture before it, or with `fresh` is a new one
+   * every time and stays); every frame is rendered, crosses to the machine and is guarded late.
+   */
+  async function simulate(seed: number, guarded: boolean, fresh: boolean, pauses: readonly number[]) {
+    let state = seed;
+    const random = () => {
+      state = (state * 48_271) % 2_147_483_647;
+      return state / 2_147_483_647;
+    };
+    const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)] as T;
+    for (let n = 0; n < 5; n += 1) random();
+    const slow = pick([0, 1, 3, 8]);
+    const r = rig(guarded, guarded ? 1 : 2);
+    const due: Array<{ at: number; work: () => void }> = [];
+    const later = (ms: number, work: () => void) => due.push({ at: r.clock.now + ms, work });
+    let page = '';
+    let wire = 0;
+    const render = (picture: string, lag: number) =>
+      later(lag, () => {
+        const stamp = r.clock.now / 1000;
+        // Frames stay in order on their way here
+        wire = Math.max(wire + 0.1, r.clock.now + random() * 20 * (1 + slow / 2));
+        later(wire - r.clock.now, () => r.subject.arrived(picture, picture, stamp));
+      });
+    let heard = 0;
+    let shot = 0;
+    const live = async (ms: number) => {
+      for (const end = r.clock.now + ms; r.clock.now < end; r.advance(1)) {
+        for (const each of due.filter(one => one.at <= r.clock.now).sort((a, b) => a.at - b.at)) {
+          due.splice(due.indexOf(each), 1);
+          each.work();
+        }
+        for (; heard < r.natives.length; heard += 1) {
+          const answer = r.natives[heard];
+          later(random() * 10 * (1 + slow), () => answer?.resolve('soft'));
+        }
+        for (; shot < r.shots.length; shot += 1) {
+          const answer = r.shots[shot];
+          later(5 + random() * 30 * (1 + slow), () => {
+            const seen = page;
+            const lag = random() * 40 * slow;
+            render(fresh ? `redraw ${String(r.shots.length)} of ${seen}` : `redraw of ${seen}`, lag);
+            if (!fresh) later(lag + 5, () => render(page, 0));
+            later(5 + random() * 30 * (1 + slow), () => answer?.resolve(`sharp ${seen}`));
+          });
+        }
+        await r.flush();
+      }
+    };
+    for (let n = 0; n < 7; n += 1) {
+      page = pick(['A', 'B', 'C'].filter(each => each !== page));
+      render(page, random() * 16);
+      await live(pick(pauses) * (0.8 + random() * 0.4));
+    }
+    await live(12_000);
+    const settled = r.shots.length;
+    await live(6_000);
+    return { left: r.sends.at(-1)?.pixels, right: `sharp ${page}`, more: r.shots.length - settled };
+  }
+
+  // An ordinary page may change at any time, also several times inside one shot. For a guarded page, whose native pictures nobody may look
+  // at, changes inside one shot that end where the shot began cannot be told from its redraw: those are left out.
+  for (const [guarded, fresh, pauses] of [
+    [false, false, [30, 60, 90, 160, 200, 400, 1_200, 2_500]],
+    [false, true, [700, 1_200, 2_500]],
+    [true, false, [700, 1_200, 2_500]],
+  ] as const) {
+    it(`leaves the viewer of any ${guarded ? 'guarded' : 'ordinary'} page ${fresh ? 'whose every shot is redrawn anew ' : ''}on its last picture, sharp, and then takes no more shots`, async () => {
+      for (let seed = 1; seed <= SEEDS; seed += 1) {
+        const { left, right, more } = await simulate(seed, guarded, fresh, pauses);
+        expect({ seed, left, more }).toEqual({ seed, left: right, more: 0 });
+      }
+    });
+  }
+});
