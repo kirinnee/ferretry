@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 type Page = Awaited<ReturnType<Awaited<ReturnType<Browser['newContext']>>['newPage']>>;
@@ -17,12 +17,14 @@ setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_SHELL_GAPS_SHOTS_DIR ?? '';
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 
 let browser: Browser;
 let directory = '';
@@ -96,7 +98,7 @@ const shot = async (tab: Page, variant: (typeof VARIANTS)[number], name: string)
 
 describe('the ferret list with outdated ferrets', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: two marks, a badge on the ⋯, and the menu's Restart outdated (2)`, async () => {
+    it.concurrent(`${variant.name}: two marks, a badge on the ⋯, and the menu's Restart outdated (2)`, async () => {
       const { tab, close } = await open(variant, 'list', '[data-sbar-session]');
       try {
         expect(await tab.locator('.fy-outdated-mark').count()).toBe(2);
@@ -114,7 +116,7 @@ describe('the ferret list with outdated ferrets', () => {
         await close();
       }
     });
-    it(`${variant.name}: after the press the answer line says restarted and queued, and the marks follow`, async () => {
+    it.concurrent(`${variant.name}: after the press the answer line says restarted and queued, and the marks follow`, async () => {
       const { tab, close } = await open(variant, 'list-answered', '[data-sbar-options]');
       try {
         await tab.locator('[data-sbar-options]').click();
@@ -135,7 +137,7 @@ describe('the ferret list with outdated ferrets', () => {
 
 describe('the Instructions panel', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: the folder's instruction files, with search and chips`, async () => {
+    it.concurrent(`${variant.name}: the folder's instruction files, with search and chips`, async () => {
       const { tab, close } = await open(variant, 'instructions', '[data-context-doc]');
       try {
         expect(await tab.locator('[data-context-doc]').count()).toBe(4);

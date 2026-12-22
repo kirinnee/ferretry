@@ -9,7 +9,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -60,47 +66,53 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const LOOKS = ['studio', 'neumorphism'] as const;
+// The roundest look first: the sample takes the first match, and the look is the one key it may drop.
+const LOOKS = ['neumorphism', 'studio'] as const;
 const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CELLS = cells(
+  LOOKS.flatMap(style =>
+    VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ ...viewport, style, scheme }))),
+  ),
+  { sample: ['style'] },
+);
 
-for (const style of LOOKS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`input card, form sends elsewhere: ${style} ${viewport.name} ${scheme}`, () => {
-        it('shows the warning in words and keeps every part inside its rounded box', async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            colorScheme: scheme,
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-            reducedMotion: 'reduce',
-          });
-          try {
-            const origin = server?.url.origin ?? '';
-            await context.route('**/*', async route =>
-              new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-            );
-            const tab = await context.newPage();
-            await tab.goto(`${origin}/?theme=studio-${scheme}&style=${style}`);
-            await tab.waitForSelector('[data-scene-ready] [data-input-warning]', { timeout: 15_000 });
-            await tab.evaluate(async () => await document.fonts.ready);
-            const words = (await tab.locator('[data-input-warning]').allTextContents()).join(' ');
-            expect(words).toContain('new document');
-            expect(await tab.locator('[data-input-risk=red]').textContent()).toContain('ferret can see');
-            expect(words).toContain('now sends what you type to another site than when you were asked');
-            expect(
-              await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-            ).toBeLessThanOrEqual(0);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${style}-${viewport.name}-${scheme}.png`), fullPage: true });
-            const misses = await roundSafeMisses(tab);
-            expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-          } finally {
-            await context.close();
-          }
-        });
+for (const { style, scheme, ...viewport } of CELLS)
+  describe(`input card, form sends elsewhere: ${style} ${viewport.name} ${scheme}`, () => {
+    it.concurrent('shows the warning in words and keeps every part inside its rounded box', async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        reducedMotion: 'reduce',
       });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}&style=${style}`);
+        await tab.waitForSelector('[data-scene-ready] [data-input-warning]', { timeout: 15_000 });
+        await tab.evaluate(async () => await document.fonts.ready);
+        const words = (await tab.locator('[data-input-warning]').allTextContents()).join(' ');
+        expect(words).toContain('new document');
+        expect(await tab.locator('[data-input-risk=red]').textContent()).toContain('ferret can see');
+        expect(words).toContain('now sends what you type to another site than when you were asked');
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        ).toBeLessThanOrEqual(0);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${style}-${viewport.name}-${scheme}.png`), fullPage: true });
+        const misses = await roundSafeMisses(tab);
+        expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  });

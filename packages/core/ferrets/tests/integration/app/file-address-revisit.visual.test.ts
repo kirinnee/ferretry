@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(90_000);
 
@@ -56,16 +56,18 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const CASES = [
+const CASES_GRID = [
   { name: '390', width: 390, height: 844, scheme: 'light', scale: 2 },
   { name: '390', width: 390, height: 844, scheme: 'dark', scale: 2 },
   { name: '1280', width: 1_280, height: 800, scheme: 'light', scale: 1 },
   { name: '1280', width: 1_280, height: 800, scheme: 'dark', scale: 1 },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CASES = cells(CASES_GRID);
 
 describe('Go to file on a revisit', () => {
   for (const { name, width, height, scheme, scale } of CASES)
-    it(`entry.ts, back, entry-ts, back, entry.ts again opens entry.ts (${name}, ${scheme})`, async () => {
+    it.concurrent(`entry.ts, back, entry-ts, back, entry.ts again opens entry.ts (${name}, ${scheme})`, async () => {
       const context = await browser.newContext({
         viewport: { width, height },
         colorScheme: scheme,
@@ -117,7 +119,7 @@ describe('Go to file on a revisit', () => {
 
   // BROWSER BACK / FORWARD: A, a Projects entry, B -> Back twice restores A's address AND A's file; Forward twice, B.
   for (const { name, width, height, scheme, scale } of CASES)
-    it(`Back twice shows the earlier file, Forward twice the later one (${name}, ${scheme})`, async () => {
+    it.concurrent(`Back twice shows the earlier file, Forward twice the later one (${name}, ${scheme})`, async () => {
       const context = await browser.newContext({
         viewport: { width, height },
         colorScheme: scheme,
@@ -192,7 +194,7 @@ describe('Go to file on a revisit', () => {
   // FORWARD on its own: A, P, B, P, A, then Back x4 (A) and Forward x2 must show B (the panel last read A, so a restored
   // entry whose address was handled before must still be applied).
   for (const { name, width, height, scheme, scale } of CASES)
-    it(`Forward twice from the first file shows the second file after a longer trail (${name}, ${scheme})`, async () => {
+    it.concurrent(`Forward twice from the first file shows the second file after a longer trail (${name}, ${scheme})`, async () => {
       const context = await browser.newContext({
         viewport: { width, height },
         colorScheme: scheme,

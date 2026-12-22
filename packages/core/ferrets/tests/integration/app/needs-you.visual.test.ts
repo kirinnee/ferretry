@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -66,12 +66,14 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 
 const open = async (variant: (typeof VARIANTS)[number], query: string, ready: string) => {
   const context = await browser.newContext({
@@ -102,7 +104,7 @@ describe('the ferret list', () => {
   for (const variant of VARIANTS) {
     for (const group of [true, false]) {
       const label = group ? 'needs-you-on' : 'needs-you-off';
-      it(`${variant.name}: ${label} — the ferrets that wait on you ${group ? 'sit under "Needs you"' : 'stay in their folders'}`, async () => {
+      it.concurrent(`${variant.name}: ${label} — the ferrets that wait on you ${group ? 'sit under "Needs you"' : 'stay in their folders'}`, async () => {
         const { tab, close } = await open(variant, group ? 'view=list' : 'view=list&group=0', '[data-sbar-needs-you]');
         try {
           const groups = await tab
@@ -127,7 +129,7 @@ describe('the ferret list', () => {
 
 describe('Settings › This device › Group Needs you at the top', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: the row is there, on, with its words`, async () => {
+    it.concurrent(`${variant.name}: the row is there, on, with its words`, async () => {
       const { tab, close } = await open(variant, 'view=row', '[data-setting-row="Group Needs you at the top"]');
       try {
         expect(await tab.locator('[role="switch"]').getAttribute('aria-checked')).toBe('true');

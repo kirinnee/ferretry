@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { chromium } from 'playwright-core';
-import { COLOUR_TOOLS, type ColourTools, sceneBuilder } from '@ferretry/app/testing/browser';
+import { COLOUR_TOOLS, sceneBuilder, settled, type ColourTools } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -78,7 +78,7 @@ describe('the real xterm scrollback slider', () => {
           // Scroll the scrollback with the wheel, as a person does: xterm shows its slider while it moves.
           await tab.mouse.move(100, 100);
           await tab.mouse.wheel(0, -400);
-          await tab.waitForTimeout(400);
+          await settled(tab);
           const result = await tab.evaluate(() => {
             const tools = (window as unknown as { __colour: ColourTools }).__colour;
             const bar = document.querySelector('.xterm-scrollable-element > .scrollbar.vertical') as HTMLElement | null;

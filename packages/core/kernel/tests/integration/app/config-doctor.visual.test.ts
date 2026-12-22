@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -63,6 +63,10 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** Width x scheme: the default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ ...viewport, scheme }))),
+);
 
 const VIEWS = [
   {
@@ -113,137 +117,132 @@ const open = async (viewport: (typeof VIEWPORTS)[number], scheme: 'light' | 'dar
 };
 
 describe('Settings › Files, Doctor and Host checks', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      for (const { view, words } of VIEWS)
-        it(`draws ${view} whole, with its words and no sideways scroll (${viewport.name}, ${scheme})`, async () => {
-          const { tab, close } = await open(viewport, scheme, view);
-          try {
-            const text = await tab.evaluate(() => document.body.innerText);
-            // Group headings are drawn in capitals, which `innerText` reports as such.
-            for (const word of words)
-              expect(text.toLowerCase(), `${view} says "${word}"`).toContain(word.toLowerCase());
-            if (view === 'doctor') {
-              // A passing row does not repeat what a miss would break, and the not-applicable row says it once.
-              expect(text).not.toContain('Generated fleet wrappers cannot run.');
-              expect(text.split('not used on this operating system').length - 1).toBe(1);
-              expect(text.split('Host checks').length - 1, 'the Doctor tab is not headed like the tab beside it').toBe(
-                0,
-              );
-              // The body draws no title of its own (the shell draws "Doctor" once above it) but is still named for assistive tech.
-              const body = await tab.evaluate(() => {
-                const section = document.querySelector('[data-doctor-report]');
-                return {
-                  label: section?.getAttribute('aria-label') ?? '',
-                  headings: section?.querySelectorAll('h1, h2').length ?? -1,
-                };
-              });
-              expect(body.label).toBe('Doctor');
-              expect(body.headings, 'the shell owns the tab title; the body draws no h1/h2').toBe(0);
-            }
-            if (view === 'files') {
-              // A file's full path wraps (it is whole on screen, selectable, and in the title).
-              const path = await tab.evaluate(() => {
-                const element = document.querySelector<HTMLElement>('[data-config-file-path]');
-                return {
-                  title: element?.title ?? '',
-                  fits: element !== null && element.scrollWidth <= element.clientWidth,
-                };
-              });
-              expect(path.title).toContain('/home/demo/.ferretry/config/');
-              expect(path.fits, 'a long path wraps, it is not cut').toBe(true);
-              // Every row's "Edit as YAML" starts at one x (the state chip has a fixed slot), so the column is straight.
-              const edits = await tab.evaluate(() =>
-                [...document.querySelectorAll<HTMLElement>('[data-config-edit]')].map(button =>
-                  Math.round(button.getBoundingClientRect().left),
-                ),
-              );
-              expect(edits.length).toBeGreaterThan(3);
-              expect(new Set(edits).size, `Edit as YAML buttons start at one x (${edits.join(', ')})`).toBe(1);
-              // Each state chip shows its whole words (no ellipsis) and sits inside the window.
-              const chips = await tab.evaluate(() =>
-                [...document.querySelectorAll<HTMLElement>('[data-config-file-state]')].map(chip => {
-                  const text = chip.querySelector<HTMLElement>('.kt-badge__text') ?? chip;
-                  const box = chip.getBoundingClientRect();
-                  return {
-                    state: chip.dataset.configFileState,
-                    cut: text.scrollWidth > text.clientWidth,
-                    inside: box.left >= 0 && box.right <= window.innerWidth,
-                  };
-                }),
-              );
-              expect(chips.length).toBeGreaterThan(3);
-              expect(
-                chips.filter(chip => chip.cut || !chip.inside),
-                'no state chip is cut or off screen',
-              ).toEqual([]);
-              // Every copy button names what it copies: an accessible name and a tooltip saying the same.
-              const copies = await tab.evaluate(() =>
-                [...document.querySelectorAll<HTMLElement>('[data-onboarding-copy]')].map(button => ({
-                  name: button.getAttribute('aria-label') ?? '',
-                  tip: button.parentElement?.title ?? '',
-                })),
-              );
-              expect(copies.length).toBeGreaterThan(3);
-              for (const copy of copies) {
-                expect(copy.name).toMatch(/^Copy the /);
-                expect(copy.tip, 'the tooltip names what is copied').toBe(copy.name);
-              }
-              // A path wraps after a "/", never in the middle of a name: every visual line break falls just after a slash.
-              const breaks = await tab.evaluate(() => {
-                const bad: string[] = [];
-                for (const code of document.querySelectorAll<HTMLElement>('[data-config-file-path]')) {
-                  const nodes: Text[] = [];
-                  const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
-                  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) nodes.push(node as Text);
-                  const chars = nodes.flatMap(node => [...node.data].map((char, index) => ({ node, char, index })));
-                  const range = document.createRange();
-                  const tops = chars.map(({ node, index }) => {
-                    range.setStart(node, index);
-                    range.setEnd(node, index + 1);
-                    return Math.round(range.getBoundingClientRect().top);
-                  });
-                  const text = chars.map(({ char }) => char).join('');
-                  // A single name longer than the line may still break inside itself: only judge paths whose names fit.
-                  if (Math.max(...text.split('/').map(part => part.length)) > 28) continue;
-                  for (let at = 1; at < chars.length; at += 1)
-                    if (tops[at] !== tops[at - 1] && chars[at - 1]?.char !== '/')
-                      bad.push(`${text} breaks before "${text.slice(at, at + 8)}"`);
-                }
-                return bad;
-              });
-              expect(breaks, 'paths break only after a slash').toEqual([]);
-            }
-            if (view === 'editor') {
-              // The sheet has finished rising, and Cancel and Save are whole inside the window.
-              await tab.waitForFunction(() => {
-                const sheet = document.querySelector<HTMLElement>('[data-bottom-sheet] [role="dialog"]');
-                return sheet !== null && new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42 === 0;
-              });
-              const inside = await tab.evaluate(() =>
-                ['[data-config-cancel]', '[data-config-submit]'].map(selector => {
-                  const box = document.querySelector(selector)?.getBoundingClientRect();
-                  return (
-                    box !== undefined &&
-                    box.top >= 0 &&
-                    box.bottom <= window.innerHeight &&
-                    box.right <= window.innerWidth
-                  );
-                }),
-              );
-              expect(inside, 'Cancel and Save are inside the window').toEqual([true, true]);
-            }
-            const overflow = await tab.evaluate(
-              () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            );
-            expect(overflow, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
-            // The kept picture of Files starts at the file rows, which is what the rules above are about.
-            if (view === 'files')
-              await tab.evaluate(() => document.querySelector('[data-config-section="files"]')?.scrollIntoView());
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${view}.png`) });
-          } finally {
-            await close();
+  for (const { scheme, ...viewport } of CELLS)
+    for (const { view, words } of VIEWS)
+      it.concurrent(`draws ${view} whole, with its words and no sideways scroll (${viewport.name}, ${scheme})`, async () => {
+        const { tab, close } = await open(viewport, scheme, view);
+        try {
+          const text = await tab.evaluate(() => document.body.innerText);
+          // Group headings are drawn in capitals, which `innerText` reports as such.
+          for (const word of words) expect(text.toLowerCase(), `${view} says "${word}"`).toContain(word.toLowerCase());
+          if (view === 'doctor') {
+            // A passing row does not repeat what a miss would break, and the not-applicable row says it once.
+            expect(text).not.toContain('Generated fleet wrappers cannot run.');
+            expect(text.split('not used on this operating system').length - 1).toBe(1);
+            expect(text.split('Host checks').length - 1, 'the Doctor tab is not headed like the tab beside it').toBe(0);
+            // The body draws no title of its own (the shell draws "Doctor" once above it) but is still named for assistive tech.
+            const body = await tab.evaluate(() => {
+              const section = document.querySelector('[data-doctor-report]');
+              return {
+                label: section?.getAttribute('aria-label') ?? '',
+                headings: section?.querySelectorAll('h1, h2').length ?? -1,
+              };
+            });
+            expect(body.label).toBe('Doctor');
+            expect(body.headings, 'the shell owns the tab title; the body draws no h1/h2').toBe(0);
           }
-        });
+          if (view === 'files') {
+            // A file's full path wraps (it is whole on screen, selectable, and in the title).
+            const path = await tab.evaluate(() => {
+              const element = document.querySelector<HTMLElement>('[data-config-file-path]');
+              return {
+                title: element?.title ?? '',
+                fits: element !== null && element.scrollWidth <= element.clientWidth,
+              };
+            });
+            expect(path.title).toContain('/home/demo/.ferretry/config/');
+            expect(path.fits, 'a long path wraps, it is not cut').toBe(true);
+            // Every row's "Edit as YAML" starts at one x (the state chip has a fixed slot), so the column is straight.
+            const edits = await tab.evaluate(() =>
+              [...document.querySelectorAll<HTMLElement>('[data-config-edit]')].map(button =>
+                Math.round(button.getBoundingClientRect().left),
+              ),
+            );
+            expect(edits.length).toBeGreaterThan(3);
+            expect(new Set(edits).size, `Edit as YAML buttons start at one x (${edits.join(', ')})`).toBe(1);
+            // Each state chip shows its whole words (no ellipsis) and sits inside the window.
+            const chips = await tab.evaluate(() =>
+              [...document.querySelectorAll<HTMLElement>('[data-config-file-state]')].map(chip => {
+                const text = chip.querySelector<HTMLElement>('.kt-badge__text') ?? chip;
+                const box = chip.getBoundingClientRect();
+                return {
+                  state: chip.dataset.configFileState,
+                  cut: text.scrollWidth > text.clientWidth,
+                  inside: box.left >= 0 && box.right <= window.innerWidth,
+                };
+              }),
+            );
+            expect(chips.length).toBeGreaterThan(3);
+            expect(
+              chips.filter(chip => chip.cut || !chip.inside),
+              'no state chip is cut or off screen',
+            ).toEqual([]);
+            // Every copy button names what it copies: an accessible name and a tooltip saying the same.
+            const copies = await tab.evaluate(() =>
+              [...document.querySelectorAll<HTMLElement>('[data-onboarding-copy]')].map(button => ({
+                name: button.getAttribute('aria-label') ?? '',
+                tip: button.parentElement?.title ?? '',
+              })),
+            );
+            expect(copies.length).toBeGreaterThan(3);
+            for (const copy of copies) {
+              expect(copy.name).toMatch(/^Copy the /);
+              expect(copy.tip, 'the tooltip names what is copied').toBe(copy.name);
+            }
+            // A path wraps after a "/", never in the middle of a name: every visual line break falls just after a slash.
+            const breaks = await tab.evaluate(() => {
+              const bad: string[] = [];
+              for (const code of document.querySelectorAll<HTMLElement>('[data-config-file-path]')) {
+                const nodes: Text[] = [];
+                const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+                for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) nodes.push(node as Text);
+                const chars = nodes.flatMap(node => [...node.data].map((char, index) => ({ node, char, index })));
+                const range = document.createRange();
+                const tops = chars.map(({ node, index }) => {
+                  range.setStart(node, index);
+                  range.setEnd(node, index + 1);
+                  return Math.round(range.getBoundingClientRect().top);
+                });
+                const text = chars.map(({ char }) => char).join('');
+                // A single name longer than the line may still break inside itself: only judge paths whose names fit.
+                if (Math.max(...text.split('/').map(part => part.length)) > 28) continue;
+                for (let at = 1; at < chars.length; at += 1)
+                  if (tops[at] !== tops[at - 1] && chars[at - 1]?.char !== '/')
+                    bad.push(`${text} breaks before "${text.slice(at, at + 8)}"`);
+              }
+              return bad;
+            });
+            expect(breaks, 'paths break only after a slash').toEqual([]);
+          }
+          if (view === 'editor') {
+            // The sheet has finished rising, and Cancel and Save are whole inside the window.
+            await tab.waitForFunction(() => {
+              const sheet = document.querySelector<HTMLElement>('[data-bottom-sheet] [role="dialog"]');
+              return sheet !== null && new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42 === 0;
+            });
+            const inside = await tab.evaluate(() =>
+              ['[data-config-cancel]', '[data-config-submit]'].map(selector => {
+                const box = document.querySelector(selector)?.getBoundingClientRect();
+                return (
+                  box !== undefined &&
+                  box.top >= 0 &&
+                  box.bottom <= window.innerHeight &&
+                  box.right <= window.innerWidth
+                );
+              }),
+            );
+            expect(inside, 'Cancel and Save are inside the window').toEqual([true, true]);
+          }
+          const overflow = await tab.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
+          // The kept picture of Files starts at the file rows, which is what the rules above are about.
+          if (view === 'files')
+            await tab.evaluate(() => document.querySelector('[data-config-section="files"]')?.scrollIntoView());
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${view}.png`) });
+        } finally {
+          await close();
+        }
+      });
 });

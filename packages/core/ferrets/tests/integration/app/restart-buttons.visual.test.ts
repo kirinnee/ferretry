@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { COLOUR_TOOLS, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, COLOUR_TOOLS, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -58,12 +58,14 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 
 /** The Restart buttons, each by where it sits: what it is, and the variant the design system gives it. */
 const BUTTONS = [
@@ -96,7 +98,7 @@ for (const variant of VARIANTS)
     };
 
     for (const button of BUTTONS)
-      it(`${button.name}: is the shared Button (${button.variant ?? 'secondary'}), no custom class, label at AA`, () =>
+      it.concurrent(`${button.name}: is the shared Button (${button.variant ?? 'secondary'}), no custom class, label at AA`, () =>
         withScene(async tab => {
           const found = await tab.evaluate(selector => {
             const element = document.querySelector<HTMLElement>(selector);

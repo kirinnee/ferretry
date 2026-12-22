@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -58,12 +58,14 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 500, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 500, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 700, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 700, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 
 const open = async (variant: (typeof VARIANTS)[number], extra = '') => {
   const context = await browser.newContext({
@@ -171,7 +173,7 @@ const frameOf = (tab: Page, row: string) => tab.locator(`[data-setting-row="${ro
 
 describe('the Ferret list previews', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: both rows carry a 160 x 100 frame that plays, and the page does not widen`, async () => {
+    it.concurrent(`${variant.name}: both rows carry a 160 x 100 frame that plays, and the page does not widen`, async () => {
       const { tab, problems, close } = await open(variant);
       try {
         for (const row of ROWS) {
@@ -198,7 +200,7 @@ describe('the Ferret list previews', () => {
       }
     });
 
-    it(`${variant.name}: choosing a density replays its frame; turning Needs you off shows the folders`, async () => {
+    it.concurrent(`${variant.name}: choosing a density replays its frame; turning Needs you off shows the folders`, async () => {
       const { tab, close } = await open(variant);
       try {
         await tab.locator('[role="radiogroup"][aria-label="Density"] label', { hasText: 'Minimal' }).click();

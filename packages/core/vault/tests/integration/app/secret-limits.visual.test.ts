@@ -8,7 +8,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -63,52 +69,53 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** Width x scheme: the default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ ...viewport, scheme }))),
+);
 
-for (const viewport of VIEWPORTS)
-  for (const scheme of ['light', 'dark'] as const)
-    describe(`secret limits: ${viewport.name} ${scheme}`, () => {
-      it('shows the limits and a waiting widening on the card, and the Limits box fits the screen with its honest line', async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          reducedMotion: 'reduce',
-        });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio`);
-          await tab.waitForSelector('[data-scene-ready] [data-secret-limits-summary]', { timeout: 15_000 });
-          await tab.evaluate(async () => await document.fonts.ready);
-          const summary = (await tab.locator('[data-secret-limits-summary]').allTextContents()).join(' ');
-          expect(summary).toContain('only to api.groq.com');
-          expect(summary).toContain('waits for the owner');
-          const overflow = async () =>
-            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-          expect(await overflow()).toBeLessThanOrEqual(0);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-card.png`), fullPage: true });
-
-          await tab.locator('button[aria-label="Limits for DEPLOY_TOKEN"]').click();
-          await tab.waitForSelector('[data-secret-limits]', { timeout: 15_000 });
-          expect(await tab.locator('[data-secret-limits]').textContent()).toContain(
-            'can still send the value anywhere',
-          );
-          expect(await tab.locator('[data-secret-limits-suggestion]').textContent()).toContain('api.github.com');
-          expect(await overflow()).toBeLessThanOrEqual(0);
-          const box = await tab.locator('[role="dialog"]').boundingBox();
-          expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
-          expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-box.png`) });
-          const misses = await roundSafeMisses(tab);
-          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-        } finally {
-          await context.close();
-        }
+for (const { scheme, ...viewport } of CELLS)
+  describe(`secret limits: ${viewport.name} ${scheme}`, () => {
+    it.concurrent('shows the limits and a waiting widening on the card, and the Limits box fits the screen with its honest line', async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        reducedMotion: 'reduce',
       });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio`);
+        await tab.waitForSelector('[data-scene-ready] [data-secret-limits-summary]', { timeout: 15_000 });
+        await tab.evaluate(async () => await document.fonts.ready);
+        const summary = (await tab.locator('[data-secret-limits-summary]').allTextContents()).join(' ');
+        expect(summary).toContain('only to api.groq.com');
+        expect(summary).toContain('waits for the owner');
+        const overflow = async () =>
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(await overflow()).toBeLessThanOrEqual(0);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-card.png`), fullPage: true });
+
+        await tab.locator('button[aria-label="Limits for DEPLOY_TOKEN"]').click();
+        await tab.waitForSelector('[data-secret-limits]', { timeout: 15_000 });
+        expect(await tab.locator('[data-secret-limits]').textContent()).toContain('can still send the value anywhere');
+        expect(await tab.locator('[data-secret-limits-suggestion]').textContent()).toContain('api.github.com');
+        expect(await overflow()).toBeLessThanOrEqual(0);
+        const box = await tab.locator('[role="dialog"]').boundingBox();
+        expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+        expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-box.png`) });
+        const misses = await roundSafeMisses(tab);
+        expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+      } finally {
+        await context.close();
+      }
     });
+  });

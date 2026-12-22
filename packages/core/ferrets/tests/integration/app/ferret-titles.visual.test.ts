@@ -19,7 +19,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import { type TitlesDaemon, titlesDaemon } from './fixtures/ferret-titles-daemon.ts';
 
 setDefaultTimeout(30_000);
@@ -77,12 +77,14 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 
 const open = async (variant: (typeof VARIANTS)[number], query: string, ready: string) => {
   const context = await browser.newContext({

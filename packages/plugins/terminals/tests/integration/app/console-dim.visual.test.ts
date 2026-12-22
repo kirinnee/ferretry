@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -64,12 +64,14 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const GRID = [
   { name: '390-light', w: 358, h: 360, scheme: 'light', scale: 2 },
   { name: '390-dark', w: 358, h: 360, scheme: 'dark', scale: 2 },
   { name: '1280-light', w: 640, h: 360, scheme: 'light', scale: 1 },
   { name: '1280-dark', w: 640, h: 360, scheme: 'dark', scale: 1 },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(GRID.map(row => ({ ...row, width: row.w })));
 
 interface Reading {
   readonly dimmed: readonly string[];
@@ -106,7 +108,7 @@ describe('the Console over a pane holding a dim suggested prompt', () => {
             `${server?.url.origin}/?theme=studio-${variant.scheme}&w=${variant.w}&h=${variant.h}&dim=${mode}`,
           );
           await tab.waitForFunction(() => '__console' in window);
-          await tab.waitForTimeout(600);
+          await settled(tab);
           const reading = await tab.evaluate((): Reading => {
             const pre = document.querySelector('[data-testid="terminal-snapshot-scroller"] pre') as HTMLElement;
             const dimmed = [...pre.querySelectorAll<HTMLElement>('[data-terminal-dim]')];

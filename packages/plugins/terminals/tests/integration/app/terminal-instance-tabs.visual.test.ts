@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -71,6 +71,8 @@ const VIEWS = [
   { name: '1280', width: 1_280, phone: false },
 ] as const;
 const SCHEMES = ['light', 'dark'] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CELLS = cells(VIEWS.flatMap(view => SCHEMES.map(scheme => ({ ...view, scheme }))));
 
 interface Tab {
   readonly key: string;
@@ -81,68 +83,66 @@ interface Tab {
 }
 
 describe('terminal and job instance tabs on the real tab row', () => {
-  for (const view of VIEWS)
-    for (const scheme of SCHEMES)
-      it(`${view.name} ${scheme}: one tab per terminal and per job, with opener, in-use dot and ended badge`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: view.width, height: 700 },
-          colorScheme: scheme,
-          deviceScaleFactor: 1,
-          hasTouch: view.phone,
-          isMobile: view.phone,
-        });
-        const tab = await context.newPage();
-        tab.setDefaultTimeout(8_000);
-        const problems: string[] = [];
-        tab.on('pageerror', error => problems.push(error.message));
-        try {
-          await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}`);
-          await tab.waitForFunction(() => '__tabs' in window);
-          await tab.waitForTimeout(500);
-          const tabs = await tab.evaluate((): Tab[] =>
-            [...document.querySelectorAll<HTMLElement>('[data-phone-chip]')].map(chip => ({
-              key: chip.dataset.phoneChip ?? '',
-              title: chip.title,
-              inUse: chip.querySelector('[data-tab-status="working"]') !== null,
-              ended: chip.querySelector('[data-tab-status="ended"]') !== null,
-              visible: chip.getBoundingClientRect().width > 0,
-            })),
-          );
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `instance-tabs-${view.name}-${scheme}.png`) });
-          const named = (label: string): Tab => {
-            const found = tabs.find(item => item.title.startsWith(`${label} · `) || item.title === label);
-            if (found === undefined) throw new Error(`no tab named ${label}: ${JSON.stringify(tabs)}`);
-            return found;
-          };
-          expect(tabs.map(item => item.key).sort(), 'one tab per terminal and one per opened job').toEqual([
-            'terminals.processes:aaaaaaaaaaa1',
-            'terminals.processes:bbbbbbbbbbb2',
-            'terminals.terminals:aaaa1111',
-            'terminals.terminals:bbbb2222',
-          ]);
-          expect(
-            tabs.every(item => item.visible),
-            'every tab is drawn',
-          ).toBe(true);
-
-          const shell = named('dev shell');
-          expect(shell.title, 'a ferret’s shell names the ferret typing into it').toContain('Opened by Kit');
-          expect(shell.inUse, 'and shows the in-use dot').toBe(true);
-          const bash = named('bash');
-          expect(bash.title, 'a person’s shell says it was opened by you').toContain('Opened by You');
-          expect(bash.inUse, 'a shell nobody is using has no dot').toBe(false);
-
-          const running = named('dev-server');
-          expect(running.title, 'a job a ferret started').toContain('Opened by A ferret');
-          expect(running.inUse, 'is in use').toBe(true);
-          expect(running.ended).toBe(false);
-          const old = named('old-build');
-          expect(old.ended, 'an exited job says ended').toBe(true);
-          expect(old.inUse, 'and is not in use').toBe(false);
-          expect(problems, 'the page raised nothing').toEqual([]);
-        } finally {
-          await context.close();
-        }
+  for (const { scheme, ...view } of CELLS)
+    it(`${view.name} ${scheme}: one tab per terminal and per job, with opener, in-use dot and ended badge`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: view.width, height: 700 },
+        colorScheme: scheme,
+        deviceScaleFactor: 1,
+        hasTouch: view.phone,
+        isMobile: view.phone,
       });
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(8_000);
+      const problems: string[] = [];
+      tab.on('pageerror', error => problems.push(error.message));
+      try {
+        await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}`);
+        await tab.waitForFunction(() => '__tabs' in window);
+        await settled(tab);
+        const tabs = await tab.evaluate((): Tab[] =>
+          [...document.querySelectorAll<HTMLElement>('[data-phone-chip]')].map(chip => ({
+            key: chip.dataset.phoneChip ?? '',
+            title: chip.title,
+            inUse: chip.querySelector('[data-tab-status="working"]') !== null,
+            ended: chip.querySelector('[data-tab-status="ended"]') !== null,
+            visible: chip.getBoundingClientRect().width > 0,
+          })),
+        );
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `instance-tabs-${view.name}-${scheme}.png`) });
+        const named = (label: string): Tab => {
+          const found = tabs.find(item => item.title.startsWith(`${label} · `) || item.title === label);
+          if (found === undefined) throw new Error(`no tab named ${label}: ${JSON.stringify(tabs)}`);
+          return found;
+        };
+        expect(tabs.map(item => item.key).sort(), 'one tab per terminal and one per opened job').toEqual([
+          'terminals.processes:aaaaaaaaaaa1',
+          'terminals.processes:bbbbbbbbbbb2',
+          'terminals.terminals:aaaa1111',
+          'terminals.terminals:bbbb2222',
+        ]);
+        expect(
+          tabs.every(item => item.visible),
+          'every tab is drawn',
+        ).toBe(true);
+
+        const shell = named('dev shell');
+        expect(shell.title, 'a ferret’s shell names the ferret typing into it').toContain('Opened by Kit');
+        expect(shell.inUse, 'and shows the in-use dot').toBe(true);
+        const bash = named('bash');
+        expect(bash.title, 'a person’s shell says it was opened by you').toContain('Opened by You');
+        expect(bash.inUse, 'a shell nobody is using has no dot').toBe(false);
+
+        const running = named('dev-server');
+        expect(running.title, 'a job a ferret started').toContain('Opened by A ferret');
+        expect(running.inUse, 'is in use').toBe(true);
+        expect(running.ended).toBe(false);
+        const old = named('old-build');
+        expect(old.ended, 'an exited job says ended').toBe(true);
+        expect(old.inUse, 'and is not in use').toBe(false);
+        expect(problems, 'the page raised nothing').toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 });

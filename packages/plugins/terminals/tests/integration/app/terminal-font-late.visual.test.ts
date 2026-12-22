@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page, Route } from 'playwright-core';
 import { chromium } from 'playwright-core';
-import { sceneBuilder } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(90_000);
 
@@ -138,14 +138,14 @@ const keep = async (page: Page, name: string, shape: Shape): Promise<void> => {
 };
 
 describe('a terminal font that arrives late', () => {
-  it('ends at the cell size and column count of a normal load, and tells the stream', async () => {
+  it.concurrent('ends at the cell size and column count of a normal load, and tells the stream', async () => {
     const normal = await open('allow');
     let reference: Shape;
     try {
       await normal.page.waitForFunction(
         () => [...document.fonts].filter(f => f.family.includes('Terminal') && f.status === 'loaded').length === 2,
       );
-      await normal.page.waitForTimeout(400);
+      await settled(normal.page);
       reference = await shapeOf(normal.page);
       await keep(normal.page, 'normal-load', reference);
     } finally {
@@ -170,14 +170,14 @@ describe('a terminal font that arrives late', () => {
       await late.page.waitForFunction(
         () => [...document.fonts].filter(f => f.family.includes('Terminal') && f.status === 'loaded').length === 2,
       );
-      await late.page.waitForTimeout(600);
-      const settled = await shapeOf(late.page);
-      await keep(late.page, 'late-after-release', settled);
+      await settled(late.page);
+      const landed = await shapeOf(late.page);
+      await keep(late.page, 'late-after-release', landed);
 
-      expect(settled.cell, 'cell size after the face lands').toEqual(reference.cell);
-      expect(settled.cols, 'columns after the face lands').toBe(reference.cols);
-      expect(settled.rows, 'rows after the face lands').toBe(reference.rows);
-      expect(settled.resizes.at(-1), 'the stream is told the new size').toBe(
+      expect(landed.cell, 'cell size after the face lands').toEqual(reference.cell);
+      expect(landed.cols, 'columns after the face lands').toBe(reference.cols);
+      expect(landed.rows, 'rows after the face lands').toBe(reference.rows);
+      expect(landed.resizes.at(-1), 'the stream is told the new size').toBe(
         JSON.stringify({ type: 'resize', cols: reference.cols, rows: reference.rows }),
       );
     } finally {
@@ -185,7 +185,7 @@ describe('a terminal font that arrives late', () => {
     }
   });
 
-  it('stays readable when the face request is refused', async () => {
+  it.concurrent('stays readable when the face request is refused', async () => {
     const refused = await open('abort');
     try {
       const shape = await shapeOf(refused.page);

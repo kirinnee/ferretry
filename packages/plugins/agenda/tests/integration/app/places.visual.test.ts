@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, readFile, rm as removeTree } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 const packageRoot = import.meta.dir;
@@ -54,6 +54,10 @@ const SIZES = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CELLS = cells(
+  SIZES.flatMap(size => THEMES.map(theme => ({ ...size, theme, scheme: theme === 'studio-dark' ? 'dark' : 'light' }))),
+);
 const SCENES = [
   { query: 'place=requests', body: 'requests', rows: 2 },
   { query: 'place=inbox', body: 'inbox', rows: 2 },
@@ -63,67 +67,9 @@ const SCENES = [
 ] as const;
 
 describe('the four places', () => {
-  for (const size of SIZES)
-    for (const theme of THEMES)
-      for (const scene of SCENES)
-        it(`${scene.query} fits ${size.name} px in ${theme}`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: size.width, height: size.height },
-            deviceScaleFactor: size.phone ? 2 : 1,
-            hasTouch: size.phone,
-            isMobile: size.phone,
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const page = await context.newPage();
-          try {
-            await page.goto(`${origin}/?theme=${theme}&${scene.query}`);
-            await page.waitForSelector(`[data-place-body="${scene.body}"]`);
-            await page.waitForFunction(
-              expected =>
-                expected === 0
-                  ? document.querySelector('[data-asks-empty]') !== null
-                  : document.querySelectorAll('.fy-ask-row').length >= expected,
-              scene.rows,
-            );
-            const read = await page.evaluate(() => {
-              const targets = [...document.querySelectorAll('button')].map(node => {
-                const box = node.getBoundingClientRect();
-                return { text: node.textContent ?? '', height: box.height, left: box.left, right: box.right };
-              });
-              return {
-                targets,
-                scrollWidth: document.documentElement.scrollWidth,
-                innerWidth: window.innerWidth,
-                background: getComputedStyle(document.body).backgroundColor,
-                tabs: [...document.querySelectorAll('[data-places-nav] button')].map(node => node.textContent ?? ''),
-              };
-            });
-            expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(read.innerWidth);
-            expect(read.tabs.map(tab => tab.replace(/^\d+|\d+$/gu, ''))).toEqual([
-              'Requests',
-              'Inbox',
-              'Topics',
-              'Log',
-            ]);
-            for (const target of read.targets) {
-              expect(target.left, `"${target.text}" starts on the screen`).toBeGreaterThanOrEqual(0);
-              expect(target.right, `"${target.text}" stays inside the screen`).toBeLessThanOrEqual(read.innerWidth);
-              // The in-row answer and the topic chip are small controls inside a 44 px row; the tabs and rows are the touch targets.
-              if (size.phone && !/^(Approve|Got it|Use default|Done)$/u.test(target.text) && target.height > 0)
-                expect(target.height, `"${target.text}" is a touch target`).toBeGreaterThanOrEqual(24);
-            }
-            expect(read.background).not.toBe('rgba(0, 0, 0, 0)');
-          } finally {
-            await context.close();
-          }
-        }, 60_000);
-
-  for (const size of SIZES)
-    for (const theme of THEMES)
-      it(`an agenda row answers on its face, refuses a changed round, and a cut read says n+ at ${size.name} px in ${theme}`, async () => {
+  for (const { theme, ...size } of CELLS)
+    for (const scene of SCENES)
+      it.concurrent(`${scene.query} fits ${size.name} px in ${theme}`, async () => {
         const context = await browser.newContext({
           viewport: { width: size.width, height: size.height },
           deviceScaleFactor: size.phone ? 2 : 1,
@@ -136,35 +82,86 @@ describe('the four places', () => {
         );
         const page = await context.newPage();
         try {
-          await page.goto(`${origin}/?theme=${theme}&place=inbox&cut=1&stale=1`);
-          await page.waitForSelector('[data-ask="A6"] [data-row-answer]');
-          await page.waitForSelector('[data-ask="A7"] [data-row-answer]');
-          const labels = await page.evaluate(() => ({
-            a6: document.querySelector('[data-ask="A6"] [data-row-answer]')?.textContent,
-            a7: document.querySelector('[data-ask="A7"] [data-row-answer]')?.textContent,
-            count: document.querySelector('[data-place="inbox"] [data-place-count]')?.textContent,
-          }));
-          expect(labels.a6).toBe('Got it');
-          expect(labels.a7).toBe('Use default');
-          expect(labels.count, 'a cut read never shows an exact-looking number').toMatch(/^\d+\+$/u);
-          const shots = process.env.FY_RENDER_SHOTS;
-          if (shots !== undefined) await page.screenshot({ path: join(shots, `${size.name}-${theme}-row.png`) });
-          // The writer rewrote A7's round after it was drawn: the tap sends nothing and says so.
-          await page.click('[data-ask="A7"] [data-row-answer]');
-          await page.waitForSelector('[data-ask="A7"] [data-row-refused]');
-          expect(await page.textContent('[data-ask="A7"] [data-row-refused]')).toBe('This changed. Open it to answer.');
-          const read = await page.evaluate(() => ({
-            scrollWidth: document.documentElement.scrollWidth,
-            innerWidth: window.innerWidth,
-          }));
+          await page.goto(`${origin}/?theme=${theme}&${scene.query}`);
+          await page.waitForSelector(`[data-place-body="${scene.body}"]`);
+          await page.waitForFunction(
+            expected =>
+              expected === 0
+                ? document.querySelector('[data-asks-empty]') !== null
+                : document.querySelectorAll('.fy-ask-row').length >= expected,
+            scene.rows,
+          );
+          const read = await page.evaluate(() => {
+            const targets = [...document.querySelectorAll('button')].map(node => {
+              const box = node.getBoundingClientRect();
+              return { text: node.textContent ?? '', height: box.height, left: box.left, right: box.right };
+            });
+            return {
+              targets,
+              scrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth,
+              background: getComputedStyle(document.body).backgroundColor,
+              tabs: [...document.querySelectorAll('[data-places-nav] button')].map(node => node.textContent ?? ''),
+            };
+          });
           expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(read.innerWidth);
-          if (shots !== undefined) await page.screenshot({ path: join(shots, `${size.name}-${theme}-refused.png`) });
+          expect(read.tabs.map(tab => tab.replace(/^\d+|\d+$/gu, ''))).toEqual(['Requests', 'Inbox', 'Topics', 'Log']);
+          for (const target of read.targets) {
+            expect(target.left, `"${target.text}" starts on the screen`).toBeGreaterThanOrEqual(0);
+            expect(target.right, `"${target.text}" stays inside the screen`).toBeLessThanOrEqual(read.innerWidth);
+            // The in-row answer and the topic chip are small controls inside a 44 px row; the tabs and rows are the touch targets.
+            if (size.phone && !/^(Approve|Got it|Use default|Done)$/u.test(target.text) && target.height > 0)
+              expect(target.height, `"${target.text}" is a touch target`).toBeGreaterThanOrEqual(24);
+          }
+          expect(read.background).not.toBe('rgba(0, 0, 0, 0)');
         } finally {
           await context.close();
         }
       }, 60_000);
 
-  it('draws a light and a dark page in different colours', async () => {
+  for (const { theme, ...size } of CELLS)
+    it.concurrent(`an agenda row answers on its face, refuses a changed round, and a cut read says n+ at ${size.name} px in ${theme}`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: size.width, height: size.height },
+        deviceScaleFactor: size.phone ? 2 : 1,
+        hasTouch: size.phone,
+        isMobile: size.phone,
+      });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      try {
+        await page.goto(`${origin}/?theme=${theme}&place=inbox&cut=1&stale=1`);
+        await page.waitForSelector('[data-ask="A6"] [data-row-answer]');
+        await page.waitForSelector('[data-ask="A7"] [data-row-answer]');
+        const labels = await page.evaluate(() => ({
+          a6: document.querySelector('[data-ask="A6"] [data-row-answer]')?.textContent,
+          a7: document.querySelector('[data-ask="A7"] [data-row-answer]')?.textContent,
+          count: document.querySelector('[data-place="inbox"] [data-place-count]')?.textContent,
+        }));
+        expect(labels.a6).toBe('Got it');
+        expect(labels.a7).toBe('Use default');
+        expect(labels.count, 'a cut read never shows an exact-looking number').toMatch(/^\d+\+$/u);
+        const shots = process.env.FY_RENDER_SHOTS;
+        if (shots !== undefined) await page.screenshot({ path: join(shots, `${size.name}-${theme}-row.png`) });
+        // The writer rewrote A7's round after it was drawn: the tap sends nothing and says so.
+        await page.click('[data-ask="A7"] [data-row-answer]');
+        await page.waitForSelector('[data-ask="A7"] [data-row-refused]');
+        expect(await page.textContent('[data-ask="A7"] [data-row-refused]')).toBe('This changed. Open it to answer.');
+        const read = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        }));
+        expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(read.innerWidth);
+        if (shots !== undefined) await page.screenshot({ path: join(shots, `${size.name}-${theme}-refused.png`) });
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
+
+  it.concurrent('draws a light and a dark page in different colours', async () => {
     const colours: string[] = [];
     for (const theme of THEMES) {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });

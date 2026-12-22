@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -57,12 +57,14 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 type Variant = (typeof VARIANTS)[number];
 
 const FOLDER = '#fy-new-ferret-folder';
@@ -100,7 +102,7 @@ const withTab = async (variant: Variant, query: string, run: (tab: Page) => Prom
     await tab.goto(`${origin}/?theme=studio-${variant.scheme}${query}`);
     await tab.waitForSelector(FOLDER);
     // The Folder box's own read of the (empty) ferret list settles into its empty copy.
-    await tab.waitForTimeout(300);
+    await settled(tab);
     await run(tab);
   } finally {
     await context.close();
@@ -117,7 +119,7 @@ const create = async (tab: Page): Promise<void> => {
 
 describe('New ferret with projects and no ferret history', () => {
   for (const variant of VARIANTS)
-    it(`${variant.name}: the page draws the where-it-works panel in the Folder's place, picking fills it, and the start is exact`, () =>
+    it.concurrent(`${variant.name}: the page draws the where-it-works panel in the Folder's place, picking fills it, and the start is exact`, () =>
       withTab(variant, '', async tab => {
         const geometry = await tab.evaluate(
           ([folder, rows]) => ({
@@ -157,7 +159,7 @@ describe('New ferret with projects and no ferret history', () => {
       }));
 
   for (const variant of VARIANTS)
-    it(`${variant.name}: ?folder= is in the box on the first render and a start sends it exactly`, () =>
+    it.concurrent(`${variant.name}: ?folder= is in the box on the first render and a start sends it exactly`, () =>
       withTab(variant, '&folder=%2Ffake%2Fp1', async tab => {
         const first = await tab.evaluate(() => (window as unknown as { __firstFolder?: string }).__firstFolder);
         console.info(`[s8-ferrets] ${variant.name}: first-render folder ${JSON.stringify(first)}`);
@@ -175,7 +177,7 @@ describe('New ferret with projects and no ferret history', () => {
 });
 
 describe('a folder with a trailing space', () => {
-  it('is carried verbatim from ?folder= into the start', async () => {
+  it.concurrent('is carried verbatim from ?folder= into the start', async () => {
     await withTab(VARIANTS[0], '&folder=%2Ffake%2Fp2%20', async tab => {
       expect(await tab.locator(FOLDER).inputValue()).toBe('/fake/p2 ');
       await create(tab);

@@ -10,7 +10,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -63,6 +69,10 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** Width x scheme: the default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ ...viewport, scheme }))),
+);
 
 const VIEWS = [
   {
@@ -106,94 +116,90 @@ const open = async (viewport: (typeof VIEWPORTS)[number], scheme: 'light' | 'dar
 };
 
 describe('Settings › Plugins', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      for (const { view, words } of VIEWS)
-        it(`draws ${view} whole, with its words and no sideways scroll (${viewport.name}, ${scheme})`, async () => {
-          const { tab, close } = await open(viewport, scheme, view);
-          try {
-            const text = await tab.evaluate(() => document.body.innerText);
-            for (const word of words)
-              expect(text.toLowerCase(), `${view} says "${word}"`).toContain(word.toLowerCase());
-            const overflow = await tab.evaluate(
-              () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  for (const { scheme, ...viewport } of CELLS)
+    for (const { view, words } of VIEWS)
+      it.concurrent(`draws ${view} whole, with its words and no sideways scroll (${viewport.name}, ${scheme})`, async () => {
+        const { tab, close } = await open(viewport, scheme, view);
+        try {
+          const text = await tab.evaluate(() => document.body.innerText);
+          for (const word of words) expect(text.toLowerCase(), `${view} says "${word}"`).toContain(word.toLowerCase());
+          const overflow = await tab.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
+          if (view === 'list' || view === 'restart') {
+            // Every switch is named by its plugin's title, is a 44px target, and the core rows have none.
+            const switches = await tab.evaluate(() =>
+              [...document.querySelectorAll<HTMLElement>('[role="switch"]')].map(button => {
+                const box = button.getBoundingClientRect();
+                const label = document.getElementById(button.getAttribute('aria-labelledby') ?? '')?.textContent ?? '';
+                const row = button.closest('[data-setting-row]')?.getBoundingClientRect();
+                return {
+                  label,
+                  // How far the switch ends from the right edge of its row: the same column on every row.
+                  gap: row === undefined ? Number.NaN : row.right - box.right,
+                  width: box.width,
+                  height: box.height,
+                  inside: box.left >= 0 && box.right <= window.innerWidth,
+                };
+              }),
             );
-            expect(overflow, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
-            if (view === 'list' || view === 'restart') {
-              // Every switch is named by its plugin's title, is a 44px target, and the core rows have none.
-              const switches = await tab.evaluate(() =>
-                [...document.querySelectorAll<HTMLElement>('[role="switch"]')].map(button => {
-                  const box = button.getBoundingClientRect();
-                  const label =
-                    document.getElementById(button.getAttribute('aria-labelledby') ?? '')?.textContent ?? '';
-                  const row = button.closest('[data-setting-row]')?.getBoundingClientRect();
-                  return {
-                    label,
-                    // How far the switch ends from the right edge of its row: the same column on every row.
-                    gap: row === undefined ? Number.NaN : row.right - box.right,
-                    width: box.width,
-                    height: box.height,
-                    inside: box.left >= 0 && box.right <= window.innerWidth,
-                  };
-                }),
-              );
-              expect(switches.map(entry => entry.label)).toEqual([
-                'Live replies',
-                'Speaker',
-                'Updates',
-                'Voice',
-                'Warden',
-              ]);
-              // Pinned to the row's right end, beside the (i) slot: one column down the list, not floating mid-row.
-              const gaps = switches.map(entry => Math.round(entry.gap));
-              expect(new Set(gaps).size, `the switches end in one column (${gaps.join(', ')})`).toBe(1);
-              expect(gaps[0] ?? 0, 'the switch is at the row end').toBeLessThanOrEqual(64);
-              for (const entry of switches) {
-                expect(entry.width).toBeGreaterThanOrEqual(44);
-                expect(entry.height).toBeGreaterThanOrEqual(44);
-                expect(entry.inside, `${entry.label}'s switch is inside the window`).toBe(true);
-              }
-              const always = await tab.evaluate(() =>
-                [...document.querySelectorAll<HTMLElement>('[data-plugin-always-on]')].map(
-                  mark =>
-                    (mark.closest('[data-setting-row]')?.getBoundingClientRect().right ?? Number.NaN) -
-                    mark.getBoundingClientRect().right,
-                ),
-              );
-              expect(always).toHaveLength(2);
-              // "Required" ends in the switches' column (a switch's track sits a few px inside its 44px target).
-              for (const gap of always)
-                expect(
-                  Math.abs(gap - (gaps[0] ?? 0)),
-                  `"Required" is in the switch column (${gap} vs ${gaps[0]})`,
-                ).toBeLessThanOrEqual(8);
+            expect(switches.map(entry => entry.label)).toEqual([
+              'Live replies',
+              'Speaker',
+              'Updates',
+              'Voice',
+              'Warden',
+            ]);
+            // Pinned to the row's right end, beside the (i) slot: one column down the list, not floating mid-row.
+            const gaps = switches.map(entry => Math.round(entry.gap));
+            expect(new Set(gaps).size, `the switches end in one column (${gaps.join(', ')})`).toBe(1);
+            expect(gaps[0] ?? 0, 'the switch is at the row end').toBeLessThanOrEqual(64);
+            for (const entry of switches) {
+              expect(entry.width).toBeGreaterThanOrEqual(44);
+              expect(entry.height).toBeGreaterThanOrEqual(44);
+              expect(entry.inside, `${entry.label}'s switch is inside the window`).toBe(true);
             }
-            if (view === 'restart') {
-              // The list is long: the banner stays in view while the person scrolls to the row they changed.
-              const position = await tab.evaluate(
-                () => getComputedStyle(document.querySelector('[data-plugins-banner]') as Element).position,
-              );
-              expect(position).toBe('sticky');
-              const button = await tab.evaluate(() => {
-                const box = [...document.querySelectorAll('button')]
-                  .find(candidate => candidate.textContent?.trim() === 'Restart now')
-                  ?.getBoundingClientRect();
-                return box === undefined ? undefined : { height: box.height, inside: box.right <= window.innerWidth };
-              });
-              expect(button?.height ?? 0).toBeGreaterThanOrEqual(44);
-              expect(button?.inside).toBe(true);
-            }
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${view}.png`) });
-          } finally {
-            await close();
+            const always = await tab.evaluate(() =>
+              [...document.querySelectorAll<HTMLElement>('[data-plugin-always-on]')].map(
+                mark =>
+                  (mark.closest('[data-setting-row]')?.getBoundingClientRect().right ?? Number.NaN) -
+                  mark.getBoundingClientRect().right,
+              ),
+            );
+            expect(always).toHaveLength(2);
+            // "Required" ends in the switches' column (a switch's track sits a few px inside its 44px target).
+            for (const gap of always)
+              expect(
+                Math.abs(gap - (gaps[0] ?? 0)),
+                `"Required" is in the switch column (${gap} vs ${gaps[0]})`,
+              ).toBeLessThanOrEqual(8);
           }
-        });
+          if (view === 'restart') {
+            // The list is long: the banner stays in view while the person scrolls to the row they changed.
+            const position = await tab.evaluate(
+              () => getComputedStyle(document.querySelector('[data-plugins-banner]') as Element).position,
+            );
+            expect(position).toBe('sticky');
+            const button = await tab.evaluate(() => {
+              const box = [...document.querySelectorAll('button')]
+                .find(candidate => candidate.textContent?.trim() === 'Restart now')
+                ?.getBoundingClientRect();
+              return box === undefined ? undefined : { height: box.height, inside: box.right <= window.innerWidth };
+            });
+            expect(button?.height ?? 0).toBeGreaterThanOrEqual(44);
+            expect(button?.inside).toBe(true);
+          }
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${view}.png`) });
+        } finally {
+          await close();
+        }
+      });
 
   // The roundest looks, on a phone: nothing leaves the inner rounded rectangle of the banner or the confirm box.
   for (const theme of ['genz-light', 'neumorphism-light'])
     for (const { view } of VIEWS)
-      it(`keeps ${view} inside its rounded boxes (${theme}, 390)`, async () => {
+      it.concurrent(`keeps ${view} inside its rounded boxes (${theme}, 390)`, async () => {
         const { tab, close } = await open(VIEWPORTS[1], 'light', view, theme);
         try {
           const misses = await roundSafeMisses(tab);

@@ -8,7 +8,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -63,49 +69,52 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** Width x scheme: the default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ ...viewport, scheme }))),
+);
 
-for (const viewport of VIEWPORTS)
-  for (const scheme of ['light', 'dark'] as const)
-    describe(`code card: ${viewport.name} ${scheme}`, () => {
-      it('is the number pad under one line, with Paste and a folded Show page', async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          reducedMotion: 'reduce',
-        });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio`);
-          await tab.waitForSelector('[data-scene-ready] [data-input-code-line]', { timeout: 15_000 });
-          await tab.evaluate(async () => await document.fonts.ready);
-          expect(await tab.locator('[data-input-code-line]').textContent()).toBe('example.test · GitHub work · deploy');
-          expect(await tab.locator('[data-input-expiry]').textContent()).toBe('4m 12s left');
-          expect(await tab.locator('[data-input-value]').getAttribute('inputmode')).toBe('numeric');
-          expect(await tab.locator('[data-input-paste-code]').isVisible()).toBe(true);
-          expect(await tab.locator('[data-input-show-page] button').textContent()).toBe('Show page');
-          expect(await tab.locator('[data-input-shot]').count()).toBe(0);
-          for (const selector of ['[data-input-value]', '[data-input-paste-code]', '[data-input-send]']) {
-            const box = await tab.locator(selector).boundingBox();
-            // A finger needs 44 px; a mouse gets the design's smaller control.
-            expect(box?.height ?? 0, selector).toBeGreaterThanOrEqual(viewport.phone ? 44 : 30);
-            expect((box?.x ?? 0) + (box?.width ?? 0), selector).toBeLessThanOrEqual(viewport.width);
-          }
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-          ).toBeLessThanOrEqual(0);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
-          const misses = await roundSafeMisses(tab);
-          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-        } finally {
-          await context.close();
-        }
+for (const { scheme, ...viewport } of CELLS)
+  describe(`code card: ${viewport.name} ${scheme}`, () => {
+    it.concurrent('is the number pad under one line, with Paste and a folded Show page', async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        reducedMotion: 'reduce',
       });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio`);
+        await tab.waitForSelector('[data-scene-ready] [data-input-code-line]', { timeout: 15_000 });
+        await tab.evaluate(async () => await document.fonts.ready);
+        expect(await tab.locator('[data-input-code-line]').textContent()).toBe('example.test · GitHub work · deploy');
+        expect(await tab.locator('[data-input-expiry]').textContent()).toBe('4m 12s left');
+        expect(await tab.locator('[data-input-value]').getAttribute('inputmode')).toBe('numeric');
+        expect(await tab.locator('[data-input-paste-code]').isVisible()).toBe(true);
+        expect(await tab.locator('[data-input-show-page] button').textContent()).toBe('Show page');
+        expect(await tab.locator('[data-input-shot]').count()).toBe(0);
+        for (const selector of ['[data-input-value]', '[data-input-paste-code]', '[data-input-send]']) {
+          const box = await tab.locator(selector).boundingBox();
+          // A finger needs 44 px; a mouse gets the design's smaller control.
+          expect(box?.height ?? 0, selector).toBeGreaterThanOrEqual(viewport.phone ? 44 : 30);
+          expect((box?.x ?? 0) + (box?.width ?? 0), selector).toBeLessThanOrEqual(viewport.width);
+        }
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        ).toBeLessThanOrEqual(0);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
+        const misses = await roundSafeMisses(tab);
+        expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+      } finally {
+        await context.close();
+      }
     });
+  });

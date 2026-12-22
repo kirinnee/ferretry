@@ -9,7 +9,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -88,47 +94,51 @@ const VARIANTS = [
   },
 ] as const;
 
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ ...viewport, scheme }))),
+);
+
 for (const variant of VARIANTS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`paste card into a project: ${variant.name} ${viewport.name} ${scheme}`, () => {
-        it('names the secret and its scope, scrolls nowhere and keeps every part inside its rounded box', async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            colorScheme: scheme,
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-            reducedMotion: 'reduce',
-          });
-          try {
-            const origin = server?.url.origin ?? '';
-            await context.route('**/*', async route =>
-              new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-            );
-            const tab = await context.newPage();
-            await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio${variant.query}`);
-            await tab.waitForSelector('[data-scene-ready] [data-input-paste-to]', { timeout: 15_000 });
-            await tab.evaluate(async () => await document.fonts.ready);
-            expect((await tab.locator('[data-input-paste-to]').textContent())?.trim()).toBe(variant.into);
-            expect((await tab.locator('[data-input-allow]').textContent())?.trim()).toBe(variant.allow);
-            // The owner can change the name and the scope here; both are drawn, and the limit row says what the secret may reach.
-            expect(await tab.locator('[data-input-place-name]').inputValue()).toBe('OPENAI_API_KEY');
-            expect(await tab.locator('[data-input-place-scope] [role="radio"]').count()).toBe(3);
-            expect((await tab.locator('[data-input-paste-limit]').textContent())?.trim()).toBe(variant.limit);
-            expect(await tab.locator('[data-input-paste-from]').textContent()).toContain('platform.openai.com');
-            expect(
-              await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-            ).toBeLessThanOrEqual(0);
-            if (shotsDir !== '')
-              await tab.screenshot({
-                path: join(shotsDir, `${variant.name}-${viewport.name}-${scheme}.png`),
-                fullPage: true,
-              });
-            const misses = await roundSafeMisses(tab);
-            expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-          } finally {
-            await context.close();
-          }
+  for (const { scheme, ...viewport } of CELLS)
+    describe(`paste card into a project: ${variant.name} ${viewport.name} ${scheme}`, () => {
+      it.concurrent('names the secret and its scope, scrolls nowhere and keeps every part inside its rounded box', async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          colorScheme: scheme,
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          reducedMotion: 'reduce',
         });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const tab = await context.newPage();
+          await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio${variant.query}`);
+          await tab.waitForSelector('[data-scene-ready] [data-input-paste-to]', { timeout: 15_000 });
+          await tab.evaluate(async () => await document.fonts.ready);
+          expect((await tab.locator('[data-input-paste-to]').textContent())?.trim()).toBe(variant.into);
+          expect((await tab.locator('[data-input-allow]').textContent())?.trim()).toBe(variant.allow);
+          // The owner can change the name and the scope here; both are drawn, and the limit row says what the secret may reach.
+          expect(await tab.locator('[data-input-place-name]').inputValue()).toBe('OPENAI_API_KEY');
+          expect(await tab.locator('[data-input-place-scope] [role="radio"]').count()).toBe(3);
+          expect((await tab.locator('[data-input-paste-limit]').textContent())?.trim()).toBe(variant.limit);
+          expect(await tab.locator('[data-input-paste-from]').textContent()).toContain('platform.openai.com');
+          expect(
+            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          ).toBeLessThanOrEqual(0);
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: join(shotsDir, `${variant.name}-${viewport.name}-${scheme}.png`),
+              fullPage: true,
+            });
+          const misses = await roundSafeMisses(tab);
+          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+        } finally {
+          await context.close();
+        }
       });
+    });

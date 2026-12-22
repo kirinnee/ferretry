@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -63,11 +63,13 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 
 const open = async (variant: (typeof VARIANTS)[number], query: string) => {
   const context = await browser.newContext({
@@ -92,7 +94,7 @@ const shotOf = async (tab: Page, variant: (typeof VARIANTS)[number], name: strin
 
 describe('the drawer list on a machine of agent-born ferrets', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: a device that never chose a kind opens on All, with the live ferrets in their projects`, async () => {
+    it.concurrent(`${variant.name}: a device that never chose a kind opens on All, with the live ferrets in their projects`, async () => {
       const { tab, close } = await open(variant, '');
       try {
         await shotOf(tab, variant, 'new-device');
@@ -120,7 +122,7 @@ describe('the drawer list on a machine of agent-born ferrets', () => {
   }
 
   for (const variant of VARIANTS) {
-    it(`${variant.name}: a device that chose Mine and has none gets "Show all", one tap away`, async () => {
+    it.concurrent(`${variant.name}: a device that chose Mine and has none gets "Show all", one tap away`, async () => {
       const { tab, close } = await open(variant, '&chosen=mine');
       try {
         await shotOf(tab, variant, 'chose-mine');

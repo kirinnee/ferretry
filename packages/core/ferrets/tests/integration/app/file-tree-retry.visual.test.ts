@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -56,16 +56,18 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const CASES = [
+const CASES_GRID = [
   { name: '390', width: 390, height: 844, scheme: 'dark', scale: 2 },
   { name: '768', width: 768, height: 900, scheme: 'dark', scale: 1 },
   { name: '1280', width: 1_280, height: 800, scheme: 'dark', scale: 1 },
   { name: '1280', width: 1_280, height: 800, scheme: 'light', scale: 1 },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CASES = cells(CASES_GRID);
 
 describe('the Files tree when a folder cannot be listed', () => {
   for (const { name, width, height, scheme, scale } of CASES)
-    it(`Retry on the folder lists it as the person's press and the files appear (${name}, ${scheme})`, async () => {
+    it.concurrent(`Retry on the folder lists it as the person's press and the files appear (${name}, ${scheme})`, async () => {
       const context = await browser.newContext({
         viewport: { width, height },
         colorScheme: scheme,

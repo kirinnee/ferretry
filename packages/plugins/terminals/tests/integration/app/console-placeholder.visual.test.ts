@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { ALL_PALETTE_IDS, COLOUR_TOOLS, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { ALL_PALETTE_IDS, COLOUR_TOOLS, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 /** The shipped styles (`packages/app/src/styles/style/*.css`): a plugin's tests do not import the Layouts contract. */
 const STYLE_IDS = [
   'antiposh',
@@ -139,7 +139,7 @@ describe('the Console field placeholder', () => {
       for (const mode of ['light', 'dark'] as const)
         for (const palette of ALL_PALETTE_IDS) {
           await tab.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), `${palette}-${mode}`);
-          await tab.waitForTimeout(60);
+          await settled(tab);
           const reading = await tab.evaluate(READ);
           if (reading.placeholder < FLOOR)
             failures.push(
@@ -188,7 +188,7 @@ describe('the Console field placeholder', () => {
       it(`keeps the shot ${name}`, async () => {
         const { tab, close } = await open(width, height, scheme, `studio-${scheme}`, phone);
         try {
-          await tab.waitForTimeout(500);
+          await settled(tab);
           await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
         } finally {
           await close();

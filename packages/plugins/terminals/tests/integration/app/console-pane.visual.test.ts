@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -98,7 +98,7 @@ describe('the Console pane over a capture that ends in blank rows', () => {
       try {
         await tab.goto(`${server?.url.origin}/?theme=studio-${variant.scheme}&w=${variant.w}&h=${variant.h}`);
         await tab.waitForFunction(() => '__console' in window);
-        await tab.waitForTimeout(600);
+        await settled(tab);
         const reading = await tab.evaluate((): Reading => {
           const scroller = document.querySelector('[data-testid="terminal-snapshot-scroller"]') as HTMLElement;
           const pre = scroller.querySelector('pre') as HTMLElement;

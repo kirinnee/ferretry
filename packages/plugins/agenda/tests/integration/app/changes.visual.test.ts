@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, readFile, rm as removeTree } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 const packageRoot = import.meta.dir;
@@ -55,10 +55,14 @@ const SIZES = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CELLS = cells(
+  SIZES.flatMap(size => THEMES.map(theme => ({ ...size, theme, scheme: theme === 'studio-dark' ? 'dark' : 'light' }))),
+);
 
 describe('What changed on a page that stays open', () => {
   for (const kind of ['topic', 'agenda'] as const)
-    it(`a ${kind} opened on its first version shows the control when it is rewritten, a premise-only rewrite included`, async () => {
+    it.concurrent(`a ${kind} opened on its first version shows the control when it is rewritten, a premise-only rewrite included`, async () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const origin = server?.url.origin ?? '';
       await context.route('**/*', async route =>
@@ -88,69 +92,68 @@ describe('What changed on a page that stays open', () => {
 });
 
 describe('What changed', () => {
-  for (const size of SIZES)
-    for (const theme of THEMES)
-      for (const kind of ['topic', 'agenda'] as const)
-        it(`a ${kind} opens its diff at ${size.name} px in ${theme}`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: size.width, height: size.height },
-            deviceScaleFactor: size.phone ? 2 : 1,
-            hasTouch: size.phone,
-            isMobile: size.phone,
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+  for (const { theme, ...size } of CELLS)
+    for (const kind of ['topic', 'agenda'] as const)
+      it.concurrent(`a ${kind} opens its diff at ${size.name} px in ${theme}`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: size.width, height: size.height },
+          deviceScaleFactor: size.phone ? 2 : 1,
+          hasTouch: size.phone,
+          isMobile: size.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const page = await context.newPage();
+        try {
+          await page.goto(`${origin}/?theme=${theme}&kind=${kind}`);
+          await page.waitForSelector('[data-what-changed] button');
+          const header = await page.evaluate(
+            () => document.querySelector('.fy-ask-page__title')?.getBoundingClientRect().top,
           );
-          const page = await context.newPage();
-          try {
-            await page.goto(`${origin}/?theme=${theme}&kind=${kind}`);
-            await page.waitForSelector('[data-what-changed] button');
-            const header = await page.evaluate(
-              () => document.querySelector('.fy-ask-page__title')?.getBoundingClientRect().top,
-            );
-            await page.focus('[data-what-changed] button');
-            await page.keyboard.press('Enter');
-            await page.waitForSelector('.fy-changes__group');
-            await page.waitForFunction(
-              () => document.querySelectorAll('.fy-changes__side [data-fy-work-prose]').length > 0,
-            );
-            const read = await page.evaluate(() => {
-              const sides = [...document.querySelectorAll<HTMLElement>('.fy-changes__side')];
-              const group = document.querySelector<HTMLElement>('.fy-changes__group');
-              return {
-                focus: document.activeElement?.textContent,
-                expanded: document.activeElement?.getAttribute('aria-expanded'),
-                title: document.querySelector('.fy-ask-page__title')?.getBoundingClientRect().top,
-                scrollWidth: document.documentElement.scrollWidth,
-                innerWidth: window.innerWidth,
-                columns: group === null ? '' : getComputedStyle(group).gridTemplateColumns.split(' ').length,
-                before: sides.find(side => side.dataset.side === 'before') !== undefined,
-                after: sides.find(side => side.dataset.side === 'after') !== undefined,
-                beforeBackground: getComputedStyle(document.querySelector('[data-side="before"]') as Element)
-                  .backgroundColor,
-                afterBackground: getComputedStyle(document.querySelector('[data-side="after"]') as Element)
-                  .backgroundColor,
-                labels: [...document.querySelectorAll('.fy-changes__label')].map(node => node.textContent),
-                overflow: sides.some(side => side.getBoundingClientRect().right > window.innerWidth),
-              };
-            });
-            expect(read.focus, 'the keyboard stays on the control').toBe('What changed');
-            expect(read.expanded).toBe('true');
-            expect(read.title, 'opening it moves nothing above it').toBe(header);
-            expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(read.innerWidth);
-            expect(read.overflow, 'no side is clipped off the screen').toBe(false);
-            expect(read.before && read.after).toBe(true);
-            expect(read.beforeBackground, 'removed and added read in different colours').not.toBe(read.afterBackground);
-            expect(read.columns, size.phone ? 'stacked on a phone' : 'side by side when wide').toBe(size.phone ? 1 : 2);
-            expect(read.labels).toEqual(
-              kind === 'topic' ? ['Premise', 'Tab: Status', 'Tab: Risks (new)'] : ['Premise', 'Where we are'],
-            );
-            const shots = process.env.FY_RENDER_SHOTS;
-            if (shots !== undefined)
-              await page.screenshot({ path: join(shots, `${size.name}-${theme}-${kind}.png`), fullPage: true });
-          } finally {
-            await context.close();
-          }
-        }, 60_000);
+          await page.focus('[data-what-changed] button');
+          await page.keyboard.press('Enter');
+          await page.waitForSelector('.fy-changes__group');
+          await page.waitForFunction(
+            () => document.querySelectorAll('.fy-changes__side [data-fy-work-prose]').length > 0,
+          );
+          const read = await page.evaluate(() => {
+            const sides = [...document.querySelectorAll<HTMLElement>('.fy-changes__side')];
+            const group = document.querySelector<HTMLElement>('.fy-changes__group');
+            return {
+              focus: document.activeElement?.textContent,
+              expanded: document.activeElement?.getAttribute('aria-expanded'),
+              title: document.querySelector('.fy-ask-page__title')?.getBoundingClientRect().top,
+              scrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth,
+              columns: group === null ? '' : getComputedStyle(group).gridTemplateColumns.split(' ').length,
+              before: sides.find(side => side.dataset.side === 'before') !== undefined,
+              after: sides.find(side => side.dataset.side === 'after') !== undefined,
+              beforeBackground: getComputedStyle(document.querySelector('[data-side="before"]') as Element)
+                .backgroundColor,
+              afterBackground: getComputedStyle(document.querySelector('[data-side="after"]') as Element)
+                .backgroundColor,
+              labels: [...document.querySelectorAll('.fy-changes__label')].map(node => node.textContent),
+              overflow: sides.some(side => side.getBoundingClientRect().right > window.innerWidth),
+            };
+          });
+          expect(read.focus, 'the keyboard stays on the control').toBe('What changed');
+          expect(read.expanded).toBe('true');
+          expect(read.title, 'opening it moves nothing above it').toBe(header);
+          expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(read.innerWidth);
+          expect(read.overflow, 'no side is clipped off the screen').toBe(false);
+          expect(read.before && read.after).toBe(true);
+          expect(read.beforeBackground, 'removed and added read in different colours').not.toBe(read.afterBackground);
+          expect(read.columns, size.phone ? 'stacked on a phone' : 'side by side when wide').toBe(size.phone ? 1 : 2);
+          expect(read.labels).toEqual(
+            kind === 'topic' ? ['Premise', 'Tab: Status', 'Tab: Risks (new)'] : ['Premise', 'Where we are'],
+          );
+          const shots = process.env.FY_RENDER_SHOTS;
+          if (shots !== undefined)
+            await page.screenshot({ path: join(shots, `${size.name}-${theme}-${kind}.png`), fullPage: true });
+        } finally {
+          await context.close();
+        }
+      }, 60_000);
 });

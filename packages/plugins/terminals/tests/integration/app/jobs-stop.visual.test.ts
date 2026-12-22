@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 const shotsDir = process.env.FY_JOBS_STOP_SHOTS_DIR ?? '';
@@ -54,52 +54,57 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-for (const [width, height] of [
-  [390, 844],
-  [1_280, 800],
-] as const)
-  for (const mode of ['light', 'dark'] as const)
-    describe(`jobs stop ${width} ${mode}`, () => {
-      it('shows a 44px Stop on each running job and asks once for the one a ferret waits on', async () => {
-        const browser = await sharedChromium();
-        const phone = width < 768;
-        const context = await browser.newContext({
-          viewport: { width, height },
-          colorScheme: mode,
-          deviceScaleFactor: phone ? 2 : 1,
-          hasTouch: phone,
-          isMobile: phone,
-          reducedMotion: 'reduce',
-        });
-        try {
-          const tab = await context.newPage();
-          await tab.goto(`${server?.url.origin}/?theme=studio-${mode}`);
-          await tab.waitForSelector('[data-job]');
-          await tab.addStyleTag({
-            content: '*,*::before,*::after{transition:none!important;animation:none!important}',
-          });
-          expect(await tab.locator('[data-job-stop]').count(), 'only the two running jobs').toBe(2);
-          const heights = await tab
-            .locator('[data-job-stop]')
-            .evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().height));
-          for (const h of heights) expect(h).toBeGreaterThanOrEqual(44);
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-          ).toBeLessThanOrEqual(0);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `jobs-${width}-${mode}.png`) });
-          await tab.click('[data-job-stop="aaaaaaaaaaa1"]');
-          await tab.waitForSelector('.fy-dialog__panel');
-          const seen = await tab.evaluate(() => ({
-            foot: [...document.querySelectorAll('.fy-dialog__foot button')].map(node => node.textContent),
-            focused: document.activeElement?.hasAttribute('data-close-ask-keep') ?? false,
-            right: (document.querySelector('.fy-dialog__panel') as HTMLElement).getBoundingClientRect().right,
-          }));
-          expect(seen.foot).toEqual(['Keep it', 'Stop']);
-          expect(seen.focused).toBe(true);
-          expect(seen.right).toBeLessThanOrEqual(width);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `jobs-ask-${width}-${mode}.png`) });
-        } finally {
-          await context.close();
-        }
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const CELLS = cells(
+  (
+    [
+      [390, 844],
+      [1_280, 800],
+    ] as const
+  ).flatMap(([width, height]) => (['light', 'dark'] as const).map(mode => ({ width, height, scheme: mode, mode }))),
+);
+for (const { width, height, mode } of CELLS)
+  describe(`jobs stop ${width} ${mode}`, () => {
+    it('shows a 44px Stop on each running job and asks once for the one a ferret waits on', async () => {
+      const browser = await sharedChromium();
+      const phone = width < 768;
+      const context = await browser.newContext({
+        viewport: { width, height },
+        colorScheme: mode,
+        deviceScaleFactor: phone ? 2 : 1,
+        hasTouch: phone,
+        isMobile: phone,
+        reducedMotion: 'reduce',
       });
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${server?.url.origin}/?theme=studio-${mode}`);
+        await tab.waitForSelector('[data-job]');
+        await tab.addStyleTag({
+          content: '*,*::before,*::after{transition:none!important;animation:none!important}',
+        });
+        expect(await tab.locator('[data-job-stop]').count(), 'only the two running jobs').toBe(2);
+        const heights = await tab
+          .locator('[data-job-stop]')
+          .evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().height));
+        for (const h of heights) expect(h).toBeGreaterThanOrEqual(44);
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        ).toBeLessThanOrEqual(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `jobs-${width}-${mode}.png`) });
+        await tab.click('[data-job-stop="aaaaaaaaaaa1"]');
+        await tab.waitForSelector('.fy-dialog__panel');
+        const seen = await tab.evaluate(() => ({
+          foot: [...document.querySelectorAll('.fy-dialog__foot button')].map(node => node.textContent),
+          focused: document.activeElement?.hasAttribute('data-close-ask-keep') ?? false,
+          right: (document.querySelector('.fy-dialog__panel') as HTMLElement).getBoundingClientRect().right,
+        }));
+        expect(seen.foot).toEqual(['Keep it', 'Stop']);
+        expect(seen.focused).toBe(true);
+        expect(seen.right).toBeLessThanOrEqual(width);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `jobs-ask-${width}-${mode}.png`) });
+      } finally {
+        await context.close();
+      }
     });
+  });

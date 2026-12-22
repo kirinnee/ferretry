@@ -9,7 +9,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -64,58 +70,61 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** Width x scheme: the default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(scheme => ({ ...viewport, scheme }))),
+);
 
-for (const viewport of VIEWPORTS)
-  for (const scheme of ['light', 'dark'] as const)
-    describe(`secrets, In every terminal: ${viewport.name} ${scheme}`, () => {
-      it('shows the switch and its warning on every secret, fits, and keeps a 44 px target', async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          reducedMotion: 'reduce',
-        });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio`);
-          await tab.waitForSelector('[data-scene-ready] [data-every-terminal]', { timeout: 15_000 });
-          await tab.evaluate(async () => await document.fonts.ready);
-          const rows = tab.locator('[data-secret]');
-          expect(await rows.count()).toBe(3);
-          for (const text of await rows.allTextContents()) {
-            expect(text).toContain('In every terminal');
-            expect(text).toContain('Every ferret can read these. They share your user.');
-          }
-          const checked = await tab
-            .locator('input[data-every-terminal]')
-            .evaluateAll(boxes =>
-              boxes.map(box => [box.getAttribute('data-every-terminal'), (box as HTMLInputElement).checked]),
-            );
-          expect(checked).toEqual([
-            ['ANTHROPIC_API_KEY', false],
-            ['GITHUB_TOKEN', true],
-            ['A_VERY_LONG_SECRET_NAME_THAT_KEEPS_GOING_FOR_A_WHILE_TOKEN', false],
-          ]);
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-          ).toBeLessThanOrEqual(0);
-          // The label is the tap target: at least 44 px tall.
-          for (const height of await tab
-            .locator('[data-secret] label')
-            .evaluateAll(labels => labels.map(label => label.getBoundingClientRect().height)))
-            expect(height).toBeGreaterThanOrEqual(44);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
-          const misses = await roundSafeMisses(tab);
-          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-        } finally {
-          await context.close();
-        }
+for (const { scheme, ...viewport } of CELLS)
+  describe(`secrets, In every terminal: ${viewport.name} ${scheme}`, () => {
+    it.concurrent('shows the switch and its warning on every secret, fits, and keeps a 44 px target', async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        reducedMotion: 'reduce',
       });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}&style=studio`);
+        await tab.waitForSelector('[data-scene-ready] [data-every-terminal]', { timeout: 15_000 });
+        await tab.evaluate(async () => await document.fonts.ready);
+        const rows = tab.locator('[data-secret]');
+        expect(await rows.count()).toBe(3);
+        for (const text of await rows.allTextContents()) {
+          expect(text).toContain('In every terminal');
+          expect(text).toContain('Every ferret can read these. They share your user.');
+        }
+        const checked = await tab
+          .locator('input[data-every-terminal]')
+          .evaluateAll(boxes =>
+            boxes.map(box => [box.getAttribute('data-every-terminal'), (box as HTMLInputElement).checked]),
+          );
+        expect(checked).toEqual([
+          ['ANTHROPIC_API_KEY', false],
+          ['GITHUB_TOKEN', true],
+          ['A_VERY_LONG_SECRET_NAME_THAT_KEEPS_GOING_FOR_A_WHILE_TOKEN', false],
+        ]);
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        ).toBeLessThanOrEqual(0);
+        // The label is the tap target: at least 44 px tall.
+        for (const height of await tab
+          .locator('[data-secret] label')
+          .evaluateAll(labels => labels.map(label => label.getBoundingClientRect().height)))
+          expect(height).toBeGreaterThanOrEqual(44);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
+        const misses = await roundSafeMisses(tab);
+        expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+      } finally {
+        await context.close();
+      }
     });
+  });

@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { COLOUR_TOOLS, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, COLOUR_TOOLS, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -57,16 +57,18 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const VARIANTS_GRID = [
   { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+// The default run samples phone-light and desktop-dark; `FY_VISUAL_GRID=full` runs every cell. Every state still runs.
+const VARIANTS = cells(VARIANTS_GRID);
 
 for (const variant of VARIANTS)
   describe(`Move page window note ${variant.name}`, () => {
-    it('shows "Context window: unknown" in the muted meta style, readable at AA, without overflowing the page', async () => {
+    it.concurrent('shows "Context window: unknown" in the muted meta style, readable at AA, without overflowing the page', async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: variant.height },
         colorScheme: variant.scheme,
@@ -117,7 +119,7 @@ for (const variant of VARIANTS)
 
 for (const variant of VARIANTS)
   describe(`Move page unknown-window refusal ${variant.name}`, () => {
-    it('says the window cannot be read, with no numbers, and does not overflow the page', async () => {
+    it.concurrent('says the window cannot be read, with no numbers, and does not overflow the page', async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: variant.height },
         colorScheme: variant.scheme,
