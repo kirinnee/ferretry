@@ -1,6 +1,6 @@
 import * as realApp from '@ferretry/app';
 import { render } from '@ferretry/app/testing';
-import { describe, expect, it, mock } from 'bun:test';
+import { afterAll, describe, expect, it, mock } from 'bun:test';
 import type { ReactNode } from 'react';
 
 /**
@@ -17,6 +17,13 @@ interface Asked {
 }
 const asked: Asked[] = [];
 let owned = true;
+
+// Every unit file shares one process: the replaced module is put back after this file, or every later file that reads the
+// app (lazy chunks of other plugins included) is handed this stand-in.
+const real = { ...realApp };
+afterAll(() => {
+  mock.module('@ferretry/app', () => real);
+});
 
 mock.module('@ferretry/app', () => ({
   ...realApp,
