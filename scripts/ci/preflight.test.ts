@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import {
   type Finder,
   gateGaps,
-  childEnv,
   keepRed,
   logIs,
   logWords,
