@@ -11,7 +11,7 @@ const whole = { scope: 'machine', subscribe: () => noop, watch: () => noop, prov
 
 describe('the reference-proof hooks Conversation offers and the shape @ferretry/app reads', () => {
   test('the name the readers use is the name Conversation declares', () => {
-    expect(CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK).toBe(referenceProofHookName('project'));
+    expect(String(CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK)).toBe(referenceProofHookName('project'));
     expect(Object.keys(CONVERSATION_REFERENCE_PROOF_HOOKS)).toEqual([referenceProofHookName('project')]);
   });
 

@@ -48,8 +48,8 @@ import { isTaskMenuLabel } from './composer-autocomplete-providers.ts';
 import {
   COMPOSER_DIRECT_ONLY_MARKS,
   type ComposerAutocompleteCandidate,
-  ComposerAutocompleteController,
-  ComposerAutocompleteKind,
+  type ComposerAutocompleteController,
+  type ComposerAutocompleteKind,
   type ComposerReferenceTierLegendItem,
 } from './composer-autocomplete.ts';
 

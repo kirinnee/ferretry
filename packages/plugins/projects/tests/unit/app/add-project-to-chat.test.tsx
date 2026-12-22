@@ -60,7 +60,11 @@ describe('Add to chat on a project', () => {
   it('adds +handle at once to the one ferret working in the project', async () => {
     const { mounted, added } = await draw([row('f1', 'zelda')], {});
     await press(mounted, 'button');
-    await settleUntil(() => added.length > 0 || mounted.container.querySelector('[data-add-project-ferrets]') !== null);
+    await settleUntil(
+      () => mounted.container.querySelector('[data-add-project-ferrets] button') !== null,
+      'the ferret to list',
+      interact,
+    );
     if (added.length === 0) await press(mounted, '[data-add-project-ferrets] button');
     expect(added).toEqual([['f1', '+ferretry']]);
     expect(status(mounted)).toBe('Added +ferretry to the message box.');
@@ -70,7 +74,11 @@ describe('Add to chat on a project', () => {
   it("lets the reader choose among several ferrets, and lists only the project's working ones", async () => {
     const { mounted, added } = await draw([row('f1', 'zelda'), row('f2', 'kai'), row('f3', 'old', 'stopped')], {});
     await press(mounted, 'button');
-    await settleUntil(() => mounted.container.querySelectorAll('[data-add-project-ferrets] button').length === 2);
+    await settleUntil(
+      () => mounted.container.querySelectorAll('[data-add-project-ferrets] button').length === 2,
+      'both working ferrets to list',
+      interact,
+    );
     const names = [...mounted.container.querySelectorAll('[data-add-project-ferrets] button')].map(b => b.textContent);
     expect(names.toSorted()).toEqual(['kai', 'zelda']);
     await press(mounted, '[data-add-project-ferrets] li:last-child button');
@@ -83,6 +91,8 @@ describe('Add to chat on a project', () => {
     await press(none.mounted, 'button');
     await settleUntil(
       () => none.mounted.container.querySelector('[data-add-project-ferrets]')?.textContent === NO_FERRET_TO_ADD_TO,
+      'the no-ferret sentence',
+      interact,
     );
     await none.mounted.unmount();
     const absent = await draw([row('f1', 'zelda')], undefined);
@@ -90,6 +100,8 @@ describe('Add to chat on a project', () => {
     await settleUntil(
       () =>
         absent.mounted.container.querySelector('[data-add-project-ferrets]') !== null || status(absent.mounted) !== '',
+      'the ferret to list',
+      interact,
     );
     if (status(absent.mounted) === '') await press(absent.mounted, '[data-add-project-ferrets] button');
     expect(status(absent.mounted)).toBe(NO_ADD_TO_CHAT);
