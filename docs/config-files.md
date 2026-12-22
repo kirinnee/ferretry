@@ -166,7 +166,7 @@ that is not there). Three rules, in order:
 
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A PATCH over a file that does not check yet, and a set (`writeAll`) over one, can still put a waiting line into effect.
-   - The held answer does not yet name the key paths that differ (`pending.keys`), and `fy config confirm <file>` still confirms before it shows what it confirms.
+   - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
    - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
