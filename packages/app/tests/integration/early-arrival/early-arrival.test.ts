@@ -117,8 +117,8 @@ const open = async (path: string, wait: 'theme' | 'module' | 'load') => {
  * the strip. `arrival.js` defines the hand-off and strips in ONE synchronous run: once the hand-off exists the strip has
  * already happened. The guarantee under test is "stripped before the later script or module can run", not "eventually".
  *
- * It asks every 50 ms, not once per animation frame (Playwright's default): this page is held before its first paint, and on
- * a busy machine Chromium may draw no frame for it for seconds.
+ * It asks every 50 ms, not once per animation frame (Playwright's default): a page held at a script in its head draws no frame,
+ * so a per-frame wait looks once and never again. When `arrival.js` arrived a moment after that first look, it timed out.
  */
 const arrived = (page: Page) =>
   page.waitForFunction(() => '__fyArrival' in window, undefined, { timeout: 5000, polling: 50 });
