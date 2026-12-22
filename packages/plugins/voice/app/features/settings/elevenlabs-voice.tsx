@@ -183,7 +183,6 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
 
   useEffect(() => {
     if (client === null) return undefined;
-    let current = true;
     void readAgain(READ_WORDS);
     void readStatus();
     // The kernel says the file moved (confirmed, discarded or edited elsewhere): read it again.
@@ -195,7 +194,6 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
       },
     );
     return () => {
-      current = false;
       stop?.();
     };
   }, [client, readAgain, readStatus]);
