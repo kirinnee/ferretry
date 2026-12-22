@@ -28,6 +28,8 @@ const reveal = async (page: Page) => {
 const dir = process.env.FY_CMDTREE_SHOTS_DIR;
 /** A picture is never over 1,900 px on a side: a phone is drawn at 2x, a desktop at 1.5x, and a tall section is cut at the bottom. */
 const MAX_PX = 1_900;
+/** The page is as tall as a long section, so no row is clipped by the window (the app scrolls inside it). */
+const TALL = 2_400;
 const SCALE = { 390: 2, 1_280: 1.5 } as const;
 const picture = async (page: Page, name: string, scale: number) => {
   if (dir === undefined) return;
@@ -46,7 +48,7 @@ for (const width of [390, 1_280] as const)
     for (const look of LOOKS)
       it(`closed, open, three levels, by program, a filter, and empty (${look})`, () =>
         scene.open(
-          { width, scheme: look.endsWith('dark') ? 'dark' : 'light' },
+          { width, scheme: look.endsWith('dark') ? 'dark' : 'light', height: TALL },
           async (page, run) => {
             const name = (state: string) => `${width}-${look}-${state}`;
             await open(page, run, `scene=more&look=${look}`);
@@ -68,24 +70,6 @@ for (const width of [390, 1_280] as const)
             await page.locator('[data-tree-row="word:bun"] button').click();
             await settled(page);
             expect(await sideways(page)).toBe(0);
-            console.log(
-              'H5',
-              JSON.stringify(
-                await page.evaluate(() => {
-                  const h = (q: string) => Math.round(document.querySelector(q)?.getBoundingClientRect().height ?? -1);
-                  return {
-                    section: h('[data-fold="command-tree"]'),
-                    body: h('[data-fold-body]'),
-                    tree: h('[data-command-tree]'),
-                    table: h('[data-tree-table]'),
-                    doc: document.documentElement.scrollHeight,
-                    kids: [...document.querySelectorAll('[data-command-tree] > *')].map(el =>
-                      Math.round(el.getBoundingClientRect().height),
-                    ),
-                  };
-                }),
-              ),
-            );
             await picture(page, name('5-by-program'), scale);
             await page.getByRole('radio', { name: 'By kind of work' }).click();
             await page.locator('[data-tree-filter-toggle]').click();
@@ -103,7 +87,7 @@ for (const width of [390, 1_280] as const)
         ));
     it('says "measured from now on" when there is nothing yet', () =>
       scene.open(
-        { width, scheme: 'light' },
+        { width, scheme: 'light', height: TALL },
         async (page, run) => {
           await open(page, run, 'scene=empty');
           await reveal(page);
