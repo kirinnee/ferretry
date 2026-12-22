@@ -11,6 +11,7 @@ import {
   type ConversationLeaseDisk,
   ConversationLeaseStore,
   type HistoryHarness,
+  type ProcessProbe,
 } from '../../../../contract/conversation-lease.ts';
 import type { FerretRecord, RunnerHandle } from '../../../../contract/index.ts';
 import {
@@ -321,6 +322,11 @@ class MemoryPool implements ConversationLeaseDisk {
   }
   async modifiedAt(_harness: HistoryHarness, _conversation: ConversationId): Promise<number | undefined> {
     return undefined;
+  }
+  async probe(pid: number): Promise<ProcessProbe> {
+    return (await this.startOf(pid)) === undefined
+      ? { state: 'gone' }
+      : { state: 'running', start: await this.startOf(pid) };
   }
   async startOf(pid: number): Promise<number | undefined> {
     return this.dead.has(pid) ? undefined : 1;

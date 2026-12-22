@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import should from 'should';
 import {
   type ConversationHolderStanding,
+  type SweepStanding,
   type ConversationId,
   type ConversationLeaseDisk,
   ConversationIdSchema,
@@ -49,6 +50,9 @@ class CountingDisk implements ConversationLeaseDisk {
   }
   startOf(pid: number) {
     return this.inner.startOf(pid);
+  }
+  probe(pid: number) {
+    return this.inner.probe(pid);
   }
 }
 
@@ -96,14 +100,15 @@ export async function runLeaseSweepScenario(real: ConversationLeaseDisk, pool: s
   await writeFile(join(pool, 'notes.txt'), 'keep');
   await put(mine, { pid: process.pid, start: me, session: 's-mine' }, 0);
   await put(theirs, { pid: process.pid, start: me, session: 's-theirs' }, 0);
-  const standing = async (session: string): Promise<ConversationHolderStanding> =>
-    session === 's-live' || session === 's-theirs' ? 'live' : 'unknown';
+  const sweepStanding = async (session: string): Promise<SweepStanding> =>
+    session === 's-live' || session === 's-theirs' ? 'live' : 'no-record';
+  const standing = async (): Promise<ConversationHolderStanding> => 'unknown';
   const fresh = ConversationIdSchema.parse('9d8e7f6a-5b4c-4d3e-8f2a-1b0c9d8e7f6a');
   const started = Date.now();
 
   // Act
   const releasing = store.releaseSession('s-mine');
-  const sweeping = store.sweep(standing, { pause: async () => await Bun.sleep(0) });
+  const sweeping = store.sweep(sweepStanding, { pause: async () => await Bun.sleep(0) });
   await Bun.sleep(0);
   const claiming = store.claim({ harness: 'claude', conversation: fresh, holder: { pid: process.pid } }, standing);
   const [released, removed, outcome] = await Promise.all([releasing, sweeping, claiming]);
@@ -115,6 +120,6 @@ export async function runLeaseSweepScenario(real: ConversationLeaseDisk, pool: s
   should(removed).equal(STALE + 2);
   should([...(await real.list('claude'))].sort()).eql([fresh, liveSession, livePid, young, theirs].sort());
   should(await real.read('claude', theirs)).not.be.undefined();
-  should(Math.max(...disk.readsPerHold)).be.belowOrEqual(50);
+  should(Math.max(...disk.readsPerHold)).be.belowOrEqual(20);
   should(Date.now() - started).be.below(60_000);
 }

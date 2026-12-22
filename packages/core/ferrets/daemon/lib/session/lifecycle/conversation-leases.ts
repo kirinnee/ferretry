@@ -8,6 +8,7 @@ import {
   conversationFromArguments,
   type HistoryHarness,
   HistoryHarnessSchema,
+  type SweepStanding,
 } from '../../../../contract/conversation-lease.ts';
 import { type SessionId, tryParseSessionId } from '../../session-id.ts';
 import type { FerretLaunchLeases } from '../../ferrets/launch-leases.ts';
@@ -166,11 +167,32 @@ export class ConversationLeases implements SessionConversationLeases, FerretLaun
   }
 
   /**
-   * Removes the leases nobody can be writing under any more (a day unwritten and a stranger could take them over, by this
-   * daemon's own {@link ConversationLeases.standing}); returns how many went. The store keeps the lock's holds short.
+   * Removes the leases the store's sweep table lets go (a session this home knows ended, a day on; a person's terminal
+   * whose process is confirmed gone, a day on); returns how many went. A lease naming a session this home has no record
+   * of is never swept: it may be another home's, or one whose pane died before the lease moved to it. A pool shared by
+   * several MACHINES (a network folder) is not supported by the pid rule — a declared gap `claim` has too.
    */
   async sweep(pause: (ms: number) => Promise<void>): Promise<number> {
-    return await this.store.sweep(async session => await this.standing(session), { pause });
+    return await this.store.sweep(async session => await this.sweepStanding(session), { pause });
+  }
+
+  /**
+   * What THIS home knows of a session, in the four answers a sweep needs (a claim reads {@link ConversationLeases.standing}
+   * and is unchanged). No record here is NOT ended; a record that cannot be read is not a record that is gone.
+   */
+  private async sweepStanding(session: string): Promise<SweepStanding> {
+    const id = tryParseSessionId(session);
+    if (id === undefined) return 'no-record';
+    const registered = this.sessions.registryState(id);
+    if (registered !== undefined) return registered === 'stopped' ? 'ended' : 'live';
+    const document = await this.sessions.readState(id).then(
+      value => ({ value }),
+      () => undefined,
+    );
+    if (document === undefined) return 'unreadable';
+    const state = fields(document.value);
+    if (state === undefined) return 'no-record';
+    return TERMINAL_RESUME_STATUSES.has(state.status as ResumableSessionStatus) ? 'ended' : 'live';
   }
 
   /**

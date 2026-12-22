@@ -9,6 +9,7 @@ import {
   ConversationLeaseRecordSchema,
   ConversationLeaseStore,
   type HistoryHarness,
+  type ProcessProbe,
 } from '../../../../../contract/conversation-lease.ts';
 import type { FerretState } from '../../../../../contract/index.ts';
 import { FAKE_HARNESS_FACTS, ferretId } from '../../../../../contract/testing/index.ts';
@@ -54,8 +55,16 @@ class MemoryDisk implements ConversationLeaseDisk {
       .filter(key => key.startsWith(`${harness}/`))
       .map(key => key.slice(harness.length + 1));
   }
-  async modifiedAt(_harness: HistoryHarness, _conversation: ConversationId): Promise<number | undefined> {
-    return undefined;
+  /** When each lease was last written, by `harness/conversation`; one not named here was written just now. */
+  readonly modified = new Map<string, number>();
+  async modifiedAt(harness: HistoryHarness, conversation: ConversationId): Promise<number | undefined> {
+    const key = `${harness}/${conversation}`;
+    return this.files.has(key) ? (this.modified.get(key) ?? NOW.getTime()) : undefined;
+  }
+  async probe(pid: number): Promise<ProcessProbe> {
+    return (await this.startOf(pid)) === undefined
+      ? { state: 'gone' }
+      : { state: 'running', start: await this.startOf(pid) };
   }
   async startOf(pid: number): Promise<number | undefined> {
     return this.running.get(pid);
@@ -490,5 +499,66 @@ describe('ConversationLeases.moveToPane (c58-36c-r1)', () => {
     // Assert
     await should(moving).rejectedWith(ConversationLeaseHeldError);
     should(disk.holder('claude', C)?.session).equal(T);
+  });
+});
+
+describe('ConversationLeases.sweep', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const E = ConversationIdSchema.parse('2d9a6e3c-3f4b-4e5d-9c0a-9b8f7e6d5c43');
+  const F = ConversationIdSchema.parse('3eab7f4d-4a5c-4f6e-8d1b-0c9a8f7e6d54');
+  const G = ConversationIdSchema.parse('4fbc8a5e-5b6d-4a7f-9e2c-1dab9a8f7e65');
+  const H = ConversationIdSchema.parse('5acd9b6f-6c7e-4b8a-8f3d-2ebc0b9a8f76');
+  const U = parseSessionId('mw7bp8ai-72a22371');
+  const V = parseSessionId('mw7bp8bj-83b33482');
+  const W = parseSessionId('mw7bp8ck-94c44593');
+  const X = parseSessionId('mw7bp8dl-a5d556a4');
+
+  /** A lease written two days ago, for a holder the table reads. */
+  function aged(disk: MemoryDisk, conversation: ConversationId, holder: Record<string, unknown>) {
+    disk.files.set(
+      `claude/${conversation}`,
+      JSON.stringify({ v: 1, harness: 'claude', conversation, holder, since: '2026-11-01T00:00:00.000Z' }),
+    );
+    disk.modified.set(`claude/${conversation}`, NOW.getTime() - 2 * DAY);
+  }
+
+  it("should read a session's record here in four answers: live and no-record keep the lease, ended and a person's dead terminal go, an unreadable record keeps it", async () => {
+    // Arrange
+    const { disk, sessions, leases } = built();
+    disk.running.set(DAEMON_PID, 1);
+    // S: the registry says it runs. T: the registry says it stopped. U: no registry, a terminal document.
+    // V: no registry and no document (another home's, or never recorded). W: a document that cannot be read.
+    sessions.registry.set(S, 'working');
+    sessions.registry.set(T, 'stopped');
+    sessions.states.set(U, { id: U, status: 'completed' });
+    sessions.states.set(W, 'unreadable');
+    sessions.states.set(X, { id: X, status: 'running' });
+    aged(disk, C, { pid: 1234, session: S });
+    aged(disk, D, { pid: 1234, session: T });
+    aged(disk, E, { pid: 1234, session: U });
+    aged(disk, F, { pid: 1234, session: V });
+    aged(disk, G, { pid: 1234, session: W });
+    aged(disk, H, { pid: 1234, session: X });
+    const terminal = ConversationIdSchema.parse('6bde0c70-7d8f-4c9b-9a4e-3fcd1cab9a87');
+    aged(disk, terminal, { pid: 1234 });
+
+    // Act
+    const removed = await leases.sweep(async () => undefined);
+
+    // Assert: ended (T), completed (U) and the person's dead terminal are gone.
+    should(removed).equal(3);
+    should([...disk.files.keys()].sort()).eql([C, F, G, H].map(id => `claude/${id}`).sort());
+  });
+
+  it('should never sweep a lease whose session id is not one this home could have issued', async () => {
+    // Arrange
+    const { disk, leases } = built();
+    aged(disk, C, { pid: 1234, session: 'not-a-session-id' });
+
+    // Act
+    const removed = await leases.sweep(async () => undefined);
+
+    // Assert
+    should(removed).equal(0);
   });
 });
