@@ -402,7 +402,18 @@ againstFakeEngine(
       });
     };
     const found = await lookup();
-    if (found === undefined || 'refusal' in found) throw new Error(`the lookup answered ${JSON.stringify(found)}`);
+    if (found === undefined || 'refusal' in found) {
+      // Say which step failed: the lookup answers undefined for "not found" and "not provable" alike.
+      const kernel = await realKernelPaths(pkg);
+      const which = await kernel
+        .which('docker', { directories: [`${pkg}/bin`] })
+        .catch((error: unknown) => String(error));
+      const bound = await kernel.bindProgram(`${pkg}/bin/docker`).then(
+        value => value?.program ?? 'undefined',
+        (error: unknown) => String(error),
+      );
+      throw new Error(`the lookup answered ${JSON.stringify(found)}; which: ${String(which)}; bind: ${bound}`);
+    }
     expect(found.path).toBe(`${pkg}/libexec/docker/docker`);
     return { program: lookup };
   },

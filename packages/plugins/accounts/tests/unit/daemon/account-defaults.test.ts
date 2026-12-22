@@ -517,7 +517,7 @@ describe('docker sign-in (W3-3a2)', () => {
   });
   it('should say it is unsupported off Linux, and refuse to turn it on there', async () => {
     const { defaults, w } = over('linux-only');
-    should(await defaults.dockerSignInView()).toMatchObject({ enabled: false, supported: false });
+    should(await defaults.dockerSignInView()).have.properties({ enabled: false, supported: false });
     await defaults.setDockerSignIn(true).then(
       () => should.fail('turned on', 'refused', 'macOS'),
       error => should(error).be.instanceOf(DockerSignInUnsupported),
