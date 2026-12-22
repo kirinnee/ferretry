@@ -853,3 +853,61 @@ export function buildBeside(
     };
   });
 }
+
+/** The ids of the frames a cell sits in, top to bottom (kind, what ran, program), as `buildAddedUp` makes them. `prefix` is a pack lane's `f:<ferret>/`. */
+export function frameIdsOfRow(row: TimeBreakdownRow, prefix = ''): readonly string[] {
+  const kind = `${prefix}k:${row.kind}`;
+  const what = whatOf(row);
+  if (what.name === '') return [kind];
+  const middle = `${kind}/w:${what.key}`;
+  const program = programOf(row, what.name);
+  return program === undefined ? [kind, middle] : [kind, middle, `${middle}/n:${program}`];
+}
+
+const cellKey = (row: TimeBreakdownRow): string =>
+  [row.kind, row.waiting, row.command ?? '', row.tool ?? '', row.target ?? '', row.other === true].join('\u0000');
+
+/**
+ * KEEPS A NAME ON SCREEN. The daemon pours a name into its `other` cell when another name overtakes it (the 200th place, the 32nd in a
+ * pack) and can bring it back on a later read. A frame the reader has zoomed to must not vanish for that: a cell of `previous` that is in
+ * `frameId` and is missing from `next` takes back what it had from the `other` cell of its kind, at most what `other` holds now. The sum
+ * does not change, only the split, and a name kept so is "at least this much", as every named cell is once an `other` exists.
+ */
+export function keepNames(
+  next: readonly TimeBreakdownRow[],
+  previous: readonly TimeBreakdownRow[] | undefined,
+  frameId: string | undefined,
+  prefix = '',
+): readonly TimeBreakdownRow[] {
+  if (frameId === undefined || previous === undefined) return next;
+  const have = new Set(next.map(cellKey));
+  const out = [...next];
+  for (const row of previous) {
+    if (row.other === true || have.has(cellKey(row)) || !frameIdsOfRow(row, prefix).includes(frameId)) continue;
+    const at = out.findIndex(cell => cell.other === true && cell.kind === row.kind && cell.waiting === row.waiting);
+    const home = out[at];
+    if (home === undefined) continue;
+    const ms = Math.min(row.ms, home.ms);
+    if (ms <= 0) continue;
+    const count = Math.min(row.count, home.count);
+    out[at] = { ...home, ms: home.ms - ms, count: home.count - count };
+    out.push({ ...row, ms, count });
+  }
+  return out.filter(row => row.ms > 0 || row.count > 0);
+}
+
+/** The same for a pack: the zoomed frame's id starts with its lane (`f:<ferret>/`), and only that lane's cells are looked at. */
+export function keepLaneNames(
+  next: TimePack['lanes'],
+  previous: TimePack['lanes'] | undefined,
+  frameId: string | undefined,
+): TimePack['lanes'] {
+  if (frameId === undefined || previous === undefined) return next;
+  return next.map(lane => {
+    const prefix = `f:${lane.ferret}/`;
+    const before = previous.find(each => each.ferret === lane.ferret)?.breakdown;
+    if (lane.breakdown === undefined || !frameId.startsWith(prefix)) return lane;
+    const kept = keepNames(lane.breakdown, before, frameId.slice(prefix.length));
+    return kept === lane.breakdown ? lane : { ...lane, breakdown: [...kept] };
+  });
+}
