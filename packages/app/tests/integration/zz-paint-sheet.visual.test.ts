@@ -68,6 +68,38 @@ const OUTLINE = [
   '[data-avatar], .fy-avatar, [class*="avatar"]',
 ] as const;
 
+const outline = async (page: Page) => {
+  const rows = await page.evaluate(
+    (sels: readonly string[]) =>
+      sels.map(sel => {
+        const els = [...document.querySelectorAll<HTMLElement>(sel)];
+        const e = els[0];
+        if (e === undefined) return `${sel} -> none`;
+        const c = getComputedStyle(e);
+        return `${sel} -> n=${els.length} <${e.tagName.toLowerCase()} class="${e.className}" ${[...e.attributes]
+          .filter(a => a.name.startsWith('data-') || a.name === 'role' || a.name.startsWith('aria-'))
+          .map(a => `${a.name}="${a.value}"`)
+          .join(
+            ' ',
+          )}> bg=${c.backgroundColor} img=${c.backgroundImage.slice(0, 60)} border=${c.borderTopWidth} ${c.borderTopColor} radius=${c.borderRadius} shadow=${c.boxShadow.slice(0, 80)}`;
+      }),
+    OUTLINE,
+  );
+  const composer = await page.evaluate(() => {
+    let e = document.querySelector<HTMLElement>('[data-composer-send]');
+    const out: string[] = [];
+    for (let i = 0; e && i < 8; i++, e = e.parentElement)
+      out.push(
+        `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 80)} [${[...e.attributes]
+          .filter(a => a.name.startsWith('data-'))
+          .map(a => a.name)
+          .join(',')}] ${Math.round(e.getBoundingClientRect().width)}`,
+      );
+    return out;
+  });
+  await mkdir(outDir, { recursive: true });
+  await writeFile(join(outDir, 'outline.txt'), `${rows.join('\n')}\n--composer chain\n${composer.join('\n')}\n`);
+};
 describe('paint sheet', () => {
   for (const variant of wanted)
     for (const scheme of ['light', 'dark'] as const)
@@ -76,8 +108,14 @@ describe('paint sheet', () => {
           for (const width of s.widths)
             await scene.open({ width, scheme }, async (page, run) => {
               await draw(page, run, variant, scheme, s);
-              await run.shot(page, `${variant}-${width}-${scheme}-${s.name}`);
-              if (width === 1280 && s.name === 'chat') {
+              if (outDir !== '')
+                await page.screenshot({
+                  path: join(outDir, `${variant}-${width}-${scheme}-${s.name}.jpg`),
+                  type: 'jpeg',
+                  quality: 90,
+                });
+              if (variant === 'today' && scheme === 'light' && width === 1280 && s.name === 'chat') await outline(page);
+              if (width === 1280 && s.name === 'chat' && process.env.FY_PAINTSHEET_ONLY !== 'outline') {
                 // the close-ups at 2x: composer, a row, a button, an avatar
                 const dpr2 = await page
                   .context()
@@ -89,7 +127,11 @@ describe('paint sheet', () => {
                 const p2 = await dpr2.newPage();
                 await draw(p2, { goto: async p => void (await p2.goto(`${run.origin}${p}`)) }, variant, scheme, s);
                 const grab = async (name: string, sel: string, pad = 14) => {
-                  const box = await p2.locator(sel).first().boundingBox();
+                  const box = await p2
+                    .locator(sel)
+                    .first()
+                    .boundingBox({ timeout: 5_000 })
+                    .catch(() => null);
                   if (box === null || outDir === '') return;
                   await p2.screenshot({
                     path: join(outDir, `${variant}-close-${scheme}-${name}.png`),
@@ -101,32 +143,10 @@ describe('paint sheet', () => {
                     },
                   });
                 };
-                await grab('composer', '.kt-composer');
+                await grab('composer', '.fy-composer');
                 await grab('row', '[data-sbar-session]');
                 await grab('button', '.kt-btn[data-variant="primary"]');
                 await dpr2.close();
-              }
-              if (variant === 'today' && scheme === 'light' && width === 1280 && s.name === 'chat' && outDir !== '') {
-                const rows = await page.evaluate(
-                  (sels: readonly string[]) =>
-                    sels.map(sel => {
-                      const els = [...document.querySelectorAll<HTMLElement>(sel)];
-                      const e = els[0];
-                      if (e === undefined) return `${sel} -> none`;
-                      const c = getComputedStyle(e);
-                      return `${sel} -> n=${els.length} <${e.tagName.toLowerCase()} class="${e.className}" ${[
-                        ...e.attributes,
-                      ]
-                        .filter(a => a.name.startsWith('data-') || a.name === 'role')
-                        .map(a => `${a.name}="${a.value}"`)
-                        .join(
-                          ' ',
-                        )}> bg=${c.backgroundColor} img=${c.backgroundImage.slice(0, 60)} border=${c.borderTopWidth} ${c.borderTopColor} radius=${c.borderRadius} shadow=${c.boxShadow.slice(0, 80)}`;
-                    }),
-                  OUTLINE,
-                );
-                await mkdir(outDir, { recursive: true });
-                await writeFile(join(outDir, 'outline.txt'), `${rows.join('\n')}\n`);
               }
             });
       });
