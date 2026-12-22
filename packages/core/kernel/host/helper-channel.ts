@@ -339,7 +339,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       }, POLL_MS);
 
       /** Stops listening and delivering: every open connection ends and the socket goes. Nothing the caller handed to docker moves. */
-      const stop = async (): Promise<void> => {
+      const stopListening = async (): Promise<void> => {
         closed = true;
         clearInterval(poll);
         clearTimeout(deadline);
@@ -348,7 +348,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       };
       /** Once: whoever asks later gets the same outcome, a failure to remove the socket file included. */
       let halting: Promise<void> | undefined;
-      const halt = (): Promise<void> => (halting ??= stop());
+      const halt = (): Promise<void> => (halting ??= stopListening());
       /**
        * The CALLER's end, after docker has ended: the descriptors of the program and of every sealed file go only now. At the
        * deadline they stay open, because docker may still be running and a number that was closed could be handed to
