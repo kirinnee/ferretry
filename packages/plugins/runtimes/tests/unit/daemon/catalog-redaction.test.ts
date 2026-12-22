@@ -9,7 +9,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { AFTER_KEY, KEY_BODY_MARK, privateKeyShapes } from './redact-private-keys.ts';
 import { s25Shapes } from '../../support/s25-shapes.ts';
-import { blockingSample } from '../../support/blocking-sample.ts';
+import { axesOf, blockingSample, unreadAxisValues } from '../../support/blocking-sample.ts';
 import { HIDDEN, shownForOnce as shownFor } from './redact-support.ts';
 
 describe('component text redaction', () => {
@@ -603,6 +603,18 @@ describe('component text redaction', () => {
                       WRAPPED.map(wrapped => ({
                         position,
                         key: `${position}|${separator}|${gap}|${indicator}|${comment}|${properties}`,
+                        axes: axesOf({
+                          position,
+                          separator,
+                          gap,
+                          indicator,
+                          comment,
+                          properties,
+                          base,
+                          indent,
+                          ending,
+                          wrapped,
+                        }),
                         opener: (name: string) =>
                           lines({ name, separator, gap, indicator: indicator + comment, properties, base, indent }),
                         base,
@@ -620,7 +632,14 @@ describe('component text redaction', () => {
       ),
     );
     // The blocking run reads a sample of each family (every key once, every third shape); `FY_TEST_FULL=1` reads all.
-    const family = blockingSample(fullFamily, shape => shape.key);
+    const family = blockingSample(
+      fullFamily,
+      shape => shape.key,
+      shape => shape.axes,
+    );
+    it('S26 should read every value of every axis of the block family in a blocking run', () => {
+      should(unreadAxisValues(fullFamily, family, shape => shape.axes)).deepEqual([]);
+    });
     /**
      * A line as written, or with the `!!binary` tag today hides as a value (eight characters under a secret name)
      * hidden. {@link asWrittenOrHidden}: or hidden whole after its indent.
@@ -792,6 +811,7 @@ describe('component text redaction', () => {
                     WRAPPED.map(wrapped => ({
                       position,
                       key: `${position}|${separator}|${gap}|${properties}|${comment}`,
+                      axes: axesOf({ position, separator, gap, properties, comment, base, indent, ending, wrapped }),
                       head: (name: string, value: string) =>
                         lines({ name, separator, gap, properties, value: value + comment, base, indent }),
                       base,
@@ -807,7 +827,14 @@ describe('component text redaction', () => {
       ),
     );
 
-    const valueFamily = blockingSample(fullValueFamily, shape => shape.key);
+    const valueFamily = blockingSample(
+      fullValueFamily,
+      shape => shape.key,
+      shape => shape.axes,
+    );
+    it('S26 should read every value of every axis of the node-property family in a blocking run', () => {
+      should(unreadAxisValues(fullValueFamily, valueFamily, shape => shape.axes)).deepEqual([]);
+    });
     it(
       `S26 should hide the value after node properties in every place a value is read (${valueFamily.length} shapes), and nothing else`,
       () => {
@@ -985,6 +1012,19 @@ describe('component text redaction', () => {
                         WRAPPED.map(wrapped => ({
                           shape: `${lead}, layout ${String(layout)}, ${JSON.stringify(target.opener)}`,
                           key: `${lead}|${String(layout)}|${target.opener}|${separator}|${gap}|${note}|${properties}|${base}`,
+                          axes: axesOf({
+                            lead,
+                            layout,
+                            opener: target.opener,
+                            separator,
+                            gap,
+                            note,
+                            properties,
+                            base,
+                            indent,
+                            ending,
+                            wrapped,
+                          }),
                           target,
                           base,
                           indent,
@@ -1009,7 +1049,14 @@ describe('component text redaction', () => {
       ),
     );
 
-    const noteFamily = blockingSample(fullNoteFamily, shape => shape.key);
+    const noteFamily = blockingSample(
+      fullNoteFamily,
+      shape => shape.key,
+      shape => shape.axes,
+    );
+    it('S26 should read every value of every axis of the comment family in a blocking run', () => {
+      should(unreadAxisValues(fullNoteFamily, noteFamily, shape => shape.axes)).deepEqual([]);
+    });
     it(
       `S26 should hide the value past every comment in the family (${noteFamily.length} shapes), and nothing else`,
       () => {
@@ -1227,6 +1274,7 @@ describe('component text redaction', () => {
                       return {
                         shape: `${JSON.stringify(lead)}, ${JSON.stringify(separator)}, ${JSON.stringify(opener)}, ${String(count)} line(s) ${depth}, ${JSON.stringify(style)}, ${end}`,
                         group: `${lead}|${separator}|${opener}|${depth}|${end}`,
+                        axes: axesOf({ lead, separator, opener, count, depth, style, end, ending, wrapped }),
                         wrap: wrapped ? ['notes: |'] : [],
                         key: (name: string, value: string) => `${base}${lead}${name}${separator}${opener}${value}`,
                         continued: LINES.slice(0, count).map(line => `${indent}${line}`),
@@ -1244,7 +1292,14 @@ describe('component text redaction', () => {
       ),
     );
 
-    const continuedFamily = blockingSample(fullContinuedFamily, shape => shape.group);
+    const continuedFamily = blockingSample(
+      fullContinuedFamily,
+      shape => shape.group,
+      shape => shape.axes,
+    );
+    it('S26 should read every value of every axis of the continued-value family in a blocking run', () => {
+      should(unreadAxisValues(fullContinuedFamily, continuedFamily, shape => shape.axes)).deepEqual([]);
+    });
     it(
       `S26 should hide every line that continues a value in the family (${continuedFamily.length} shapes), and nothing else`,
       () => {

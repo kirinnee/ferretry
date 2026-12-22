@@ -15,7 +15,8 @@ import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { resolvedEntries } from '../../../daemon/lib/service/resolved-view.ts';
 import { shownWords, shownWordsEtag } from '../../../daemon/lib/service/command-line.ts';
 import { HIDDEN, nestedBreach } from '../../../../../std/tests/support/command-line-family.ts';
-import { BLOCKING_NESTED_FAMILY } from '../../support/nested-family.ts';
+import { unreadAxisValues } from '../../support/blocking-sample.ts';
+import { BLOCKING_NESTED_FAMILY, FULL_NESTED_FAMILY, nestedAxes } from '../../support/nested-family.ts';
 
 const FAKE_SECRET = 'not-a-real-secret-0000';
 const FAKE_TOKEN = 'sk-not-a-real-key-0000';
@@ -350,6 +351,10 @@ describe('componentDetail — the #40 rule after review r3 (R-0082, N1)', () => 
 });
 
 describe('componentDetail — one rule with the Resolved view (rulings #39, #40)', () => {
+  it('R-0082 should read every kind of generated shape in a blocking run (every value of every axis of the family)', () => {
+    should(unreadAxisValues(FULL_NESTED_FAMILY, FAMILY, nestedAxes)).deepEqual([]);
+  });
+
   it(
     'R-0082 should show every launch flag word for word as the Resolved view does (the #37 and #40 families)',
     () => {
