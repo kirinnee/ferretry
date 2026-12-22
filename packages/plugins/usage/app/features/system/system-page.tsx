@@ -6,7 +6,7 @@
  */
 import { requestSidePanel } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import type { SystemView } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import {
