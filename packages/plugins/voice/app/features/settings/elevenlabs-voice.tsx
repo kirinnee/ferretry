@@ -55,6 +55,8 @@ import type { VoiceEngineClient } from './voice-engine-api.ts';
 const VOICE_FILE = 'voice.yaml';
 /** What a read that fails says (the source is not known, so none is shown chosen). */
 const READ_WORDS = 'Could not read what is in use (voice.yaml): ';
+/** What a status read that fails says (the voice in effect is not known, so none is shown chosen). */
+const STATUS_WORDS = 'Could not read which voice is in use (ElevenLabs status): ';
 const number = (value: number): string => value.toLocaleString('en-US');
 const reason = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
@@ -93,7 +95,12 @@ export interface ReplyVoiceSourceState {
   readonly pending: string | null;
   /** A read that failed after a save (or on opening), on its own line: it changes neither a save's answer nor the phone voice. */
   readonly readProblem: string | null;
-  /** Reads voice.yaml NOW (a press's own fresh answer): what the page believes may be out of date, never the money rule's ground. */
+  /** The read of the status (which voice is in effect) failed: said with its reason, and "Try again" reads both again. */
+  readonly statusProblem: string | null;
+  /**
+   * Reads voice.yaml NOW and then which voice is in effect (a press's own fresh answer): what the page believes may be out of date,
+   * never the money rule's ground. It answers with the file's read; the status read only decides what is named as in use.
+   */
   readonly refresh: () => Promise<FreshRead>;
   /** Writes the change; the outcome is the PUT's alone. */
   readonly save: (patch: ReplyVoicePatch) => Promise<ReplySaveOutcome>;
@@ -116,6 +123,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
   // The words of THIS form's own held save (they name what waits); stay until the next save or until a read says nothing waits.
   const [ownHeld, setOwnHeld] = useState<string | null>(null);
   const [readProblem, setReadProblem] = useState<string | null>(null);
+  const [statusProblem, setStatusProblem] = useState<string | null>(null);
   // Only the newest read counts.
   const ticket = useRef(0);
 
@@ -155,7 +163,6 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     },
     [client],
   );
-  const refresh = useCallback(() => readAgain(READ_WORDS), [readAgain]);
 
   // The ElevenLabs status says which voice is IN EFFECT. While a read is out, or after one that failed, none is: only the newest read counts.
   const readStatus = useCallback(async (): Promise<{ readonly failure?: string }> => {
@@ -163,6 +170,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     const mine = ++statusTicket.current;
     setReading(true);
     setInEffect(null);
+    setStatusProblem(null);
     try {
       const read = await client.request(ELEVENLABS_PATH, ElevenLabsStatusSchema, { quiet: true });
       if (statusTicket.current === mine) {
@@ -176,10 +184,18 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
       if (statusTicket.current === mine) {
         setLastInEffect(null);
         setReading(false);
+        setStatusProblem(`${STATUS_WORDS}${reason(cause)}`);
       }
       return { failure: reason(cause) };
     }
   }, [client]);
+
+  // A press reads the file, then which voice is in effect: nothing is named as in use until that read has answered.
+  const refresh = useCallback(async (): Promise<FreshRead> => {
+    const read = await readAgain(READ_WORDS);
+    await readStatus();
+    return read;
+  }, [readAgain, readStatus]);
 
   useEffect(() => {
     if (client === null) return undefined;
@@ -271,6 +287,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     error,
     pending,
     readProblem,
+    statusProblem,
     refresh,
     save,
     loadVoices,
@@ -350,8 +367,20 @@ export function ReplyVoiceSourceRow({
   speechReady,
   hear,
 }: ReplyVoiceSourceRowProps) {
-  const { choice, status, busy, error, pending, filePending, fileKnown, readProblem, inEffect, lastInEffect, reading } =
-    state;
+  const {
+    choice,
+    status,
+    busy,
+    error,
+    pending,
+    filePending,
+    fileKnown,
+    readProblem,
+    statusProblem,
+    inEffect,
+    lastInEffect,
+    reading,
+  } = state;
   const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   const onPhone = device.settings.replyOnPhone;
   // ElevenLabs was picked and the cost is on screen: nothing is saved until the person says yes to it.
@@ -621,12 +650,12 @@ export function ReplyVoiceSourceRow({
             Checking…
           </p>
         )}
-        {readProblem !== null && (
+        {(readProblem ?? statusProblem) !== null && (
           <div className="flex flex-wrap items-center gap-2">
             <p className="fy-vs-note m-0" role="status" data-tone="warn" data-voice-reply-read-problem="">
-              {readProblem}
+              {readProblem ?? statusProblem}
             </p>
-            {!fileKnown && (
+            {(!fileKnown || statusProblem !== null) && (
               <button
                 type="button"
                 className="kt-btn max-md:min-h-[44px]"
