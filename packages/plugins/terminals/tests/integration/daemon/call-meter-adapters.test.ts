@@ -340,6 +340,22 @@ describe('what the daemon hands the worker', () => {
     client.close();
   });
 
+  it('hands over nothing for a ferret that was removed while its pane identity was asked', async () => {
+    let release: (text: string) => void = () => undefined;
+    const { ports: p, fake } = ports({
+      identity: () => new Promise<string>(resolve => (release = resolve)),
+      feed: feedOf(call('a', 'Bash')),
+    });
+    const client = callMeterClient(p);
+    await client.adopt();
+    await settle();
+    client.ended('f', true); // removed while the identity is still being asked
+    release('%3:4242:777');
+    await settle();
+    expect(fake.posted.filter(m => m.t === 'start' || m.t === 'root')).toEqual([]);
+    client.close();
+  });
+
   it('answers rows, and answers none when the worker is down or slow, ticks one at a time, and ends a hung worker', async () => {
     const {
       ports: p,

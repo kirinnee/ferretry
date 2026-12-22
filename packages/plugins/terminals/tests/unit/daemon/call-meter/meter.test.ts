@@ -120,6 +120,34 @@ describe('the call meter: what it writes for a call', () => {
     ]);
   });
 
+  it('looks every 10 s at a command that has gone on for over 10 minutes, and still covers it', async () => {
+    const { m, reads, leader } = machine();
+    let looks = 0;
+    const meter = new Meter({ ...reads, look: async root => (looks++, await reads.look(root)) });
+    meter.setRoot('f', { pid: 1, start: 5 });
+    await meter.start('f', 'c', FILE, 1, m.t, 'stamped');
+    const start = m.t;
+    m.procs.push(leader(50, 0, 10, start + 100));
+    for (let s = 1; s <= 1_200; s++) {
+      m.t += 1_000;
+      (m.procs.find(p => p.pid === 50) as { cpu: number }).cpu = s * 90;
+      if (s === 5) await meter.end('f', 'c', m.t, start + 90);
+      await meter.tick(false);
+    }
+    const before = looks;
+    for (let s = 0; s < 100; s++) {
+      m.t += 1_000;
+      await meter.tick(false);
+    }
+    expect(looks - before).toBeLessThanOrEqual(11); // one in ten seconds
+    m.procs = m.procs.filter(p => p.pid !== 50);
+    for (let s = 0; s < 30; s++) {
+      m.t += 1_000;
+      await meter.tick(false);
+    }
+    expect(meter.drain()[0]).toMatchObject({ how: 'seen', why: null });
+  });
+
   it('throws away what a removed ferret had open and what of it waited to be written', async () => {
     const { m, reads } = machine();
     const meter = new Meter(reads);

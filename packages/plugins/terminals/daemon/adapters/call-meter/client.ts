@@ -1,7 +1,7 @@
 /**
  * The daemon's end of the call meter (docs/call-meter.md): it hears a ferret's tail feed and hands the worker ids, places,
- * instants and one yes/no for each SHELL tool call and result (the call's TEXT is dropped here: only whether it asked for
- * the background is read, by a fixed test), ticks it every second, one tick at a time, and asks it for rows. A worker that
+ * instants and one word for each SHELL tool call and result (the call's TEXT is dropped here and never read; Claude's own
+ * `startedAt` time rides on the result), ticks it every second, one tick at a time, and asks it for rows. A worker that
  * dies or hangs (a tick unanswered for 60 s) restarts after 1, 5 and 25 minutes, then not until the next daemon start.
  */
 import type { FerretsApi, TailFeed } from '@ferretry/core-ferrets/contract';
@@ -132,6 +132,7 @@ export function callMeterClient(ports: CallMeterPorts): CallMeterClient {
     if (now - f.rootAt < ROOT_MS) return;
     f.rootAt = now;
     const text = await ports.identity(ferret).catch(() => undefined);
+    if (f.abort.signal.aborted) return; // removed meanwhile: the worker is told nothing of it
     if (text === f.root) return;
     f.root = text;
     f.shells.clear(); // a relaunch: a call of the old process gets no result
@@ -161,6 +162,7 @@ export function callMeterClient(ports: CallMeterPorts): CallMeterClient {
         const now = ports.clock.nowMs();
         if (mode === undefined || source?.identity === undefined || now - when > LATE_MS) continue;
         await rootOf(ferret, f); // before the call is kept: a relaunch drops the old process's calls
+        if (f.abort.signal.aborted) return; // removed while the pane's identity was asked
         // A call with no result leaves after six hours or at a relaunch; when the table is full the oldest goes, said once an hour.
         for (const [old, began] of f.shells) {
           const stale = now - began > LIMITS.followMs;

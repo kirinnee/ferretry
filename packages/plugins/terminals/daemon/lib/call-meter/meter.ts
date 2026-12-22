@@ -1,7 +1,7 @@
 /**
  * The call meter's bookkeeping (docs/call-meter.md): per ferret the shell calls heard, the leaders (one per command) the
- * looks found, and the rows the rule ({@link judge}) allows. It sees a call's id, its place in a transcript file, two
- * instants and one yes/no (background): never its text, a command line, a path or a process name.
+ * looks found, and the rows the rule ({@link judge}) allows. It sees a call's id, its place in a transcript file, its
+ * instants (and how its command is found): never its text, a command line, a path or a process name.
  */
 import type { CallMeterRow, CallMeterWhy } from '../../../contract/call-meter.ts';
 import { judge, type Leader, type Look, type Mode, track, type Verdict } from './rule.ts';
@@ -59,8 +59,9 @@ interface FerretState {
   prunedAt: number;
 }
 
-/** Looks come every 1 s for a call's first 10 s, then every 2 s; shed: twice as far apart. */
-const everyMs = (age: number, shed: boolean): number => (age < 10_000 ? 1_000 : 2_000) * (shed ? 2 : 1);
+/** Looks come every 1 s for a call's first 10 s, then every 2 s, and every 10 s once it is over 10 minutes old; shed: twice as far apart. */
+const everyMs = (age: number, shed: boolean): number =>
+  (age < 10_000 ? 1_000 : age < 600_000 ? 2_000 : 10_000) * (shed ? 2 : 1);
 
 export class Meter {
   private readonly ferrets = new Map<string, FerretState>();

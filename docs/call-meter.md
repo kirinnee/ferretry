@@ -79,8 +79,9 @@ an edge can be about a second late. The pane's root process is the agent (`proce
 5. **A row is written only when the looks cover at least 80% of the command's run**; else `none`, `short`. No look
    between the start and the end, or no leader found for a call that ran over 3 s, is `none` with `why` null (not
    measured), not `short`. Short calls have no number, and say why.
-6. **Looks** come every 1 s for a call's first 10 s, then every 2 s while a call or a leader is alive (shed: every 2 s,
-   then 4 s). Their cost is measured and stated in the pull request.
+6. **Looks** come every 1 s for a call's first 10 s, then every 2 s while a call or a leader is alive, and every 10 s once the
+   last call is over 10 minutes old (a followed command that long; the 80% coverage rule still holds, its end is only seen up to
+   10 s late). Shed: every 2 s, 4 s and 20 s. Their cost is measured and stated in the pull request.
 
 ## Never read
 
@@ -114,6 +115,7 @@ A command line, a path, a process name, an environment, a file descriptor or the
 - **A call beside another is `shared`**, never split by guess: a subagent's command beginning in its window or a
   parallel call within 2 s is `other` or `together`.
 - **A command no look ever saw** (too short, or refused) while a stranger began in the same 150 ms window (a PostToolUse hook, a subagent's command, a Monitor) can be taken for it: its call gets the stranger's number. The property test counts these as `gap` and never hides them (10 to 16 in 1,000 seeded machines; 0 wrong numbers for a command a look saw).
+- **Codex's `exec`**: a command no look saw, together with a stranger's build (a subagent's) that ends in the last half second of the script, can be taken for it: the clear-look check keeps out only what went earlier. A call may also be written late while an earlier call that has said nothing yet (no result) is still open: it waits for that call, so its row can come late, never wrong.
 - **Codex's `exec` is not proven live**: its rule is tested on made-up machines only.
 - **ACP ferrets are not measured.**
 - The port does **not check who asks**: the caller must apply the ferret-access rule (`mayTouch`) first.

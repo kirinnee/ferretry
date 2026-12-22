@@ -472,6 +472,14 @@ describe('the rule by `call-started`, case by case', () => {
     expect(judged(claude(), [mine()], [9_500], [{ ...neighbour, startedAt: 5_000 }])).toMatchObject({ how: 'seen' });
     expect(judged(claude(), [mine()], [9_500], [{ ...neighbour, end: undefined }])).toEqual({ wait: true });
   });
+  it('shares two calls written seconds apart whose commands began 30 ms apart, the later too short to be seen', () => {
+    const a = { ...call('a', 1_000, 9_000), startedAt: 5_970 };
+    const b = { ...call('b', 5_000, 6_100), startedAt: 6_000 };
+    const only = leader({ startMs: 5_990 }); // the earlier call's command: the later one's own was never seen
+    expect(judge(a, [a, b], [only], [9_500])).toMatchObject({ how: 'shared', reason: '3' });
+    expect(judge(b, [a, b], [only], [9_500])).toMatchObject({ how: 'shared', reason: '3' });
+    expect(judge(a, [a, { ...b, startedAt: undefined, end: undefined }], [only], [9_500])).toEqual({ wait: true });
+  });
   it('takes no memory from a process that is still its parent’s copy, and says so with null', () => {
     const p = (pid: number, ppid: number, startMs: number): P => ({
       pid,
