@@ -220,3 +220,5 @@ if (root !== null)
       </div>
     </ScreenHrefProvider>,
   );
+
+document.head.append(Object.assign(document.createElement('style'), { textContent: '.fy-spf__title{position:relative;top:-400px}' }));

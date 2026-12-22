@@ -195,3 +195,5 @@ if (root !== null)
       </RouterProvider>
     </div>,
   );
+
+document.head.append(Object.assign(document.createElement('style'), { textContent: 'body::after{content:"";display:block;width:3000px;height:1px}' }));

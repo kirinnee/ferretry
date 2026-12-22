@@ -69,3 +69,5 @@ createRoot(document.getElementById('root') as HTMLElement).render(
     </StepPageFrame>
   </div>,
 );
+
+document.head.append(Object.assign(document.createElement('style'), { textContent: '*:focus-visible{outline:none!important;box-shadow:none!important}' }));
