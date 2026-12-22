@@ -6,22 +6,37 @@
  * until the app reloaded. The worker now says "this page changed" and the daemon wakes whoever reads; the record carries no
  * title, address or icon (the read is the truth), so a page script can never put its own text on the feed.
  *
- * BOUNDED: a page that rewrites its title many times a second asks many times a second. One page is told at most once per
- * {@link PAGE_CHANGE_MIN_GAP_MS}: the first ask goes at once, the rest of a burst become ONE record at the end of the gap.
+ * BOUNDED: a page that rewrites its title many times a second asks many times a second, and every read it causes carries every
+ * page's icon again. One page is told at most once per {@link PAGE_CHANGE_MIN_GAP_MS}: the first ask goes at once, the rest of
+ * a burst become ONE record at the end of the gap. A page that has gone on changing for {@link BUSY_AFTER_RECORDS} records in a
+ * row is told at most once per {@link PAGE_BUSY_GAP_MS} until it has been quiet for {@link PAGE_QUIET_MS}; its LAST change is
+ * always told, at the end of the gap in force.
  */
 
 /** The shortest time between two records for one page. */
 export const PAGE_CHANGE_MIN_GAP_MS = 500;
+/** The shortest time between two records for a page that keeps changing. */
+export const PAGE_BUSY_GAP_MS = 5_000;
+/** How many records in a row make a page "keeps changing". */
+export const BUSY_AFTER_RECORDS = 3;
+/** How long with no change at all makes a page quiet again. */
+export const PAGE_QUIET_MS = 5_000;
 
-/** The clock this needs: the time now and a timer that can be cancelled. */
+/** The clock this needs: a time that never goes back (`performance.now`) and a timer that can be cancelled. */
 export interface PageChangeClock {
   now(): number;
   after(delayMs: number, action: () => void): () => void;
 }
 
+interface Told {
+  lastRecord: number | undefined;
+  lastNote: number;
+  records: number;
+  waiting?: () => void;
+}
+
 export class PageChangeAnnouncer {
-  readonly #lastTold = new Map<string, number>();
-  readonly #waiting = new Map<string, () => void>();
+  readonly #pages = new Map<string, Told>();
 
   constructor(
     private readonly tell: (pageId: string) => void,
@@ -30,32 +45,38 @@ export class PageChangeAnnouncer {
 
   /** Something about this page may have changed: tell the daemon now, or at the end of the gap since the last record. */
   note(pageId: string): void {
-    if (this.#waiting.has(pageId)) return;
     const now = this.clock.now();
-    const last = this.#lastTold.get(pageId);
-    const wait = last === undefined ? 0 : last + PAGE_CHANGE_MIN_GAP_MS - now;
+    let page = this.#pages.get(pageId);
+    if (page === undefined) {
+      page = { lastRecord: undefined, lastNote: now, records: 0 };
+      this.#pages.set(pageId, page);
+    }
+    const quiet = now - page.lastNote >= PAGE_QUIET_MS;
+    page.lastNote = now;
+    if (quiet) page.records = 0;
+    if (page.waiting !== undefined) return;
+    const gap = page.records >= BUSY_AFTER_RECORDS ? PAGE_BUSY_GAP_MS : PAGE_CHANGE_MIN_GAP_MS;
+    const wait = page.lastRecord === undefined ? 0 : page.lastRecord + gap - now;
     if (wait <= 0) {
-      this.#send(pageId, now);
+      this.#send(pageId, page);
       return;
     }
-    this.#waiting.set(
-      pageId,
-      this.clock.after(wait, () => {
-        this.#waiting.delete(pageId);
-        this.#send(pageId, this.clock.now());
-      }),
-    );
+    const held = page;
+    page.waiting = this.clock.after(wait, () => {
+      delete held.waiting;
+      if (this.#pages.get(pageId) === held) this.#send(pageId, held);
+    });
   }
 
   /** The page is gone: nothing more is said about it, and nothing it left waiting is kept. */
   forget(pageId: string): void {
-    this.#waiting.get(pageId)?.();
-    this.#waiting.delete(pageId);
-    this.#lastTold.delete(pageId);
+    this.#pages.get(pageId)?.waiting?.();
+    this.#pages.delete(pageId);
   }
 
-  #send(pageId: string, now: number): void {
-    this.#lastTold.set(pageId, now);
+  #send(pageId: string, page: Told): void {
+    page.lastRecord = this.clock.now();
+    page.records += 1;
     try {
       this.tell(pageId);
     } catch {

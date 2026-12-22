@@ -31,6 +31,7 @@ import {
   type UsageAccountView,
 } from '../contract/index.ts';
 import { FerretBudgetSessions, PausesStore, ToldStore } from './adapters/budget/ports.ts';
+import { budgetSave } from './lib/budget-save.ts';
 import { aggregatePaneLimits } from './lib/usage/pane-limit.ts';
 import { HttpAnalyticsPricingFeed } from './adapters/analytics/pricing-feed-source.ts';
 import { openAnalyticsIndexStore } from './adapters/analytics/sqlite-analytics-store.ts';
@@ -425,6 +426,7 @@ export default implementDaemon(manifest, {
       view: id => profiler.view(id),
     });
     const pricingRoutes = pricingHandlers(pricing);
+    const budgetSaveRoute = budgetSave(kernel.config);
 
     // ── the view others read ───────────────────────────────────────────────────────────────────────────────────────────────
     const pauseOf = (login: string): LoginPause | undefined => {
@@ -432,16 +434,28 @@ export default implementDaemon(manifest, {
       const id = LoginIdSchema.safeParse(login);
       return pause === undefined || !id.success ? undefined : { login: id.data, pause, phrase: pausePhrase(pause) };
     };
-    const budgetsView = (): BudgetsView => ({
-      budgets: Object.keys(kernel.config.file(USAGE_CONFIG)?.budgets ?? {}).flatMap(name => {
-        const standing = budget.view(name);
-        const pause = pauseOf(name);
-        const login = LoginIdSchema.safeParse(name);
-        return standing === undefined || !login.success
-          ? []
-          : [{ login: login.data, budget: standing, ...(pause === undefined ? {} : { pause }) }];
-      }),
-    });
+    const budgetsView = async (): Promise<BudgetsView> => {
+      // What is IN EFFECT comes from the kernel (the version in effect of usage.yaml), with the etag of the text on disk; the
+      // meter gives only spend and level. Read together, before the meter is asked anything.
+      // The etag FIRST, then the version in effect with no await between: `etag()` may wait for the file's reload, and the limits
+      // read before it would be the older version paired with the newer text's etag (a lowered limit could go back up).
+      const etag = await kernel.config.etag(USAGE_CONFIG);
+      const inEffect = kernel.config.file(USAGE_CONFIG);
+      return {
+        limits: (inEffect?.budgets ?? {}) as BudgetsView['limits'],
+        ...(inEffect?.timeZone === undefined ? {} : { timeZone: inEffect.timeZone }),
+        ...(inEffect?.publicFeed === undefined ? {} : { publicFeed: inEffect.publicFeed }),
+        etag,
+        budgets: Object.keys(inEffect?.budgets ?? {}).flatMap(name => {
+          const standing = budget.view(name);
+          const pause = pauseOf(name);
+          const login = LoginIdSchema.safeParse(name);
+          return standing === undefined || !login.success
+            ? []
+            : [{ login: login.data, budget: standing, ...(pause === undefined ? {} : { pause }) }];
+        }),
+      };
+    };
 
     /**
      * What a FERRET may know of the budgets: for each budgeted login its own lineage (itself and its helpers) runs on,
@@ -541,7 +555,8 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         'GET /v1/ferrets/:ferretId/context': watchingPages(context.handler),
-        'GET /v1/ferrets/:ferretId/time': watchingPages(time),
+        'GET /v1/ferrets/:ferretId/time': watchingPages(time.time),
+        'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
         'GET /v1/usage/cost': context.cost,
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
@@ -562,7 +577,7 @@ export default implementDaemon(manifest, {
         // The owner and a person read every login's measured budget; a FERRET reads only whether its own logins are paused.
         'GET /v1/usage/budgets': async call => {
           const caller = ferretOf(call);
-          return jsonResponse(caller === undefined ? budgetsView() : await ferretBudgetsView(caller));
+          return jsonResponse(caller === undefined ? await budgetsView() : await ferretBudgetsView(caller));
         },
         // The owner and a person read the whole fleet; a FERRET reads its own lineage only (itself and its helpers, the
         // same `mayTouch` rule Ferrets applies to every other per-ferret read). The caller is the standing Gate admitted,
@@ -578,6 +593,7 @@ export default implementDaemon(manifest, {
               : { mayRead: ferret => needs.ferrets.mayTouch(caller, ferret as FerretId) },
           );
         },
+        'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
         // The same sessions, days and reach as the overview above, and what each kind of command cost over them.
         'GET /v1/usage/insights/commands': async call => {
           const caller = ferretOf(call);

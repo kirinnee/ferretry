@@ -10,11 +10,13 @@
  * from the other side. The text on the left is reported on every change, and it is the one text a "Save merged" saves.
  */
 import { MergeView, unifiedMergeView } from '@codemirror/merge';
+import { historyField } from '@codemirror/commands';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { separatorOf } from './file-edit-model.ts';
 import { editorKit, languageFor } from './file-editor-kit.ts';
+import { blockButton } from './merge-buttons.ts';
 
 export interface FileMergeProps {
   readonly path: string;
@@ -27,19 +29,6 @@ export interface FileMergeProps {
   /** The person's side changed (only while `merging`). */
   readonly onMine: (text: string) => void;
 }
-
-/**
- * The per-block buttons of the phone's merge, worded as the rest of the screen is. In `unifiedMergeView` the library's "accept" keeps the
- * person's lines as they are and its "reject" puts the file's lines back, so: accept = Keep mine, reject = Use theirs.
- */
-const blockButton = (type: 'accept' | 'reject', action: (event: MouseEvent) => void): HTMLElement => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.name = type;
-  button.textContent = type === 'accept' ? 'Keep mine' : 'Use theirs';
-  button.onmousedown = action;
-  return button;
-};
 
 /** Under this width of the pane two columns of about half each cut the changed part of a line off: one column is drawn instead. */
 export const NARROW_PANE_PX = 640;
@@ -72,6 +61,9 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
   report.current = onMine;
   // The person's text as of now: a change of layout (a rotation) builds the view again from it, never from the first text.
   const latest = useRef(mine);
+  // Undo outlives the layout too: the person's undo history, and whether the editor had the keyboard, are carried to the view that replaces it.
+  const history = useRef<unknown>(undefined);
+  const focused = useRef(false);
   // Undefined until the pane has been measured: nothing is built twice. `phone` below is the one-column layout, whatever the screen.
   const narrow = useNarrowPane(host);
   const phone = narrow === true;
@@ -84,7 +76,9 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
     const right = theirs;
     const edit = merging;
     const language = new Compartment();
-    const mineKit = (label: string): Extension =>
+    const kept = history.current;
+    const mineKit = (label: string): Extension => [
+      kept === undefined ? [] : historyField.init(() => kept as never),
       editorKit({
         label,
         ...(separatorOf(left) === undefined ? {} : { joinWith: separatorOf(left) }),
@@ -97,7 +91,18 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
               },
             }
           : {}),
-      });
+      }),
+    ];
+    // A destroyed view takes its undo history and its focus with it: both are noted first, and given back below.
+    const leave = (own: EditorView): void => {
+      history.current = own.state.field(historyField, false);
+      focused.current = own.hasFocus;
+    };
+    const arrive = (own: EditorView): void => {
+      if (!focused.current) return;
+      focused.current = false;
+      own.focus();
+    };
     let live = true;
     const colour = (apply: (extension: Extension) => void): void => {
       void languageFor(file).then(extension => {
@@ -121,8 +126,10 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
         ],
       });
       colour(effect => view.dispatch({ effects: effect as never }));
+      arrive(view);
       return () => {
         live = false;
+        leave(view);
         view.destroy();
       };
     }
@@ -159,8 +166,10 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
       view.a.dispatch({ effects: effect as never });
       view.b.dispatch({ effects: effect as never });
     });
+    arrive(view.a);
     return () => {
       live = false;
+      leave(view.a);
       view.destroy();
     };
   }, [narrow, phone, path, theirs, merging]);

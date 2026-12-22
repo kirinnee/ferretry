@@ -22,14 +22,17 @@ const settle = () => new Promise<void>(resolve => setTimeout(resolve, 30));
 const entry = (id: string, harness: string, store: string, extra: Record<string, unknown> = {}): CredentialEntry =>
   ({ id, resolution: { harness, store, ...extra } }) as unknown as CredentialEntry;
 
-function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins'] } = {}) {
+function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins']; roster?: readonly unknown[] } = {}) {
   const clock = fixedClock('2026-12-08T20:00:00.000Z');
   const jobs: Job[] = [];
   const published: unknown[] = [];
   const marks: string[] = [];
   const renewed: string[] = [];
   let forgotten = 0;
-  const roster = options.ferrets === false ? undefined : { list: async () => [], rosterComplete: async () => true };
+  const roster =
+    options.ferrets === false
+      ? undefined
+      : { list: async () => options.roster ?? [], rosterComplete: async () => true };
   const context = {
     kernel: {
       clock,
@@ -192,5 +195,50 @@ describe('registerHealth', () => {
     await settle();
     should(health.peek('codex')?.signInCounter).equal(1);
     should(s.marks).containEql('restored:codex:1');
+  });
+});
+
+describe('registerHealth: the renew-now door reads the catalog and the roster', () => {
+  const ferretOn = (id: string, login: string) => ({ id, login, state: 'working' });
+
+  it('names the refusal for a login that is unknown, not Ferretry-kept, or that the catalog could not look up', async () => {
+    const s = setup();
+    const { health } = registerHealth(s.context, s.deps);
+    should(await health.renewNow('nobody', 'f1')).eql({ outcome: 'refused', why: 'unknown_login' });
+    should(await health.renewNow('host', 'f1')).eql({ outcome: 'refused', why: 'not_owned' });
+    should(await health.renewNow('broken', 'f1')).eql({ outcome: 'refused', why: 'not_owned' });
+    should(s.renewed).eql([]);
+    // a catalog that cannot be read is "could not look it up", never "no such login"
+    const failing = setup();
+    const unreadable = registerHealth(failing.context, {
+      ...failing.deps,
+      catalog: {
+        ...failing.deps.catalog,
+        entries: async () => {
+          throw new Error('catalog');
+        },
+      },
+    });
+    should(await unreadable.health.renewNow('codex', 'f1')).eql({ outcome: 'refused', why: 'busy' });
+    should(failing.renewed).eql([]);
+  });
+
+  it('renews a Codex login on the reporter alone: its own ferret is left out of the roster question, any other is not', async () => {
+    const reporterOnly = setup({ roster: [ferretOn('f1', 'codex'), ferretOn('f9', 'other')] });
+    const first = registerHealth(reporterOnly.context, reporterOnly.deps);
+    should(await first.health.renewNow('codex', 'f1')).eql({ outcome: 'renewed' });
+    should(reporterOnly.renewed).eql(['codex']);
+    const another = setup({ roster: [ferretOn('f1', 'codex'), ferretOn('f2', 'codex')] });
+    const second = registerHealth(another.context, another.deps);
+    should(await second.health.renewNow('codex', 'f1')).eql({ outcome: 'refused', why: 'others_live' });
+    should(another.renewed).eql([]);
+  });
+
+  it('without Ferrets the roster is unknown, so a Codex login is others_live; Claude is needs_you with or without it', async () => {
+    const s = setup({ ferrets: false });
+    const { health } = registerHealth(s.context, s.deps);
+    should(await health.renewNow('codex', 'f1')).eql({ outcome: 'refused', why: 'others_live' });
+    should(await health.renewNow('claudeDue', 'f1')).eql({ outcome: 'needs_you' });
+    should(await health.renewNow('ended', 'f1')).eql({ outcome: 'ended' });
   });
 });

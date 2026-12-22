@@ -1,6 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { PAGE_CHANGE_MIN_GAP_MS, PageChangeAnnouncer } from '../../../daemon/worker/page-change.ts';
+import {
+  BUSY_AFTER_RECORDS,
+  PAGE_BUSY_GAP_MS,
+  PAGE_CHANGE_MIN_GAP_MS,
+  PAGE_QUIET_MS,
+  PageChangeAnnouncer,
+} from '../../../daemon/worker/page-change.ts';
 
 /** A clock a test turns by hand: timers run when the time reaches them. */
 function world(tell: (pageId: string) => void = () => undefined) {
@@ -48,14 +54,37 @@ describe('telling the daemon a page changed', () => {
       announcer.note('p1');
       advance(10);
     }
-    should(told.length).be.belowOrEqual(3);
-    advance(PAGE_CHANGE_MIN_GAP_MS);
-    should(waiting()).equal(0);
+    should(told.length).be.belowOrEqual(BUSY_AFTER_RECORDS);
     // The change that came last is never lost: the burst ends with a record after its last note.
+    advance(PAGE_BUSY_GAP_MS);
+    should(waiting()).equal(0);
     const before = told.length;
     announcer.note('p1');
-    advance(PAGE_CHANGE_MIN_GAP_MS);
+    advance(PAGE_BUSY_GAP_MS);
     should(told.length).equal(before + 1);
+  });
+
+  it('tells a page that keeps changing at most every five seconds, always tells its last change, and forgives it once it is quiet', () => {
+    const { announcer, told, advance } = world();
+    // A title that flashes every second for a minute.
+    for (let second = 0; second < 60; second += 1) {
+      announcer.note('p1');
+      advance(1_000);
+    }
+    // Three records at the short gap, then one per five seconds: about 14, never 60.
+    should(told.length).be.belowOrEqual(BUSY_AFTER_RECORDS + Math.ceil(60_000 / PAGE_BUSY_GAP_MS));
+    // The last change (the 60th note) was told at the end of the gap in force.
+    const flooded = told.length;
+    advance(PAGE_BUSY_GAP_MS);
+    should(told.length).be.aboveOrEqual(flooded);
+    const settled = told.length;
+    // Quiet for a while: the next change goes at once again, and the one after at the short gap.
+    advance(PAGE_QUIET_MS);
+    announcer.note('p1');
+    should(told.length).equal(settled + 1);
+    announcer.note('p1');
+    advance(PAGE_CHANGE_MIN_GAP_MS);
+    should(told.length).equal(settled + 2);
   });
 
   it('keeps each page apart and sends nothing for a page that is gone', () => {

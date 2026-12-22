@@ -12,6 +12,7 @@ import type { FencedPath, FerretId, RootHandle, RootStat } from '@ferretry/kerne
 import { milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
+import { scratchFolderOf } from '../../lib/harness/scratch-folder.ts';
 import { parseEntries, parseReplyEntries } from '../../lib/harness/transcript.ts';
 import {
   advanceCursor,
@@ -28,6 +29,8 @@ const MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
 const TAIL_READ_BYTES = 512 * 1024;
 /** How many ferrets' tail cursors are kept (each holds at most one window's records). */
 const MAX_CURSORS = 256;
+/** How much of the START of a transcript is read for the environment Claude states there (a line carries its rendered text, so it is long). */
+const SCRATCH_HEAD_BYTES = 256 * 1024;
 
 /** Which transcript file a ferret's conversation names, kept for {@link BINDING_MS} so the proof is not redone on every look. */
 interface Binding {
@@ -245,7 +248,7 @@ const sha256Hex = (text: string): string => createHash('sha256').update(text, 'u
 
 export const transcriptPart = (
   core: ClaudeCore,
-): Serves<'transcript' | 'transcriptBytes' | 'transcriptStamp' | 'transcriptTail'> => {
+): Serves<'scratchFolder' | 'transcript' | 'transcriptBytes' | 'transcriptStamp' | 'transcriptTail'> => {
   /** One cursor per ferret, the newest looks only (a ferret that is gone is dropped when its transcript no longer resolves). */
   const cursors = new Map<FerretId, TailCursor>();
   const remember = (ferret: FerretId, cursor: TailCursor): void => {
@@ -279,6 +282,27 @@ export const transcriptPart = (
 
   return {
     transcript,
+
+    /**
+     * The scratch folder the assigned conversation's own transcript names (`Harness.scratchFolder`): its first records, where
+     * Claude states the environment, then its end, the newest statement winning. Only the conversation this ferret's home
+     * names is read, never a file found by guessing.
+     */
+    async scratchFolder(
+      ferret: FerretId,
+    ): Promise<{ readonly conversation: string; readonly path: string } | undefined> {
+      const found = await resolveTranscriptFile(core, ferret);
+      if (found === undefined) return undefined;
+      const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+      const head = await found.home
+        .readBytes(found.file, { offset: 0, length: SCRATCH_HEAD_BYTES })
+        .catch(() => undefined);
+      const tail = await found.home.readTail(found.file, TAIL_READ_BYTES).catch(() => undefined);
+      const path =
+        (tail === undefined ? undefined : scratchFolderOf(decode(tail.bytes))) ??
+        (head === undefined ? undefined : scratchFolderOf(decode(head)));
+      return path === undefined ? undefined : { conversation: found.conversation, path };
+    },
 
     /** One stat of the transcript this ferret's assigned conversation wrote (`Harness.transcriptStamp`). */
     async transcriptStamp(ferret: FerretId): Promise<HarnessTranscriptStamp | undefined> {

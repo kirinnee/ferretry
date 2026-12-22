@@ -15,6 +15,7 @@ import type { FoldReads, FoldReadsDeps } from '../lib/context/fold-reads.ts';
 import type { TimeWindow } from '../lib/time/assemble.ts';
 import { TimeFoldCache } from '../lib/time/cache.ts';
 import { TimeAnalyzer } from '../lib/time/analyzer.ts';
+import { TimePackAnalyzer } from '../lib/time/pack.ts';
 
 /** A window edge: whole milliseconds from the start of the timeline. Anything else is no window. */
 const edge = (value: string | undefined, name: string): number | undefined => {
@@ -24,6 +25,19 @@ const edge = (value: string | undefined, name: string): number | undefined => {
     throw new ApiError(400, `${name} is a whole number of milliseconds from the start`, 'invalid_query');
   return parsed;
 };
+
+/** The ferret the path names and what the caller may read: the standing Gate admitted it, never a header or a query value. */
+function askedFor(
+  call: Parameters<RouteHandler>[0],
+  ferrets: Pick<FerretsApi, 'mayTouch'>,
+): { readonly id: FerretId; readonly mayRead: (ferret: string) => boolean } {
+  const id = decodeParameter(call.params.get('ferretId') ?? '');
+  if (id === undefined || id === '')
+    throw new ApiError(400, 'the ferret id in the path is not usable', 'invalid_ferret_id');
+  const mayRead = ferretReach(ferretOf(call), (from, ferret) => ferrets.mayTouch(from as FerretId, ferret as FerretId));
+  if (!mayRead(id)) throw new ApiError(403, 'a ferret reads the time of its own lineage only', 'forbidden');
+  return { id: id as FerretId, mayRead };
+}
 
 /**
  * `GET /v1/ferrets/:ferretId/time?from=&to=`: one ferret's timeline (`contract/time.ts`). `from` and `to` are millisecond offsets
@@ -37,31 +51,39 @@ export function timeHandler(
   ferrets: Pick<FerretsApi, 'mayTouch'>,
 ): RouteHandler {
   return async call => {
-    const id = decodeParameter(call.params.get('ferretId') ?? '');
-    if (id === undefined || id === '')
-      throw new ApiError(400, 'the ferret id in the path is not usable', 'invalid_ferret_id');
+    const { id } = askedFor(call, ferrets);
     const window: TimeWindow = {
       from: edge(queryValue(call.request, 'from'), 'from'),
       to: edge(queryValue(call.request, 'to'), 'to'),
     };
     if (window.from !== undefined && window.to !== undefined && window.from >= window.to)
       throw new ApiError(400, 'from must be before to', 'invalid_query');
-    const mayRead = ferretReach(ferretOf(call), (from, ferret) =>
-      ferrets.mayTouch(from as FerretId, ferret as FerretId),
-    );
-    if (!mayRead(id)) throw new ApiError(403, 'a ferret reads the time of its own lineage only', 'forbidden');
-    return jsonResponse(await analyzer.analyze(id as FerretId, window));
+    return jsonResponse(await analyzer.analyze(id, window));
+  };
+}
+
+/**
+ * `GET /v1/ferrets/:ferretId/time/pack`: a lead and everything under it (`contract/time-pack.ts`). The same row and the same reach as
+ * Time: every ferret of the answer passes the caller's `mayTouch`, so a ferret never sees its lead, a sibling or a count of them.
+ */
+export function timePackHandler(
+  analyzer: Pick<TimePackAnalyzer, 'analyze'>,
+  ferrets: Pick<FerretsApi, 'mayTouch'>,
+): RouteHandler {
+  return async call => {
+    const { id, mayRead } = askedFor(call, ferrets);
+    return jsonResponse(await analyzer.analyze(id, mayRead));
   };
 }
 
 /** The Time view's one route over what Usage already holds: Conversation's event read, Ferrets, the rates and Context's folds. */
 export function buildTime(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'mayTouch'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
-  readonly costs: Pick<FoldReads, 'read'>;
-}): RouteHandler {
+  readonly costs: Pick<FoldReads, 'read' | 'onInvalidated'>;
+}): { readonly time: RouteHandler; readonly pack: RouteHandler } {
   const { kernel, ferrets, conversation } = deps;
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
     if (conversation.events === undefined)
@@ -73,9 +95,18 @@ export function buildTime(deps: {
     costs: deps.costs,
     cache: new TimeFoldCache(),
     get: async ferret => await ferrets.get(ferret),
+    list: async () => await ferrets.list(),
     rates: deps.rates,
     nowMs: () => kernel.clock.nowMs(),
     yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
   });
-  return timeHandler(analyzer, ferrets);
+  const pack = new TimePackAnalyzer({
+    analyzer,
+    onInvalidated: listener => deps.costs.onInvalidated(listener),
+    get: async ferret => await ferrets.get(ferret),
+    list: async () => await ferrets.list(),
+    rates: deps.rates,
+    nowMs: () => kernel.clock.nowMs(),
+  });
+  return { time: timeHandler(analyzer, ferrets), pack: timePackHandler(pack, ferrets) };
 }

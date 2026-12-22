@@ -72,6 +72,10 @@ const rig = (options: RigOptions = {}) => {
       send: async (ferret, message) => {
         sent.push({ ferret, message });
       },
+      remind: async (ferret, message) => {
+        sent.push({ ferret, message });
+      },
+      withdraw: async () => undefined,
       withheld: async (ferret, message) => {
         withheld.push(`${ferret}: ${message}`);
       },

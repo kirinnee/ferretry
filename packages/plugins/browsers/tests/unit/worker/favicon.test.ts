@@ -665,6 +665,33 @@ describe('the background look at a page’s icon', () => {
     expect(told).toBe(2);
   });
 
+  it('tells when an icon finished during a look that found nothing new, so that wake-up is not lost', async () => {
+    const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
+    let told = 0;
+    const cache = new FaviconCache(
+      () => 0,
+      () => {
+        told += 1;
+      },
+    );
+    let finish: (reading: { faviconWhy: 'unavailable' }) => void = () => undefined;
+    const read = () =>
+      new Promise<{ faviconWhy: 'unavailable' }>(resolve => {
+        finish = resolve;
+      });
+    cache.of(A, read);
+    cache.expire();
+    finish({ faviconWhy: 'unavailable' });
+    await settle();
+    // The reading shown went from nothing to a reason (one tell); a second look that ends the same, with an expiry during it, tells again.
+    expect(told).toBe(1);
+    cache.of(A, read);
+    cache.expire();
+    finish({ faviconWhy: 'unavailable' });
+    await settle();
+    expect(told).toBe(2);
+  });
+
   it('looks again at once when Chrome has just fetched an icon, whatever the gap since the last look', async () => {
     const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
     let looks = 0;

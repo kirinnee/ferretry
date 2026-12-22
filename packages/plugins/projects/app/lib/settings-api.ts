@@ -281,3 +281,15 @@ export const saveHomeProfile = async (
     const next = name === '' ? kept : { ...kept, homeProfile: name };
     return Object.keys(next).length === 0 ? rest : { ...rest, browser: next };
   });
+
+/** The merge choice the settings file states and whether the file WAITS for the owner's confirm (`state: pending`). One read. */
+export const readMergeFile = async (
+  client: ProjectsClient,
+  projectId: string,
+): Promise<{ readonly merge: MergeConsentSetting; readonly pending: boolean }> => {
+  const view = FileViewSchema.extend({ state: z.string().optional() }).parse(
+    await client.call(READ, { query: { path: projectSettingsPath(projectId) } }),
+  );
+  const settings = view.exists ? parseSettingsText(view.text).settings : {};
+  return { merge: settings.consent?.merge ?? 'ask', pending: view.state === 'pending' };
+};

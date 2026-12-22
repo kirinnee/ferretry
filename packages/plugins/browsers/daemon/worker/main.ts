@@ -99,6 +99,7 @@ import type { SeenIcons } from './adapters/favicon-seen.ts';
 import { openIconWatch } from './adapters/favicon-watch.ts';
 import { FaviconCache, type FaviconReading, iconOfPage } from './favicon.ts';
 import { PageChangeAnnouncer } from './page-change.ts';
+import { TARGET_POLL_MS, TargetWatch } from './target-watch.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
@@ -281,13 +282,14 @@ function send(record: unknown): void {
 
 /** Tells the daemon a page's title, address or icon may have moved (page-change.ts): a wake-up, at most about twice a second per page. */
 const pageChanges = new PageChangeAnnouncer(pageId => send({ type: 'page-changed', pageId }), {
-  now: () => Date.now(),
+  // A clock that never goes back: a wall clock set back an hour would hold a waiting page's record for an hour.
+  now: () => performance.now(),
   after: (delayMs, action) => {
     const timer = setTimeout(action, delayMs);
     return () => clearTimeout(timer);
   },
 });
-/** The pages by their DevTools target id, so a title or address change Chrome reports reaches the page it belongs to. */
+/** The pages by their DevTools target id, so a title or address change seen in Chrome reaches the page it belongs to. */
 const pagesByTarget = new Map<string, Page>();
 
 function safeError(error: unknown, page?: Page): string {
@@ -492,7 +494,7 @@ function registerPage(page: Page): void {
       pageChanges.note(key);
     }
   });
-  // The page's DevTools target id, so Chrome's own report of a new title or address finds this page (`Target.targetInfoChanged`).
+  // The page's DevTools target id, so what Chrome says of a tab's title or address finds this page (`Target.targetInfoChanged`, and the target watch below).
   void targetId(page)
     .then(id => {
       if (id !== '') pagesByTarget.set(id, page);
@@ -670,7 +672,10 @@ function faviconOf(page: Page): FaviconReading {
   let cache = faviconCaches.get(page);
   if (cache === undefined) {
     // A look that ends with another icon (or another reason) than the one shown is told, so the tab row need not wait to be asked.
-    cache = new FaviconCache(Date.now, () => pageChanges.note(pageId(page)));
+    cache = new FaviconCache(Date.now, () => {
+      // A look that ends after its page closed has nobody to tell (and noting it would keep the id).
+      if (!page.isClosed()) pageChanges.note(pageId(page));
+    });
     faviconCaches.set(page, cache);
   }
   // The reading belongs to one committed document at one address: a navigation makes a new key, so it is never shown for another.
@@ -1478,12 +1483,23 @@ export async function startBrowserWorker(): Promise<void> {
     context = browser.contexts()[0];
     if (!context) throw new Error('Chrome exposed no persistent browser context');
     browserSession = await browser.newBrowserCDPSession();
-    // Chrome's own report of a tab's new title or address (a script's `document.title`, a `pushState`): the one place that fact is born.
+    // Chrome's report of a tab's new title or address. It fires for a navigation and a `pushState`, NOT for a script setting
+    // `document.title`: that one is found by the target watch below.
     browserSession.on('Target.targetInfoChanged', ({ targetInfo }) => {
       const page = targetInfo.type === 'page' ? pagesByTarget.get(targetInfo.targetId) : undefined;
       if (page !== undefined) pageChanges.note(pageId(page));
     });
     await browserSession.send('Target.setDiscoverTargets', { discover: true });
+    const session = browserSession;
+    const tabs = new TargetWatch(
+      async () => (await session.send('Target.getTargets')).targetInfos,
+      targetId => {
+        const page = pagesByTarget.get(targetId);
+        if (page !== undefined) pageChanges.note(pageId(page));
+      },
+      () => pagesByTarget.size > 0,
+    );
+    setInterval(() => void tabs.poll(), TARGET_POLL_MS).unref();
     context.on('page', page => registerPage(page));
     livePages();
     send({ type: 'ready' });

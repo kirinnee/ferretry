@@ -17,6 +17,8 @@ export const RENEW_LEAD_MS = 10 * 60 * 1_000;
 export const RENEW_BACKOFF_BASE_MS = 5 * 60 * 1_000;
 /** ...and never longer than this. */
 export const RENEW_BACKOFF_CAP_MS = 60 * 60 * 1_000;
+/** The renew-now door skips the due time and the back-off at most once per login in this window. */
+export const RENEW_NOW_FLOOR_MS = 10 * 60 * 1_000;
 /** Codex's own rule for an access token whose `exp` cannot be read: stale once `last_refresh` is this old. */
 export const CODEX_LIFE_FALLBACK_MS = 8 * 24 * 60 * 60 * 1_000;
 

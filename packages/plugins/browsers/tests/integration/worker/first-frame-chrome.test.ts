@@ -104,6 +104,12 @@ describe('the live view’s first frame', () => {
       port: 0,
       fetch: request => {
         const path = new URL(request.url).pathname;
+        // A title a script sets with no navigation (Chrome sends no target event for it): "first name", then "second name".
+        if (path === '/retitle')
+          return new Response(
+            '<!doctype html><title>first name</title><script>setTimeout(() => { document.title = "second name"; }, 300)</script>',
+            { headers: { 'content-type': 'text/html' } },
+          );
         const field =
           path === '/secret'
             ? `<input id="secret" type="password"><script>document.querySelector('#secret').value=${JSON.stringify(SECRET)}</script>`
@@ -176,6 +182,29 @@ describe('the live view’s first frame', () => {
       pageId = '';
     }
   }, 30_000);
+
+  it('tells the daemon when a script changes a page’s title with no navigation, within a few seconds', async () => {
+    const told: string[] = [];
+    client.onPageChanged(id => told.push(id));
+    await open('/retitle');
+    try {
+      // Each record the daemon hears is a reason to read the list: the title is right on one of them, or it never is.
+      const deadline = Date.now() + 2_900;
+      let heard = 0;
+      let title = '';
+      while (title !== 'second name' && Date.now() < deadline) {
+        await Bun.sleep(100);
+        // The list is read only when a record arrived since the last read, as the app does: the test never polls the title itself.
+        if (told.length === heard) continue;
+        heard = told.length;
+        title = (await client.location()).pages.find(each => each.id === pageId)?.title ?? '';
+      }
+      expect(title).toBe('second name');
+    } finally {
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 10_000);
 
   it('paints a filled password field over in the first frame of a viewer that joins a running cast', async () => {
     await open('/secret');

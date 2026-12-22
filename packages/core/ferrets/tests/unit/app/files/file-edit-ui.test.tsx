@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
 import { WithViewPlace } from '@ferretry/app/testing';
@@ -526,6 +527,39 @@ describe('what the review found', () => {
         expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(0);
         expect(mounted.container.querySelector('.cm-content')?.textContent).toContain('more ferret');
         expect(draftsFor(view).get('a.ts')?.text).toBe('more ferret\n');
+      } finally {
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+
+    it('keeps undo across a resize, so a wrong "Use theirs" can still be taken back, and the keyboard stays in the text', async () => {
+      const pane = panePx(380);
+      const view = scope();
+      const mounted = await toConflict(view);
+      try {
+        await press(mounted.container, '[data-conflict-merge]');
+        await interact(() =>
+          must(
+            mounted.container.querySelector<HTMLButtonElement>('.cm-chunkButtons button[name="reject"]'),
+            'Use theirs',
+          ).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })),
+        );
+        await settle();
+        expect(draftsFor(view).get('a.ts')?.text).toBe('ferret\n');
+        await interact(() => viewOf(mounted.container).focus());
+
+        await pane.resize(1_000);
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(2);
+        expect(mounted.container.querySelector('.cm-mergeViewEditor .cm-content')).toBe(document.activeElement);
+        await interact(() => undo(viewOf(mounted.container)));
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mine\n');
+
+        await pane.resize(380);
+        await interact(() => viewOf(mounted.container).dispatch({ changes: { from: 0, insert: 'x' } }));
+        await pane.resize(1_000);
+        await interact(() => undo(viewOf(mounted.container)));
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mine\n');
       } finally {
         pane.restore();
         await mounted.unmount();

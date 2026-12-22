@@ -474,7 +474,8 @@ export class FaviconCache {
         this.#reading = reading;
         this.#at = this.clock();
         this.#running = false;
-        if (moved) this.#tell();
+        // An icon that finished while this look ran has asked for another: tell, even when this look found nothing new.
+        if (moved || this.#stale) this.#tell();
       });
   }
 }
