@@ -46,6 +46,10 @@ const laneOf = (part: Part): PackLane => {
       { kind: 'model', waiting: false, ms: min(part.working) },
       ...(part.waiting > 0 ? [{ kind: 'ferret' as const, waiting: true, ms: min(part.waiting) }] : []),
     ],
+    breakdown: [
+      { kind: 'model', waiting: false, ms: min(part.working), count: 1 },
+      ...(part.waiting > 0 ? [{ kind: 'ferret' as const, waiting: true, ms: min(part.waiting), count: 1 }] : []),
+    ],
     usdMicros: part.usd,
     ...(part.usd === null ? { costWhy: 'Context could not read this ferret.' } : {}),
   };

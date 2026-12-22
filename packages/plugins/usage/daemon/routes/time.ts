@@ -28,6 +28,9 @@ const edge = (value: string | undefined, name: string): number | undefined => {
   return parsed;
 };
 
+/** `?breakdown=1`: the exact sum by what the ferret did is the biggest part of an answer, so it is sent only to a page that draws it. */
+const wanted = (call: Parameters<RouteHandler>[0]): boolean => queryValue(call.request, 'breakdown') === '1';
+
 /** The ferret the path names and what the caller may read: the standing Gate admitted it, never a header or a query value. */
 function askedFor(
   call: Parameters<RouteHandler>[0],
@@ -42,7 +45,7 @@ function askedFor(
 }
 
 /**
- * `GET /v1/ferrets/:ferretId/time?from=&to=`: one ferret's timeline (`contract/time.ts`). `from` and `to` are millisecond offsets
+ * `GET /v1/ferrets/:ferretId/time?from=&to=&breakdown=1`: one ferret's timeline (`contract/time.ts`). `from` and `to` are millisecond offsets
  * from its first event and cut the part drawn; the totals, the longest waits and the cost always cover all of it.
  *
  * The same reach as Context: a person reads any ferret's, and a FERRET reads its own lineage only (itself and its helpers,
@@ -60,7 +63,7 @@ export function timeHandler(
     };
     if (window.from !== undefined && window.to !== undefined && window.from >= window.to)
       throw new ApiError(400, 'from must be before to', 'invalid_query');
-    return jsonResponse(await analyzer.analyze(id, window));
+    return jsonResponse(await analyzer.analyze(id, window, { breakdown: wanted(call) }));
   };
 }
 
@@ -74,7 +77,7 @@ export function timePackHandler(
 ): RouteHandler {
   return async call => {
     const { id, mayRead } = askedFor(call, ferrets);
-    return jsonResponse(await analyzer.analyze(id, mayRead));
+    return jsonResponse(await analyzer.analyze(id, mayRead, { breakdown: wanted(call) }));
   };
 }
 

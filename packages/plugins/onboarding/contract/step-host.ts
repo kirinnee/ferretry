@@ -62,7 +62,7 @@
  *  11. A STEP THAT IS NEVER ASKED (`asked: false` in its manifest entry, onboarding O6a): the shell draws no page for it, counts it in
  *      neither the step bar nor its total, and answers it with its OWN default at the closing page. Its page is mounted where nobody
  *      sees it (a detached node: no frame, no focus, no flash), calls `ready()` like any page, and the shell runs the save the page
- *      registered with `commit` (rule 8) ONCE, then records the step `done` (the closing summary lists it as "Set for you" with a
+ *      registered with `commit` (rule 8) ONCE, then records the step `done` (the closing summary lists it under "Change any time" with a
  *      Change link). So a page writes its default exactly as it writes a pick: nothing central knows what a default is. A page with
  *      no save has live defaults and is simply recorded. `skip()` / `notNeeded()` are honoured (the step is `found` / `skipped`);
  *      a save that is refused, or a page silent for {@link STEP_SILENCE_MS}, leaves the step for later with a Set up link, and a

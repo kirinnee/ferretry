@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { membersOf, type PackNode, treeOf } from '../../../../app/lib/pack-model.ts';
+import { ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
 import {
   COL_GAP,
   fitView,
@@ -108,5 +108,40 @@ describe('the view', () => {
   });
   it('pans by a delta', () => {
     expect(panBy({ x: 1, y: 2, scale: 0.5 }, 3, 4)).toEqual({ x: 4, y: 6, scale: 0.5 });
+  });
+});
+
+describe('opening on "You are here" with ferrets above', () => {
+  const chainOf = (count: number) => {
+    const table = mockupPack();
+    const above = Array.from({ length: count }, (_, index) => ({
+      ...table.rows[0],
+      id: `f-up${index}`,
+      name: `up${index}`,
+      depth: 0,
+      parent: index === 0 ? undefined : `f-up${index - 1}`,
+    })) as ReturnType<typeof ancestorsOf>;
+    const tree = treeWithAbove(above, membersOf(table));
+    return { layout: layoutTree(tree.root, tree.nodes), here: 'f-mara', starter: `f-up${count - 1}` };
+  };
+  for (const above of [1, 2, 3])
+    for (const width of [560, 604, 720]) {
+      it(`opens with the asked ferret and its starter fully in view (${above} above, ${width} px)`, () => {
+        const { layout, here, starter } = chainOf(above);
+        const opened = openView(layout, { width, height: 340 }, here);
+        const card = (id: string) => layout.nodes.find(node => node.id === id) as { x: number; y: number };
+        const left = (id: string) => opened.x + card(id).x * opened.scale;
+        expect(left(here)).toBeGreaterThanOrEqual(0);
+        expect(left(here) + NODE_W * opened.scale).toBeLessThanOrEqual(width);
+        expect(left(starter)).toBeGreaterThanOrEqual(0);
+        expect(opened.scale).toBeGreaterThanOrEqual(READ_SCALE);
+      });
+    }
+  it('puts the asked ferret first when it and its starter cannot both fit', () => {
+    const { layout, here } = chainOf(2);
+    const opened = openView(layout, { width: 400, height: 340 }, here);
+    const lead = layout.nodes.find(node => node.id === here) as { x: number };
+    expect(opened.x + (lead.x + NODE_W) * opened.scale).toBeLessThanOrEqual(400);
+    expect(opened.x + lead.x * opened.scale).toBeGreaterThanOrEqual(0);
   });
 });
