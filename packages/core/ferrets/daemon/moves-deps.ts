@@ -97,8 +97,6 @@ export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): M
   return {
     move: {
       state: kernel.state,
-      spawn: kernel.spawn,
-      host,
       clock: kernel.clock,
       log: kernel.log.child('ferrets'),
       storage,
@@ -123,7 +121,6 @@ export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): M
       ...(own.jobs === undefined ? {} : { jobs: own.jobs }),
       transcripts: unbound('The transcript reader'),
       paneIdentity: unboundFn('The pane identity'),
-      signals: unbound('Signalling a process'),
       pane: unboundFn('The ferret pane'),
       restart: unbound('Restarting a ferret'),
       login: unbound('Moving a ferret onto another login'),

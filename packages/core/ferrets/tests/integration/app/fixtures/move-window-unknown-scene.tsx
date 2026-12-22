@@ -26,7 +26,6 @@ const ATOMI = chosenAccount('codex-auto-atomi', 'codex', {
 createRoot(document.getElementById('root') as HTMLElement).render(
   <main className="mx-auto max-w-[640px] p-4" data-case="move-window-unknown">
     <ChangeAccount
-      askToStopJobs={async () => ({ messageId: 'm1', jobs: [], alreadyAsked: false })}
       move={async () => {
         if (params.get('refuse') !== 'unknown') return summaryOf({ id: 'wren', state: 'stopped' });
         throw Object.assign(

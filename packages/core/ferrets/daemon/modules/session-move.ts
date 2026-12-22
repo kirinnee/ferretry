@@ -1,22 +1,18 @@
-import { milliseconds } from '@ferretry/std';
-import type { Clock, Log, SpawnPort, StatePort } from '@ferretry/kernel/contract';
+import type { Clock, Log, StatePort } from '@ferretry/kernel/contract';
 import type { z } from 'zod';
 import type { AskToStopJobsResult, ConversionPreview } from '../../contract/move.ts';
 import { byRecordedHarness, UnsupportedHarnessFamilyError } from '../../contract/records.ts';
 import type { JobKeeperSource } from '../../contract/job-keeping.ts';
 import type { JobsMovePorts } from '../lib/moves/jobs-move.ts';
-import { KernelProcessProbe, type ProcessHostFacts } from '../adapters/moves/process-inventory.ts';
 import { StateMoveReportStore } from '../adapters/moves/state-move-report.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
-import { type AgentJobControl, AgentJobStopper } from '../lib/moves/stop-jobs.ts';
 import { agentJobsMessage, agentJobsMessageId } from '../lib/moves/agent-jobs.ts';
 import type { ObservedSession } from '../lib/moves/outcome-render.ts';
 import type { MovePreflight } from '../lib/moves/preflight-service.ts';
 import type { MovePane } from '../lib/moves/process-inventory-port.ts';
-import type { ProcRow } from '../lib/moves/process-table.ts';
 import type { MoveReportStore } from '../lib/moves/report-store.ts';
-import type { MoveTranscriptTail, ProcessSignalPort } from '../lib/moves/ports.ts';
+import type { MoveTranscriptTail } from '../lib/moves/ports.ts';
 import { SessionConfigSchema, SessionStateSchema, type SessionView } from '../lib/protocol/session.ts';
 import { SessionMoveError, type SessionMoveSubsystem } from '../lib/runtime/mounts/session-move.ts';
 import { sessionMoveContribution } from '../lib/runtime/mounts/session-move.ts';
@@ -53,10 +49,6 @@ export interface SessionMoveNeeds {
   // ─── kernel ports ───
   /** The move report is a declared state file (`MoveInflightFiles`) beneath it. */
   readonly state: StatePort;
-  /** Runs `ps`, which a pid is followed through when procfs does not list it. */
-  readonly spawn: SpawnPort;
-  /** The machine's `/proc` facts, plus where a process is working. */
-  readonly host: ProcessHostFacts;
   readonly clock: Clock;
   /** Where a refusal that could not be journalled is said. */
   readonly log: Pick<Log, 'warn'>;
@@ -84,20 +76,16 @@ export interface SessionMoveNeeds {
   readonly transcripts: MoveTranscriptTail;
   /** Terminals: the registered pane's identity. */
   readonly paneIdentity: SessionMoveParts['paneIdentity'];
-  /** The host: signals one pid, and names the pids never signalled. */
-  readonly signals: ProcessSignalPort;
 }
 
 /** What other code uses of the session-move module. */
-export type SessionMoveProvides = SessionMoveSubsystem & AgentJobControl;
+export type SessionMoveProvides = SessionMoveSubsystem;
 
 /** The collaborators a move needs. Grouped because positional arguments in the order the flow happens to use them is a call site nobody can check. */
 interface SessionMoveParts {
   readonly storage: DaemonStorage;
   /** Where a refusal that could not be journalled is said. */
   readonly log: Pick<Log, 'warn'>;
-  /** Pids read wherever they are on the host, for following a stopped job out of its pane (`move/stop-jobs.ts`). */
-  readonly processes: { lookup(pids: readonly number[]): Promise<ReadonlyMap<number, ProcRow>> };
   readonly sessions: SessionDirectorySubsystem;
   readonly preflight: MovePreflight;
   readonly pane: (id: SessionId) => MovePane;
@@ -123,7 +111,6 @@ interface SessionMoveParts {
   readonly transcripts: MoveTranscriptTail;
   /** The registered pane's identity (pane id, pid, process start), or nothing when none can be read. */
   readonly paneIdentity: (id: SessionId) => Promise<string | undefined>;
-  readonly signals: ProcessSignalPort;
   /** Serializes whole moves of one session, so two cannot restamp the same document. */
   readonly serial: KeyedSerialExecutor;
   /** The relaunch-settings read (W2-c): asked whether a relaunch would run the ferret on other harness settings. */
@@ -320,29 +307,6 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
   };
 
   return {
-    // The Warden's own reach into a move's way (`warden/auto-move-service.ts`); no route serves either.
-    blockingJobs: async reference => {
-      const id = existing(reference);
-      return parts.preflight.agentJobs(await inspect(id, await subject(id)));
-    },
-    // Serialized with moves of the same session, so a move never reads the tree while it is being cleared.
-    stopAgentJobs: async reference => {
-      const id = existing(reference);
-      const target = await subject(id);
-      return await parts.serial.run(
-        id,
-        async () =>
-          await new AgentJobStopper({
-            inspect: async () => await inspect(id, target),
-            lookup: async pids => await parts.processes.lookup(pids),
-            signal: (pid, signal) => parts.signals.signal(pid, signal),
-            // Never these, whatever a pane's tree claims: init, this daemon, and what started it.
-            protectedPids: parts.signals.protectedPids(),
-            sleep: async ms => await parts.clock.sleep(milliseconds(ms)),
-            nowMs: () => parts.clock.nowMs(),
-          }).stop(),
-      );
-    },
     askToStopJobs: async reference => await askToStopJobs(existing(reference)),
     conversionPreview: async (reference, request) => await conversionPreview(existing(reference), request),
     move: async (reference, request) => {
@@ -370,12 +334,11 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
 export const sessionMoveModule: SessionMoveModule = {
   id: 'sessionMove',
   build: (needs, _seams, _lifecycle) => {
-    const { state, spawn, host, clock } = needs;
+    const { state, clock } = needs;
     // Hoisted so the handover and restart subsystems share this exact mover.
     const sessionMove = createSessionMoveSubsystem({
       storage: needs.storage,
       log: needs.log,
-      processes: new KernelProcessProbe(spawn, host, clock),
       sessions: needs.sessions,
       preflight: needs.preflight,
       pane: needs.pane,
@@ -387,7 +350,6 @@ export const sessionMoveModule: SessionMoveModule = {
       clock,
       transcripts: needs.transcripts,
       paneIdentity: needs.paneIdentity,
-      signals: needs.signals,
       // Its own queue: a move holds its lock across a pane kill and a relaunch, and must not
       // make every unrelated document write in the process wait behind it.
       serial: new KeyedSerialExecutor(),
@@ -505,3 +467,4 @@ export async function recordMoveRefusal(
     });
   }
 }
+import { milliseconds } from '@ferretry/std';
