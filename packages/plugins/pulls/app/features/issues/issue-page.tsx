@@ -220,7 +220,9 @@ export function IssuePageView({
       className="h-full min-h-0 overflow-y-auto p-panel"
       data-issue-page={`${address.owner}/${address.name}#${String(address.number)}`}
     >
-      <div className="mx-auto grid w-full max-w-4xl content-start gap-panel">
+      <div
+        className={`mx-auto grid w-full max-w-4xl content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+      >
         <div className="flex items-center justify-between gap-md">
           <button
             className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
@@ -233,7 +235,7 @@ export function IssuePageView({
             Refresh
           </button>
         </div>
-        {reading.status === 'loading' && <Loading kind="bar" label="Loading this issue…" />}
+        {reading.status === 'loading' && <Loading kind="panel" label="Loading this issue…" />}
         {reading.status === 'failed' && (
           <p className="kt-panel m-0 p-panel text-meta text-warn" data-issue-failed="" role="alert">
             Could not read this issue: {reading.message}

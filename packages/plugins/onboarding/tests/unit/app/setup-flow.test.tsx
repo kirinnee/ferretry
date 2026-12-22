@@ -1692,6 +1692,7 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     const nextButton = (): HTMLButtonElement | null | undefined =>
       view?.container.querySelector<HTMLButtonElement>('[data-step-next]');
     expect(nextButton()?.disabled).not.toBe(true);
+    expect(view?.container.querySelector('[data-flow-commit-error]')).toBeNull(); // the failed install is said on its card only
     await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
     await later(100);
     expect(nextButton()?.disabled, 'Next is off while the Retry runs').toBe(true);

@@ -207,6 +207,21 @@ describe('packEligibleInLineage', () => {
   });
 });
 
+describe('runningChildCount and the start line', () => {
+  it("should count a helper waiting in the start line (recorded starting, no pane) against its lead's limit", () => {
+    // Arrange: 14 working helpers and one waiting in line, against a limit of 15
+    const children = [
+      ...Array.from({ length: 14 }, () => ({ parent: 'p', state: 'working' })),
+      { parent: 'p', state: 'starting' },
+    ];
+    const parent = { id: 'p', interactive: true, depth: 0, runningChildren: runningChildCount('p', children) };
+
+    // Act + Assert: the waiting one is the 15th, so a 16th is refused rather than filling the line
+    should(parent.runningChildren).equal(15);
+    should(admitChild(parent, { ...LIMITS, interactiveChildren: 15 })?.code).equal('limit_reached');
+  });
+});
+
 describe('runningChildCount', () => {
   it('should count the parent’s children that are not stopped, starting ones included', () => {
     // Arrange

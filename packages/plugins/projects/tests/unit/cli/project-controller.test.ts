@@ -534,3 +534,43 @@ describe('fy project archive and unarchive', () => {
     await should(controller.archive('ghost', false, {})).be.rejectedWith(/no project "ghost"/u);
   });
 });
+
+describe('fy project verbs take +handle (a message’s `+ferretry` becomes a name and a folder)', () => {
+  const RENAMED: ProjectInfo = { ...DOTFILES, name: 'Dot Files', handle: 'dot-files', aliases: ['dotfiles'] };
+  const MARKED: ProjectInfo = { ...FERRETRY, handle: 'ferretry' };
+
+  it('should show one project by +handle, with its handle, id and folder on one line', async () => {
+    const { controller, lines } = harness([MARKED, RENAMED]);
+    await controller.show('+ferretry', {});
+    should(lines[0]).equal(`ferretry  +ferretry  ${FERRETRY.id}  /work/ferretry`);
+  });
+
+  it('should find a project by an old alias, in any case, and say archived', async () => {
+    const { controller, lines } = harness([MARKED, { ...RENAMED, archivedAt: '2026-12-01T00:00:00.000Z' as never }]);
+    await controller.show('+DotFiles', {});
+    should(lines[0]).equal(`Dot Files  +dot-files  ${DOTFILES.id}  /work/dotfiles  (archived)`);
+  });
+
+  it('should print JSON on request', async () => {
+    const { controller, lines } = harness([MARKED]);
+    await controller.show('+ferretry', { json: true });
+    should(JSON.parse(lines[0] ?? '').handle).equal('ferretry');
+  });
+
+  it('should refuse an unknown handle, and never guess a name from one', async () => {
+    const { controller } = harness([{ ...FERRETRY, name: '+ferretry' }]);
+    await should(controller.show('+ferretry', {})).be.rejectedWith(/no project \+ferretry/u);
+    await should(controller.show(' ', {})).be.rejectedWith(/say which project: fy project show/u);
+  });
+
+  it('should archive by +handle', async () => {
+    const { controller, gateway, lines } = harness([MARKED]);
+    await controller.archive('+ferretry', true, {});
+    should(gateway.archived).eql([`archive ${FERRETRY.id}`]);
+    should(lines[0]).startWith('archived: ferretry  +ferretry  ');
+  });
+
+  it('should list the handle beside the name', async () => {
+    should(renderProjects([MARKED], 'fy')).equal(`ferretry  +ferretry  ${FERRETRY.id}  /work/ferretry`);
+  });
+});

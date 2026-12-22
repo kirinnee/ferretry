@@ -369,7 +369,7 @@ function ProcessOutputPane({
           tabIndex={0}
         >
           {state.status === 'loading' ? (
-            <Loading kind="bar" label="Loading output…" />
+            <Loading kind="panel" label="Loading output…" />
           ) : state.status === 'forbidden' ? (
             <p className="fy-proc-empty text-err" role="alert">
               {state.reason}

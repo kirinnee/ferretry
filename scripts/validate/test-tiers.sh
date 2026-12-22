@@ -197,7 +197,7 @@ done < <(
   jq -r 'if ((.scripts // []) | length) == 0 then "config names no scripts part: the repository tooling tests would run nowhere" else empty end' "${groups}"
 )
 
-# A group's "leakGuard" makes the DOM leak guard fail a test that leaves nodes or intervals behind; it is a boolean.
+# A group's "leakGuard" is RESERVED (no failing mode exists: the DOM leak guard only cleans up, see docs/standards/testing/index.md); when written it must be a boolean.
 while IFS= read -r problem; do
   [[ -n ${problem} ]] && refuse "${groups}: ${problem}"
 done < <(jq -r 'to_entries[] | select(.key != "schemaVersion") | .value[] | select(has("leakGuard") and (.leakGuard | type) != "boolean") | "group \"\(.name)\" has a leakGuard that is not true or false"' "${groups}")
