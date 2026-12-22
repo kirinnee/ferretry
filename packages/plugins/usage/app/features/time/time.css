@@ -734,7 +734,7 @@
 }
 .fy-sk-tree li {
   display: grid;
-  gap: 2px;
+  gap: 5px;
   padding-left: calc(var(--depth, 0) * 14px);
   min-width: 0;
 }
@@ -745,6 +745,13 @@
   gap: var(--gap-sm);
   min-width: 0;
   text-align: left;
+}
+.fy-sk-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  min-width: 0;
 }
 .fy-sk-name {
   display: inline-flex;
@@ -820,6 +827,9 @@
 
 /* A row of the list that opens: the whole row is the button (at least 44 px high on a phone), with an arrow that turns. */
 .fy-sk-fold {
+  display: grid;
+  align-content: start;
+  gap: 5px;
   width: 100%;
   background: none;
   border: 0;

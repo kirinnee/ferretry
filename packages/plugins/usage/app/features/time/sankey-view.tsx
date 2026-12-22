@@ -572,6 +572,16 @@ function SankeyTree({
     <ul className="fy-sk-tree" data-sankey-list="">
       {rows.map(row => {
         const share = percentOf(row.ms, graph.total);
+        // the bar sits a few px under its own name; in a row that opens it is inside the button, so the touch height is spent under it
+        const bar = (
+          <span aria-hidden="true" className="fy-sk-track">
+            <span
+              className="fy-sk-fill"
+              data-waiting={row.waiting ? '' : undefined}
+              style={{ width: `${String(Math.max(1, share))}%`, ['--c' as string]: rowTone(row) }}
+            />
+          </span>
+        );
         return (
           <li
             data-depth={row.depth}
@@ -597,17 +607,20 @@ function SankeyTree({
                 onClick={() => onToggleRow(row.id)}
                 type="button"
               >
-                <span className="fy-sk-name">
-                  <span aria-hidden="true" className="fy-sk-chevron">
-                    {row.expanded ? '▾' : '▸'}
+                <span className="fy-sk-line">
+                  <span className="fy-sk-name">
+                    <span aria-hidden="true" className="fy-sk-chevron">
+                      {row.expanded ? '▾' : '▸'}
+                    </span>
+                    <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: rowTone(row) }} />
+                    {row.name}
                   </span>
-                  <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: rowTone(row) }} />
-                  {row.name}
+                  <span className="fy-sk-figures">
+                    {atLeast(row)}
+                    {duration(row.ms)} · {String(share)}%
+                  </span>
                 </span>
-                <span className="fy-sk-figures">
-                  {atLeast(row)}
-                  {duration(row.ms)} · {String(share)}%
-                </span>
+                {bar}
               </button>
             ) : (
               <span className="fy-sk-row" tabIndex={-1}>
@@ -621,15 +634,7 @@ function SankeyTree({
                 </span>
               </span>
             )}
-            {row.more !== undefined || row.fewer === true ? null : (
-              <span aria-hidden="true" className="fy-sk-track">
-                <span
-                  className="fy-sk-fill"
-                  data-waiting={row.waiting ? '' : undefined}
-                  style={{ width: `${String(Math.max(1, share))}%`, ['--c' as string]: rowTone(row) }}
-                />
-              </span>
-            )}
+            {row.more !== undefined || row.fewer === true || row.children > 0 ? null : bar}
           </li>
         );
       })}
