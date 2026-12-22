@@ -44,7 +44,7 @@ test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'out
   },
 );
 
-test.concurrent('each purge chunk excludes a new ferret launch in the held checkout', async () => {
+test('each purge chunk excludes a new ferret launch in the held checkout', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -78,7 +78,7 @@ test.concurrent('each purge chunk excludes a new ferret launch in the held check
   expect(f.row().removedAt).toBeString();
 });
 
-test.concurrent('missing launch exclusion keeps a held checkout restorable', async () => {
+test('missing launch exclusion keeps a held checkout restorable', async () => {
   const f = await fixture(undefined, false);
   await f.trash();
   f.clock.advance(7 * 86400000);

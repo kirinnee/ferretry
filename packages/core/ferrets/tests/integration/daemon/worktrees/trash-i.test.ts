@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.concurrent('a crash preserves .gitignore until its ignored siblings are gone', async () => {
+test('a crash preserves .gitignore until its ignored siblings are gone', async () => {
   const f = await fixture();
   await mkdir(path.join(f.target, 'node_modules'));
   await Bun.write(path.join(f.target, 'node_modules', 'a'), 'first');

@@ -37,7 +37,7 @@ function withJournalProbe(f: Awaited<ReturnType<typeof fixture>>, inspect: (row:
   });
 }
 
-test.concurrent('r6 probe 1: a failed journal after the first real unlink cannot restore an incomplete checkout', async () => {
+test('r6 probe 1: a failed journal after the first real unlink cannot restore an incomplete checkout', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -68,7 +68,7 @@ test.concurrent('r6 probe 1: a failed journal after the first real unlink cannot
   expect(existsSync(f.target)).toBe(false);
 });
 
-test.concurrent('r6 probe 2: a moved intact pending checkout keeps its live Git metadata', async () => {
+test('r6 probe 2: a moved intact pending checkout keeps its live Git metadata', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -92,7 +92,7 @@ test.concurrent('r6 probe 2: a moved intact pending checkout keeps its live Git 
   expect(f.kept.length).toBeGreaterThan(0);
 });
 
-test.concurrent('pending restore preserves edited, staged and untracked work after proving readable Git status', async () => {
+test('pending restore preserves edited, staged and untracked work after proving readable Git status', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -110,7 +110,7 @@ test.concurrent('pending restore preserves edited, staged and untracked work aft
   expect((await setupGit(f.target, 'status', '--porcelain')).trim()).not.toBe('');
 });
 
-test.concurrent('a failed root-removal receipt preserves metadata even after a durable first-unlink receipt', async () => {
+test('a failed root-removal receipt preserves metadata even after a durable first-unlink receipt', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -130,7 +130,7 @@ test.concurrent('a failed root-removal receipt preserves metadata even after a d
   expect(f.row().removedAt).toBeUndefined();
 });
 
-test.concurrent('a failed first unlink produces no deletion receipt and still permits an intact pending restore', async () => {
+test('a failed first unlink produces no deletion receipt and still permits an intact pending restore', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -152,7 +152,7 @@ test.concurrent('a failed first unlink produces no deletion receipt and still pe
 });
 
 // One trashed world: each refused purge keeps everything, so the next row meets the same journal.
-test.concurrent('a journal with checkoutRemoved or metadataCleanupStarted but no matching firstUnlinkDone refuses and keeps the metadata', async () => {
+test('a journal with checkoutRemoved or metadataCleanupStarted but no matching firstUnlinkDone refuses and keeps the metadata', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);

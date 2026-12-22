@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.concurrent('purge resumes after checkout deletion and after metadata deletion without touching a branch', async () => {
+test('purge resumes after checkout deletion and after metadata deletion without touching a branch', async () => {
   for (const after of [false, true]) {
     const f = await fixture();
     await f.trash();
@@ -31,7 +31,7 @@ test.concurrent('purge resumes after checkout deletion and after metadata deleti
   }
 });
 
-test.concurrent('a reappeared quarantine after metadata deletion is preserved instead of treated as completed purge', async () => {
+test('a reappeared quarantine after metadata deletion is preserved instead of treated as completed purge', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -52,7 +52,7 @@ test.concurrent('a reappeared quarantine after metadata deletion is preserved in
   expect(await readFile(path.join(quarantinePath(f.row()), 'new-owner'), 'utf8')).toBe('keep');
 });
 
-test.concurrent('restore detects replacement after rename and does not unlock a different checkout', async () => {
+test('restore detects replacement after rename and does not unlock a different checkout', async () => {
   const f = await fixture();
   await f.trash();
   const restore = f.io.fileSystem.restoreQuarantine!;

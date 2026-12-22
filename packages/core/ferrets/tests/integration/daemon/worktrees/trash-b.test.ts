@@ -9,7 +9,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.concurrent('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
+test('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
   for (const after of [false, true]) {
     const f = await fixture();
     const move = f.io.fileSystem.quarantineRename;
@@ -33,7 +33,7 @@ test.concurrent('a crash after rename settles as held; a crash before rename res
   }
 });
 
-test.concurrent('readable process inside retained quarantine defers purge and keeps its journal', async () => {
+test('readable process inside retained quarantine defers purge and keeps its journal', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -46,7 +46,7 @@ test.concurrent('readable process inside retained quarantine defers purge and ke
   expect(f.row().removedAt).toBeString();
 });
 
-test.concurrent('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
+test('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
   const f = await fixture();
   const request = await f.request();
   await f.built.trash!.trash(request, yes);

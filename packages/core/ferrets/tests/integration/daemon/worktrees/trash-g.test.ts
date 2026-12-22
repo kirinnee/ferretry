@@ -36,7 +36,7 @@ test.each([
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test.concurrent('worktree-local refs keep automatic trash restorable instead of deleting its metadata', async () => {
+test('worktree-local refs keep automatic trash restorable instead of deleting its metadata', async () => {
   const f = await fixture();
   await f.trash();
   const row = f.row(),
@@ -53,7 +53,7 @@ test.concurrent('worktree-local refs keep automatic trash restorable instead of 
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test.concurrent('a private packed-ref file also preserves the checkout and metadata', async () => {
+test('a private packed-ref file also preserves the checkout and metadata', async () => {
   const f = await fixture();
   await f.trash();
   const row = f.row();

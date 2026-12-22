@@ -12,7 +12,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.concurrent('a crash after the owner marker unlink finishes metadata by its recorded directory identity', async () => {
+test('a crash after the owner marker unlink finishes metadata by its recorded directory identity', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -33,7 +33,7 @@ test.concurrent('a crash after the owner marker unlink finishes metadata by its 
   expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
 
-test.concurrent('an occupied original name leaves restore held, and listing never retries its refusal', async () => {
+test('an occupied original name leaves restore held, and listing never retries its refusal', async () => {
   const f = await fixture();
   await f.trash();
   await mkdir(f.target);
@@ -43,7 +43,7 @@ test.concurrent('an occupied original name leaves restore held, and listing neve
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test.concurrent('moving only a project repository preserves trash and tells restore where the bytes remain', async () => {
+test('moving only a project repository preserves trash and tells restore where the bytes remain', async () => {
   const f = await fixture();
   await f.trash();
   const before = f.row(),
@@ -64,7 +64,7 @@ test.concurrent('moving only a project repository preserves trash and tells rest
   }
 });
 
-test.concurrent('an original name occupied at the inverse rename leaves a held refusal instead of a deferred restore', async () => {
+test('an original name occupied at the inverse rename leaves a held refusal instead of a deferred restore', async () => {
   const f = await fixture();
   await f.trash();
   const restore = f.io.fileSystem.restoreQuarantine;
@@ -109,7 +109,7 @@ test.each(['ferret', 'terminal'] as const)(
   },
 );
 
-test.concurrent('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
+test('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();

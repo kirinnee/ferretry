@@ -11,7 +11,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.concurrent('full metadata proof is sampled between ordinary unlinks and repeated at .git and the root', async () => {
+test('full metadata proof is sampled between ordinary unlinks and repeated at .git and the root', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
@@ -121,7 +121,7 @@ test.each(['entries', 'elapsed'] as const)(
   },
 );
 
-test.concurrent('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
+test('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
@@ -153,7 +153,7 @@ test.concurrent('after a purge queue handoff the registry is rechecked before th
   expect(await f.io.fileSystem.type(held)).toBe('directory');
 });
 
-test.concurrent('a subtree moved outside during a handoff is never reached by the reopened walk', async () => {
+test('a subtree moved outside during a handoff is never reached by the reopened walk', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await mkdir(path.join(f.target, 'node_modules', 'cache'), { recursive: true });
