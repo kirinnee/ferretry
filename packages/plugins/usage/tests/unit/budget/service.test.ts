@@ -1,9 +1,8 @@
 import { describe, it } from 'bun:test';
-import { instantFromEpochMs } from '@ferretry/std';
 import type { Pause } from '../../../contract/index.ts';
-import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import should from 'should';
-import { SpendMeter } from '../../../daemon/lib/budget/meter.ts';
+import { type MeterRead, SpendMeter } from '../../../daemon/lib/budget/meter.ts';
+import { WINDOW_BUCKET_MS } from '../../../daemon/lib/context/fold-state.ts';
 import { budgetNoticeRef, budgetNoticeText } from '../../../daemon/lib/budget/notice.ts';
 import {
   type BudgetConfig,
@@ -12,17 +11,18 @@ import {
   type BudgetSession,
 } from '../../../daemon/lib/budget/service.ts';
 
-/** A ferret's turns, set by the test: each costs `dollars` (one micro-dollar per output token). */
+/** A ferret's cost cells, set by the test: each `spend` is one request costing `dollars`, in the 15-minute cell it was made in. */
 class Ledger {
-  readonly turns: TurnUsage[] = [];
-  spend(at: string, dollars: number): void {
-    this.turns.push({
-      turn: this.turns.length + 1,
-      at: instantFromEpochMs(Date.parse(at)),
-      model: 'claude-opus-5-5',
-      inputTokens: 0,
-      outputTokens: dollars * 1_000_000,
-    });
+  readonly windows: Record<string, { micros: number; calls: number; unpricedCalls: number }> = {};
+  spend(atIso: string, dollars: number): void {
+    const bucket = Math.floor(Date.parse(atIso) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS;
+    const key = `${String(bucket)}|liftoff|claude-opus-5-5`;
+    const held = this.windows[key] ?? { micros: 0, calls: 0, unpricedCalls: 0 };
+    this.windows[key] = {
+      micros: held.micros + dollars * 1_000_000,
+      calls: held.calls + 1,
+      unpricedCalls: held.unpricedCalls,
+    };
   }
 }
 
@@ -32,6 +32,8 @@ interface World {
   live: BudgetSession[];
   republished: number;
   stopped: string[];
+  /** The reason each stop was given, as the lead reads it. */
+  reasons: string[];
   failing: Set<string>;
   notices: BudgetNotice[];
   told: string[];
@@ -54,9 +56,13 @@ function serviceOver(
 ): BudgetService {
   const meter = new SpendMeter({
     ferrets: async () => [{ id: 's1', login: 'liftoff' }],
-    turns: async (_ferret, sinceIso) =>
-      world.unreadable === true ? undefined : ledger.turns.filter(turn => turn.at >= sinceIso),
-    pricing: async () => usage => usage.outputTokens ?? 0,
+    read: async ids =>
+      new Map(
+        ids.map((id): [string, MeterRead] => [
+          id,
+          world.unreadable === true ? { status: 'unread' } : { status: 'read', cells: { windows: ledger.windows } },
+        ]),
+      ),
   });
   const service = new BudgetService({
     config: async () => {
@@ -82,7 +88,8 @@ function serviceOver(
             return true;
           },
         }),
-    stop: async session => {
+    stop: async (session, reason) => {
+      world.reasons.push(reason);
       if (world.failing.has(session.id)) throw new Error('pane refused to die');
       world.stopped.push(session.id);
       world.live = world.live.filter(entry => entry.id !== session.id);
@@ -121,6 +128,7 @@ const freshWorld = (): World => ({
   ],
   republished: 0,
   stopped: [],
+  reasons: [],
   failing: new Set(),
   notices: [],
   told: [],
@@ -391,6 +399,50 @@ describe('BudgetService', () => {
   });
 });
 
+describe('BudgetService, requests with no price', () => {
+  /** One request at `dollars` that has a price, and `unpriced` that have none, in the same quarter hour. */
+  const ledgerWith = (dollars: number, unpriced: number): Ledger => {
+    const ledger = new Ledger();
+    ledger.spend('2026-10-30T09:00:00Z', dollars);
+    const [key] = Object.keys(ledger.windows);
+    const held = ledger.windows[key as string];
+    if (held !== undefined)
+      ledger.windows[key as string] = { ...held, calls: held.calls + unpriced, unpricedCalls: unpriced };
+    return ledger;
+  };
+
+  it('should say the amount is at least, to the owner and to the lead, when a request past the limit had no price', async () => {
+    const world = freshWorld();
+    const service = serviceOver(world, ledgerWith(61, 2));
+
+    await service.tick();
+
+    should(service.view('liftoff')).match({ unpriced: 2, requests: 3, level: 'over_hard' });
+    should(world.stopped).eql(['s1', 's2']);
+    should(world.reasons[0]).containEql('at least, 2 requests have no price');
+    should(world.notices[0]?.unpriced).equal(2);
+  });
+
+  it('should not mention a price when every request had one', async () => {
+    const world = freshWorld();
+    const service = serviceOver(world, ledgerWith(61, 0));
+
+    await service.tick();
+
+    should(world.reasons[0]).not.containEql('no price');
+    should(world.notices[0]?.unpriced).be.undefined();
+  });
+
+  it('should carry the count of requests so most-unpriced can be told from a few', async () => {
+    const world = freshWorld();
+    const service = serviceOver(world, ledgerWith(1, 5));
+
+    await service.tick();
+
+    should(service.view('liftoff')).match({ unpriced: 5, requests: 6, level: 'ok' });
+  });
+});
+
 describe('budgetNoticeText', () => {
   const notice: BudgetNotice = {
     anchor: { id: 's1', name: 'hadi', agent: 'liftoff' },
@@ -407,6 +459,13 @@ describe('budgetNoticeText', () => {
     failed: [],
     alternative: 'home',
   };
+
+  it('should say the spend is more than the figure when some requests had no price', () => {
+    const text = budgetNoticeText({ ...notice, unpriced: 1 }, 'fy', 'Liftoff EC2');
+    should(text.summary).match(
+      /\$61\.23 \(at least, 1 request has no price, so it spent more than that\) today on Liftoff EC2/u,
+    );
+  });
 
   it('should name the spend on this machine, the ferrets stopped and the way forward', () => {
     const text = budgetNoticeText(notice, 'fy', 'Liftoff EC2');

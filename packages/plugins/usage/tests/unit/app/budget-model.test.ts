@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LoginBudget } from '../../../contract/index.ts';
-import { budgetZoneWords } from '../../../app/lib/budget-model.ts';
+import { budgetScopeNote, budgetZoneWords } from '../../../app/lib/budget-model.ts';
 
 const budget = (over: Partial<LoginBudget>): LoginBudget => ({
   timeZone: 'Asia/Singapore',
@@ -42,6 +42,30 @@ describe('budgetZoneWords', () => {
   it('should say it is the machine’s own zone, and what saving here would write, when the file sets none', () => {
     expect(budgetZoneWords(budget({ timeZoneSet: false }), 'Europe/London')).toMatch(
       /^Days reset at midnight, weeks on Monday, in Asia\/Singapore — this machine’s own zone\. Saving here writes yours \((?:GMT|BST|GMT\+1), Europe\/London\)\.$/u,
+    );
+  });
+});
+
+describe('budgetScopeNote', () => {
+  it('should name this machine only, and nothing more when every request had a price', () => {
+    expect(budgetScopeNote(budget({ unpriced: 0, requests: 40 }), 'laptop')).toBe('Spent on laptop only');
+  });
+
+  it('should count the requests without a price while most still have one', () => {
+    expect(budgetScopeNote(budget({ unpriced: 2, requests: 40 }), 'laptop')).toBe(
+      'Spent on laptop only · 2 requests without a price',
+    );
+  });
+
+  it('should say the budget cannot be judged when most requests have no price', () => {
+    expect(budgetScopeNote(budget({ unpriced: 30, requests: 40 }), 'laptop')).toBe(
+      'Spent on laptop only · 30 requests without a price · cannot be judged: 30 of 40 requests have no price',
+    );
+  });
+
+  it('should not claim it cannot be judged when the daemon did not count the requests', () => {
+    expect(budgetScopeNote(budget({ unpriced: 3 }), 'laptop')).toBe(
+      'Spent on laptop only · 3 requests without a price',
     );
   });
 });

@@ -6,7 +6,7 @@
 
 import type { LoginBudget, LoginBudgetLevel, LoginBudgetPeriodView } from '@ferretry/plugin-logins/contract';
 import { viewerZoneLabel } from '@ferretry/app';
-import { usdWords } from '../../contract/index.ts';
+import { budgetCannotBeJudged, usdWords } from '../../contract/index.ts';
 
 /** A zone as a person reads it: the short label first ("PST, America/Los_Angeles"), the label alone when it is the name. */
 const zoneWords = (zone: string): string => {
@@ -96,14 +96,18 @@ export const budgetChip = (
  * What the spend IS and IS NOT, under the bars: this machine's only, the requests no price covers,
  * and whether the meter has counted this login's sessions yet.
  */
-export const budgetScopeNote = (budget: LoginBudget, machineName: string): string =>
-  [
+export const budgetScopeNote = (budget: LoginBudget, machineName: string): string => {
+  const cannotBeJudged = budgetCannotBeJudged(budget.unpriced, budget.requests ?? 0);
+  return [
     `Spent on ${machineName} only`,
     ...(budget.unpriced > 0 ? [`${plural(budget.unpriced, 'request')} without a price`] : []),
+    // Most requests have no price: the bar is a floor that says nothing, so it must not read as calm.
+    ...(cannotBeJudged === undefined ? [] : [cannotBeJudged]),
     ...(budget.measured ? [] : ['Counting…']),
-    // A transcript too large to read back to the period's start: what came before is not in the amount.
-    ...(budget.partial === true ? ['may be low: a transcript is too large to read in full'] : []),
+    // A ferret not read yet, read only in part, or with cells lost: the amount is at least what it says.
+    ...(budget.partial === true ? ['may be low: some ferrets are not counted in full yet'] : []),
   ].join(' · ');
+};
 
 /**
  * Where a budget's days are counted, and where THAT comes from: the zone `usage.yaml` names, or

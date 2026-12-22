@@ -418,6 +418,8 @@ export const LoginBudgetSchema = z.strictObject({
   level: LoginBudgetLevelSchema,
   /** Usage records in the periods whose model has no price: counted here, never as $0. */
   unpriced: NonNegativeIntegerSchema,
+  /** Every usage record in the periods, priced or not: what `unpriced` is a part of. Absent: this daemon did not count them. */
+  requests: NonNegativeIntegerSchema.optional(),
   /** `false` until the meter has read this login's sessions once since the daemon started. */
   measured: z.boolean(),
   /**

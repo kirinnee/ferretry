@@ -97,37 +97,37 @@ owner's changes outright.
 
 ## What is counted
 
-The **spend meter** reads this machine's transcripts and prices every request at its own timestamp, with the
-same pricing catalog analytics uses (Settings › Analytics › Pricing):
+**One count, everywhere.** The spend meter adds up the cost cells Context's fold already keeps for every ferret (one cell per
+15 minutes, login and model, with the requests that had no price), read by the same background reader as the Context view
+and the live cost. So a budget, Context and the live cost show **one number**, and a request is counted by the one rule that
+counts it everywhere: once per request (Claude repeats a request's usage on every line it writes for it; Codex states many
+requests inside one turn), priced at the rate in force when it ran, cache writes in both lifetimes included. A request is
+booked to the day it was **made**: a ferret that runs past midnight counts against each day. A ferret that moved to another
+login counts on each, by the login each request ran on. Running ferrets and finished ones count alike.
 
-- a session's own transcript **and its Claude sub-agents'** (`<conversation>/subagents/*.jsonl`);
-- running sessions as well as finished ones. A session that runs past midnight counts against each day
-  for the requests made in it;
-- a session migrated during the period, by its **whole history of moves** (`migrations` on the session):
-  moved A→B→C, what it did before the first move counts against A, between them against B, after them
-  against C;
-- a transcript the session no longer names keeps what it booked to the end of the period. A migration that
-  **converts** the conversation to the other harness rewrites it without the old usage records, so the file it
-  left (named by the session's `conversion`) is read for them;
-- a Claude message that appears in two transcripts (a fork or a resume copies the conversation) counts once.
+Once a minute the meter takes what the reader holds for every ferret that is running or changed since the period began, and
+asks it to read the ones it lacks. Nothing is kept on disk; after a restart the folds are read again before it judges
+anything, and a restored pause stays until that has happened.
 
-The meter reads only what was appended since its last read, once a minute, and keeps nothing on disk. After a
-restart it reads the week again before it judges anything.
+**When it is not sure, it says so.** A login's amount is **partial** ("at least", never quietly whole) when a ferret on it
+has not been read yet or could not be, was read only in part, lost cells to the fold's cell cap inside the period, holds
+requests whose login could not be read, or when the period reaches back past the seven days a fold remembers (a daylight
+saving week is 169 hours). A partial amount that is already past a limit still acts: it only cannot say "all is well".
+A request with **no price** counts as unpriced, never as $0, and the amount is then at least what it says. The budget view
+carries the count of unpriced requests and of all requests; when **most** requests have no price the view says
+"cannot be judged: N of M requests have no price", and a hard-limit stop gives the lead the reason "at least, N requests
+have no price" and tells the owner the spend is more than the figure.
 
 **What it does not count, declared:**
 
-- **Other machines.** Each daemon meters and enforces only its own sessions. The same login used on three
-  machines can spend up to three times its budget. The app says so on every budget ("Spent on <machine>").
+- **Other machines.** Each daemon meters and enforces only its own ferrets. The same login used on three machines can
+  spend up to three times its budget. The app says so on every budget ("Spent on <machine>").
 - Usage of the same credential outside Ferretry.
-- A request whose model has no price. It is counted and shown as _unpriced_, never as $0. Add the price to
-  the catalog to have it counted.
-- Overshoot: a check runs once a minute, and a turn in flight finishes its current request before the
-  interrupt lands. The hard limit can be passed by that much.
-- A transcript with more written this period than one read reaches back over (256 MiB): it is read from where
-  the read can start, and the budget is marked **partial** — "the amount may be low" — in the app and in
-  `fy login check`.
-- After a restart, a session converted twice in one week: only its last conversion's source file is named, so
-  what the first one left behind is not read again.
+- A request whose model has no price (see above). Add the price to the catalog to have it counted.
+- Overshoot: a check runs once a minute, and a turn in flight finishes its current request before the interrupt lands.
+  The hard limit can be passed by that much.
+- A very busy ferret keeps 1,024 cost cells (15 minutes x login x model); past that the OLDEST go, and a period that reaches
+  them reads partial. A weekly budget is the one that can hit it.
 
 ## Enforcement
 

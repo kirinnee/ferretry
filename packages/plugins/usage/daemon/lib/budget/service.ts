@@ -31,7 +31,7 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { BudgetPeriod, LoginBudget, Pause } from '../../../contract/index.ts';
-import { usdWords } from '../../../contract/index.ts';
+import { budgetFloorWords, usdWords } from '../../../contract/index.ts';
 import type { SpendMeter } from './meter.ts';
 import {
   type BudgetedLogin,
@@ -72,6 +72,8 @@ export interface BudgetNotice {
   readonly relocated?: readonly BudgetSession[];
   /** Sessions it could not stop this tick: tried again at the next one. */
   readonly failed: readonly BudgetSession[];
+  /** Requests in the period that have no price: the spend is then a floor, and the notice says so. Absent: none. */
+  readonly unpriced?: number;
   /** A runtime of the same kind on a login within its budget, to suggest for `fy migrate`, when there is one. */
   readonly alternative?: string;
 }
@@ -166,8 +168,7 @@ export class BudgetService {
     const config = await this.ports.config();
     const now = this.ports.nowMs();
     const timeZone = config.timeZone ?? this.ports.hostTimeZone();
-    const agents = new Set(config.logins.flatMap(login => login.agents));
-    if (config.logins.length > 0) await this.ports.meter.refresh(meterSinceMs(now, timeZone), agents);
+    if (config.logins.length > 0) await this.ports.meter.refresh(meterSinceMs(now, timeZone), now);
 
     const states = new Map(
       config.logins.map(login => [
@@ -220,7 +221,7 @@ export class BudgetService {
     const over = period === undefined ? undefined : state.periods[period];
     if (period === undefined || over === undefined || over.limit.hard === undefined) return;
     const live = await this.ports.liveSessions(new Set(state.agents));
-    const reason = `its login "${state.id}" spent ${usdWords(over.spentUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine, past its ${usdWords(over.limit.hard)} hard limit`;
+    const reason = `its login "${state.id}" spent ${usdWords(over.spentUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine, past its ${usdWords(over.limit.hard)} hard limit${over.unpriced > 0 ? ` (${budgetFloorWords(over.unpriced)})` : ''}`;
     const stopped: BudgetSession[] = [];
     const failed: BudgetSession[] = [];
     const relocated: BudgetSession[] = [];
@@ -258,6 +259,7 @@ export class BudgetService {
       hardUsd: over.limit.hard,
       resetsAtMs: over.span.endMs,
       timeZone: state.timeZone,
+      ...(over.unpriced > 0 ? { unpriced: over.unpriced } : {}),
       stopped,
       failed,
       ...(relocated.length === 0 ? {} : { relocated }),

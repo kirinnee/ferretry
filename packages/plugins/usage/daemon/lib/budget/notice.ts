@@ -5,7 +5,7 @@
  * It is said as text plus a stable reference and published as an event (`usage.budget-reached`); whoever shows the owner
  * what needs them (Agenda) subscribes. Usage raises nothing on anyone's list itself.
  */
-import { budgetResetWords, usdWords } from '../../../contract/index.ts';
+import { budgetFloorWords, budgetResetWords, usdWords } from '../../../contract/index.ts';
 import type { BudgetNotice } from './service.ts';
 
 /** One reference per login per period start, so the notice never repeats. */
@@ -22,7 +22,9 @@ export interface BudgetNoticeText {
 /** The notice for `notice`, in the words of `cli` (the binary's name) on `machine`. */
 export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: string): BudgetNoticeText {
   const span = notice.period === 'daily' ? 'today' : 'this week';
-  const spent = `${usdWords(notice.spentUsd)} ${span} on ${machine}, past its ${usdWords(notice.hardUsd)} hard limit`;
+  const floor =
+    notice.unpriced === undefined ? '' : ` (${budgetFloorWords(notice.unpriced)}, so it spent more than that)`;
+  const spent = `${usdWords(notice.spentUsd)}${floor} ${span} on ${machine}, past its ${usdWords(notice.hardUsd)} hard limit`;
   const relocated = notice.relocated ?? [];
   const ran = [
     ...(notice.stopped.length === 0
