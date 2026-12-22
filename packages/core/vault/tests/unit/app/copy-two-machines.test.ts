@@ -12,11 +12,16 @@ import { governedDeviceStanding } from '@ferretry/core-gate/contract/testing';
 import { ApiError, type CallContext, type Clock, type LocalArrival } from '@ferretry/kernel/contract';
 import { testArrival, device as testDevice } from '@ferretry/kernel/testing';
 import { type DaemonIdentity, WebCryptoCloneCrypto } from '@ferretry/std/sealing';
+import { createIdentitySigner, signerFor } from '../../../../kernel/host/session/signer.ts';
 import { CopyRun } from '../../../app/features/copy/copy-run.ts';
 import type { VaultClient } from '../../../app/shell.tsx';
-import type { CloneSealer, SecretCloneAccounts } from '../../../contract/index.ts';
+import type { CloneSealer, DaemonId, SecretCloneAccounts } from '../../../contract/index.ts';
 import { secretRouteHandlers } from '../../../daemon/lib/runtime/mounts/secrets.ts';
-import { SecretExportService, SecretImportService } from '../../../daemon/lib/secrets/clone.ts';
+import {
+  type SecretCloneIdentitySource,
+  SecretExportService,
+  SecretImportService,
+} from '../../../daemon/lib/secrets/clone.ts';
 import { ChildEnvironments } from '../../../daemon/lib/secrets/child-environments.ts';
 import { SecretUseService } from '../../../daemon/lib/secrets/use.ts';
 import { NO_REFERENCES } from '../../../daemon/lib/secrets/view.ts';
@@ -92,11 +97,40 @@ class FakeAccounts implements SecretCloneAccounts {
   }
 }
 
-async function machine(identity: DaemonIdentity, accounts: FakeAccounts, documents = new FlakyDocuments()) {
+/**
+ * THE KERNEL'S OWN SIGNER, as the Vault's daemon half wires it (`kernelCloneIdentity` in `daemon/index.ts`): the offer's fields go
+ * to `kernel.signer.signSecretOffer` (the real `createIdentitySigner`, asked as the `vault` plugin), nothing else. `cloneIdentity`
+ * in `../daemon/support.ts` is a STAND-IN that re-implements the signed bytes and has no refusals of its own, which is why a rule
+ * only the real signer held (an offer must name a secret) was never reached by any test of a copy.
+ */
+function kernelSignedIdentity(identity: DaemonIdentity): SecretCloneIdentitySource {
+  const signer = signerFor(
+    'vault',
+    createIdentitySigner({
+      daemonId: identity.daemonId,
+      publicKeySpki: identity.publicKeySpki,
+      sign: async message => new Uint8Array(await crypto.subtle.sign('Ed25519', identity.privateKey, message)),
+    }),
+  );
+  return {
+    daemonId: async () => identity.daemonId as DaemonId,
+    signOffer: async fields => {
+      const signed = await signer.signSecretOffer({ ...fields });
+      return { ...signed, daemonId: signed.daemonId as DaemonId };
+    },
+  };
+}
+
+async function machine(
+  identity: DaemonIdentity,
+  accounts: FakeAccounts,
+  documents = new FlakyDocuments(),
+  signing: 'stand-in' | 'kernel' = 'stand-in',
+) {
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, CLOCK);
   const vault = new SecretVault(documents, cipher);
-  const idSource = cloneIdentity(CRYPTO, identity);
+  const idSource = signing === 'kernel' ? kernelSignedIdentity(identity) : cloneIdentity(CRYPTO, identity);
   const handlers = secretRouteHandlers({
     directory,
     references: NO_REFERENCES,
@@ -190,14 +224,16 @@ function clientOf(
 const value = async (m: Machine, name: string): Promise<string | undefined> =>
   (await m.vault.openEntry(name as never))?.value;
 
-async function world(options: { targetAccounts?: FakeAccounts; flaky?: boolean } = {}) {
+async function world(
+  options: { targetAccounts?: FakeAccounts; flaky?: boolean; signing?: 'stand-in' | 'kernel' } = {},
+) {
   const [a, b] = await Promise.all([makeIdentity(), makeIdentity()]);
   const sourceAccounts = new FakeAccounts({
     GITHUB: { site: 'github.com', seed: 'JBSWY3DPEHPK3PXP' },
     GOOGLE: { site: 'google.com', seed: 'KRSXG5CTMVRXEZLU' },
   });
   const source = await machine(a, sourceAccounts);
-  const target = await machine(b, options.targetAccounts ?? new FakeAccounts());
+  const target = await machine(b, options.targetAccounts ?? new FakeAccounts(), undefined, options.signing);
   await source.directory.put('API_KEY' as never, 'sk-live-source-api');
   await source.directory.put('DB_PASSWORD' as never, 'source-db-password');
   await source.directory.put('GROQ_API_KEY' as never, 'gsk-source-groq');
@@ -265,6 +301,23 @@ describe('a copy between two real Vaults, through the panel’s own API code', (
     await run.send();
     await run.save();
     expect(result(run.state).accounts?.imported).toEqual(['GITHUB']);
+    expect(targetAccounts.held.get('GITHUB')).toEqual({ site: 'github.com', seed: undefined });
+  });
+
+  it('a copy of ACCOUNTS ALONE completes through the REAL kernel signer (the stand-in signer hid that the kernel refused an offer with no names)', async () => {
+    const targetAccounts = new FakeAccounts();
+    const w = await world({ targetAccounts, signing: 'kernel' });
+    const run = w.run({ names: [], accounts: { ids: ['GITHUB'], seeds: false } });
+
+    await run.send();
+    expect(run.state.phase).toBe('sealed');
+    expect(targetAccounts.held.has('GITHUB')).toBe(false);
+
+    await run.save();
+    const done = result(run.state);
+    expect(done.imported).toEqual([]);
+    expect(done.kept).toEqual([]);
+    expect(done.accounts?.imported).toEqual(['GITHUB']);
     expect(targetAccounts.held.get('GITHUB')).toEqual({ site: 'github.com', seed: undefined });
   });
 
