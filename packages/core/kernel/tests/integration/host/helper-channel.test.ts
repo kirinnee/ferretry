@@ -17,6 +17,7 @@ import {
   fstatSync,
   ftruncateSync,
   openSync,
+  readdirSync,
   readlinkSync,
   writeSync,
   mkdirSync,
@@ -1085,5 +1086,53 @@ describe('ROUND 3', () => {
     expect([...bytes].every(byte => byte === 0)).toBe(true);
     expect(r.answered).toEqual([SERVER]);
     expect(r.refused).toEqual(['timeout']);
+  });
+});
+
+describe('ROUND 4: nothing stays open when a step fails or the channel is closed in the middle of one', () => {
+  const descriptors = (): number => readdirSync('/proc/self/fd').length;
+  const memories = (): number =>
+    readdirSync('/proc/self/fd').filter(name => {
+      try {
+        return readlinkSync(`/proc/self/fd/${name}`).includes('memfd:ferretry-sealed');
+      } catch {
+        return false;
+      }
+    }).length;
+
+  test('open() that fails after the program was held leaves no descriptor open', async () => {
+    const folder = await scratchPort('fy-hc-').open();
+    open.push(folder);
+    // A directory where the socket's file must go: the bind fails, after the program was already held.
+    await folder.makeDirectory('h.sock');
+    const before = descriptors();
+    await expect(
+      helperChannelPort({ uid, facts }).open(folder, {
+        helper: HELPER,
+        server: SERVER,
+        maxDeliveries: 1,
+        deadlineMs: 30_000,
+        arguments: [NAME, client],
+        environment: [{ name: 'PATH', value: folder.anchored('bin') }],
+        refused: () => undefined,
+      }),
+    ).rejects.toThrow();
+    expect(descriptors()).toBe(before);
+  });
+
+  test('close() while seal() is still working leaves no sealed copy and no program descriptor open, and the seal refuses', async () => {
+    const before = descriptors();
+    const r = await rig({ sealed: false });
+    const sealing = seal(r.channel).then(
+      () => 'sealed',
+      (error: Error) => error.message,
+    );
+    // Same tick: seal() is waiting for the folder's change time when close() runs.
+    await r.channel.close();
+    expect(await sealing).toMatch(/closed|sealed copy/u);
+    expect(memories()).toBe(0);
+    await r.folder.close();
+    open.splice(open.indexOf(r.folder), 1);
+    expect(descriptors()).toBeLessThanOrEqual(before);
   });
 });
