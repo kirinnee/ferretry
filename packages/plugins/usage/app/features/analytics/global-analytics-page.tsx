@@ -158,7 +158,7 @@ export function GlobalAnalyticsPage({
       </header>
       {view === 'system' ? (
         <main
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
           aria-label="System"
           data-daemon={connection.daemonId}
         >
@@ -168,7 +168,7 @@ export function GlobalAnalyticsPage({
         </main>
       ) : view === 'overview' ? (
         <main
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
           aria-label="Global insights"
           data-daemon={connection.daemonId}
         >

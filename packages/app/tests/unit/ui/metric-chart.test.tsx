@@ -35,6 +35,8 @@ describe('AnalyticsMetricChart', () => {
     // A table ignores the 1 px of the clip class and stands as tall as its rows, so the class sits on a box around it.
     expect(table.classList.contains('sr-only')).toBe(false);
     expect(table.parentElement?.classList.contains('sr-only')).toBe(true);
+    // The clipped box is placed (absolute), so it must hang on the chart: a figure that is not positioned lets it hang on the page's own scroller and make that taller.
+    expect(must(view.container.querySelector('figure'), 'the figure').classList.contains('relative')).toBe(true);
     expect(table.querySelectorAll('tbody tr')).toHaveLength(POINTS.length);
     expect(table.querySelector('caption')?.textContent).toBe(COST.title);
     await view.unmount();
