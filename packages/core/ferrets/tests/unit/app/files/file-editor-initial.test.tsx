@@ -9,7 +9,13 @@ describe('the editor reads its first text when it is created, not when it is ren
     const Parent = () => {
       // The element is made here with the draft as it is now; the change lands before the editor's own effect runs.
       const element = (
-        <FileEditor path="a.ts" initial={() => draft} onChange={() => undefined} onSave={() => undefined} />
+        <FileEditor
+          path="a.ts"
+          initial={() => draft}
+          autoFocus={false}
+          onChange={() => undefined}
+          onSave={() => undefined}
+        />
       );
       draft = 'after the change\n';
       return element;
