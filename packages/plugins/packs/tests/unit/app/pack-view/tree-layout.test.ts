@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
 import {
   belowOf,
+  FIT_MIN_SCALE,
   INDENT,
   CHIP_H,
   CHIP_W,
@@ -93,8 +94,8 @@ describe('the view', () => {
   const layout = layoutOf();
   it('fits the whole tree, centred, and never above life size', () => {
     expect(fitView(layout, { width: 4_000, height: 4_000 }).scale).toBe(1);
-    const small = fitView(layout, { width: layout.width / 2, height: 4_000 });
-    expect(small.scale).toBeCloseTo(0.5, 2);
+    const small = fitView(layout, { width: layout.width * 0.8, height: 4_000 });
+    expect(small.scale).toBeCloseTo(0.8, 2);
     expect(fitView(layout, { width: 0, height: 0 })).toEqual({ x: 0, y: 0, scale: 1 });
     expect(
       fitView({ nodes: [], links: [], rails: [], width: 0, height: 0, cut: 0 }, { width: 100, height: 100 }).scale,
@@ -368,5 +369,55 @@ describe('the same tree drawn downwards, for a narrow canvas', () => {
     const here = laid.nodes.find(node => node.id === above.here) as { y: number };
     expect(short.y).toBe(-(here.y - 16));
     expect(openView(laid, { width: 390, height: 300 }, undefined, 'down').y).toBe(0);
+  });
+});
+
+describe('the node that folds the waiting ferrets, and Fit all at a readable size', () => {
+  const tree = treeOf(membersOf(mockupPack()));
+  const nodes = new Map(tree.nodes);
+  const odo = nodes.get('f-odo') as PackNode;
+  nodes.set('f-mara', {
+    ...(nodes.get('f-mara') as PackNode),
+    children: [...(nodes.get('f-mara') as PackNode).children, 'more:f-mara'],
+  });
+  nodes.set('more:f-mara', { member: odo.member, children: [], more: { count: 6, word: 'waiting', parent: 'f-mara' } });
+  const all = new Set(nodes.keys());
+  it('places it as the LAST child, as a small node, in the brothers’ column', () => {
+    for (const direction of ['across', 'down'] as const) {
+      const laid = layoutTree('f-mara', nodes, all, undefined, undefined, direction);
+      const ids = laid.nodes.map(node => node.id);
+      const more = laid.nodes.find(node => node.id === 'more:f-mara') as {
+        more: boolean;
+        chip: boolean;
+        w: number;
+        h: number;
+        x: number;
+      };
+      expect(ids[ids.length - 1]).toBe('more:f-mara');
+      expect([more.more, more.chip, more.w, more.h]).toEqual([true, false, CHIP_W, CHIP_H]);
+      expect(more.x).toBe((laid.nodes.find(node => node.id === 'f-tobi') as { x: number }).x);
+      expect(laid.links.some(link => link.from === 'f-mara' && link.to === 'more:f-mara')).toBe(true);
+    }
+  });
+  it('counts what it hides for its parent, and never as one that needs you', () => {
+    const below = belowOf(nodes);
+    // mara: tobi, ines, wren, odo and the six hidden ones.
+    expect(below.get('f-mara')?.below).toBe(4 + 6);
+    expect(below.get('more:f-mara')).toEqual({ below: 0, needsYou: false });
+    const quiet = new Map(nodes);
+    quiet.set('f-tobi', { ...(quiet.get('f-tobi') as PackNode), children: [] });
+    expect(belowOf(quiet).get('f-mara')?.needsYou).toBe(false);
+  });
+  it('stops Fit all at a size where names still read, and shows the TOP of the tree', () => {
+    const big = layoutOf(bigPack(60, 300));
+    const viewport = { width: 600, height: 300 };
+    const fitted = fitView(big, viewport);
+    expect(fitted.scale).toBe(FIT_MIN_SCALE);
+    expect(fitted.y).toBe(0);
+    expect(fitted.x).toBe(0);
+    // A tree that fits at that size or larger is still shown whole and centred.
+    const small = layoutOf();
+    const room = { width: small.width * 0.8, height: 4_000 };
+    expect(fitView(small, room).scale).toBeCloseTo(0.8, 2);
   });
 });

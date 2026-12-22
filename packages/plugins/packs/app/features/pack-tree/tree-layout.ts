@@ -21,6 +21,8 @@ export interface LaidNode {
   readonly depth: number;
   /** A ferret above "you are here": a small chip, with no fold button. */
   readonly chip: boolean;
+  /** The node that folds a long row of waiting ferrets into one chip ('+6 waiting'): a small node, the last child of its parent. */
+  readonly more: boolean;
   readonly w: number;
   readonly h: number;
 }
@@ -80,7 +82,10 @@ export function belowOf(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<strin
       let needsYou = false;
       for (const child of children) {
         const under = out.get(child);
-        below += 1 + (under?.below ?? 0);
+        const more = nodes.get(child)?.more;
+        // The node that folds the waiting ones stands for `count` ferrets, and never for one that needs you.
+        below += more === undefined ? 1 + (under?.below ?? 0) : more.count;
+        if (more !== undefined) continue;
         const member = nodes.get(child)?.member;
         needsYou ||= (member !== undefined && toneOf(member) === 'needs') || under?.needsYou === true;
       }
@@ -183,7 +188,8 @@ export function layoutTree(
       nextSlot += 1;
     } else slot.set(top.id, slot.get(children[0] as string) as number);
   }
-  if (direction === 'down') return downward(order, depthOf, chips, kids, wanted.size - drawn.size);
+  const isMore = (id: string): boolean => nodes.get(id)?.more !== undefined;
+  if (direction === 'down') return downward(order, depthOf, chips, isMore, kids, wanted.size - drawn.size);
   // A column is as wide as what stands in it: the chain above is chips, the rest cards.
   const columns = Math.max(...order.map(id => depthOf.get(id) ?? 0)) + 1;
   const colX: number[] = [];
@@ -195,15 +201,18 @@ export function layoutTree(
   const laid = order.map((id): LaidNode => {
     const depth = depthOf.get(id) ?? 0;
     const chip = chips.has(id);
+    const more = isMore(id);
+    const small = chip || more;
     const row = PAD + (slot.get(id) ?? 0) * (CARD_H + ROW_GAP);
     return {
       id,
       depth,
       chip,
-      w: chip ? CHIP_W : CARD_W,
-      h: chip ? CHIP_H : CARD_H,
+      more,
+      w: small ? CHIP_W : CARD_W,
+      h: small ? CHIP_H : CARD_H,
       x: colX[depth] as number,
-      y: chip ? row + (CARD_H - CHIP_H) / 2 : row,
+      y: small ? row + (CARD_H - CHIP_H) / 2 : row,
     };
   });
   const at = new Map(laid.map(node => [node.id, node] as const));
@@ -245,6 +254,7 @@ function downward(
   order: readonly string[],
   depthOf: ReadonlyMap<string, number>,
   chips: ReadonlySet<string>,
+  isMore: (id: string) => boolean,
   kids: (id: string) => readonly string[],
   cut: number,
 ): TreeLayout {
@@ -252,12 +262,14 @@ function downward(
   const laid = order.map((id): LaidNode => {
     const depth = depthOf.get(id) ?? 0;
     const chip = chips.has(id);
+    const more = isMore(id);
     const node: LaidNode = {
       id,
       depth,
       chip,
-      w: chip ? CHIP_W : CARD_W,
-      h: chip ? CHIP_H : CARD_H,
+      more,
+      w: chip || more ? CHIP_W : CARD_W,
+      h: chip || more ? CHIP_H : CARD_H,
       x: PAD + Math.min(depth, MAX_INDENT_LEVELS) * INDENT,
       y: cursor,
     };
@@ -301,6 +313,8 @@ export interface Size {
 }
 
 export const MIN_SCALE = 0.15;
+/** "Fit all" never goes below this: a name is 13 px at life size, and 9 px on the screen is the least that reads. Below it Fit all stops and shows the TOP of the tree. */
+export const FIT_MIN_SCALE = 0.7;
 /** A tree opens at life size at least (12 px text is 12 px on the screen), so a card is readable at once. */
 export const READ_SCALE = 1;
 export const MAX_SCALE = 1.6;
@@ -310,11 +324,13 @@ const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_S
 /** The view that shows the whole layout inside `viewport`, centred, never larger than life (1). */
 export function fitView(layout: TreeLayout, viewport: Size): View {
   if (layout.width === 0 || viewport.width <= 0 || viewport.height <= 0) return { x: 0, y: 0, scale: 1 };
-  const scale = clampScale(Math.min(1, viewport.width / layout.width, viewport.height / layout.height));
+  const whole = Math.min(1, viewport.width / layout.width, viewport.height / layout.height);
+  const scale = clampScale(Math.max(whole, FIT_MIN_SCALE));
   return {
     scale,
     x: Math.round(Math.max(0, (viewport.width - layout.width * scale) / 2)),
-    y: Math.round(Math.max(0, (viewport.height - layout.height * scale) / 2)),
+    // Too many to fit at a readable size: the top of the tree, not its middle.
+    y: whole < FIT_MIN_SCALE ? 0 : Math.round(Math.max(0, (viewport.height - layout.height * scale) / 2)),
   };
 }
 

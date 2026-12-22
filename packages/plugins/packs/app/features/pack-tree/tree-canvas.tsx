@@ -56,6 +56,8 @@ export interface CardInfo {
   readonly isOpen: boolean;
   /** A ferret ABOVE "you are here": drawn as a small chip (name, dot, a link), no figures, no fold button. */
   readonly chip: boolean;
+  /** This node folds a long row of waiting ferrets into one chip ('+6 waiting'): the whole node is the control; a press calls `onToggle`. */
+  readonly more: { readonly count: number; readonly word: string } | undefined;
 }
 
 export function TreeCanvas({
@@ -155,11 +157,13 @@ export function TreeCanvas({
   const hold = useRef<{ id: string; x: number; y: number } | undefined>(undefined);
   const toggle = useCallback(
     (id: string): void => {
-      const node = layoutRef.current.nodes.find(candidate => candidate.id === id);
-      if (node !== undefined) hold.current = { id, x: node.x, y: node.y };
+      // Unfolding the waiting ones holds the parent they hang from, not the chip that is about to go.
+      const holding = nodes.get(id)?.more?.parent ?? id;
+      const node = layoutRef.current.nodes.find(candidate => candidate.id === holding);
+      if (node !== undefined) hold.current = { id: holding, x: node.x, y: node.y };
       onToggle(id);
     },
-    [onToggle],
+    [onToggle, nodes],
   );
   useLayoutEffect(() => {
     const held = hold.current;
@@ -253,10 +257,15 @@ export function TreeCanvas({
   // A drag is never a click, on a card, a link or a button inside it, or on the +N. The card BOX has no press of its own: the page's card
   // carries its own name link and details button; Enter on a focused card is the one select the canvas makes.
   const onClickCapture = (event: React.MouseEvent): void => {
-    if (!dragged.current) return;
-    event.stopPropagation();
-    event.preventDefault();
-    dragged.current = false;
+    if (dragged.current) {
+      event.stopPropagation();
+      event.preventDefault();
+      dragged.current = false;
+      return;
+    }
+    // The '+6 waiting' node has no controls inside it: a press anywhere on it unfolds them.
+    const more = (event.target as HTMLElement).closest('[data-pack-more]')?.getAttribute('data-pack-node');
+    if (more !== null && more !== undefined) toggle(more);
   };
 
   // KEYBOARD. The view follows a focus that came from the keyboard, not one a press gave.
@@ -283,8 +292,10 @@ export function TreeCanvas({
     else if (event.key === '-') move(current => zoomAt(current, middle(), 1 / 1.2));
     else if (event.key === '0') fit();
     else if (!onCard || id === undefined) return;
-    else if (event.key === 'Enter' || event.key === ' ') onSelect(id);
-    else if (event.key === 'ArrowRight') {
+    else if (event.key === 'Enter' || event.key === ' ') {
+      if (nodes.get(id)?.more === undefined) onSelect(id);
+      else toggle(id);
+    } else if (event.key === 'ArrowRight') {
       if ((info?.below ?? 0) === 0) return;
       if (foldable && !open.has(id)) toggle(id);
       else focusCard(layoutRef.current.nodes[at + 1]?.id);
@@ -335,7 +346,8 @@ export function TreeCanvas({
         {layout.nodes.map(node => {
           const info = counts.get(node.id) ?? { below: 0, needsYou: false };
           const isOpen = (open.has(node.id) || node.id === here || node.chip) && info.below > 0;
-          const foldable = info.below > 0 && !node.chip && node.id !== here;
+          const more = nodes.get(node.id)?.more;
+          const foldable = info.below > 0 && !node.chip && !node.more && node.id !== here;
           const from = at.get(parentOf.get(node.id) ?? '');
           const by = startedBy(node.id);
           const slides = fresh.has(node.id) && from !== undefined;
@@ -346,6 +358,7 @@ export function TreeCanvas({
               aria-selected={selected === node.id}
               className="fy-pk-card"
               data-here={node.id === here ? '' : undefined}
+              data-pack-more={more === undefined ? undefined : ''}
               data-pack-node={node.id}
               data-selected={selected === node.id ? '' : undefined}
               data-slide={slides ? '' : undefined}
@@ -363,7 +376,13 @@ export function TreeCanvas({
               }
               tabIndex={0}
             >
-              {renderCard(node.id, { below: info.below, needsYou: info.needsYou, isOpen, chip: node.chip })}
+              {renderCard(node.id, {
+                below: more === undefined ? info.below : 0,
+                needsYou: more === undefined && info.needsYou,
+                isOpen: more === undefined && isOpen,
+                chip: node.chip,
+                more: more === undefined ? undefined : { count: more.count, word: more.word },
+              })}
               {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
               {!foldable ? null : (
                 <button

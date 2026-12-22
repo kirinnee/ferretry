@@ -526,3 +526,63 @@ describe('a narrow canvas and a touch screen', () => {
     expect(view.container.querySelector('[data-pack-legend]')?.textContent).toContain('Ctrl');
   });
 });
+
+describe('the "+6 waiting" node', () => {
+  const nodes = new Map(tree.nodes);
+  nodes.set('f-mara', {
+    ...(nodes.get('f-mara') as never as { member: never; children: string[] }),
+    children: [...(nodes.get('f-mara')?.children ?? []), 'more:f-mara'],
+  } as never);
+  nodes.set('more:f-mara', {
+    member: tree.nodes.get('f-odo')?.member as never,
+    children: [],
+    more: { count: 6, word: 'waiting', parent: 'f-mara' },
+  });
+  const draw = (calls: Calls) =>
+    canvas(
+      {
+        nodes,
+        open: new Set(['f-mara']),
+        renderCard: (id, info) => (
+          <span data-more-info={info.more === undefined ? undefined : `${info.more.count} ${info.more.word}`}>
+            {id}
+          </span>
+        ),
+      },
+      calls,
+    );
+  it('is drawn small, tells the page its count and word, and has no fold button', async () => {
+    view = await mount(draw({ selected: [], toggled: [] }));
+    const more = parts(view).card('more:f-mara');
+    expect(more.getAttribute('data-pack-more')).toBe('');
+    expect(more.style.width).toBe('130px');
+    expect(more.querySelector('[data-more-info]')?.getAttribute('data-more-info')).toBe('6 waiting');
+    expect(more.querySelector('.fy-pk-fold')).toBeNull();
+    // mara counts the six: +N is 4 + 6.
+    expect(parts(view).card('f-tobi').querySelector('[data-more-info]')?.getAttribute('data-more-info')).toBeNull();
+  });
+  it('unfolds on a press, on Enter and on Space, and not after a drag; a plain card press still selects nothing', async () => {
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(draw(calls));
+    const { card } = parts(view);
+    await click(card('more:f-mara'));
+    expect(calls.toggled).toEqual(['more:f-mara']);
+    await act(async () => {
+      card('more:f-mara').dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+      card('more:f-mara').dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(calls.toggled).toEqual(['more:f-mara', 'more:f-mara', 'more:f-mara']);
+    expect(calls.selected).toEqual([]);
+    await act(async () => {
+      pointer(card('more:f-mara'), 'pointerdown', 7, 100, 100);
+      pointer(card('more:f-mara'), 'pointermove', 7, 180, 100);
+      pointer(card('more:f-mara'), 'pointerup', 7, 180, 100);
+    });
+    await click(card('more:f-mara'));
+    expect(calls.toggled).toHaveLength(3);
+  });
+});
