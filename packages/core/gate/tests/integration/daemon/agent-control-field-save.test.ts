@@ -153,7 +153,7 @@ async function machine(setup: Setup = {}) {
   });
   const save = agentControlSave(files.port('ferrets'));
   const handlers: Record<string, (call: { request: ApiRequest; params: Map<string, string> }) => Promise<any>> = {
-    ...(kernelRoutes as never),
+    ...(kernelRoutes as unknown as Record<string, never>),
     [ROUTE]: async call => await save(call.request),
   };
 
