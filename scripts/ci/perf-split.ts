@@ -89,9 +89,10 @@ export const weightsFromReports = (xmls: readonly string[], runs = 1): string =>
 };
 
 const HEADER = `# Test seconds per perf file, from a real \`perf\` job (scripts/ci/perf-split.ts splits the files across the perf
-# processes by these numbers; the same file swings 2-3x between CI runs, so this is the MEAN of 2 runs). Refresh from the
-# perf-results artifacts of several runs (--runs is how many runs the reports cover):
-#   gh run download <run> -n perf-results -D /tmp/perf/<run> ; bun scripts/ci/perf-split.ts refresh --runs <n> config/perf-seconds.tsv /tmp/perf/*/attempt-1/process-*/junit.xml
+# processes by these numbers; the same file swings 2-3x between CI runs, so this is the MEAN of the runs it was refreshed from: 4 nightly runs of 2026-12-22). Refresh from the
+# perf-results artifacts of several runs (--runs is how many runs the reports cover; a nightly run has one perf-results-<part>
+# artifact per part, a ci.yaml run one perf-results; one directory per artifact, so one run is its parts side by side):
+#   gh run download <run> -p 'perf-results*' -D /tmp/perf/<run> ; bun scripts/ci/perf-split.ts refresh --runs <n> config/perf-seconds.tsv /tmp/perf/*/*/attempt-1/process-*/junit.xml
 # A file without a row weighs the median row; a row naming no file fails scripts/ci/perf-split.test.ts.
 `;
 
