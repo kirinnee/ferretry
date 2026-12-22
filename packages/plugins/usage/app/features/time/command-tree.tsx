@@ -1,27 +1,38 @@
 /**
- * THE COMMAND TREE of Time's Calls: what ran INSIDE the shell commands of one ferret, by kind of command and then by program
- * (the call meter's closed words) and what it started. Added up over the runs, biggest first by time (or CPU); a row opens to show
- * what that program started. Every CPU and memory number says "at least"; work done on another computer is said NOT to be measured.
- * A real table: a screen reader reads the same facts as the bars show.
+ * THE COMMAND TREE of Time's Calls: what ran INSIDE the shell commands of one ferret, by kind of work, then by program (the call meter's
+ * closed words) and what it started, or flat by program over all kinds. A row opens on a tap anywhere on its name. Each bar has two parts
+ * (solid: about the time with nothing running under it; striped: the time in what it started), so "nix, or what runs under nix?" shows at
+ * a glance. Work done outside the ferret is said NOT to be measured. A real table: a screen reader reads the same facts as the bars show.
  */
 import { SegmentedChoice } from '@ferretry/app/ui';
-import { type CSSProperties, type ReactNode, useState } from 'react';
-import type { CommandTree, TreeGroup } from '../../../contract/index.ts';
-import { callTime, groupLabel } from './calls-model.ts';
+import { type CSSProperties, type ReactNode, useMemo, useState } from 'react';
+import type { CommandGroup, CommandTree } from '../../../contract/index.ts';
 import {
-  awayNote,
-  groupLine,
-  notTold,
+  awayLine,
+  EMPTY_TEXT,
+  filterLine,
+  filterTree,
+  firstOpen,
+  kindName,
+  legendLine,
+  NO_FILTER,
+  programTable,
+  type TreeFilter,
   type TreeOrder,
   type TreeRow,
+  type TreeView,
   treeFootnote,
-  treeRows,
   treeSentence,
+  treeTable,
 } from './calls-tree-model.ts';
 
 const ORDER = [
   { value: 'time', label: 'By time' },
-  { value: 'cpu', label: 'By CPU' },
+  { value: 'cpu', label: 'By processor' },
+] as const;
+const VIEW = [
+  { value: 'kind', label: 'By kind of work' },
+  { value: 'program', label: 'By program' },
 ] as const;
 
 function Chevron({ open }: { readonly open: boolean }) {
@@ -36,116 +47,172 @@ const Cell = ({ label, children }: { readonly label: string; readonly children: 
   <td data-label={label}>{children}</td>
 );
 
+const pctWidth = (frac: number): string => `${String(Math.round(frac * 1000) / 10)}%`;
+
 function Row({
   row,
-  order,
+  withTime,
   toggle,
 }: {
   readonly row: TreeRow;
-  readonly order: TreeOrder;
+  readonly withTime: boolean;
   readonly toggle: () => void;
 }) {
-  const share = <small className="tm-share">{row.sharePct}</small>;
+  const toggles = row.kind !== 'not-told';
   return (
-    <tr data-tree-row={row.id} data-depth={row.depth}>
+    <tr data-depth={row.depth} data-open={row.open ? '' : undefined} data-tree-kind={row.kind} data-tree-row={row.id}>
       <td style={{ '--indent': row.depth } as CSSProperties}>
         <span className="tm-tname">
-          {row.openable ? (
-            <button
-              aria-expanded={row.open}
-              aria-label={`${row.label}: ${row.open ? 'hide' : 'show'} what it started`}
-              className="tm-twist"
-              onClick={toggle}
-              type="button"
-            >
+          {toggles ? (
+            <button aria-expanded={row.open} className="tm-opener" onClick={toggle} type="button">
               <Chevron open={row.open} />
+              <span>{row.label}</span>
             </button>
           ) : (
-            <span aria-hidden="true" className="tm-twist" />
+            <span className="tm-plain">{row.label}</span>
           )}
-          {row.label}
+          {row.away === undefined ? null : (
+            <span className="tm-mark" data-tree-away="" title={row.away}>
+              outside work
+              <span className="sr-only">. {row.away}</span>
+            </span>
+          )}
+          <small className="tm-share">{row.sharePct}</small>
         </span>
         <span aria-hidden="true" className="tm-bar">
-          <i style={{ width: `${String(Math.round(row.share * 100))}%` }} />
+          <i className="tm-bar-own" style={{ width: pctWidth(row.ownFrac) }} />
+          <i className="tm-bar-wait" style={{ width: pctWidth(row.waitFrac) }} />
         </span>
       </td>
-      <Cell label="Time">
-        {row.time}
-        {order === 'time' ? share : null}
-      </Cell>
+      {withTime ? <Cell label="Time">{row.time}</Cell> : null}
       <Cell label="On its own">{row.own}</Cell>
-      <Cell label="CPU, at least">
-        {row.cpu}
-        {order === 'cpu' ? share : null}
-      </Cell>
-      <Cell label="Memory, at least">{row.memory}</Cell>
+      <Cell label="Processor">{row.cpu}</Cell>
+      <Cell label="Memory">{row.memory}</Cell>
       <Cell label="Runs">{row.runs}</Cell>
     </tr>
   );
 }
 
-function Kind({ group, order }: { readonly group: TreeGroup; readonly order: TreeOrder }) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const rows = treeRows(group, order, open);
-  const away = awayNote(group);
-  const left = notTold(group);
-  const flip = (id: string): void =>
-    setOpen(current => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+function Table({
+  rows,
+  view,
+  order,
+  flip,
+}: {
+  readonly rows: readonly TreeRow[];
+  readonly view: TreeView;
+  readonly order: TreeOrder;
+  readonly flip: (id: string) => void;
+}) {
+  const withTime = view === 'kind';
+  const heads = [
+    view === 'kind' ? 'Kind of work' : 'Program',
+    ...(withTime ? ['Time'] : []),
+    'On its own',
+    'Processor',
+    'Memory',
+    'Runs',
+  ];
   return (
-    <section className="tm-kind" data-tree-kind={group.group}>
-      <h3>{groupLabel(group.group)}</h3>
-      <p className="tm-cap">{groupLine(group)}</p>
-      {away === undefined ? null : (
-        <p className="tm-cap tm-away" data-tree-away="">
-          {away}
-        </p>
-      )}
-      <table className="tm-pt tm-tree" data-tree-table={group.group}>
-        <caption className="sr-only">
-          {groupLabel(group.group)}: programs, then what they started, biggest {order === 'time' ? 'time' : 'CPU'} first
-        </caption>
-        <thead>
-          <tr>
-            {['Program', 'Time', 'On its own', 'CPU, at least', 'Memory, at least', 'Runs'].map(head => (
-              <th key={head} scope="col">
-                {head}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <Row key={row.id} order={order} row={row} toggle={() => flip(row.id)} />
+    <table className="tm-pt tm-tree" data-cols={heads.length} data-tree-table={view}>
+      <caption className="sr-only">
+        {view === 'kind'
+          ? 'Kinds of work, then their programs and what they started'
+          : 'Programs over all kinds of work'}
+        , biggest {order === 'time' ? 'time' : 'processor time'} first
+      </caption>
+      <thead>
+        <tr>
+          {heads.map(head => (
+            <th key={head} scope="col">
+              {head}
+            </th>
           ))}
-          {left > 0 ? (
-            <tr data-tree-row="not-told">
-              <td>Not told apart</td>
-              <Cell label="Time">–</Cell>
-              <Cell label="On its own">–</Cell>
-              <Cell label="CPU, at least">{callTime(left)}</Cell>
-              <Cell label="Memory, at least">–</Cell>
-              <Cell label="Runs">–</Cell>
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
-    </section>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(row => (
+          <Row key={row.id} row={row} toggle={() => flip(row.id)} withTime={withTime} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Filter({
+  kinds,
+  filter,
+  change,
+}: {
+  readonly kinds: readonly CommandGroup[];
+  readonly filter: TreeFilter;
+  readonly change: (next: TreeFilter) => void;
+}) {
+  const tick = (kind: CommandGroup): void => {
+    const next = new Set(filter.kinds);
+    if (!next.delete(kind)) next.add(kind);
+    change({ ...filter, kinds: next });
+  };
+  return (
+    <div className="tm-filter" data-tree-filter="" role="group" aria-label="Filter">
+      <div className="tm-ticks">
+        {kinds.map(kind => (
+          <button
+            aria-pressed={filter.kinds.has(kind)}
+            className="tm-tick"
+            key={kind}
+            onClick={() => tick(kind)}
+            type="button"
+          >
+            {kindName(kind)}
+          </button>
+        ))}
+      </div>
+      <label className="tm-find">
+        <span>Program</span>
+        <input
+          autoComplete="off"
+          onChange={event => change({ ...filter, program: event.target.value })}
+          placeholder="nix"
+          type="search"
+          value={filter.program}
+        />
+      </label>
+    </div>
   );
 }
 
 /** The tree itself, drawn only while its section is open. */
 export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
   const [order, setOrder] = useState<TreeOrder>('time');
-  const sentence = treeSentence(tree);
+  const [view, setView] = useState<TreeView>('kind');
+  const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => firstOpen(tree));
+  const shown = useMemo(() => filterTree(tree, filter), [tree, filter]);
+  const typed = filter.program.trim() !== '';
+  const rows = useMemo(
+    () => (view === 'kind' ? treeTable(shown, order, open, typed) : programTable(shown, order, open, typed)),
+    [view, shown, order, open, typed],
+  );
+  const flip = (id: string): void =>
+    setOpen(current => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const note = treeFootnote(tree);
   if (tree.groups.length === 0)
     return (
-      <p className="tm-cap">{note ?? 'No command has been measured yet. They show up here as the ferret works.'}</p>
+      <div data-command-tree="">
+        <p className="tm-say" data-tree-say="">
+          {EMPTY_TEXT}
+        </p>
+        {note === undefined ? null : <p className="tm-cap">{note}</p>}
+      </div>
     );
+  const sentence = treeSentence(shown, filter);
+  const away = awayLine(shown);
+  const line = filterLine(filter);
   return (
     <div data-command-tree="">
       {sentence === undefined ? null : (
@@ -153,10 +220,34 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
           {sentence}
         </p>
       )}
-      <SegmentedChoice label="Order" layout="fit" onChange={setOrder} options={ORDER} size="sm" value={order} />
-      {tree.groups.map(group => (
-        <Kind group={group} key={group.group} order={order} />
-      ))}
+      <div className="tm-controls">
+        <SegmentedChoice label="View" layout="fit" onChange={setView} options={VIEW} size="sm" value={view} />
+        <SegmentedChoice label="Order" layout="fit" onChange={setOrder} options={ORDER} size="sm" value={order} />
+      </div>
+      <Filter change={setFilter} filter={filter} kinds={tree.groups.map(group => group.group)} />
+      {line === undefined ? null : (
+        <p className="tm-cap" data-tree-filter-line="">
+          {line}
+        </p>
+      )}
+      {away === undefined ? null : (
+        <p className="tm-cap tm-away" data-tree-away-line="">
+          {away}
+        </p>
+      )}
+      <p className="tm-cap" data-tree-legend="">
+        {legendLine(order, view)}
+      </p>
+      {shown.groups.length === 0 ? (
+        <p className="tm-cap" data-tree-none="">
+          Nothing matches this filter.{' '}
+          <button className="tm-clear" onClick={() => setFilter(NO_FILTER)} type="button">
+            Clear the filter
+          </button>
+        </p>
+      ) : (
+        <Table flip={flip} order={order} rows={rows} view={view} />
+      )}
       {note === undefined ? null : <p className="tm-cap">{note}</p>}
     </div>
   );

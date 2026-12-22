@@ -418,14 +418,71 @@
   }
 }
 
-/* THE COMMAND TREE: the same table, a twist button before the program and a thin bar under its name for its share. */
-.tm-kind {
-  margin-top: var(--gap-md);
+/* THE COMMAND TREE: one table. A name button (a tap anywhere on the name opens the row) over a two-part bar: solid = about the time with
+   nothing running under it, striped = the time in what it started. On a phone a row is name + bar + its main number; opening it shows the rest. */
+.tm-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
 }
-.tm-kind > h3 {
-  margin: 0;
-  font-size: var(--text-md);
+.tm-filter {
+  display: grid;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
+}
+.tm-ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-xs);
+}
+.tm-tick {
+  min-height: 36px;
+  padding: 0 var(--gap-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.tm-tick[aria-pressed='true'] {
+  border-width: 2px;
+  border-color: var(--accent);
+  background: var(--surface-2);
+  color: inherit;
   font-weight: var(--weight-strong);
+}
+.tm-tick[aria-pressed='true']::before {
+  content: '✓ ';
+}
+.tm-find {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.tm-find input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--gap-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+}
+.tm-clear {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .tm-away {
   color: var(--warn);
@@ -435,24 +492,30 @@
   align-items: center;
   gap: var(--gap-xs);
 }
-.tm-twist {
-  display: inline-flex;
+.tm-opener,
+.tm-plain {
+  display: flex;
+  flex: 1;
   align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 44px;
-  height: 44px;
-  margin: -12px 0 -12px -12px;
+  gap: var(--gap-xs);
+  min-width: 0;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--muted);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.tm-opener {
   cursor: pointer;
 }
-span.tm-twist {
-  cursor: default;
+.tm-plain {
+  padding-left: 22px;
+  color: var(--muted);
 }
 .tm-chev {
+  flex: none;
   width: 16px;
   height: 16px;
   fill: none;
@@ -460,15 +523,24 @@ span.tm-twist {
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+  color: var(--muted);
   transition: transform 0.12s;
 }
 .tm-chev[data-open] {
   transform: rotate(90deg);
 }
+.tm-mark {
+  flex: none;
+  padding: 0 var(--gap-xs);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-control);
+  color: var(--warn);
+  font-size: var(--text-xs);
+}
 .tm-bar {
-  display: block;
-  height: 4px;
-  margin-top: var(--gap-xs);
+  display: flex;
+  height: 6px;
+  margin: 0 0 var(--gap-xs) 22px;
   border-radius: var(--radius-control);
   background: var(--surface-2);
   overflow: hidden;
@@ -476,10 +548,16 @@ span.tm-twist {
 .tm-bar > i {
   display: block;
   height: 100%;
+}
+.tm-bar-own {
   background: var(--accent);
 }
+.tm-bar-wait {
+  background: repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 5px);
+  opacity: 0.55;
+}
 .tm-share {
-  display: block;
+  flex: none;
   color: var(--muted);
   font-size: var(--text-xs);
 }
@@ -489,11 +567,32 @@ span.tm-twist {
 .tm-pt.tm-tree th:nth-child(n + 2) {
   width: 6.5rem;
 }
+.tm-pt.tm-tree tr[data-tree-kind='group'] > td {
+  font-weight: var(--weight-strong);
+}
 @container (max-width: 559px) {
   .tm-pt.tm-tree th:nth-child(n) {
     width: auto;
   }
   .tm-pt.tm-tree tr {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .tm-pt.tm-tree td:first-child {
+    grid-column: 1 / 4;
+    padding-bottom: 0;
+  }
+  .tm-pt.tm-tree[data-tree-table='program'] td:first-child {
+    grid-column: 1 / 4;
+  }
+  .tm-pt.tm-tree td:nth-child(2) {
+    grid-column: 4;
+    align-self: center;
+    text-align: right;
+  }
+  .tm-pt.tm-tree tr:not([data-open]) td:nth-child(n + 3) {
+    display: none;
+  }
+  .tm-pt.tm-tree tr[data-open] td:nth-child(n + 3) {
+    padding-top: var(--gap-xs);
   }
 }
