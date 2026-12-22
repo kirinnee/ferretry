@@ -10,6 +10,8 @@ import { ownTranscriptRoots, realHostedAdapters } from './hosted/adapters/real.t
 import { scratchPort } from './scratch.ts';
 import { nodeHostFacts } from './adapters/host-facts.ts';
 import { nodeSelfCounters } from './adapters/self-counters.ts';
+import { hostProcessFacts } from './adapters/process-facts.ts';
+import { helperChannelPort } from './helper-channel.ts';
 import { machinePressure } from './adapters/machine-pressure.ts';
 import { diskFreeFraction } from './disk-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
@@ -279,6 +281,14 @@ export function realAdapters(
       ? {}
       : { loopHealth: loopHealthFor(clock, options.loopHealth.watchdogLimitMs, home, hostFacts) }),
     selfCounters: nodeSelfCounters(),
+    helperChannel: helperChannelPort({
+      uid: process.getuid?.() ?? -1,
+      facts: hostProcessFacts({
+        platform: process.platform,
+        locatePs: async () =>
+          await whichCommand('ps', { path: process.env.PATH, directories: PS_SYSTEM_DIRECTORIES }, nodeExecutableProbe),
+      }),
+    }),
     // Today's Codex stopper's table: `/proc` on Linux, the kernel's own `ps` (system folders, then PATH) elsewhere.
     processTable: hostProcessTable({
       platform: process.platform,
