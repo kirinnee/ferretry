@@ -16,6 +16,9 @@
  *   (c) ... and a deep link is never taken over                                   test 2, a page beside the relaunch
  *   (d) Start ferret: one project, one ferret, its conversation                   test 3
  *   (d) answered, a relaunch is not asked again                                   test 3, the last load
+ *
+ * Two paths differ from the three separate walks: the flow is entered INSIDE the app (a history entry, no new page load) after the
+ * first load, and Start ferret is pressed on the RELAUNCHED page, not directly after the walk.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -80,17 +83,15 @@ const reach = async (tab: Page, key: string): Promise<void> => {
 };
 
 /**
- * The real flow, from the last machine step into project setup: the name is saved, Next lands on "Your first ferret".
- * `inApp`: the page already shows the app, so the flow's address is entered the way the app's own links enter it (a history entry
- * the router reads on `popstate`), not by loading the whole app again (2,800 module requests, ~2.6 s).
+ * The real flow, from the last machine step into project setup: the name is saved, Next lands on "Your first ferret". The page
+ * already shows the app, so the flow's address is entered the way the app's own links enter it (a history entry the router reads on
+ * `popstate`), not by loading the whole app again (2,800 module requests, ~2.6 s).
  */
-const intoProjectSetup = async (tab: Page, how: 'load' | 'inApp' = 'load'): Promise<void> => {
-  if (how === 'inApp')
-    await tab.evaluate(address => {
-      window.history.pushState(null, '', address);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }, FLOW);
-  else await tab.goto(`${origin}${FLOW}`);
+const intoProjectSetup = async (tab: Page): Promise<void> => {
+  await tab.evaluate(address => {
+    window.history.pushState(null, '', address);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, FLOW);
   await reach(tab, 'onboarding.name');
   await tab.getByLabel('Machine name').last().fill('harbor-lamp');
   await pageSettled(tab);
@@ -156,7 +157,7 @@ describe('project setup, one device walked from a fresh open to the first ferret
     expect(await reach_('http://example.com/'), 'a foreign address by name is refused').toBe(false);
     expect(await reach_('http://93.184.216.34/'), 'a foreign address by number is refused').toBe(false);
 
-    await intoProjectSetup(fresh, 'inApp');
+    await intoProjectSetup(fresh);
     expect(await fresh.locator('[data-first-ferret-prompt]').inputValue(), '(d) the first job is prefilled').toContain(
       'five bullets',
     );

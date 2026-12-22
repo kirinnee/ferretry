@@ -6003,7 +6003,7 @@ int	23.2	packages/app/tests/integration/onboarding-e2e.visual.test.ts
 int	3.1	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	11.7	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
-int	16.0	packages/app/tests/integration/project-setup-resume.visual.test.ts
+int	21.2	packages/app/tests/integration/project-setup-resume.visual.test.ts
 int	1.4	packages/app/tests/integration/real-registry/app-session-teardown.test.ts
 int	0.9	packages/app/tests/integration/real-registry/device-refused-page.test.tsx
 int	0.8	packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx
