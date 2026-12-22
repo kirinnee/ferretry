@@ -31,6 +31,8 @@ import { isDrag, type Pair, type Point, twoFingerStep } from '../../lib/touch-ge
 import { Button } from '../../ui.ts';
 import {
   belowOf,
+  DOWN_BELOW,
+  type Direction,
   fitView,
   holdCard,
   keepInView,
@@ -81,7 +83,12 @@ export function TreeCanvas({
   readonly onSelect: (id: string) => void;
   readonly limit: number;
 }) {
-  const layout = useMemo(() => layoutTree(root, nodes, open, limit, here), [root, nodes, open, limit, here]);
+  const [direction, setDirection] = useState<Direction>('across');
+  const [touch, setTouch] = useState(false);
+  const layout = useMemo(
+    () => layoutTree(root, nodes, open, limit, here, direction),
+    [root, nodes, open, limit, here, direction],
+  );
   const counts = useMemo(() => belowOf(nodes), [nodes]);
   const frame = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -101,6 +108,9 @@ export function TreeCanvas({
       const top = (frame.current?.getBoundingClientRect().top ?? 0) + window.scrollY;
       const window_ = window.innerHeight;
       const phone = window.innerWidth < 600;
+      const width = frame.current?.getBoundingClientRect().width ?? 0;
+      setDirection(width > 0 && width < DOWN_BELOW ? 'down' : 'across');
+      setTouch(window.matchMedia?.('(pointer: coarse)').matches === true);
       setHeight(
         Math.round(
           phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, Math.max(420, window_ - top - 56)),
@@ -122,9 +132,19 @@ export function TreeCanvas({
   useEffect(() => {
     if (opened.current || layout.nodes.length === 0) return;
     opened.current = true;
-    setView(openView(layout, size(), here));
-  }, [layout, size, here]);
-  const back = useCallback(() => setView(openView(layoutRef.current, size(), here)), [size, here]);
+    setView(openView(layout, size(), here, direction));
+  }, [layout, size, here, direction]);
+  // A canvas that turns from across to down (or back) opens again: the old view means nothing in the new drawing.
+  const drawnDirection = useRef(direction);
+  useEffect(() => {
+    if (drawnDirection.current === direction) return;
+    drawnDirection.current = direction;
+    opened.current = false;
+  }, [direction]);
+  const back = useCallback(
+    () => setView(openView(layoutRef.current, size(), here, direction)),
+    [size, here, direction],
+  );
   const fit = useCallback(() => setView(fitView(layoutRef.current, size())), [size]);
   const middle = (): Point => {
     const box = size();
@@ -407,7 +427,7 @@ export function TreeCanvas({
       </div>
       <div className="fy-pk-bar" ref={bar}>
         <p className="fy-pk-legend" data-pack-legend="">
-          Drag to move. Ctrl + scroll or pinch to zoom.
+          {touch ? 'Drag to move. Pinch to zoom.' : 'Drag to move. Ctrl + scroll or pinch to zoom.'}
         </p>
         <div className="fy-pk-controls" data-pack-control="">
           <Button

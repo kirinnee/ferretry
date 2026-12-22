@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
 import {
   belowOf,
+  INDENT,
   CHIP_H,
   CHIP_W,
   pathTo,
@@ -306,5 +307,66 @@ describe('the ferrets above, and what the limit cut', () => {
     expect(only.x + at('f-tobi').x).toBeGreaterThanOrEqual(0);
     expect(only.x + at('f-tobi').x + at('f-tobi').w).toBeLessThanOrEqual(phone.width);
     expect(viewRevealing(laid, far, wide, 'ghost', 'f-mara')).toEqual(viewFollowing(laid, far, wide, 'ghost'));
+  });
+});
+
+describe('the same tree drawn downwards, for a narrow canvas', () => {
+  const tree = treeOf(membersOf(mockupPack()));
+  const all = new Set(tree.nodes.keys());
+  const down = layoutTree(tree.root, tree.nodes, all, undefined, undefined, 'down');
+  const at = (id: string) => down.nodes.find(node => node.id === id) as { x: number; y: number; w: number; h: number };
+  it('puts every card under the one before it in tree order, a level stepping in by 24 px', () => {
+    expect(down.nodes.map(node => node.id)).toEqual(['f-mara', 'f-tobi', 'f-ines', 'f-wren', 'f-odo']);
+    const ys = down.nodes.map(node => node.y);
+    expect([...ys].sort((a, b) => a - b)).toEqual(ys);
+    expect(at('f-tobi').y).toBe(at('f-mara').y + CARD_H + 12);
+    expect(at('f-tobi').x).toBe(at('f-mara').x + INDENT);
+    expect(at('f-ines').x).toBe(at('f-mara').x + 2 * INDENT);
+    expect(at('f-odo').x).toBe(at('f-tobi').x);
+    // Level 3 still fits a 390 px phone.
+    expect(down.width).toBeLessThanOrEqual(390);
+    expect(down.height).toBe(at('f-odo').y + CARD_H + 16);
+  });
+  it('runs a rail down the left of each parent, and a short tick with an arrow into each card', () => {
+    expect(down.rails.map(rail => rail.from).sort()).toEqual(['f-mara', 'f-tobi']);
+    expect(down.rails.find(rail => rail.from === 'f-mara')?.d).toMatch(/^M\d+ [\d.]+V[\d.]+$/u);
+    expect(down.links).toHaveLength(4);
+    const tick = down.links.find(link => link.to === 'f-tobi')?.d ?? '';
+    expect(tick).toBe(`M${at('f-mara').x + INDENT / 2} ${at('f-tobi').y + CARD_H / 2}H${at('f-tobi').x - 1}`);
+  });
+  it('shows the ferrets above as chips in the lines over "you are here", and respects the open set and the limit', () => {
+    const table = abovePack();
+    const above = treeWithAbove(ancestorsOf(table), membersOf(table));
+    const laid = layoutTree(above.root, above.nodes, new Set(), 150, above.here, 'down');
+    expect(laid.nodes.map(node => [node.id, node.chip])).toEqual([
+      ['f-ada', true],
+      ['f-bea', true],
+      ['f-mara', false],
+      ['f-tobi', false],
+      ['f-odo', false],
+    ]);
+    const chip = laid.nodes[0] as { y: number; h: number; w: number };
+    expect([chip.h, chip.w]).toEqual([CHIP_H, CHIP_W]);
+    expect(layoutTree(above.root, above.nodes, new Set(above.nodes.keys()), 3, above.here, 'down').cut).toBe(4);
+    // A deep chain stops stepping in after six levels, so a card never leaves the phone's width for ever.
+    const deep = Array.from({ length: 12 }, (_, index) => `d${index}`);
+    const nodes = new Map(
+      deep.map((id, index) => [
+        id,
+        { member: tree.nodes.get('f-mara')?.member as never, children: index < 11 ? [deep[index + 1] as string] : [] },
+      ]),
+    );
+    const chain = layoutTree('d0', nodes, new Set(deep), undefined, undefined, 'down');
+    expect(Math.max(...chain.nodes.map(node => node.x))).toBe(16 + 6 * INDENT);
+  });
+  it('opens at the top when "you are here" and two cards more fit, else with "you are here" at the top', () => {
+    const table = abovePack();
+    const above = treeWithAbove(ancestorsOf(table), membersOf(table));
+    const laid = layoutTree(above.root, above.nodes, new Set(above.nodes.keys()), undefined, above.here, 'down');
+    expect(openView(laid, { width: 390, height: 500 }, above.here, 'down')).toEqual({ x: 0, y: 0, scale: 1 });
+    const short = openView(laid, { width: 390, height: 300 }, above.here, 'down');
+    const here = laid.nodes.find(node => node.id === above.here) as { y: number };
+    expect(short.y).toBe(-(here.y - 16));
+    expect(openView(laid, { width: 390, height: 300 }, undefined, 'down').y).toBe(0);
   });
 });

@@ -489,3 +489,40 @@ describe('folding', () => {
     expect(card('f-ines').style.getPropertyValue('--fy-in-x')).toMatch(/^-\d+px$/u);
   });
 });
+
+describe('a narrow canvas and a touch screen', () => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = original;
+    (window as unknown as { matchMedia?: unknown }).matchMedia = undefined;
+  });
+  const widthOf = (width: number) => {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('fy-pk-surface')
+        ? ({ width, height: 500, left: 0, top: 0, right: width, bottom: 500, x: 0, y: 0 } as DOMRect)
+        : original.call(this);
+    };
+  };
+  it('draws the tree downwards under 640 px, and across from there', async () => {
+    widthOf(390);
+    view = await mount(canvas());
+    const top = (id: string) => Number.parseFloat(parts(view as Mounted).card(id).style.top);
+    const left = (id: string) => Number.parseFloat(parts(view as Mounted).card(id).style.left);
+    expect(top('f-tobi')).toBeGreaterThan(top('f-mara'));
+    expect(left('f-tobi')).toBe(left('f-mara') + 24);
+    await view.unmount();
+    widthOf(900);
+    view = await mount(canvas());
+    expect(top('f-tobi')).toBe(top('f-mara'));
+    expect(left('f-tobi')).toBeGreaterThan(left('f-mara') + 240);
+  });
+  it('says "Pinch to zoom" and no Ctrl on a touch screen', async () => {
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: true });
+    view = await mount(canvas());
+    expect(view.container.querySelector('[data-pack-legend]')?.textContent).toBe('Drag to move. Pinch to zoom.');
+    await view.unmount();
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false });
+    view = await mount(canvas());
+    expect(view.container.querySelector('[data-pack-legend]')?.textContent).toContain('Ctrl');
+  });
+});
