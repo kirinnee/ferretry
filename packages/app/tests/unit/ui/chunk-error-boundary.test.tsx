@@ -35,7 +35,6 @@ describe('ChunkErrorBoundary', () => {
     const alert = mounted.container.querySelector('[role="alert"]');
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toContain('This page failed to load — reload to recover.');
-    expect(alert?.querySelector('[data-empty-ferret="worried"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-testid="pane"]')).toBeNull();
     await mounted.unmount();
   });

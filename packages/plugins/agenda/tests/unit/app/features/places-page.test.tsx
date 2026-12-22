@@ -183,6 +183,11 @@ describe('the Inbox', () => {
     await click(root, '[data-inbox-filter="updates"]');
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. No updates.');
     expect(root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('sit');
+    await mounted?.unmount();
+    // An open Request waits on the owner beside this empty Inbox: no ferret cheers.
+    const waiting = await draw({ open: [row(2, { type: 'input' })] }, 'inbox');
+    expect(waiting.root.querySelector('[data-asks-empty]')).not.toBeNull();
+    expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
   });
 
   it('answers in place with ONE tap: the agenda’s one answer path is called once, however often the button is pressed', async () => {

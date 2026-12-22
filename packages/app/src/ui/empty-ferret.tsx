@@ -8,16 +8,17 @@
  * fixed (112 px tall) from the first paint, whether or not the drawing has arrived, so the line below it never moves when
  * it does (`empty-ferret.css` sizes it: 112 px in a card and the side list, 144 px, 160 from 1024 px wide, on a page that
  * is empty; `sleep` and `peek` are cropped to the drawing, which sits low in the box). The drawing is the app's lazy `Ferret` (`ferret/app-ferret.ts`): until it is there the box is empty, and if it can
- * never load (a page that failed to load is one of these places) the box stays empty and the words stand alone. It only
+ * never load the box stays empty and the words stand alone. It only
  * blinks and breathes: the poses' own moves are off (`empty-ferret.css`).
  *
- * NEVER TWO ON ONE SCREEN. Every mounted `EmptyFerret` is a claim; only one wins and the others draw nothing, not even a box.
- * A place in the page's main area outranks one in a side column (`aside`); among equals the newest wins.
+ * NEVER TWO ON ONE SCREEN. Every mounted `EmptyFerret` is a claim; only one wins and the others draw nothing. A place in
+ * the page's main area outranks one in a side column (`aside`); among equals the newest wins. A side column that loses keeps its
+ * empty box, so its line does not move when a page beside it turns empty or is left.
  *
  * NO ROOM, NO FERRET: under 200 px of free width (a column that sets `fy-room`) or on a viewport under 420 px tall the box
  * is not drawn (`empty-ferret.css`).
  */
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import './empty-ferret.css';
 import { Ferret } from './ferret/app-ferret.ts';
 import type { PoseName } from './ferret/poses.ts';
@@ -35,10 +36,6 @@ const winner = (): Claim | undefined => claims.findLast(claim => !claim.aside) ?
 const changed = (): void => {
   for (const listener of listeners) listener();
 };
-const subscribe = (listener: () => void): (() => void) => {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-};
 
 export interface EmptyFerretProps {
   readonly pose: PoseName;
@@ -52,17 +49,22 @@ export interface EmptyFerretProps {
 
 export function EmptyFerret({ pose, aside = false, kind = 'card', start = false }: EmptyFerretProps) {
   const claim = useRef<Claim>({ aside });
-  const wins = useSyncExternalStore(subscribe, () => winner() === claim.current);
+  const [wins, setWins] = useState(false);
+  // State set in a layout effect is drawn before the browser paints. A store hook would hear of the claim only after the paint,
+  // and the line below would be seen without the box, then jump.
   useLayoutEffect(() => {
     const mine = claim.current;
+    const listen = (): void => setWins(winner() === mine);
+    listeners.add(listen);
     claims.push(mine);
     changed();
     return () => {
+      listeners.delete(listen);
       claims.splice(claims.indexOf(mine), 1);
       changed();
     };
   }, []);
-  if (!wins) return null;
+  if (!wins && !aside) return null;
   return (
     <div
       aria-hidden="true"
@@ -71,7 +73,7 @@ export function EmptyFerret({ pose, aside = false, kind = 'card', start = false 
       data-kind={aside ? 'aside' : kind}
       data-start={start ? '' : undefined}
     >
-      <Ferret follow={false} pose={pose} size={DRAWN_AT} />
+      {wins ? <Ferret follow={false} pose={pose} size={DRAWN_AT} /> : null}
     </div>
   );
 }

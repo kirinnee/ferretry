@@ -255,7 +255,8 @@ export function FerretListBody({
       <div className="fy-sbar__list scroll-thin" {...freeze.handlers}>
         {empty ? (
           <div className="fy-sbar__empty fy-room" data-with-ferret="">
-            <EmptyFerret aside pose="sleep" />
+            {/* Asleep only when nothing runs: with other ferrets live behind the filter, the line stands alone. */}
+            {showAllOffer(filter, view) === 0 ? <EmptyFerret aside pose="sleep" /> : null}
             <p className="m-0">{emptyMessage(filter, view.hiddenStopped)}</p>
             {showAllOffer(filter, view) === 0 ? null : (
               <button

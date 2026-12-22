@@ -252,6 +252,8 @@ describe('the ferret list as a column', () => {
     // A device that CHOSE Mine and has none of its own says so, and offers the way out.
     const lonely = await draw(listDaemon([FERRETS[0] as FerretSummary]), undefined, 'interactive');
     expect(lonely.textContent).toContain('No ferrets of yours.');
+    // An agent is running, so no ferret sleeps above the line.
+    expect(lonely.querySelector('[data-empty-ferret]')).toBeNull();
     // The door to a new ferret is the list's foot, whatever the list holds (v4's sessions bar ended in "New session").
     expect(lonely.querySelector('[data-ferret-new]')?.getAttribute('href')).toBe('/d/alpha/new');
   });

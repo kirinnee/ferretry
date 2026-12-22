@@ -43,7 +43,6 @@
 
 import { RefreshCw } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { EmptyFerret } from './empty-ferret.tsx';
 
 export interface ChunkErrorBoundaryProps {
   /**
@@ -131,9 +130,8 @@ export class ChunkErrorBoundary extends Component<ChunkErrorBoundaryProps, Chunk
     return (
       <div
         role="alert"
-        className="fy-room flex h-full min-h-0 w-full flex-col items-center justify-center gap-2 px-panel text-center"
+        className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-2 px-panel text-center"
       >
-        <EmptyFerret kind="page" pose="worried" />
         {/*
           NEUTRAL ABOUT THE CAUSE, ON PURPOSE. This boundary catches every render
           error, not only a pruned chunk (see the header), so naming a cause here
