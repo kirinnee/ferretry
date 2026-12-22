@@ -3,6 +3,6 @@
   "judgeSeconds": 120,
   "segments": {
     "quick": { "slots": 3, "setupSeconds": 120, "minutes": 11 },
-    "int": { "slots": 6, "setupSeconds": 65, "minutes": 9 }
+    "int": { "slots": 6, "setupSeconds": 65, "minutes": 7 }
   }
 }
