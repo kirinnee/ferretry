@@ -220,10 +220,6 @@ wait	packages/plugins/onboarding/tests/unit/app/stepper-view.test.tsx
 wait	packages/plugins/projects/tests/unit/app/project-page-strip.test.tsx
 wait	packages/plugins/projects/tests/unit/app/settings-screen.test.tsx
 wait	packages/plugins/projects/tests/unit/app/step-wait.test.tsx
-server	packages/plugins/proxies/tests/unit/daemon/forwarder-host.test.ts
-server	packages/plugins/proxies/tests/unit/daemon/forwarder.test.ts
-server	packages/plugins/proxies/tests/unit/daemon/upstream.test.ts
-server	packages/plugins/proxies/tests/unit/launch-part.test.ts
 wait	packages/plugins/registry/tests/unit/app/find/find-address.test.tsx
 wait	packages/plugins/registry/tests/unit/app/registries/share-sheet.test.tsx
 wait	packages/plugins/registry/tests/unit/app/registry-client.test.ts
