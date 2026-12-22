@@ -14,6 +14,7 @@ import type {
   WardenFlag,
   WardenFailoverAccountView,
   WardenLogin,
+  WardenOpenNotice,
   WardenStatusView,
   WardenTriageReason,
 } from '../../wire.ts';
@@ -56,6 +57,20 @@ export const wardenSelfWatchLine = (
         ? 'Warden is not sweeping as it should; restart the daemon if it stays.'
         : 'Warden is late because the daemon is overloaded.'),
   };
+};
+
+/** The open machine notices that wait on the owner: a day line only informs, so it is never a need on the strip. */
+export const wardenWaitingNotices = (status: Pick<WardenStatusView, 'notices'>): readonly WardenOpenNotice[] =>
+  (status.notices ?? []).filter(notice => notice.needsOwner);
+
+/**
+ * The notices that wait on the owner as ONE strip sentence (the owner's view only): the first title, and how many more.
+ * Nothing when none waits or the daemon did not read them.
+ */
+export const wardenOpenNoticesLine = (status: Pick<WardenStatusView, 'notices'>): string | undefined => {
+  const [first, ...more] = wardenWaitingNotices(status);
+  if (first === undefined) return undefined;
+  return more.length === 0 ? first.title : `${first.title} (+${more.length} more)`;
 };
 
 /**

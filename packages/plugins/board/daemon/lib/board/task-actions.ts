@@ -321,7 +321,13 @@ const undepend = (
 // Links
 // ---------------------------------------------------------------------------------------------------
 
-/** What another task already caches of the same PR (the freshest look), under this link's own spelling. */
+/**
+ * How far along a cached look at a PR is. Merged and released never go back, so a look that knows them outranks a
+ * fresher one that does not: a shipped PR's label is no longer refreshed, so an older look can hold the release.
+ */
+const progressOf = (pr: PrLink): number => (pr.releasedIn !== null ? 2 : pr.state === 'merged' ? 1 : 0);
+
+/** What another task already caches of the same PR (the furthest look, then the freshest), under this link's own spelling. */
 export const cachedElsewhere = (url: string, index: BoardIndex): PrLink | null => {
   const parts = prUrlParts(url);
   if (parts === null) return null;
@@ -330,7 +336,8 @@ export const cachedElsewhere = (url: string, index: BoardIndex): PrLink | null =
     for (const pr of prHistory(other)) {
       if (pr.state === 'unknown' || pr.polledAt === null) continue;
       if (pr.number !== parts.number || pr.repo.toLowerCase() !== parts.repo.toLowerCase()) continue;
-      if (freshest === null || (freshest.polledAt ?? '') < pr.polledAt) freshest = pr;
+      const ahead = freshest === null ? 1 : progressOf(pr) - progressOf(freshest);
+      if (freshest === null || ahead > 0 || (ahead === 0 && (freshest.polledAt ?? '') < pr.polledAt)) freshest = pr;
     }
   }
   return freshest === null ? null : { ...freshest, url, repo: parts.repo };

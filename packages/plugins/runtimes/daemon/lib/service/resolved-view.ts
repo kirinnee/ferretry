@@ -19,7 +19,7 @@
  */
 import { type Conflict, type FlatLayer, type ResolvedProfile, settingsKey } from '../account/layering.ts';
 import { harnessKey } from './foreign.ts';
-import { looksSecret } from '@ferretry/std/credential-words';
+import { componentSecret } from './sealed-field.ts';
 import {
   commandWithheld,
   commandWordsOf,
@@ -50,7 +50,7 @@ const shown = (value: unknown): string => (typeof value === 'string' ? value : J
  */
 function said(name: string, value: unknown): Pick<ResolvedSetter, 'value' | 'hidden'> {
   const text = shown(value);
-  return looksSecret(name, text) || valueWithheld(name, value)
+  return componentSecret(name, text) || valueWithheld(name, value)
     ? { value: RESOLVED_HIDDEN_TEXT, hidden: true }
     : { value: text };
 }
