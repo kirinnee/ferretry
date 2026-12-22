@@ -57,9 +57,7 @@ export function buildRegistryRun(
       engine: DOCKER_ENGINE,
       client: kernel.identity.binaries.client,
       helper: async () => {
-        const client = await ports.which(kernel.identity.binaries.client, {
-          directories: (ports.daemonPath() ?? '').split(':').filter(folder => folder.startsWith('/')),
-        });
+        const client = await kernel.paths.which(kernel.identity.binaries.client);
         if (client === undefined || !client.startsWith('/') || (await ports.stateHomeHolding(client)) !== undefined)
           return undefined;
         return await ports.bindProgram(client);
