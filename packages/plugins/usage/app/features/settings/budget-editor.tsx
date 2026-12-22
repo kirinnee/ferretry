@@ -552,7 +552,13 @@ export function BudgetEditor({
           ) : null}
           {keepOffered ? (
             <div>
-              <Button type="button" data-budget-keep="" disabled={saving} onClick={() => void keepBudget()}>
+              <Button
+                type="button"
+                data-budget-keep=""
+                busy={saving}
+                disabled={saving}
+                onClick={() => void keepBudget()}
+              >
                 {keepLabel(waitingBeside, inEffectDraft)}
               </Button>
             </div>
