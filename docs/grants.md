@@ -719,6 +719,8 @@ The one governed act inside the agenda is an answer that **confirms a held confi
 `POST /v1/config/confirm` does. The answer route therefore declares `consultsGrants` — no demand of its own,
 but the boundary hands the handler the caller's grant standing, so the question can be asked. A route that
 asks a grant question without one can only refuse every caller.
+`POST /v1/config/discard` drops a held edit and is judged like `confirm` (the file's `configure`, the fleet's `use`, never an
+agent), but asks no passkey of its own: it only tightens, so the unlock is all it needs.
 
 ## Permissive by default; LOCALITY is the layer
 

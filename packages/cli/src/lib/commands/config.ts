@@ -1,5 +1,5 @@
 /**
- * `fy config check|path|schema|status|show|write|confirm|guide` (docs/config-files.md; parity rows V-0189 … V-0197).
+ * `fy config check|path|schema|status|show|write|confirm|discard|guide` (docs/config-files.md; parity rows V-0189 … V-0197).
  *
  * Every verb is composed over the kernel's own configuration routes, through the guarded client: what is in effect and
  * what is wrong (`GET /v1/config/status`), one file and the etag to edit it against (`GET /v1/config/file`), a checked
@@ -66,6 +66,7 @@ export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string
     : `Wrote ${file}; it waits for your confirmation: ${(written.pending?.changes ?? []).join('; ')}.\n  confirm: ${bin} config confirm ${file}`;
 
 const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
+const DiscardSchema = z.looseObject({ path: NonEmpty, discarded: z.boolean() });
 
 const InvalidBodySchema = z.looseObject({ error: NonEmpty, issues: z.array(IssueSchema) });
 
@@ -314,6 +315,28 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     return EXIT.failure;
   }
   ctx.world.io.out(`Confirmed ${file}: ${held.changes.join('; ')}. It is in effect now.\n`);
+  return EXIT.ok;
+};
+
+/** `fy config discard <file>`: drop the edit waiting for the owner; the file goes back to the version in effect. */
+export const configDiscardVerb: ShellVerb = async ctx => {
+  const { pending } = await readStatus(ctx);
+  const file = ctx.invocation.args[0];
+  const held = pending.find(item => item.path === file);
+  if (file === undefined || held === undefined) {
+    ctx.world.io.err(`${file ?? 'That file'} has no change waiting for you to discard\n`);
+    return EXIT.failure;
+  }
+  const result = DiscardSchema.parse(
+    await ctx.client(KERNEL).call('POST /v1/config/discard', { body: { path: held.path, etag: held.etag } }),
+  );
+  if (!result.discarded) {
+    ctx.world.io.err(`${file} changed again before it could be discarded; run ${binary(ctx)} config discard again\n`);
+    return EXIT.failure;
+  }
+  ctx.world.io.out(
+    `Discarded the change to ${file}: ${held.changes.join('; ')}. The earlier version stays in effect.\n`,
+  );
   return EXIT.ok;
 };
 

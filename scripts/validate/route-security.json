@@ -7000,6 +7000,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/config/discard",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/connector/grants/:id/revoke",
       "minimum": "operator",
       "caller": "person",

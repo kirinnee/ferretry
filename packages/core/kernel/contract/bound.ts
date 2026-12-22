@@ -114,8 +114,11 @@ export interface SecretSendNote {
   readonly outcome: string;
 }
 
-/** What the caller does to one config file (`Admission.judgeConfigAccess`). */
-export type ConfigAct = 'read' | 'write' | 'confirm';
+/**
+ * What the caller does to one config file (`Admission.judgeConfigAccess`). `discard` drops a held edit (it only
+ * tightens): judged like `confirm`, without the passkey that putting a loosening into effect needs.
+ */
+export type ConfigAct = 'read' | 'write' | 'confirm' | 'discard';
 
 /** What Gate is asked before the kernel's config routes touch one file. */
 export interface ConfigAccessJudgement {
