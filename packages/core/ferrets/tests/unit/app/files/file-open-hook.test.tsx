@@ -13,6 +13,13 @@ function Listener({ ferretId }: { readonly ferretId: string }) {
   return <p>{request === null ? 'none' : request.reference.path}</p>;
 }
 
+/** Shows the lines of the newest request, as `line-end`, or `-` for none. */
+function LineListener({ ferretId }: { readonly ferretId: string }) {
+  const request = useFileOpenRequest({ client, ferretId });
+  const { line, endLine } = request?.reference ?? {};
+  return <p>{line === undefined ? '-' : `${String(line)}${endLine === undefined ? '' : `-${String(endLine)}`}`}</p>;
+}
+
 const shown = (renderer: ReturnType<typeof render>): string => {
   const [text] = renderer.root.findByType('p').children;
   return String(text);
@@ -27,6 +34,33 @@ describe('ferrets.file-open', () => {
     });
     expect(answer).toBeTrue();
     expect(shown(renderer)).toBe('src/a.ts');
+  });
+
+  it('should carry the line and the range of a reference to the Files panel, and nothing for a caller that sent none', () => {
+    const renderer = render(<LineListener ferretId="f1" />);
+    const opener = createFileOpen(client);
+    run(() => {
+      opener.open('f1', 'src/a.ts', { line: 40, endLine: 60 });
+    });
+    expect(shown(renderer)).toBe('40-60');
+    run(() => {
+      opener.open('f1', 'src/a.ts', { line: 7 });
+    });
+    expect(shown(renderer)).toBe('7');
+    run(() => {
+      opener.open('f1', 'src/b.ts');
+    });
+    expect(shown(renderer)).toBe('-');
+  });
+
+  it('should still refuse a path before any request when a line comes with it', () => {
+    const renderer = render(<LineListener ferretId="f1" />);
+    let answer = true;
+    run(() => {
+      answer = createFileOpen(client).open('f1', '../x.ts', { line: 3 });
+    });
+    expect(answer).toBeFalse();
+    expect(shown(renderer)).toBe('-');
   });
 
   it('should drop a leading ./ and never ask another ferret panel', () => {
