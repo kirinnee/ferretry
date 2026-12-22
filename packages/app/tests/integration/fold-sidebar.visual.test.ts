@@ -14,11 +14,11 @@
  *
  * Set `FY_MOBILE_SHOTS_DIR` to keep `<width>-<mode>-<case>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -26,19 +26,11 @@ const shotsDir = process.env.FY_MOBILE_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = await sceneOrigin(scene);
   // Vite transforms the module graph on the first load; pay for it here, not in the first case.
   const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
   try {
@@ -50,10 +42,6 @@ beforeAll(async () => {
   }
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 400_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 const WIDTHS = [390, 750, 880, 980, 1_280] as const;
 const MODES = ['light', 'dark'] as const;

@@ -10,11 +10,11 @@
  * `FY_ROUND_SAFE_LOOKS=genz,studio` narrows the looks; `FY_ROUND_SAFE_SHOTS_DIR` keeps `<look>-<viewport>-<scheme>-<nn>-<page>.png`.
  * The pages it reached are asserted (at least the pairing pages and the first setup page) so a flow that stops early cannot pass silently.
  */
-import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { describeRoundMisses, roundSafeMisses, sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 import { MACHINE_A, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
 setDefaultTimeout(280_000);
@@ -24,25 +24,13 @@ const onlyLooks = (process.env.FY_ROUND_SAFE_LOOKS ?? '').split(',').filter(Bool
 const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = await sceneOrigin(scene);
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 120_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 const LOOKS = [
   { style: 'studio', palette: 'studio' },

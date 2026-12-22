@@ -15,11 +15,11 @@
  *
  * Set `FY_MOBILE_SHOTS_DIR` to keep `<width>-<theme>-<page>.png` (2x).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -27,20 +27,11 @@ const shotsDir = process.env.FY_MOBILE_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  // The server's one stdout line, once it listens.
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = await sceneOrigin(scene);
   // The scene server is Vite's dev server: it transforms the app's module graph on the FIRST page load (~15 s idle, far more on a
   // loaded runner, where a case's own 20 s goto timed out), so that cost is paid here, inside this hook's budget, not by the first case.
   const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
@@ -53,10 +44,6 @@ beforeAll(async () => {
   }
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 400_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 /** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). */
 const PAGES = [

@@ -3,11 +3,11 @@
  * says "There is no settings tab called ...". In a real browser, over the REAL app and its real settings tabs, on a fake
  * machine only (no daemon, no network).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -16,20 +16,12 @@ const shotsDir = process.env.FY_B3_SHOTS_DIR ?? '';
 
 const appScene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 let browser: Browser;
-let server: { kill: () => void } | undefined;
 let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  const child = Bun.spawn(sceneServerCommand(appScene), { stderr: 'inherit', stdout: 'pipe' });
-  server = child;
-  const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await reader.read();
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = await sceneOrigin(appScene);
 }, 200_000);
-
-afterAll(() => server?.kill());
 
 describe('New ferret › Add a login', () => {
   for (const viewport of [

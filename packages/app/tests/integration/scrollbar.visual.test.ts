@@ -20,7 +20,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { chromium } from 'playwright-core';
-import { ALL_PALETTE_IDS, COLOUR_TOOLS, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { ALL_PALETTE_IDS, COLOUR_TOOLS, sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 import { STYLE_IDS } from '../../src/theme/catalog.ts';
 import { readStyleFile, readThemeCss } from '../../src/testing/theme-css.ts';
 
@@ -30,19 +30,7 @@ const shotsDir = process.env.FY_SCROLLBAR_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
-/** A scene server over one entry; resolves to its origin. */
-const serve = async (entry: string): Promise<{ child: ReturnType<typeof Bun.spawn>; origin: string }> => {
-  const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 120_000)),
-  ]);
-  const line = new TextDecoder().decode(first.value).trim().split('\n')[0] as string;
-  return { child, origin: (JSON.parse(line) as { origin: string }).origin };
-};
 
 /**
  * A Chromium that DRAWS its scrollbars: the shared one keeps Playwright's `--hide-scrollbars`, which hides the very thing under test
@@ -52,9 +40,7 @@ let drawn: Browser;
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  const app = await serve(scene);
-  server = app.child;
-  origin = app.origin;
+  origin = await sceneOrigin(scene);
   drawn = await chromium.launch({
     executablePath: Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined,
     headless: true,
@@ -64,7 +50,6 @@ beforeAll(async () => {
 }, 300_000);
 
 afterAll(async () => {
-  server?.kill();
   await drawn?.close();
 });
 
