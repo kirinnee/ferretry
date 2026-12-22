@@ -17,7 +17,7 @@ import type { PairDirectInput, PairingCarriers } from '../../../src/connect/prov
 import { fakeCarrier, fakeDeviceClaims } from '../../../src/connect/testing.ts';
 import type { PairedDaemon } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
-import type { CarrierDial, SessionTransport } from '../../../src/session/session-transport.ts';
+import { type CarrierDial, SessionTransport } from '../../../src/session/session-transport.ts';
 import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
 
 const daemon: PairedDaemon = {
@@ -88,7 +88,9 @@ describe('the carrier-control lane', () => {
     expect(asked).toEqual([]);
     const plain = fakeCarrier({ id: 'connections', order: 0, dial: idle });
     const without = await connector({ crypto: {} as never, claims, carriers: [plain], direct })(daemon);
+    expect(without).toBeInstanceOf(SessionTransport);
     expect(without).not.toBeInstanceOf(ControlLaneTransport);
+    expect(plain.dialed).toEqual([daemon.daemon]);
   });
 });
 

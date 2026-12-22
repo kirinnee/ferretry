@@ -83,7 +83,7 @@ const TONES: Readonly<Record<Reachability, string>> = {
 };
 
 /** The tab, drawn from plain values so every state can be rendered without a daemon. */
-export function HostChecksView({
+function HostChecksView({
   value,
   refreshing,
   refresh,

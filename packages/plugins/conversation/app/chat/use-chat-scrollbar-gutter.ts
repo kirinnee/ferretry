@@ -18,10 +18,10 @@ import { type RefObject, useLayoutEffect } from 'react';
 const TRANSCRIPT_SCROLLER = '.fy-transcript';
 const TRANSCRIPT_CONTENT = '.fy-transcript-content';
 /** The custom property the composer's row reads. */
-export const CHAT_GUTTER_PROPERTY = '--fy-chat-gutter';
+const CHAT_GUTTER_PROPERTY = '--fy-chat-gutter';
 
 /** The geometry a scroller exposes about its own scrollbar. */
-export interface ScrollerBox {
+interface ScrollerBox {
   readonly offsetWidth: number;
   readonly clientWidth: number;
   /** The left border; the right one is assumed equal, as it is on the transcript. */
@@ -29,7 +29,7 @@ export interface ScrollerBox {
 }
 
 /** The vertical scrollbar's width: what the box spends that its client area does not. Never negative. */
-export const scrollbarGutter = (box: ScrollerBox): number =>
+const scrollbarGutter = (box: ScrollerBox): number =>
   Math.max(0, box.offsetWidth - box.clientWidth - 2 * box.clientLeft);
 
 /** The slice of `ResizeObserver` this hook uses, so a test can drive it. */

@@ -936,7 +936,7 @@ async function bootLocked(
     const probe: ExecutableProbe = adapters.executable ?? (async () => false);
     return Object.freeze({
       ...ownerPaths,
-      bindProgram: async (path: string, options?: { readonly requireProof: boolean }) =>
+      bindProgram: async (path: string, options?: Parameters<PathsPort['bindProgram']>[1]) =>
         await bindProgram(adapters.fs, path, { executable: process.execPath, ...identityPort.binaries }, options),
       locate: async (
         name: string,
@@ -1532,6 +1532,7 @@ async function bootLocked(
         ...bootNotes,
         ...leftoverNotes(),
         ...stateCheck.lines(),
+        ...hosted.lines(),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1802,6 +1803,7 @@ async function bootLocked(
       ...bootNotes,
       ...leftoverNotes(),
       ...stateCheck.lines(),
+      ...hosted.lines(),
       ...pastBudgetLines(home, pastBudget.current),
       ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),

@@ -39,6 +39,10 @@ if ! {
   echo "❌ could not enumerate the ${mode} test files of group ${group}" >&2 && exit 1
 fi
 mapfile -t files <"${work}/files"
+# THE WALL-TIME BUDGET: a group is one bun process, so its wall time is the sum of its files' measured seconds (config/test-seconds.tsv).
+# A group over 780 s fails HERE, naming the group, so drift shows up as a red with a name and not as a slow train. Judged on the
+# group's whole file list, before the changed-plugin scope narrows it: the scope is a saving, never a way to pass the budget.
+printf '%s\n' "${files[@]}" | bun scripts/ci/test-seconds.ts check "${mode}" "${group}" || exit 1
 
 if [[ ${mode} == "unit" && -n ${FY_CI_SCOPE_FILE:-} ]]; then
   [[ -f ${FY_CI_SCOPE_FILE} && "$(jq -r '.mode' "${FY_CI_SCOPE_FILE}")" == "scoped" ]] ||

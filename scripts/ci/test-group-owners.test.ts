@@ -53,9 +53,23 @@ test('a file outside every pin and outside the plugin and core folders has no ow
   expect(ownersOf('int', 'packages/std/tests/integration/x.test.ts', groups)).toEqual([]);
   const twice: TestGroup[] = [
     { name: 'one', prefixes: ['packages/plugins/p/'] },
-    { name: 'two', prefixes: ['packages/plugins/'] },
+    { name: 'two', prefixes: ['packages/plugins/p/'] },
   ];
   expect(ownersOf('int', 'packages/plugins/p/tests/integration/x.test.ts', twice)).toEqual(['one', 'two']);
+});
+
+test('int: the LONGEST matching prefix owns a file, so one slow file can be placed by name inside a folder pin', () => {
+  const nested: TestGroup[] = [
+    { name: 'home', prefixes: ['packages/plugins/p/'] },
+    { name: 'moved', prefixes: ['packages/plugins/p/tests/integration/app/slow.visual.test.ts'] },
+  ];
+  expect(ownersOf('int', 'packages/plugins/p/tests/integration/app/slow.visual.test.ts', nested)).toEqual(['moved']);
+  expect(ownersOf('int', 'packages/plugins/p/tests/integration/app/other.visual.test.ts', nested)).toEqual(['home']);
+  // the unit tier still nests: every claim is listed, the first wins
+  expect(ownersOf('unit', 'packages/plugins/p/tests/integration/app/slow.visual.test.ts', nested)).toEqual([
+    'home',
+    'moved',
+  ]);
 });
 
 test('the unit tier never hashes: nested groups, first owner wins, an unclaimed file stays unowned', () => {
@@ -87,21 +101,16 @@ test('ACCEPTANCE: a fixture plugin with int tests is owned by one real int group
   expect(run('int', [fixture], other).out).toBe('');
 });
 
-test('the real config still fails a file in no group (an unpinned packages/app letter) and keeps every pin', () => {
+test('the real config still fails a file in no group (an unpinned packages/std file) and keeps every pin', () => {
   const { out } = run('int', [
-    'packages/app/tests/integration/y-unpinned.test.ts',
-    'packages/app/tests/integration/round-safe-x.test.ts',
+    'packages/std/tests/integration/y-unpinned.test.ts',
     'packages/plugins/board/tests/integration/x.test.ts',
   ]);
   // The pin is whatever the config says today: a re-balance moves plugin folders between shards, and this test is about the pin being kept.
   const config = JSON.parse(readFileSync(REAL_CONFIG, 'utf8')) as { int: TestGroup[] };
   const boardPin = config.int.find(group => group.prefixes.includes('packages/plugins/board/'))!.name;
-  const roundSafePin = config.int.find(group =>
-    group.prefixes.includes('packages/app/tests/integration/round-safe-'),
-  )!.name;
   expect(out.trim().split('\n')).toEqual([
-    'packages/app/tests/integration/y-unpinned.test.ts\t',
-    `packages/app/tests/integration/round-safe-x.test.ts\t${roundSafePin}`,
+    'packages/std/tests/integration/y-unpinned.test.ts\t',
     `packages/plugins/board/tests/integration/x.test.ts\t${boardPin}`,
   ]);
 });
@@ -114,14 +123,12 @@ test('the files that bind the same fixed port run in one shard, so no two of the
   const sharing = [
     [
       'packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts',
-      'packages/plugins/access/tests/integration/app/pair-replaced.visual.test.ts',
       'packages/plugins/agenda/tests/integration/app/inbox-second-refusal.visual.test.ts',
       'packages/plugins/agenda/tests/integration/app/pending-answer-history.visual.test.ts',
       'packages/plugins/connector/tests/integration/real-daemon-app.test.ts',
       'packages/app/tests/integration/durian-worker-dev.test.ts',
     ],
     [
-      'packages/plugins/connections/tests/integration/app/pair-again-card.visual.test.ts',
       'packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts',
       'packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts',
     ],

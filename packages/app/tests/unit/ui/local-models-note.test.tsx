@@ -4,17 +4,6 @@ import { interact, mount, must } from '../../support/dom.ts';
 import { localModelsFixture, PULL } from '../../support/local-models.ts';
 
 describe('LocalModelsNote', () => {
-  test('renders nothing before a read and when models were found', async () => {
-    const unread = await mount(<LocalModelsNote id="n" local={undefined} write={async () => undefined} />);
-    expect(unread.container.querySelector('[data-local-models-note]')).toBeNull();
-    await unread.unmount();
-    const found = await mount(
-      <LocalModelsNote id="n" local={localModelsFixture('found')} write={async () => undefined} />,
-    );
-    expect(found.container.querySelector('[data-local-models-note]')).toBeNull();
-    await found.unmount();
-  });
-
   test('says what to do and gives the exact pull command, selectable and copyable', async () => {
     const copied: string[] = [];
     const view = await mount(

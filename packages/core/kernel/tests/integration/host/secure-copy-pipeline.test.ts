@@ -689,10 +689,13 @@ describe('the secure-copy pipeline, on real processes and a real Chrome', () => 
 
     it('should withhold the words of a dialog the covered page raised, and the browser’s error about it', async () => {
       const clicked = await tool('browser_click', { name: 'titled', selector: '#go' });
+      // The dialog is answered at once: a page left waiting on one holds every later act to the browser's own timeout (20 s each),
+      // and what the agent is told of closing it must hide the words too.
+      const closed = await tool('browser_dialog', { name: 'titled', action: 'accept' });
       // Typing into a paragraph fails in the browser, whose own error may quote the element; the agent is told one sentence.
       const typed = await tool('browser_type', { name: 'titled', selector: '#t', text: 'x' });
 
-      for (const answer of [clicked, typed]) await tellAndSweep(answer);
+      for (const answer of [clicked, closed, typed]) await tellAndSweep(answer);
       should(JSON.stringify(clicked)).containEql('this page holds a sealed value');
       should(JSON.stringify(clicked)).not.containEql('your key is');
       // Whether Chrome refuses to type there is Chrome's; if it does, the sentence is the fixed one.
@@ -702,8 +705,9 @@ describe('the secure-copy pipeline, on real processes and a real Chrome', () => 
     it('should refuse a selector that depends on what the page says, and still click by structure', async () => {
       const byText = await tool('browser_click', { name: 'titled', selector: 'text=Go' });
       const byAttribute = await tool('browser_click', { name: 'titled', selector: '[value^="FAKE"]' });
-      const byStructure = await tool('browser_click', { name: 'titled', selector: '#go' });
-      await tool('browser_dialog', { name: 'titled', action: 'accept' });
+      // A structural selector on an element that raises no dialog: the click that opens an alert costs the browser 18 s to answer
+      // (the dialog case above already proves it), and what is proved here is only that a structural selector still clicks.
+      const byStructure = await tool('browser_click', { name: 'titled', selector: '#a' });
 
       mustBeRefused(byText, 'depends on what the page says');
       mustBeRefused(byAttribute, 'depends on what the page says');

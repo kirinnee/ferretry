@@ -2,8 +2,9 @@ import type { Redaction } from '../../../contract/bound.ts';
 import type { Manifest } from '../../../manifest/types.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import type { Clock } from '../../../contract/ports/clock.ts';
+import type { DoctorLine } from '../../host.ts';
 import type { OwnerDeclaration } from './grants.ts';
-import { type HostedAdapters, mountTails, type MountedTails } from './mount.ts';
+import { type HostedAdapters, mountTails, type MountedTails, TAILS_DOWN } from './mount.ts';
 import { HostedRegistry } from './registry.ts';
 
 /** What the host's boot holds of the hosted processes: who may reach which, and the two moments it starts and ends them. */
@@ -14,6 +15,8 @@ export interface HostedAtBoot {
   /** The owner's standing may have changed: starts the process when it serves and has none, stops it when it no longer serves. */
   reconcile(): void;
   stop(): Promise<void>;
+  /** The doctor's row while the process is parked (failing) or being started again (a warning); a healthy one has none. */
+  lines(): readonly DoctorLine[];
 }
 
 /** What the owner's manifest allows its hosted process: the host methods its `tail` half names, and only the permissions they need. */
@@ -60,6 +63,7 @@ export function hostedAtBoot(
       declaration: () => declarationOf(owner),
       registry,
       redaction,
+      warn: options.warn,
       stateFolder: `${options.home}/state/tails`,
     });
   let booted = false;
@@ -88,6 +92,19 @@ export function hostedAtBoot(
       booted = false;
       running = false;
       await mounted?.stop();
+    },
+    lines: () => {
+      const status = mounted?.status();
+      if (owner === undefined || (status?.state !== 'parked' && status?.state !== 'restarting')) return [];
+      return [
+        {
+          plugin: owner.id,
+          state: status.state === 'parked' ? 'fail' : 'warn',
+          name: 'replies reader (fyd tails)',
+          detail: `It is not running, so ${TAILS_DOWN}. ${status.lastExit?.sentence ?? ''}`.trim(),
+          fix: 'It is tried again by itself every few minutes. The terminal of a ferret still shows its replies.',
+        },
+      ];
     },
   };
 }
