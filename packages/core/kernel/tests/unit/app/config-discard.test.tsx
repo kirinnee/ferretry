@@ -36,15 +36,48 @@ function surface(discard: unknown) {
   return recorded;
 }
 
+/** Presses Discard, which only asks, then "Discard it". */
+async function discardIt(view: { readonly container: HTMLElement }): Promise<void> {
+  await interact(() =>
+    must(view.container.querySelector<HTMLButtonElement>('[data-config-discard="warden.yaml"]'), 'discard').click(),
+  );
+  await interact(() =>
+    must(
+      view.container.querySelector<HTMLButtonElement>('[data-config-discard-yes="warden.yaml"]'),
+      'discard it',
+    ).click(),
+  );
+}
+
 describe('Discard beside Confirm in Settings › Files', () => {
+  it('asks first and says what else goes; Keep it drops nothing', async () => {
+    const { client, calls } = surface({ path: 'warden.yaml', discarded: true });
+    const view = await mount(createElement(ConfigFilesSurface, { client }));
+    await settle();
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-config-discard="warden.yaml"]'), 'discard').click(),
+    );
+    expect(view.container.querySelector('[data-config-discard-ask="warden.yaml"]')?.textContent).toBe(
+      'Discard puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.',
+    );
+    expect(calls.some(call => call.route === 'POST /v1/config/discard')).toBe(false);
+    await interact(() =>
+      must(
+        view.container.querySelector<HTMLButtonElement>('[data-config-discard-keep="warden.yaml"]'),
+        'keep it',
+      ).click(),
+    );
+    expect(view.container.querySelector('[data-config-discard-ask]')).toBeNull();
+    expect(calls.some(call => call.route === 'POST /v1/config/discard')).toBe(false);
+    await view.unmount();
+  });
+
   it('drops the edit by the etag shown, then reads what waits again', async () => {
     const { client, calls } = surface({ path: 'warden.yaml', discarded: true });
     const view = await mount(createElement(ConfigFilesSurface, { client }));
     await settle();
     expect(view.container.querySelector('[data-config-confirm="warden.yaml"]')).not.toBeNull();
-    await interact(() =>
-      must(view.container.querySelector<HTMLButtonElement>('[data-config-discard="warden.yaml"]'), 'discard').click(),
-    );
+    await discardIt(view);
     await settle();
     const post = calls.find(call => call.route === 'POST /v1/config/discard');
     expect(post?.init?.body).toEqual({ path: 'warden.yaml', etag: 'e1' });
@@ -64,9 +97,7 @@ describe('Discard beside Confirm in Settings › Files', () => {
       const { client } = surface(reply);
       const view = await mount(createElement(ConfigFilesSurface, { client }));
       await settle();
-      await interact(() =>
-        must(view.container.querySelector<HTMLButtonElement>('[data-config-discard="warden.yaml"]'), 'discard').click(),
-      );
+      await discardIt(view);
       await settle();
       expect(view.container.querySelector('[data-config-discard-failed]')?.textContent).toContain(words);
       await view.unmount();
@@ -83,9 +114,7 @@ describe('Discard beside Confirm in Settings › Files', () => {
     );
     const view = await mount(createElement(ConfigFilesSurface, { client }));
     await settle();
-    await interact(() =>
-      must(view.container.querySelector<HTMLButtonElement>('[data-config-discard="warden.yaml"]'), 'discard').click(),
-    );
+    await discardIt(view);
     const button = must(
       view.container.querySelector<HTMLButtonElement>('[data-config-discard="warden.yaml"]'),
       'discard',
@@ -94,6 +123,35 @@ describe('Discard beside Confirm in Settings › Files', () => {
     expect(button.textContent).toBe('Discarding…');
     release({ path: 'warden.yaml', discarded: true });
     await settle();
+    await view.unmount();
+  });
+  it('closes the question when the version it asked about moves, so "Discard it" never sends one nobody saw', async () => {
+    const voice = { path: 'voice.yaml', etag: 'v1', changes: ['raises the dictation limit'] };
+    let waiting: readonly object[] = [held, voice];
+    const { client, calls } = recordingClient(route => {
+      if (route === 'GET /v1/config/status') return status(waiting);
+      if (route === 'POST /v1/config/discard') {
+        // While warden.yaml's question is open, its waiting version moves (e1 -> e2) and voice.yaml is dropped.
+        waiting = [{ ...held, etag: 'e2', changes: ['raises the daily spend cap', 'lets the Warden act alone'] }];
+        return { path: 'voice.yaml', discarded: true };
+      }
+      return {};
+    });
+    const view = await mount(createElement(ConfigFilesSurface, { client }));
+    await settle();
+    const press = (selector: string) =>
+      interact(() => must(view.container.querySelector<HTMLButtonElement>(selector), selector).click());
+    await press('[data-config-discard="warden.yaml"]');
+    expect(view.container.querySelector('[data-config-discard-ask="warden.yaml"]')).not.toBeNull();
+    await press('[data-config-discard="voice.yaml"]');
+    await press('[data-config-discard-yes="voice.yaml"]');
+    await settle();
+    // warden.yaml now shows e2, and its question is closed: the person must ask again about what they now see.
+    expect(view.container.querySelector('[data-config-discard-ask="warden.yaml"]')).toBeNull();
+    expect(view.container.querySelector('[data-config-discard="warden.yaml"]')).not.toBeNull();
+    expect(calls.filter(call => call.route === 'POST /v1/config/discard').map(call => call.init?.body)).toEqual([
+      { path: 'voice.yaml', etag: 'v1' },
+    ]);
     await view.unmount();
   });
 });

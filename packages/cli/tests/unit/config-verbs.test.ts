@@ -573,22 +573,66 @@ describe('fy config, when the thing it needs is missing', () => {
 
 describe('fy config discard', () => {
   const HELD = { pending: [{ path: 'warden.yaml', etag: 'e1', changes: ['the Warden may act alone'] }] };
-
-  it('should drop the edit by the etag that was reviewed, and say the earlier version stays', async () => {
-    const {
-      world: w,
+  const SHOWN =
+    'warden.yaml waits with: the Warden may act alone (etag e1). Discarding puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.';
+  const DONE =
+    'Discarded the change to warden.yaml: the Warden may act alone. The version in effect stays (a file that never was in effect is removed), and everything else saved in this file since then is gone too.\n';
+  const DROPPED = { 'POST /v1/config/discard': { status: 200, body: { path: 'warden.yaml', discarded: true } } };
+  /** A person at a terminal who answers `answer`; the questions asked are recorded. */
+  const atTerminal = (made: ReturnType<typeof world>, answer: string) => {
+    const asked: string[] = [];
+    const io = Object.assign(Object.create(made.io) as typeof made.io, { isTty: true });
+    const terminal = {
+      ...made.world,
       io,
-      transport,
-    } = world({
-      'GET /v1/config/status': STATUS(HELD),
-      'POST /v1/config/discard': { status: 200, body: { path: 'warden.yaml', discarded: true } },
+      prompt: {
+        ask: async (question: string) => {
+          asked.push(question);
+          return answer;
+        },
+      },
+    };
+    return { terminal, asked };
+  };
+
+  it('should, with --etag, drop exactly that version and say what else went with it', async () => {
+    const { world: w, io, transport } = world({ 'GET /v1/config/status': STATUS(HELD), ...DROPPED });
+    should(await runFy(['config', 'discard', 'warden.yaml', '--etag', 'e1'], w)).equal(0);
+    should(io.stdout()).equal(DONE);
+    should(transport.sent.find(request => request.method === 'POST')?.body).eql({ path: 'warden.yaml', etag: 'e1' });
+  });
+
+  it('should, at a terminal, show what it drops first and discard only on a yes, by the etag it showed', async () => {
+    const yes = world({ 'GET /v1/config/status': STATUS(HELD), ...DROPPED });
+    const { terminal, asked } = atTerminal(yes, 'y');
+    should(await runFy(['config', 'discard', 'warden.yaml'], terminal)).equal(0);
+    should(yes.io.stdout()).equal(`${SHOWN}\n${DONE}`);
+    should(asked).eql(['Discard it? [y/N]']);
+    should(yes.transport.sent.find(request => request.method === 'POST')?.body).eql({
+      path: 'warden.yaml',
+      etag: 'e1',
     });
-    should(await runFy(['config', 'discard', 'warden.yaml'], w)).equal(0);
-    should(io.stdout()).equal(
-      'Discarded the change to warden.yaml: the Warden may act alone. The earlier version stays in effect.\n',
+
+    const no = world({ 'GET /v1/config/status': STATUS(HELD), ...DROPPED });
+    should(await runFy(['config', 'discard', 'warden.yaml'], atTerminal(no, '').terminal)).equal(1);
+    should(no.io.stdout()).equal(`${SHOWN}\nNothing was discarded.\n`);
+    should(no.transport.sent.some(request => request.method === 'POST')).be.false();
+  });
+
+  it('should drop nothing unseen: no terminal and no --etag, or an --etag the change has moved past', async () => {
+    const script = world({ 'GET /v1/config/status': STATUS(HELD), ...DROPPED });
+    should(await runFy(['config', 'discard', 'warden.yaml'], script.world)).equal(1);
+    should(script.io.stderr()).equal(
+      `${SHOWN}\nNothing was discarded: there is no terminal to ask. Once you have read it, run fy config discard warden.yaml --etag e1\n`,
     );
-    const post = transport.sent.find(request => request.method === 'POST');
-    should(post?.body).eql({ path: 'warden.yaml', etag: 'e1' });
+    should(script.transport.sent.some(request => request.method === 'POST')).be.false();
+
+    const stale = world({ 'GET /v1/config/status': STATUS(HELD), ...DROPPED });
+    should(await runFy(['config', 'discard', 'warden.yaml', '--etag', 'e0'], stale.world)).equal(1);
+    should(stale.io.stderr()).equal(
+      `Nothing was discarded: warden.yaml changed since etag e0. ${SHOWN}\nRead it again (fy config show warden.yaml) before you discard.\n`,
+    );
+    should(stale.transport.sent.some(request => request.method === 'POST')).be.false();
   });
 
   it('should say a file with nothing waiting, no file at all, and a change that moved again', async () => {
@@ -602,7 +646,7 @@ describe('fy config discard', () => {
       'GET /v1/config/status': STATUS(HELD),
       'POST /v1/config/discard': { status: 200, body: { path: 'warden.yaml', discarded: false } },
     });
-    should(await runFy(['config', 'discard', 'warden.yaml'], moved.world)).equal(1);
+    should(await runFy(['config', 'discard', 'warden.yaml', '--etag', 'e1'], moved.world)).equal(1);
     should(moved.io.stderr()).containEql('changed again before it could be discarded; run fy config discard again');
   });
 });

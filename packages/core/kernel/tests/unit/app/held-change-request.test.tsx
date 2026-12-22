@@ -14,6 +14,7 @@ import {
   heldChangeCard,
   heldChangeKind,
   EDITED_WORDS,
+  REFUSE_ALSO_DROPS,
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
@@ -141,6 +142,22 @@ describe('the card of one held change', () => {
 });
 
 describe('an edit that moved under the card', () => {
+  it('keeps Refuse off too until the owner looked again, and says before what Refuse also drops', async () => {
+    const w = card(() => ({ path: 'voice.yaml', discarded: true }), pending, { edited: true });
+    const view = await mount(w.element);
+    expect(view.container.querySelector('[data-held-change-refuse-drops]')?.textContent).toBe(REFUSE_ALSO_DROPS);
+    const refuse = must(view.container.querySelector<HTMLButtonElement>('[data-held-change-refuse]'), 'refuse');
+    expect(refuse.disabled).toBe(true);
+    await press(view.container, '[data-held-change-refuse]');
+    expect(w.calls).toEqual([]);
+    await press(view.container, '[data-held-change-looked]');
+    await press(view.container, '[data-held-change-refuse]');
+    expect(w.calls).toEqual([
+      { route: 'POST /v1/config/discard', init: { body: { path: 'voice.yaml', etag: 'etag-1' } } },
+    ]);
+    await view.unmount();
+  });
+
   it('says so, keeps Allow off, and Allow cannot be pressed through until the owner looked again', async () => {
     const w = card(() => ({ path: 'voice.yaml', confirmed: true }), pending, { edited: true });
     const view = await mount(w.element);

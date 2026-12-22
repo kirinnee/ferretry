@@ -43,7 +43,11 @@ export const UNKNOWN_AUTHOR =
 
 /** What the card says when the change moved after it was first shown. */
 export const EDITED_WORDS =
-  'This change was edited since you opened it. Look at it again before you allow it: Allow stays off until you do.';
+  'This change was edited since you opened it. Look at it again before you decide: Allow and Refuse stay off until you do.';
+
+/** What Refuse drops besides the loosening the card names: the whole waiting version goes, so a save that waits with it goes too. */
+export const REFUSE_ALSO_DROPS =
+  'Refuse puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.';
 
 /** One held edit: what it changes, who made it, and the two acts. */
 export function HeldChangeCard({
@@ -69,9 +73,10 @@ export function HeldChangeCard({
   const router = useOptionalRouter();
   const [doing, setDoing] = useState<Doing>({ status: 'idle' });
   const [looked, setLooked] = useState(false);
-  const mayAllow = !edited || looked;
+  // A changed edit is decided only after a look: Allow must not confirm, nor Refuse drop, a version nobody saw.
+  const mayDecide = !edited || looked;
   const decide = (act: 'allow' | 'refuse'): void => {
-    if (act === 'allow' && !mayAllow) return;
+    if (!mayDecide) return;
     setDoing({ status: 'busy', act });
     void (act === 'allow' ? confirmHeld(client, pending) : discardHeld(client, pending)).then(sentence => {
       if (sentence === null) {
@@ -139,7 +144,7 @@ export function HeldChangeCard({
           variant="primary"
           className="min-h-[44px]"
           data-held-change-allow=""
-          disabled={busy || !mayAllow}
+          disabled={busy || !mayDecide}
           onClick={() => decide('allow')}
         >
           {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
@@ -148,12 +153,15 @@ export function HeldChangeCard({
           type="button"
           className="min-h-[44px]"
           data-held-change-refuse=""
-          disabled={busy}
+          disabled={busy || !mayDecide}
           onClick={() => decide('refuse')}
         >
           {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : 'Refuse'}
         </Button>
       </span>
+      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
+        {REFUSE_ALSO_DROPS}
+      </p>
       {doing.status === 'failed' ? (
         <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-change-failed="">
           {doing.sentence}
