@@ -4,12 +4,11 @@ import type { TimeAnalysis, TimePack } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
 import { fetchPack, fetchTime, type TimeWindowQuery } from './time-api.ts';
 
-export type Read<T> =
+type Read<T> =
   | { readonly kind: 'loading'; readonly previous: T | undefined }
   /** `since` is when this page was last read, set only when a later read failed and this page is the last good one. */
   | { readonly kind: 'ready'; readonly analysis: T; readonly since?: number }
   | { readonly kind: 'refused'; readonly why: string; readonly busy: boolean };
-export type TimeRead = Read<TimeAnalysis>;
 
 /** Why a read failed, in a sentence a person can act on. A daemon that is busy says so and is asked again. */
 function timeRefusal(error: unknown): { why: string; busy: boolean } {
@@ -34,7 +33,7 @@ const WINDOW_SETTLE_MS = 350;
  * One answer that is read when `key` changes, when it is shown and on `reload`, and again while it is shown. While a read is
  * under way the last answer stays on screen, and one that fails once keeps the page it had. `load` must be stable per `key`.
  */
-export function useLiveRead<T>(
+function useLiveRead<T>(
   key: string,
   load: (signal: AbortSignal) => Promise<T>,
   isLive: (answer: T) => boolean,

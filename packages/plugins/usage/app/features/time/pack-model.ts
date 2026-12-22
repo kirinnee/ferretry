@@ -24,7 +24,7 @@ export interface PackCost {
 }
 
 /** Every ferret's cost with its helpers: the tree is in order (a helper after its parent), so walking back sees children first. */
-export function costsOf(pack: TimePack): ReadonlyMap<string, PackCost> {
+function costsOf(pack: TimePack): ReadonlyMap<string, PackCost> {
   const children = new Map<string, PackLane[]>();
   for (const lane of pack.lanes)
     if (lane.parent !== undefined) children.set(lane.parent, [...(children.get(lane.parent) ?? []), lane]);
@@ -183,7 +183,7 @@ export function packRows(pack: TimePack): readonly PackRow[] {
 }
 
 /** Who handed what to whom, as columns and arrows: the first 8 ferrets and the first 40 arrows among them, and how many are left out. */
-export const HANDOFF_LIMITS = { ferrets: 8, arrows: 40 } as const;
+const HANDOFF_LIMITS = { ferrets: 8, arrows: 40 } as const;
 
 export function handoffDiagram(pack: TimePack, clock: (offset: number) => string) {
   const ferrets = pack.lanes.slice(0, HANDOFF_LIMITS.ferrets);
