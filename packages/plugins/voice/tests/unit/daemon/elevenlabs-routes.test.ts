@@ -54,6 +54,18 @@ describe('the ElevenLabs reply voice on the daemon', () => {
     ).toBe(false);
   });
 
+  test('the status names the reply voice provider IN EFFECT (the version the stream speaks with), whichever it is', async () => {
+    const free = await voiceHost({}, () => voices(), { replyVoice: { provider: 'kokoro' } });
+    const eleven = await voiceHost({}, () => voices(), config);
+    const bare = await voiceHost({}, () => voices(), {});
+    const read = async (made: typeof free) =>
+      ElevenLabsStatusSchema.parse(
+        (await made.host.request('GET', '/v1/voice/reply-voice/elevenlabs', { as: owner() })).json(),
+      ).provider;
+    // No voice.yaml at all is the shipped default: the free voice.
+    expect([await read(free), await read(eleven), await read(bare)]).toEqual(['kokoro', 'elevenlabs', 'kokoro']);
+  });
+
   test('the voice list reads the account through the holder with the xi-api-key placement; the answer holds only ids and names', async () => {
     const { host, sent } = await voiceHost({ ELEVENLABS_API_KEY: XI_KEY }, () => voices(), config);
     const response = await host.request('GET', '/v1/voice/reply-voice/elevenlabs/voices', { as: owner() });
