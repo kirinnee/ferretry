@@ -51,6 +51,9 @@ interface Luck {
 function machine(start: string, next: () => number, luck: Luck, gateReads = false) {
   /** Reads that wait until the test lets them through (slow reads, no clock): released in any order. */
   const queue: (() => void)[] = [];
+  /** SECOND RULE: what the LAST press was at the moment of every write that names ElevenLabs (it must always be a yes). */
+  const elevenWrites: string[] = [];
+  const presses = { last: () => 'none' };
   const file = { text: start, held: [] as string[], etag: 1, invalid: false };
   let inEffect = start;
   /** True when the page may be out of date: a frame was lost or a read failed since the last good read. */
@@ -92,6 +95,7 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
       }
       if (route === 'PUT /v1/config/file') {
         const text = init?.body?.text ?? '';
+        if (providerOf(text) === 'elevenlabs') elevenWrites.push(presses.last());
         file.etag += 1;
         file.text = text;
         file.invalid = false;
@@ -119,6 +123,8 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
   };
   return {
     client: apiClientOver(pluginClient as never),
+    elevenWrites,
+    presses,
     /** Lets some of the slow reads through, in a random order; `all` lets every one through. */
     release: (all: boolean) => {
       const waiting = queue.splice(0);
@@ -235,23 +241,45 @@ describe('a random walk over the reply voice row', () => {
         'adminKokoro',
       ] as const;
       let previous = '';
+      let lastKind = 'none';
+      world.presses.last = () => lastKind;
       for (let count = 0; count < STEPS; count += 1) {
         // Right after the machine changed behind the page's back, the person is likelier to press: that is the case that costs money.
         const behind: boolean = previous === 'adminEleven' || previous === 'confirm' || previous === 'fix';
+        // And right after the file turned unknown or went back to the free voice, the person is likelier to pick ElevenLabs.
+        const unknownish: boolean = previous === 'break' || previous === 'adminKokoro' || previous === 'discard';
         const step: (typeof steps)[number] =
-          behind && next() < 0.6 ? 'machine' : (steps[Math.floor(next() * steps.length)] ?? 'phone');
+          behind && next() < 0.6
+            ? 'machine'
+            : unknownish && next() < 0.6
+              ? 'eleven'
+              : (steps[Math.floor(next() * steps.length)] ?? 'phone');
         previous = step;
         const phoneBefore = store.get().replyOnPhone;
         let yesNow = false;
-        if (step === 'phone') await click(radio("Phone's own voice"));
-        if (step === 'machine') await click(radio('On this machine'));
-        if (step === 'eleven') await click(radio('ElevenLabs'));
+        if (step === 'phone') {
+          lastKind = 'phone';
+          await click(radio("Phone's own voice"));
+        }
+        if (step === 'machine') {
+          lastKind = 'machine';
+          await click(radio('On this machine'));
+        }
+        if (step === 'eleven') {
+          lastKind = 'eleven';
+          await click(radio('ElevenLabs'));
+        }
         if (step === 'yes') {
           const yes = mounted.container.querySelector('[data-voice-eleven-yes]');
           yesNow = yes !== null;
+          if (yes !== null) lastKind = 'yes';
           await click(yes);
         }
-        if (step === 'no') await click(mounted.container.querySelector('[data-voice-eleven-no]'));
+        if (step === 'no') {
+          const no = mounted.container.querySelector('[data-voice-eleven-no]');
+          if (no !== null) lastKind = 'no';
+          await click(no);
+        }
         if (step === 'other') world.otherEdit();
         if (step === 'confirm') world.confirm();
         if (step === 'discard') world.discard();
@@ -261,6 +289,8 @@ describe('a random walk over the reply voice row', () => {
         if (step === 'adminKokoro') world.admin(KOKORO);
         await settle();
         const label = `seed ${String(seed)} step ${String(count)} (${step})`;
+        // 0. SECOND RULE: no write that names ElevenLabs unless the last press was the yes of the cost question.
+        expect({ label, writes: world.elevenWrites.filter(kind => kind !== 'yes') }).toEqual({ label, writes: [] });
         // 1. MONEY, per press: left in THIS step while the machine uses ElevenLabs: only a yes pressed in this very step.
         const left = phoneBefore && !store.get().replyOnPhone;
         if (left && world.effective() === 'elevenlabs') expect({ label, yesNow }).toEqual({ label, yesNow: true });
@@ -343,6 +373,7 @@ describe('a random walk of presses that do not wait for the one before (slow rea
         return update(patch);
       };
       let last = 'none';
+      world.presses.last = () => last;
       mounted = await mount(<Walk client={world.client as never} store={store} />);
       const drain = async () => {
         for (let round = 0; round < 12; round += 1) {
@@ -356,9 +387,9 @@ describe('a random walk of presses that do not wait for the one before (slow rea
         // A burst of presses with nothing awaited between them: each reads slowly and is answered whenever the test lets it.
         const burst = 1 + Math.floor(next() * 4);
         for (let one = 0; one < burst; one += 1) {
-          const move = (['phone', 'machine', 'eleven', 'yes', 'no', 'release', 'confirm', 'adminEleven'] as const)[
-            Math.floor(next() * 8)
-          ] as string;
+          const move = (
+            ['phone', 'machine', 'eleven', 'yes', 'no', 'release', 'confirm', 'adminEleven', 'adminKokoro'] as const
+          )[Math.floor(next() * 9)] as string;
           if (move === 'phone') {
             await interact(() => (radio("Phone's own voice") as HTMLInputElement | undefined)?.click());
             last = 'phone';
@@ -382,11 +413,13 @@ describe('a random walk of presses that do not wait for the one before (slow rea
             }
           } else if (move === 'release') world.release(false);
           else if (move === 'confirm') world.confirm();
+          else if (move === 'adminKokoro') world.admin(KOKORO);
           else world.admin(ELEVEN);
           await interact(() => Promise.resolve());
         }
         await drain();
         const label = `seed ${String(seed)} burst ${String(count)} (last press: ${last})`;
+        expect({ label, writes: world.elevenWrites.filter(kind => kind !== 'yes') }).toEqual({ label, writes: [] });
         // The last press was the phone voice: it is spoken with, whatever older presses were still reading.
         if (last === 'phone') expect({ label, phone: store.get().replyOnPhone }).toEqual({ label, phone: true });
         // The phone voice is left while the machine uses paid ElevenLabs only when the press that leaves it is the LAST press and a yes.

@@ -233,6 +233,10 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
   };
 }
 
+/** A press is a press on a CHOICE (its label or its radio), never on the empty edge of the group. */
+const isChoice = (target: EventTarget): boolean =>
+  target instanceof Element && target.closest('label, input[type="radio"]') !== null;
+
 /** What the picker offers: the machine's two sources, and this device's own voice between them. */
 type SourceId = ReplyProvider | 'phone';
 const SOURCES: readonly { readonly id: SourceId; readonly label: string }[] = [
@@ -332,13 +336,20 @@ export function ReplyVoiceSourceRow({
    * `applied`, or a read of voice.yaml made after the press worked, is in effect (not waiting, not invalid) and already says the voice
    * pressed. What the page believes may be out of date (a frame lost, a read that failed): it is never the ground. Anything else: stay.
    */
-  const reach = async (next: ReplyProvider, mine: number): Promise<void> => {
+  const reach = async (next: ReplyProvider, mine: number, yes = false): Promise<void> => {
     setChecking(true);
     const fresh = await state.refresh();
     // THE LAST PRESS WINS: a newer press (or leaving the row) took the number while this one read, so this one stops here, says
     // nothing and saves nothing. The check and the start of the save below share one turn (no await between), so no press slips in.
     if (press.current !== mine) return;
     setChecking(false);
+    // SECOND RULE, beside the last press: THE ONLY WAY to a write that names ElevenLabs is the yes button of the cost question (`yes`
+    // is true only from `accept`). A press on the ElevenLabs choice never saves: it asks the question whenever the file is not known
+    // or says anything but ElevenLabs in effect, and does nothing when ElevenLabs is already what the machine uses.
+    if (next === 'elevenlabs' && !yes) {
+      if (!fresh.known || fresh.provider !== 'elevenlabs') setAsking(true);
+      return;
+    }
     if (!fresh.known) return;
     if (fresh.provider === next) {
       if (!fresh.pending) device.update({ replyOnPhone: false });
@@ -356,7 +367,7 @@ export function ReplyVoiceSourceRow({
   };
   const choose = (next: SourceId): void => {
     const mine = takePress();
-    if (next === 'elevenlabs' && (onPhone || choice.provider !== 'elevenlabs')) {
+    if (next === 'elevenlabs' && (onPhone || !fileKnown || choice.provider !== 'elevenlabs')) {
       setAsking(true);
       return;
     }
@@ -371,7 +382,7 @@ export function ReplyVoiceSourceRow({
   const accept = (): void => {
     const mine = takePress();
     setAsking(false);
-    void reach('elevenlabs', mine);
+    void reach('elevenlabs', mine, true);
   };
   const decline = (): void => {
     takePress();
@@ -429,9 +440,12 @@ export function ReplyVoiceSourceRow({
           data-voice-reply-source-group=""
           // Pressing the choice that is ALREADY selected changes nothing and raises no event of its own, but it is still a press: it
           // overtakes an older press that is reading ("Phone's own voice" must work at once, whatever is still out).
-          onClickCapture={() => void takePress()}
+          onClickCapture={event => {
+            if (isChoice(event.target)) takePress();
+          }}
           onKeyDownCapture={event => {
-            if (event.key === 'Enter' || event.key === ' ') takePress();
+            // A held Enter repeats: only the first key press is a press.
+            if ((event.key === 'Enter' || event.key === ' ') && !event.repeat && isChoice(event.target)) takePress();
           }}
         >
           <Segmented<SourceId | ''>

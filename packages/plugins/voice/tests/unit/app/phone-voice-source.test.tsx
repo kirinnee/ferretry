@@ -468,6 +468,72 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
       expect(store.get().replyOnPhone).toBe(true);
     });
 
+    test('SECOND RULE: the last read said ElevenLabs, then the file is NOT KNOWN (a failed read, a broken file): picking ElevenLabs opens the cost question and writes nothing', async () => {
+      const { state, saved } = source('elevenlabs', 'applied', {
+        fileKnown: false,
+        readProblem: 'Could not read what is in use (voice.yaml): network',
+      });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: false });
+      await mountRow(store, state);
+      await interact(() => radio('ElevenLabs').click());
+      await idle();
+      expect(q('[data-voice-eleven-ask]')).not.toBeNull();
+      expect(saved).toEqual([]);
+      // only the yes button writes: and its own fresh read must work first
+      await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+      await idle();
+      expect(saved).toEqual([]);
+    });
+
+    test('a click on the EMPTY edge of the group is no press: the press that is reading goes on,', async () => {
+      const slow = slowRead({ known: true, provider: 'kokoro', pending: false });
+      const { state } = source('kokoro', 'applied', { refresh: slow.refresh });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      expect(q('[data-voice-reply-checking]')).not.toBeNull();
+      await interact(() => (q('[data-voice-reply-source-group]') as HTMLElement).click());
+      expect(q('[data-voice-reply-checking]')).not.toBeNull();
+      expect(q('[data-voice-reply-checking]')).not.toBeNull();
+      slow.release();
+      await idle();
+      expect(q('[data-voice-reply-checking]')).toBeNull();
+      expect(store.get().replyOnPhone).toBe(false);
+    });
+
+    test('a click on a switched-off choice WHILE a save is out is still a press: the late "applied" does not leave the phone voice', async () => {
+      let finish: (outcome: 'applied') => void = () => undefined;
+      const saving = new Promise<'applied'>(resolve => {
+        finish = resolve;
+      });
+      const { state } = source('elevenlabs', 'applied', {
+        refresh: async () => ({ known: true, provider: 'elevenlabs', pending: false }),
+        save: () => saving,
+      });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      await idle();
+      // The save is out and the choices are switched off; the person still presses the phone voice's label.
+      await mounted?.render(
+        <LiveVoiceSettingsProvider store={store}>
+          <ReplyVoiceSourceRow
+            state={{ ...state, busy: 'saving' }}
+            machine="desk"
+            connection={daemonConnection({ daemonId: 'd', baseUrl: 'https://d.invalid', deviceId: 'x' })}
+            speechReady={false}
+          />
+        </LiveVoiceSettingsProvider>,
+      );
+      await interact(() => (radio("Phone's own voice").closest('label') as HTMLElement).click());
+      finish('applied');
+      await idle();
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
     test('a press that is not overtaken still works after a slow read, and "Checking…" is gone', async () => {
       const slow = slowRead({ known: true, provider: 'kokoro', pending: false });
       const { state, saved } = source('kokoro', 'applied', { refresh: slow.refresh });
