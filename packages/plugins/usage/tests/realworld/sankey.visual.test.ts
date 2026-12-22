@@ -20,6 +20,25 @@ const SCENES = ['pack', 'one', 'stress'];
 const SECTION = '[data-fold="sankey"]';
 const MAX_SIDE_PX = 1_880;
 
+/** In the list every bar of one depth is as wide as the others, and what is filled is the percent the row says (1 px of room). */
+const barsAreTrue = () => {
+  const widths = new Map<string, number[]>();
+  const wrong: string[] = [];
+  for (const item of document.querySelectorAll<HTMLElement>('[data-sankey-list] li')) {
+    const track = item.querySelector<HTMLElement>('.fy-sk-track');
+    const fill = item.querySelector<HTMLElement>('.fy-sk-fill');
+    const said = /(\d+)%/.exec(item.querySelector('.fy-sk-figures')?.textContent ?? '');
+    if (track === null || fill === null || said === null) continue;
+    const room = track.getBoundingClientRect().width;
+    const depth = item.dataset.depth ?? '';
+    widths.set(depth, [...(widths.get(depth) ?? []), room]);
+    const share = Math.max(1, Number(said[1]));
+    if (Math.abs(fill.getBoundingClientRect().width - (room * share) / 100) > 1) wrong.push(`${depth}:${said[0]}`);
+  }
+  const uneven = [...widths].filter(([, all]) => Math.max(...all) - Math.min(...all) > 1).map(([depth]) => depth);
+  return { rows: [...widths.values()].reduce((sum, all) => sum + all.length, 0), wrong, uneven };
+};
+
 describe('Time Sankey', () => {
   for (const name of SCENES)
     for (const width of WIDTHS)
@@ -76,6 +95,17 @@ describe('Time Sankey', () => {
                 await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
               ).toBe(0);
               await shot('open');
+              // the list: at 1280 it sits in a closed "As a list", opened here; every bar is as wide as its row's share says
+              if (width >= 560) await page.locator('[data-sankey] details > summary').click();
+              await settled(page);
+              const bars = await page.evaluate(barsAreTrue);
+              expect(bars.rows).toBeGreaterThan(0);
+              expect(bars.wrong).toEqual([]);
+              expect(bars.uneven).toEqual([]);
+              if (width >= 560) {
+                await shot('list');
+                await page.locator('[data-sankey] details > summary').click();
+              }
               if (width < 560) {
                 await page.locator('[data-sankey] [data-segment="diagram"]').click();
                 await settled(page);
