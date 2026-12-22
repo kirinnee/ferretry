@@ -28,7 +28,6 @@ export type FerretSettingsChange = z.infer<typeof FerretSettingsChangeSchema>;
 export const FerretSettingsToolInputSchema = z
   .strictObject({ ...CHANGE_SHAPE, ferret: z.string().min(1).max(200).optional() })
   .refine(hasAChange, NOTHING);
-export type FerretSettingsToolInput = z.infer<typeof FerretSettingsToolInputSchema>;
 
 /**
  * What came of it: `applied` (the pane took it now) or `queued` (the ferret was mid-turn, so it is applied the moment it is

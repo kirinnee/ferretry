@@ -40,7 +40,7 @@ export const CONFIRM_LOOK_MS = 500;
 /** The backstop wake while the ferret is working or starting: an in-memory read, so it is free. */
 export const BACKSTOP_MS = 60_000;
 /** The first, and the capped, wait while the ferret is idle but its pane is not at its prompt. */
-export const BACKOFF_START_MS = 1_000;
+const BACKOFF_START_MS = 1_000;
 export const BACKOFF_CAP_MS = 30_000;
 
 export interface FerretSettingsPorts {
