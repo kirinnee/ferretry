@@ -3,7 +3,7 @@
  * control and panel under a root, the DRAWN extent (its border box plus what its shadows and outline paint beyond it) must lie inside
  * every ancestor that cuts it (`overflow` other than visible, `contain: paint`, `clip-path`), unless the element is simply scrolled out:
  * on an axis where its own border box is not wholly inside the cutter, the cutter is doing its job and that axis is not judged.
- * A shadow counts by offset + spread + half its blur (`tests/support/outer-room.ts`); an outline by its width plus a positive offset.
+ * A shadow counts by offset + spread + half its blur (`tests/support/outer-room.ts`); an outline by its width plus its offset (a ring drawn inside, offset = -width, reaches nothing).
  *
  * `measureOuterRoom` runs INSIDE the page (`page.evaluate(measureOuterRoom, { root, probes })`): it takes nothing from this module, so
  * it is one self-contained function. It returns the misses, whether the page scrolls sideways, and the border boxes of the probes, so a
@@ -82,7 +82,7 @@ export function measureOuterRoom(input: {
       reach.left = Math.max(reach.left, far - x);
     }
     if (style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0) {
-      const ring = Number.parseFloat(style.outlineWidth) + Math.max(0, Number.parseFloat(style.outlineOffset) || 0);
+      const ring = Math.max(0, Number.parseFloat(style.outlineWidth) + (Number.parseFloat(style.outlineOffset) || 0));
       for (const side of SIDES) reach[side] = Math.max(reach[side], ring);
     }
     if (SIDES.every(side => reach[side] <= 0)) continue;
