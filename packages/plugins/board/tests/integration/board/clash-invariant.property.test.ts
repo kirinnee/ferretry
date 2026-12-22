@@ -46,7 +46,8 @@ const KINDS = [
   'my-own-kind',
 ];
 const SHIP_KINDS = new Set(['build-after', 'release-after', 'shipped', 'released']);
-const SEEDS = 300;
+/** Blocking: 30 seeds (about a tenth of the work, every action still drawn, see the end of the file). `FY_TEST_FULL=1` (nightly): all 300. */
+const SEEDS = process.env.FY_TEST_FULL === '1' ? 300 : 30;
 const STEPS = 28;
 
 /** A small seeded generator (mulberry32): the same seed, the same sequence. */
@@ -162,10 +163,14 @@ const ACTIONS: readonly ActionName[] = CardActionRequestSchema.options.map(optio
 /** The ways a task is born (a request, or a start). */
 const BIRTHS = ['create', 'spawn'] as const;
 
+/** Every kind of step the sequences have drawn: the smaller blocking sample must still draw them all. */
+const drawn = new Set<string>();
+
 /** What the sequence may do next, given what is stored (so most steps are meaningful, and a few are refused). */
 const choose = (random: Random, stored: ReadonlyMap<string, Task>): Step => {
   const ids = [...stored.keys()];
   const kind = random.pick<ActionName | (typeof BIRTHS)[number]>([...ACTIONS, ...BIRTHS]);
+  drawn.add(kind);
   if (kind === 'create' || kind === 'spawn') {
     if (stored.size >= MAX_TASKS) return choose(random, stored);
     const parent = random.pick([null, ...ids]);
@@ -351,4 +356,10 @@ describe('the clash queue invariant, over random sequences on real SQLite', () =
     }
     should(true).be.true();
   }, 600_000);
+
+  it('draws every action the schema accepts, and both ways a task is born, in the sample it ran', () => {
+    // After the run above (a replay of one seed draws fewer on purpose).
+    if (Number(process.env.CLASH_SEED ?? 0) > 0) return;
+    should([...ACTIONS, ...BIRTHS].filter(kind => !drawn.has(kind))).eql([]);
+  });
 });

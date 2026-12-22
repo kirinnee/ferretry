@@ -6,7 +6,7 @@ import { buildWorktrees } from '../../../../daemon/modules/worktrees.ts';
 import { withFolderMoved } from '../../../../daemon/lib/worktrees/registry.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
-import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
+import { cleanupTempDirectories, setupGit, tempRepositoryWithOrigin } from '../support/repository.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
 import { worktreeProcessInUse } from '../../../../daemon/adapters/worktrees/process-use.ts';
@@ -36,16 +36,12 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
+const IGNORED = 'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n';
+
 async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
-  const w = await worktreeRouteWorld('retained-trash');
-  await Bun.write(
-    path.join(w.repository.root, '.gitignore'),
-    'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n',
-  );
-  await setupGit(w.repository.root, 'add', '.gitignore');
-  await setupGit(w.repository.root, 'commit', '-qm', 'ignore generated directories');
-  await tempRemote(w.repository.root, 'origin', 'main');
-  await setupGit(w.repository.root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const w = await worktreeRouteWorld('retained-trash', undefined, undefined, {
+    repository: label => tempRepositoryWithOrigin(label, IGNORED),
+  });
   const made = await w.call('POST /v1/worktrees', {
     body: { sourcePath: w.repository.root, branch: 'finished', sessionId: 'ended' },
   });
@@ -163,15 +159,26 @@ test.each(['.env', 'notes/private'])('valuable ignored %s and its name are prese
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test.each([true, undefined])('unknown or positive process use %s refuses before intent', async use => {
+// Sequential on purpose: each case runs ~100 real Git processes, and twenty at once starve each other past the 120 s timeout.
+// One world for every row below that only varies an injected fact: each is refused before anything moves (the registry row
+// stays untrashed), so the next row meets the same untouched checkout.
+test('unknown or positive process use refuses before intent', async () => {
   const f = await fixture();
-  f.setProcess(use);
-  await expect(f.trash()).rejects.toThrow('process use');
-  expect(f.row().trash).toBeUndefined();
+  for (const use of [true, undefined]) {
+    f.setProcess(use);
+    await expect(f.trash()).rejects.toThrow('process use');
+    expect(f.row().trash).toBeUndefined();
+  }
+  // Positive control: with the fact reset the same world IS trashed, so each refusal above was its own row's.
+  f.setProcess(false);
+  await f.trash();
+  expect(f.row().trash).toBeDefined();
 });
 
-test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a %s ferret checkout', async kind => {
+test('keeps a live, shared, recent, missing or unknown ferret checkout', async () => {
   const f = await fixture();
+  // Reviewed once, while the ferret is as the fixture made it: every row then tries to trash THAT review.
+  const reviewed = await f.request();
   const owner: WorktreeSessionFact = {
     id: 'ended',
     cwd: f.target,
@@ -180,24 +187,29 @@ test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a 
     mode: 'auto',
     birth: 'agent',
   };
-  const reviewed = await f.request();
-  f.setSessions(
-    kind === 'unknown'
-      ? undefined
-      : kind === 'missing'
-        ? []
-        : kind === 'shared'
-          ? [owner, { ...owner, id: 'second', status: 'running' }]
-          : [
-              {
-                ...owner,
-                ...(kind === 'live' ? { status: 'running' as const } : {}),
-                ...(kind === 'recent' ? { finishedAt: '2026-11-16T00:00:00.000Z' } : {}),
-              },
-            ],
-  );
-  await expect(f.built.trash!.trash(reviewed)).rejects.toThrow();
-  expect(f.row().trash).toBeUndefined();
+  for (const kind of ['live', 'shared', 'recent', 'missing', 'unknown'] as const) {
+    f.setSessions(
+      kind === 'unknown'
+        ? undefined
+        : kind === 'missing'
+          ? []
+          : kind === 'shared'
+            ? [owner, { ...owner, id: 'second', status: 'running' }]
+            : [
+                {
+                  ...owner,
+                  ...(kind === 'live' ? { status: 'running' as const } : {}),
+                  ...(kind === 'recent' ? { finishedAt: '2026-11-16T00:00:00.000Z' } : {}),
+                },
+              ],
+    );
+    await expect(f.built.trash!.trash(reviewed), kind).rejects.toThrow();
+    expect(f.row().trash, kind).toBeUndefined();
+  }
+  // Positive control: the ended owner alone, the same review: the checkout IS trashed.
+  f.setSessions([owner]);
+  await f.built.trash!.trash(reviewed);
+  expect(f.row().trash).toBeDefined();
 });
 
 test('a repository stash survives both retaining and purging a clean checkout', async () => {
@@ -291,17 +303,22 @@ test('neither normal reconciliation nor a second trash call deletes a retained q
   expect((await f.built.routes['GET /v1/worktrees/trash']({} as never)).status).toBe(200);
 });
 
-test.each(['index.lock', 'MERGE_HEAD', 'rebase-merge'])(
-  'automatic trash keeps Git operation or lock %s',
-  async name => {
-    const f = await fixture();
-    const request = await f.request();
-    if (name === 'rebase-merge') await mkdir(path.join(f.row().gitDir, name));
-    else await Bun.write(path.join(f.row().gitDir, name), 'busy');
-    await expect(f.built.trash!.trash(request)).rejects.toThrow();
-    expect(f.row().trash).toBeUndefined();
-  },
-);
+test('automatic trash keeps Git operation or lock index.lock, MERGE_HEAD and rebase-merge', async () => {
+  const f = await fixture();
+  const request = await f.request();
+  for (const name of ['index.lock', 'MERGE_HEAD', 'rebase-merge']) {
+    const marker = path.join(f.row().gitDir, name);
+    if (name === 'rebase-merge') await mkdir(marker);
+    else await Bun.write(marker, 'busy');
+    await expect(f.built.trash!.trash(request), name).rejects.toThrow();
+    expect(f.row().trash, name).toBeUndefined();
+    // Out of the way, so the next marker is the only reason for ITS refusal.
+    await rm(marker, { recursive: true, force: true });
+  }
+  // Positive control: nothing in the way, the same review: the checkout IS trashed.
+  await f.built.trash!.trash(request);
+  expect(f.row().trash).toBeDefined();
+});
 
 test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
   'automatic trash refuses %s work',
@@ -460,46 +477,59 @@ test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained tr
   expect(f.row().removedAt).toBeUndefined();
 });
 
-test.each(['checkout', 'git', 'common', 'string'] as const)('purge refuses a changed %s metadata pin', async kind => {
+// One trashed world: a refused purge deletes nothing, and only the pinner it is handed differs between the rows.
+test('purge refuses a changed checkout, git, common or string metadata pin', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
   const pin = f.io.pinner.pin;
-  let closed = 0;
-  f.io.pinner.pin = async folder => {
-    const held = await pin(folder);
-    return {
-      ...held,
-      identity:
-        kind === 'checkout' ||
-        (kind === 'git' && folder === f.row().gitDir) ||
-        (kind === 'common' && folder === f.row().commonDir)
-          ? '0:0'
-          : held.identity,
-      ...(kind === 'string' && folder === f.row().gitDir ? { policyCwd: folder } : {}),
-      close: async () => {
-        closed++;
-        await held.close();
-      },
+  for (const kind of ['checkout', 'git', 'common', 'string'] as const) {
+    let closed = 0;
+    f.io.pinner.pin = async folder => {
+      const held = await pin(folder);
+      return {
+        ...held,
+        identity:
+          kind === 'checkout' ||
+          (kind === 'git' && folder === f.row().gitDir) ||
+          (kind === 'common' && folder === f.row().commonDir)
+            ? '0:0'
+            : held.identity,
+        ...(kind === 'string' && folder === f.row().gitDir ? { policyCwd: folder } : {}),
+        close: async () => {
+          closed++;
+          await held.close();
+        },
+      };
     };
-  };
+    await f.built.trash!.purge();
+    expect(closed, kind).toBe(kind === 'checkout' ? 1 : 3);
+    expect(await f.io.fileSystem.type(quarantinePath(f.row())), kind).toBe('directory');
+  }
+  f.io.pinner.pin = pin;
+  // Positive control: with the real pinner the same purge removes what it refused above.
   await f.built.trash!.purge();
-  expect(closed).toBe(kind === 'checkout' ? 1 : 3);
-  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+  expect(f.row().removedAt).toBeString();
 });
 
-test.each(['error', 'truncated'] as const)('automatic trash refuses a Git status %s', async kind => {
+test('automatic trash refuses a Git status that errors or is truncated', async () => {
   const f = await fixture();
   const request = await f.request();
   const run = f.io.git.runBytes;
-  f.io.git.runBytes = async (program, args, options) => {
-    if (!args.includes('status')) return await run(program, args, options);
-    if (kind === 'error') throw new Error('Git cannot answer');
-    return { ...(await run(program, args, options)), stdoutTruncated: true };
-  };
-  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  for (const kind of ['error', 'truncated'] as const) {
+    f.io.git.runBytes = async (program, args, options) => {
+      if (!args.includes('status')) return await run(program, args, options);
+      if (kind === 'error') throw new Error('Git cannot answer');
+      return { ...(await run(program, args, options)), stdoutTruncated: true };
+    };
+    await expect(f.built.trash!.trash(request), kind).rejects.toThrow();
+  }
+  f.io.git.runBytes = run;
   expect(f.row().trash).toBeUndefined();
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+  // Positive control: with Git answering again, the same review IS trashed.
+  await f.built.trash!.trash(request);
+  expect(f.row().trash).toBeDefined();
 });
 
 test('a failed checkout identity read releases both the child and held directory descriptors', async () => {
@@ -640,11 +670,9 @@ test.each([
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test.each(
-  (['held', 'purging'] as const).flatMap(phase =>
-    (['ferret', 'terminal', 'unknown-roster', 'unknown-terminals'] as const).map(kind => [phase, kind] as const),
-  ),
-)('a %s purge rechecks held-folder %s', async (phase, kind) => {
+// One trashed world per phase: each kind only changes what the purge is TOLD (the roster, the terminals), and a refused purge
+// deletes nothing, so the next kind meets the same held folder. (The held phase is restored once, at the end.)
+test.each(['held', 'purging'] as const)('a %s purge rechecks every held-folder fact', async phase => {
   const f = await fixture();
   await f.trash();
   const row = f.row(),
@@ -654,21 +682,30 @@ test.each(
     state.worktrees[0].trash.phase = 'purging';
     f.state.plant(WorktreesFile, JSON.stringify(state));
   }
-  if (kind === 'ferret') f.setSessions([{ id: 'visitor', cwd: path.join(held, 'inside'), status: 'running' }]);
-  if (kind === 'terminal') f.setTerminals([path.join(held, 'inside')]);
-  if (kind === 'unknown-roster') f.setSessions(undefined);
-  if (kind === 'unknown-terminals') f.setTerminals(undefined);
   f.clock.advance(7 * 86400000);
-  await f.build().trash!.purge();
-  expect(await f.io.fileSystem.type(held)).toBe('directory');
-  expect(f.row().removedAt).toBeUndefined();
-  expect(f.kept.length).toBeGreaterThan(0);
-  expect(f.row().trash!.phase).toBe(phase);
-  if (phase === 'held') {
+  for (const kind of ['ferret', 'terminal', 'unknown-roster', 'unknown-terminals'] as const) {
     f.setSessions([]);
     f.setTerminals([]);
+    if (kind === 'ferret') f.setSessions([{ id: 'visitor', cwd: path.join(held, 'inside'), status: 'running' }]);
+    if (kind === 'terminal') f.setTerminals([path.join(held, 'inside')]);
+    if (kind === 'unknown-roster') f.setSessions(undefined);
+    if (kind === 'unknown-terminals') f.setTerminals(undefined);
+    const keptBefore = f.kept.length;
+    await f.build().trash!.purge();
+    expect(await f.io.fileSystem.type(held), kind).toBe('directory');
+    expect(f.row().removedAt, kind).toBeUndefined();
+    expect(f.kept.length, kind).toBeGreaterThan(keptBefore);
+    expect(f.row().trash!.phase, kind).toBe(phase);
+  }
+  f.setSessions([]);
+  f.setTerminals([]);
+  if (phase === 'held') {
     await f.build().trash!.restore(f.target);
     expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+  } else {
+    // Positive control: with the facts reset the same purging folder IS purged.
+    await f.build().trash!.purge();
+    expect(f.row().removedAt).toBeString();
   }
 });
 

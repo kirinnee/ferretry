@@ -7,7 +7,7 @@ set -euo pipefail
 # waited on it). The rules stay; they run HERE, against the node's own base, beside `scripts/ci/quick.sh --static`:
 #   1. scripts/ci/one-folder.ts         every file outside the home package is named under `## Outside files`
 #   2. scripts/ci/composition-guard.ts  every edited composition.tsv file is named under `## Contract change`
-#   3. scripts/ci/size-churn.ts         a changed source file is within the size and churn limits
+#   3. scripts/ci/size-churn.ts         source size/churn limits; excess added test lines need `## Test size`
 # All three read the pull request body, so pass it: --body-file <file> (or FY_ONE_FOLDER_PR_BODY in the environment).
 # Without a body the rules still run and fail on exactly what a PR with an empty body would fail on.
 #
@@ -59,10 +59,9 @@ if [[ -n ${body_file} ]]; then
 fi
 
 # The scripts check for a pull request into the rule's base; a node proof is that, whatever the node's own base is, so
-# the event and ref are the rule's own (a caller that already knows the real base ref, ci.yaml `folder`, passes it in
-# FY_ONE_FOLDER_BASE_REF and a `main` pull request is then "nothing to check") and the SHAs are the node's.
+# the event and ref are the rule's own and the SHAs are the node's.
 export FY_ONE_FOLDER_EVENT=pull_request
-export FY_ONE_FOLDER_BASE_REF="${FY_ONE_FOLDER_BASE_REF:-rebuild/5.0-after}"
+export FY_ONE_FOLDER_BASE_REF=rebuild/5.0-after
 export FY_ONE_FOLDER_BASE_SHA="${base_sha}"
 export FY_ONE_FOLDER_HEAD_SHA="${head_sha}"
 export FY_ONE_FOLDER_PR_BODY="${FY_ONE_FOLDER_PR_BODY:-}"

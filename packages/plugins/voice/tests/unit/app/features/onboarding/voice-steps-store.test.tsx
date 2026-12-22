@@ -20,6 +20,7 @@ import { SttSettingsStore } from '../../../../../app/lib/stt/stt-settings.ts';
 import { StoreProvider, createVoiceStore, type VoiceStore } from '../../../../../app/lib/voice-store.tsx';
 import { daemonConnection } from '../../../../../app/shell-voice.ts';
 import { interact, mount, must, submit, typeInto } from '../../../../support/app/dom.ts';
+import { watchKeyLeaks } from '../../../../support/app/key-leaks.ts';
 
 const KEY = 'gsk_test_0123456789abcdXY';
 
@@ -315,9 +316,15 @@ describe('<SpeedupsStep> over a real vault', () => {
     await settle();
     expect(calls).toEqual(['ready']);
 
-    await typeInto(groq.querySelector('input'), KEY);
-    await submit(groq.querySelector('form'));
-    await settle();
+    const leaks = watchKeyLeaks(KEY);
+    try {
+      await typeInto(groq.querySelector('input'), KEY);
+      await submit(groq.querySelector('form'));
+      await settle();
+    } finally {
+      leaks.stop();
+    }
+    expect(leaks.found(), 'the raw key is in no Web Storage and no console line').toEqual([]);
     expect(await keys.status('groq')).toEqual({ kind: 'saved', endsWith: 'XY' });
     expect(calls).toEqual(['ready', 'done']);
     await view.unmount();

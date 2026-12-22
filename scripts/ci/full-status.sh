@@ -146,11 +146,10 @@ verdict | judge)
     fi
   elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg strict "${FY_STRICT_GUARANTEES_BLOCKING:-}" --arg perfblock "${PERF_BLOCKING:-}" '
     . as $needs |
-    ["quick", "static", "counters", "int-shards", "int", "full-gates", "compile", "smoke"]
+    ["quick", "quick-shards", "static", "counters", "int-shards", "int", "full-gates", "compile", "smoke"]
       + (if $event == "pull_request" and $perfblock != "true" then [] else ["perf"] end)
       | all(.[]; $needs[.].result == "success")
     and ($strict == "false" or $needs["strict-guarantees"].result == "success")
-    and ($event != "pull_request" or $needs.folder.result == "success")
     and ($needs["full-pending"].result == "success" or
       ($event != "pull_request" and $needs["full-pending"].result == "skipped"))
     and ($needs["smoke-darwin"].result == "success" or

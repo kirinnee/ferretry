@@ -34,6 +34,19 @@ async function open(options: ScriptOptions = {}) {
 const posted = (calls: readonly Call[]) => calls.filter(c => c.route === 'POST /v1/git-accounts/:provider/device');
 
 describe('the accounts list', () => {
+  it('says a stopped signing key still has cleanup pending, shows its fingerprint, and says "Signing with GPG" only while it is live', async () => {
+    const fingerprint = 'B'.repeat(40);
+    const key = { title: 'Ferretry signing', format: 'gpg', openpgpFingerprint: fingerprint } as const;
+    const stopped = await open({ accounts: [{ ...hubot, keys: { signing: { ...key, revoking: true } } }] });
+    expect(stopped.root.textContent).toContain('Signing stopped. Key cleanup is pending.');
+    expect(stopped.root.textContent).toContain(`Fingerprint: ${fingerprint}`);
+    expect(stopped.root.textContent).not.toContain('Signing with GPG');
+    const live = await open({ accounts: [{ ...hubot, keys: { signing: key } }] });
+    expect(live.root.textContent).toContain('Signing with GPG.');
+    expect(live.root.textContent).not.toContain('Key cleanup is pending');
+    expect(live.root.textContent).not.toContain('Fingerprint:');
+  });
+
   it('security 2: creates a GPG signing key and removes it through the account routes', async () => {
     const format = 'gpg';
     const { root, calls } = await open({ accounts: [{ ...hubot, scopes: ['admin:gpg_key'] }] });

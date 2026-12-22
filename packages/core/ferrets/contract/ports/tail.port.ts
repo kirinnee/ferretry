@@ -9,6 +9,7 @@ import type {
 } from '../tail/older.ts';
 import type { FerretId } from '../ids.ts';
 import type { TailDelivery } from '../tail/delivery.ts';
+import type { TailSendAccess } from '../tail/send-access.ts';
 
 /**
  * One ferret's tail as a SYNCHRONOUS view, backed by the mirror's window: what a reader that answers at once (a Device Sync
@@ -39,6 +40,8 @@ export interface TailApi {
   readonly tailFeed?: TailFeed;
   /** Additive (FT-7b): the synchronous view of one ferret's tail, or `undefined` when it has none. Absent until the mirror is wired. */
   readonly tailView?: (ferret: FerretId) => FerretTailView | undefined;
+  /** The followed ferret's delivery lane; absent when it has no Tail. Its health is admission only. */
+  readonly tailSend?: (ferret: FerretId) => TailSendAccess | undefined;
   /**
    * Additive (FT-25, old rows): the newest `max` (1 to 50) records BEFORE a version, oldest first, read from the Tail's log, so it
    * reaches past the window and answers for a ferret that has no tail attached any more (an ended one). No version: the newest.

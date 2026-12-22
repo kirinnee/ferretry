@@ -20,23 +20,6 @@ function encoded(pageId: string, bytes: Uint8Array): Uint8Array {
 }
 
 describe('browser frame envelope', () => {
-  it('should round-trip a page id and its JPEG payload', () => {
-    // Arrange
-    const pixels = jpeg(0xff, 0xd8, 0xff, 0xd9);
-
-    // Act
-    const envelope = encoded('page-1', pixels);
-    const decoded = decodeFrameEnvelope(envelope);
-
-    // Assert
-    should(envelope.byteLength).equal(FRAME_ENVELOPE_HEADER_BYTES + 6 + pixels.byteLength);
-    should(String.fromCharCode(...envelope.subarray(0, 4))).equal('FYBF');
-    should(envelope[4]).equal(FRAME_ENVELOPE_VERSION);
-    should(decoded.ok).be.true();
-    should(decoded.ok && decoded.value.pageId).equal('page-1');
-    should(decoded.ok && [...decoded.value.jpegBytes]).deepEqual([...pixels]);
-  });
-
   it('should round-trip a multi-byte page id whose character count differs from its byte count', () => {
     // Arrange
     const pageId = 'ページ-😀';

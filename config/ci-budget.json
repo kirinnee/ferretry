@@ -1,0 +1,8 @@
+{
+  "targetMinutes": 10,
+  "judgeSeconds": 120,
+  "segments": {
+    "quick": { "slots": 3, "setupSeconds": 120, "minutes": 13 },
+    "int": { "slots": 6, "setupSeconds": 65, "minutes": 13 }
+  }
+}

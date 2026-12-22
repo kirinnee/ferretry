@@ -103,20 +103,24 @@ function runScript(
   return { code: result.exitCode, summary: existsSync(summaryFile) ? readFileSync(summaryFile, 'utf8') : '' };
 }
 
-test('the switch: exit 1 only when it is true AND findings exist; the step summary is written either way', () => {
-  const missing = plant(false);
-  const blocking = runScript(missing, 'true');
+// One script run per test: as one test the six runs passed the 5 s limit on a busy server.
+test('the switch: exit 1 when it is true AND findings exist, and the step summary is written', () => {
+  const blocking = runScript(plant(false), 'true');
   expect(blocking.code).toBe(1);
   expect(blocking.summary).toContain('1 missing');
   expect(blocking.summary).toContain('BLOCKING');
-  for (const value of ['false', '', undefined, 'TRUE']) {
-    const quiet = runScript(missing, value);
+});
+
+for (const value of ['false', '', undefined, 'TRUE'])
+  test(`the switch: ${JSON.stringify(value) ?? 'unset'} only reports the findings: exit 0, and the step summary is written`, () => {
+    const quiet = runScript(plant(false), value);
     expect(quiet.code).toBe(0);
     expect(quiet.summary).toContain('1 missing');
     expect(quiet.summary).toContain('| alpha | 1 | G1 |');
     expect(quiet.summary).toContain('report only');
-  }
-  // True with no findings is still a pass.
+  });
+
+test('the switch: true with no findings is still a pass', () => {
   const clean = runScript(plant(true), 'true');
   expect(clean.code).toBe(0);
   expect(clean.summary).toContain('0 missing');

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import {
   ContextFailure,
   chipsFor,
-  contextEmptyCopy,
   loadFailureReason,
   matchesQuery,
   plainFailure,
@@ -34,12 +33,6 @@ describe('searching and counting a list', () => {
       { key: 'all', label: 'All', count: 3 },
       { key: 'odd', label: 'Odd', count: 2 },
     ]);
-  });
-
-  it('says a filtered-out list is not an empty one', () => {
-    expect(contextEmptyCopy('Nothing yet.', 0, '', 'All')).toBe('Nothing yet.');
-    expect(contextEmptyCopy('Nothing yet.', 3, '', 'Project')).toBe('Nothing under Project.');
-    expect(contextEmptyCopy('Nothing yet.', 3, ' x ', 'Project')).toBe('Nothing under Project matches “x”.');
   });
 });
 
