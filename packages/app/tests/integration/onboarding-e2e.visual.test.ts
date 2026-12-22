@@ -436,6 +436,10 @@ describe('the first run, end to end', () => {
         ).toBe(0);
         expect(await tab.locator('[data-step-next]').isDisabled(), 'Next waits for the choice').toBe(true);
         await tab.locator('[data-permissions-defaults] label', { hasText: 'Keep ferrets within limits' }).click();
+        // Next opens when the page has handed the footer its choice (an effect after the click), so it is waited for, not read in the same frame.
+        await tab.waitForFunction(
+          () => document.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled === false,
+        );
         expect(await tab.locator('[data-step-next]').isDisabled(), 'a choice turns Next on').toBe(false);
         expect(
           await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
