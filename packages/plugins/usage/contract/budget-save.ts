@@ -4,8 +4,8 @@ import { BudgetSchema, TimeZoneSchema } from './budget.ts';
 /** A login id as `usage.yaml` spells it (the key of its `budgets` map). */
 const LoginKeySchema = z.string().regex(/^[a-z0-9][a-z0-9-]*$/u, 'a login id is lowercase letters, digits and dashes');
 
-/** The etag of `usage.yaml` on disk the form read (`GET /v1/config/file`): a file that moved since is a `409`. */
-const EtagSchema = z.string().min(1).max(200).optional();
+/** The etag of `usage.yaml` on disk the edit was read with (`GET /v1/usage/budgets`): REQUIRED, a file that moved since is a `409`. */
+const EtagSchema = z.string().min(1).max(200);
 
 /**
  * WHAT THE EDIT STARTED FROM: the login's entry (`null`: it had none) or the zone (`null`: none named) that was in effect when the

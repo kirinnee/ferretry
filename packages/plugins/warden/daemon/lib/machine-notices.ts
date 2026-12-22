@@ -14,6 +14,8 @@ export interface MachineRaise {
   readonly howToResolve: string;
   readonly waitingSince?: string;
   readonly notice?: true;
+  /** The owner has something to DO (free the disk): an ask waiting on them (a task), so it counts as a need, not an update. */
+  readonly needsOwner?: true;
   readonly ping?: true;
   readonly offerClose?: true;
   readonly cards?: readonly { readonly task: { readonly id: string }; readonly title?: string }[];

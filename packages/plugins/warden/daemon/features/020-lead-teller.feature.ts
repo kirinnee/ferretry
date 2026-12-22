@@ -3,6 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateLeadTold } from '../adapters/index.ts';
 import { stillFailingOnBase } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { loginSignedIn } from '../lib/login-signed-in.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
 import { type WardenContext, scalars } from './shared.ts';
@@ -55,6 +56,8 @@ function register({
       const found = await ferrets.get(still.ferret as FerretId).catch(() => undefined);
       return found?.state === 'starting' && found.stateAt === still.stateAt;
     },
+    // Signed in again, from Logins' own facts (`login-signed-in.ts`); unknown is undefined and leaves a notice standing.
+    loginSignedIn: async agent => loginSignedIn(await late.facts.facts(), agent),
     passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     noteOwner: async notice => {

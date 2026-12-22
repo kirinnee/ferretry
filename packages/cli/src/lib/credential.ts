@@ -75,3 +75,18 @@ export function paneCredentialWarnings(environment: Environment): readonly strin
 
 /** Said, whatever the verb, when a person-only call is made from a ferret's pane (S59, S61). `--as-owner` does not lift it. */
 export const PERSON_ONLY_REFUSAL = "this is the owner's command; a ferret's pane can't run it";
+
+/**
+ * The verbs that act ONLY as the ferret they run in, presenting its own `fys_` credential and never `FY_TOKEN`,
+ * `--as-owner` or the host's admin token: the daemon route behind each answers that ferret alone and refuses the owner
+ * (`fy mcp token`: the renewed MCP sign-in header). Under the shared rule `FY_TOKEN` wins, so a ferret whose environment
+ * also held it sent the admin token and was answered 403.
+ */
+const FERRET_ONLY_VERBS: ReadonlySet<string> = new Set(['mcp token']);
+
+/** Whether the verb line (`mcp token`) acts only as the ferret it runs in. */
+export const actsOnlyAsFerret = (line: string): boolean => FERRET_ONLY_VERBS.has(line);
+
+/** Said, with exit 2 and nothing sent, when a ferret-only verb runs where no `fys_` pane credential is held. */
+export const FERRET_ONLY_REFUSAL = (binary: string, line: string): string =>
+  `${binary} ${line} needs this ferret’s own session credential (FY_SESSION_TOKEN, starting with fys_), which is not in this environment; it never uses FY_TOKEN or the admin token. Nothing was sent.`;

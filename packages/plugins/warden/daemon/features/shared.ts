@@ -220,7 +220,9 @@ export function createWardenShared(host: WardenHost) {
           const [summary, prompt] = await Promise.all([ferrets.get(id as FerretId), ferrets.prompt?.(id as FerretId)]);
           if (summary === undefined) return undefined;
           if (stopped && summary.state === 'stopped') return { status: 'stopped' };
-          if (prompt === undefined) return undefined;
+          // A LIVE ferret whose screen could not be read (Ferrets answers `{ unreadable: true }`, never nothing, for a known ferret) shows
+          // nothing and proves nothing: a person may be at it, so it is held, as an absent prompt is.
+          if (prompt === undefined || prompt.unreadable === true) return undefined;
           return {
             status: statusOf(summary),
             ...(prompt.permissionRequest === undefined ? {} : { permissionRequest: prompt.permissionRequest }),
