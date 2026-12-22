@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 import { PALETTE_PACKS } from '../../src/generated/theme-packs.ts';
 import { DEFAULT_PALETTE, PALETTE_IDS, PALETTES } from '../../src/theme/catalog.ts';
-import { readPaletteCss, readStylePackCss } from '../../src/testing/theme-css.ts';
+import { readPaletteCss, readStyleFile } from '../../src/testing/theme-css.ts';
 
 const NEW_PALETTES = [
   'vaporwave',
@@ -92,21 +92,37 @@ for (const id of NEW_PALETTES)
       });
     });
 
-describe('Paint keeps text readable where a page scrolls it over the hills', () => {
-  const near = /var\(--accent\) (\d+)%, var\(--bg\)\) 100%/u.exec(readStylePackCss('paint'));
-  for (const mode of MODES)
-    it(`${mode}: every ink is 4.5:1 on the strongest colour the hills can reach`, () => {
-      const tokens = block('watercolour', mode);
-      const share = Number(near?.[1]) / 100;
-      const at = (name: string, shift: number): number =>
-        (Number.parseInt((tokens[name] as string).slice(1), 16) >> shift) & 255;
-      const mixed = [16, 8, 0].map(shift =>
-        Math.round(at('--accent', shift) * share + at('--bg', shift) * (1 - share)),
-      );
-      const hill = `#${mixed.map(value => value.toString(16).padStart(2, '0')).join('')}`;
-      for (const ink of ['fg', 'muted', 'accent', 'ok', 'warn', 'err'])
-        expect(ratio(tokens[`--${ink}`] as string, hill), `${ink} on ${hill}`).toBeGreaterThanOrEqual(4.5);
-    });
+describe('text stays readable where a page scrolls it over a style’s hills, in every palette', () => {
+  /** The light default palette lives in the base sheet, so its pack leaves these out. */
+  const base = Object.fromEntries(
+    [
+      ...withoutComments(readStyleFile('tokens/base-palette.css').split('[data-mode=')[0] as string).matchAll(
+        /(--[\w-]+)\s*:\s*([^;]+);/gu,
+      ),
+    ].map(match => [match[1] as string, (match[2] as string).trim()]),
+  );
+  const HEX = /^#[0-9a-f]{6}$/u;
+  for (const id of PALETTE_IDS)
+    for (const mode of MODES)
+      it(`${id} ${mode}: every ink is 4.5:1 on each hill`, () => {
+        const own = block(id, mode);
+        const read = (name: string): string => {
+          const value = own[name] ?? base[name] ?? '';
+          const inner = /^var\((--[\w-]+)\)$/u.exec(value)?.[1];
+          return inner === undefined ? value : read(inner);
+        };
+        let judged = 0;
+        for (const hill of ['--hill-far', '--hill-mid', '--hill-near']) {
+          expect(read(hill), hill).toMatch(HEX);
+          for (const ink of ['fg', 'fg-soft', 'muted', 'faint', 'chrome-fg', 'accent', 'ok', 'warn', 'err', 'pend']) {
+            const value = read(`--${ink}`);
+            if (!HEX.test(value)) continue; // a mixed ink (Mission, Pop Art) has no literal to judge here
+            judged += 1;
+            expect(ratio(value, read(hill)), `${ink} on ${hill}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+        expect(judged).toBeGreaterThanOrEqual(24);
+      });
 });
 
 describe('palettes are packs: one folder each, discovered, nothing listed by hand (G2 U3)', () => {

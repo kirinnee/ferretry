@@ -26,24 +26,21 @@
   --hm-radius: 12px;
 }
 
-/* THE HILLS. Fixed, inert and never animated, so scrolling repaints nothing. The colour runs down the page from
-   lilac on the far hill to the accent on the near one, and the mask cuts the hills and their torn edges out of it. The mixes
-   are capped so that text a page scrolls over the darkest spot keeps 4.5:1 (measured in the watercolour palette). */
-:root[data-style='paint']::after {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--src-computer) 34%, var(--bg)) 18%,
-    color-mix(in srgb, var(--accent) 22%, var(--bg)) 55%,
-    color-mix(in srgb, var(--accent) 25%, var(--bg)) 100%
-  );
-  content: '';
-  height: clamp(120px, 24vh, 300px);
-  inset: auto 0 0;
-  mask: url('./hills.webp') 50% 100% / max(100%, 1100px) 100% no-repeat;
-  mask-mode: luminance;
-  pointer-events: none;
-  position: fixed;
-  z-index: -1;
+/* THE HILLS. Fixed, inert and never animated, so scrolling repaints nothing. The colour runs down the page from the far hill
+   to the near one (the palette's own `--hill-*`), and the mask cuts the hills and their torn edges out of it. A browser that
+   cannot read a mask by its lightness would paint a flat band, so it gets no hills. */
+@supports (mask-mode: luminance) {
+  :root[data-style='paint']::after {
+    background: linear-gradient(180deg, var(--hill-far) 18%, var(--hill-mid) 55%, var(--hill-near) 100%);
+    content: '';
+    height: clamp(120px, 24vh, 300px);
+    inset: auto 0 0;
+    mask: url('./hills.webp') 50% 100% / max(100%, 1100px) 100% no-repeat;
+    mask-mode: luminance;
+    pointer-events: none;
+    position: fixed;
+    z-index: -1;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   :root[data-style='paint']::after {
@@ -51,8 +48,8 @@
   }
 }
 
-/* The storybook face is for headings a person reads at a glance: a page's title. The 10 to 12px group labels go back to the
-   body face, where a hand-drawn serif turns rough. */
+/* The storybook face is for headings. The 10 to 12px group labels go back to the body face, where a hand-drawn serif turns
+   rough; a page's title takes it even where its component names no display face. */
 [data-style='paint'] h1:where(:not([data-swatch]:not([data-style='paint']) *)) {
   font-family: var(--font-display);
   font-weight: var(--weight-display);
