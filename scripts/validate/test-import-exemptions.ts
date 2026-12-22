@@ -229,8 +229,6 @@ const ROWS: readonly Row[] = [
     edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
     [
       'tests/unit/golden/host-import.golden.test.ts',
-      'tests/unit/golden/setup-import.golden.test.ts',
-      'tests/unit/golden/consumers.golden.test.ts',
       'tests/unit/lib/import-kit-threading.test.ts',
       'tests/unit/daemon/host-harness-scan.test.ts',
       'tests/unit/daemon/host-harness-scan-projects.test.ts',
@@ -254,8 +252,8 @@ const ROWS: readonly Row[] = [
     ['@ferretry/plugin-claude-code', '@ferretry/plugin-codex'].includes(toPkg.name) &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/runtimes-kit/index.ts'),
 
-  // EIGHTH EXEMPTION: E-276 PR 12 moved three Codex-only modules into the Codex plugin, and the two frozen Runtimes goldens
-  // that exercise them still do. Only these two named golden tests may import only these named modules, by path; no glob.
+  // EIGHTH EXEMPTION: E-276 PR 12 moved Codex-only modules into the Codex plugin, and one frozen Runtimes golden
+  // still exercises two of them. Only that named golden test may import only these named modules, by path; no glob.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
@@ -267,7 +265,6 @@ const ROWS: readonly Row[] = [
           'daemon/lib/runtimes-kit/codex-runtime.ts',
           'daemon/lib/runtimes-kit/runtime-end-supervision.ts',
         ],
-        'tests/unit/golden/mcp.golden.test.ts': ['daemon/lib/runtimes-kit/model-catalog.ts'],
       } as Readonly<Record<string, readonly string[]>>
     )[inside(edge)]?.some(module => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, module)) ===
       true,
