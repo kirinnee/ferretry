@@ -347,6 +347,9 @@ describe('a file being edited follows the file', () => {
   const startEditing = async (scope: ReturnType<typeof scopeOf>) => {
     const mounted = await open(<Surface scope={scope} />);
     await press(mounted.container, '[data-fs-edit]', '.cm-content');
+    // happy-dom fires `selectionchange` INSIDE the call that sets a selection (a browser fires it later). A focused CodeMirror would
+    // handle it while it is still updating, throw, and the error would land on whichever test runs next. An editor without focus ignores it.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     return mounted;
   };
   const type = async (container: HTMLElement, changes: { from: number; to?: number; insert: string }) => {
