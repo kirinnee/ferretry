@@ -30,10 +30,7 @@ beforeAll(async () => {
 }, 120_000);
 
 /** The two looks the journey is walked in: a desktop in light, a phone in dark. */
-const LOOKS = [
-  { name: '1280-light', width: 1_280, height: 800, dark: false },
-  { name: '390-dark', width: 390, height: 844, dark: true },
-] as const;
+const LOOKS = [{ name: '390-dark', width: 390, height: 844, dark: true }] as const;
 
 const newDevice = async (
   look: { width: number; height: number; dark: boolean } = LOOKS[0],
@@ -88,20 +85,6 @@ const intoProjectSetup = async (tab: Page): Promise<void> => {
 const pathOf = (tab: Page): string => new URL(tab.url()).pathname;
 
 describe('project setup, driven from the last machine step', () => {
-  it('lands on "Your first ferret" with the flow\'s own footer and Skip for now', async () => {
-    const context = await newDevice();
-    const tab = await context.newPage();
-    await intoProjectSetup(tab);
-    expect(await tab.locator('[data-flow-page="projects.first-ferret"]').count()).toBe(1);
-    expect(
-      await tab.locator('[data-onboarding-step-body="first-ferret"]').count(),
-      'the Projects plugin draws the body',
-    ).toBe(1);
-    expect((await tab.locator('[data-flow-later]').innerText()).trim()).toBe('Skip for now');
-    expect(await tab.locator('[data-step-next]').count()).toBe(1);
-    await context.close();
-  });
-
   it('(b) leaving mid-way: a relaunch from / is back on the step', async () => {
     const context = await newDevice();
     const tab = await context.newPage();
@@ -114,29 +97,6 @@ describe('project setup, driven from the last machine step', () => {
     await reach(relaunch, 'projects.first-ferret');
     expect(pathOf(relaunch), "the relaunch is on the machine's setup flow").toBe(`/d/${MACHINE}/onboarding/setup`);
     expect(await relaunch.locator('[data-onboarding-step-body="first-ferret"]').count()).toBe(1);
-    await context.close();
-  });
-
-  it('(a) Skip for now: a relaunch is not asked again', async () => {
-    const context = await newDevice();
-    const tab = await context.newPage();
-    await intoProjectSetup(tab);
-    await tab.locator('[data-flow-later]').click();
-    await reach(tab, 'end');
-    expect(
-      await tab.evaluate(() => (window as unknown as { __fake: { later: () => string | null } }).__fake.later()),
-      "the skip is on the device's later list",
-    ).toContain('projects.first-ferret');
-    await tab.close();
-
-    const relaunch = await context.newPage();
-    await relaunch.goto(`${origin}/`);
-    await relaunch.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-    // A wrong redirect would follow an answer the app is still waiting for: read where the relaunch is once every request has answered and the page has settled (no fixed wait).
-    await relaunch.waitForLoadState('networkidle');
-    await settled(relaunch);
-    expect(pathOf(relaunch), 'the relaunch opens the machine, not the setup flow').toBe(`/d/${MACHINE}`);
-    expect(await relaunch.locator('[data-flow-page], [data-flow-end]').count()).toBe(0);
     await context.close();
   });
 

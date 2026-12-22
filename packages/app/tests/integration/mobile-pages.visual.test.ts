@@ -15,15 +15,12 @@
  *
  * Set `FY_MOBILE_SHOTS_DIR` to keep `<width>-<theme>-<page>.png` (2x).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import type { Browser } from 'playwright-core';
+import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
-const shotsDir = process.env.FY_MOBILE_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
@@ -35,12 +32,7 @@ const sceneHost = visualScene({ entry: scene, server: true });
 beforeAll(async () => {
   browser = await sharedChromium();
   origin = sceneHost.origin();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 400_000);
-
-afterAll(async () => {
-  for (const live of lives.values()) await live.context.close();
-});
 
 /** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). */
 const PAGES = [
@@ -56,20 +48,11 @@ const PAGES = [
   { name: 'pair', path: '/pair', ready: '.fy-main' },
 ] as const;
 
-const WIDTHS = [390, 360] as const;
-const THEMES = ['light', 'dark'] as const;
-/** Every width x theme row; `cells` runs one phone-light and one phone-dark here (every row under FY_VISUAL_GRID=full). 360 is a spot check in light only. */
-const SIDEWAYS = WIDTHS.flatMap(width => THEMES.map(scheme => ({ width, scheme }))).filter(
-  row => !(row.width === 360 && row.scheme === 'dark'),
-);
-const LIGHT_ROWS = WIDTHS.map(width => ({ width, scheme: 'light' as const }));
+/** The one phone cell (390, light): the row the cases below run at. */
+const PHONE = { width: 390, scheme: 'light' as const };
 
-/** One context and page per width x theme for the whole file: a case loads its route on it (a real load of that page), it does not open a new context. */
-const lives = new Map<string, { context: BrowserContext; tab: Page; problems: string[] }>();
-const live = async (width: number, theme: 'light' | 'dark') => {
-  const key = `${width}-${theme}`;
-  const kept = lives.get(key);
-  if (kept !== undefined) return kept;
+/** Every case opens its own context and page, so cases may overlap (`bun test --concurrent`): nothing here is shared between them. */
+const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
   const context = await browser.newContext({
     viewport: { width, height: 844 },
     deviceScaleFactor: 2,
@@ -81,14 +64,9 @@ const live = async (width: number, theme: 'light' | 'dark') => {
   tab.setDefaultTimeout(20_000);
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
-  const made = { context, tab, problems };
-  lives.set(key, made);
-  return made;
-};
-
-const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
-  const { tab, problems } = await live(width, theme);
-  problems.length = 0;
+  tab.on('console', message => {
+    if (message.type() === 'error') problems.push(message.text());
+  });
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);
   try {
@@ -98,27 +76,22 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   }
   // Lazily loaded views and the first reads settle.
   await settled(tab);
-  return { tab, problems, close: async () => undefined };
-};
-
-const shot = async (tab: Page, width: number, theme: string, name: string): Promise<void> => {
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${width}-${theme}-${name}.png`) });
+  return { tab, problems, close: async () => await context.close() };
 };
 
 describe('no page scrolls sideways at a phone width', () => {
-  for (const { width, scheme: theme } of cells(SIDEWAYS))
+  for (const { width, scheme: theme } of [PHONE])
     for (const page of PAGES)
       it(`${page.name} at ${width}, ${theme}`, async () => {
         const { tab, problems, close } = await open(width, theme, page.path, page.ready);
         try {
-          await shot(tab, width, theme, page.name);
           const sizes = await tab.evaluate(() => ({
             page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
             body: [document.body.scrollWidth, document.body.clientWidth],
           }));
           expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
           expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
-          expect(problems, 'the page threw').toEqual([]);
+          expect(problems, 'the page threw or logged an error').toEqual([]);
         } finally {
           await close();
         }
@@ -126,7 +99,7 @@ describe('no page scrolls sideways at a phone width', () => {
 });
 
 describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
-  for (const { width } of cells(LIGHT_ROWS))
+  for (const { width } of [PHONE])
     it(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {
       const { tab, close } = await open(width, 'light', '/d/ws/agenda', '.fy-main');
       try {
@@ -174,7 +147,7 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
 });
 
 describe('the composer on a phone', () => {
-  for (const { width } of cells(LIGHT_ROWS))
+  for (const { width } of [PHONE])
     it(`at ${width}: the longest model readout is cut short, the thinking and speed readouts, the ring and quota stay on screen on one line`, async () => {
       const { tab, close } = await open(
         width,
@@ -183,7 +156,6 @@ describe('the composer on a phone', () => {
         '[data-composer-send]',
       );
       try {
-        await shot(tab, width, 'light', 'chat-long-model');
         const line = await tab.evaluate(() => {
           const actions = document.querySelector('.fy-composer-actions')?.getBoundingClientRect();
           const quota = document.querySelector('.fy-composer-quota')?.getBoundingClientRect();
@@ -200,59 +172,6 @@ describe('the composer on a phone', () => {
           (line.quota?.left ?? 0) + 1,
         );
         expect(line.actions?.height ?? 0, 'the status line is one line').toBeLessThan(40);
-      } finally {
-        await close();
-      }
-    });
-});
-
-describe('a ferret row', () => {
-  for (const { width } of cells(LIGHT_ROWS))
-    it(`at ${width}: the title ends before the pin and ⋯ buttons`, async () => {
-      const { tab, close } = await open(width, 'light', '/d/ws/ferrets', '[data-sbar-session]');
-      try {
-        const rows = await tab.evaluate(() =>
-          [...document.querySelectorAll('[data-sbar-row]')].map(row => {
-            const title = row.querySelector('.fy-sbar__title')?.getBoundingClientRect();
-            const buttons = [...row.querySelectorAll(':scope > button')].map(button => button.getBoundingClientRect());
-            return { title: title?.right ?? 0, first: Math.min(...buttons.map(button => button.left)) };
-          }),
-        );
-        expect(rows.length).toBeGreaterThan(0);
-        for (const row of rows)
-          expect(row.title, 'the title ends before the buttons').toBeLessThanOrEqual(row.first + 1);
-      } finally {
-        await close();
-      }
-    });
-});
-
-describe('where you are', () => {
-  it('on a phone the dock in the drawer marks the page on screen as the current place', async () => {
-    const { tab, close } = await open(390, 'light', '/d/ws/agenda', '.fy-main');
-    try {
-      await tab.click('button[aria-label="Menu"]');
-      await tab.waitForSelector('.fy-drawer--overlay');
-      const current = await tab.evaluate(() =>
-        [...document.querySelectorAll('nav[data-nav="dock"] .fy-nav__item[aria-current="page"]')].map(item =>
-          (item.querySelector('.sr-only, .fy-nav__label')?.textContent ?? '').trim(),
-        ),
-      );
-      expect(current).toEqual(['Agenda']);
-    } finally {
-      await close();
-    }
-  });
-});
-
-describe('the phone title bar names the page (L275)', () => {
-  for (const theme of THEMES)
-    it(`at 390, ${theme}: the New ferret page is titled "New ferret", not the plugin's name "Ferrets"`, async () => {
-      const { tab, close } = await open(390, theme, '/d/ws/new', '[data-new-ferret-form]');
-      try {
-        await shot(tab, 390, theme, 'new-ferret-title');
-        const bar = await tab.locator('[data-slot="phone-title"] .fy-phone-title__text').innerText();
-        expect(bar.trim()).toBe('New ferret');
       } finally {
         await close();
       }

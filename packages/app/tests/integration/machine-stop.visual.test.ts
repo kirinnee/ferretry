@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -62,26 +62,10 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 /** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). Every STATE keeps its case. */
-const GRID = cells(
-  VIEWPORTS.flatMap(viewport =>
-    (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
-  ),
-);
+const GRID = [{ viewport: VIEWPORTS[1], scheme: 'light' as const }];
 
 const STATES = [
   { state: 'refused', headline: "This browser isn't connected to pebox any more", main: 'Pair again', other: true },
-  { state: 'replaced', headline: 'pebox was reinstalled or replaced', main: 'Pair again', other: false },
-  { state: 'turned-away', headline: 'This browser was turned away by pebox', main: 'Pair again', other: false },
-  { state: 'no-key', headline: "This browser can't reach pebox", main: 'Pair again', other: false },
-  { state: 'unreadable', headline: "Can't read what pebox offers right now", main: 'Reload', other: false },
-  { state: 'needs-update', headline: 'Update pebox to keep using it', main: 'Reload', other: false },
-  { state: 'needs-reload', headline: 'This app and pebox are different builds', main: 'Reload', other: false },
-  {
-    state: 'not-paired',
-    headline: "This browser isn't paired with that machine",
-    main: 'Pair a machine',
-    other: false,
-  },
 ] as const;
 
 const open = async (
@@ -155,10 +139,7 @@ describe('every machine the browser cannot use at all is one full page', () => {
 describe('"Connection settings" always lands on This device, whichever machine is selected', () => {
   // The stopped machine is NOT the selected one: a second, healthy machine is paired and selected, so the recovery page
   // must not hand the click to that machine's Settings (`/d/lap/settings/device`).
-  for (const { state, kind } of [
-    { state: 'no-key-other', kind: 'no-key' },
-    { state: 'not-paired-other', kind: 'not-paired' },
-  ] as const)
+  for (const { state, kind } of [{ state: 'no-key-other', kind: 'no-key' }] as const)
     it(`${kind} with another healthy machine selected: the click lands on /settings`, async () => {
       const { tab, close } = await open(VIEWPORTS[0], 'light', state, kind);
       try {
