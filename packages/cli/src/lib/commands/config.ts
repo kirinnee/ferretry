@@ -111,19 +111,38 @@ function renderPending(pending: Waiting, bin: string, withEtag = false): string 
   ].join('\n');
 }
 
-/** What `config confirm <file>` shows BEFORE it asks: the file, every sentence, the key paths when known, and the etag it will confirm. */
-function renderToConfirm(pending: Waiting): string {
+/** More than this many sentences: the count is said before the list and again in the question, so nothing scrolls away unseen. */
+const MANY = 5;
+
+/**
+ * What `config confirm <file>` shows BEFORE it asks. The sentences name only what LOOSENS; the file goes into effect whole, so
+ * the text says so and where to read all of it. A REMOVED file is said as that: everything in it goes back to its defaults.
+ */
+function renderToConfirm(pending: Waiting, removed: boolean, bin: string): string {
+  const file = terminalLine(pending.path);
   const keys = (pending.keys ?? []).map(terminalLine);
+  const many = pending.changes.length > MANY;
   return [
-    `${terminalLine(pending.path)} has a change waiting for you. This is all of it:`,
+    removed
+      ? `${file} was REMOVED. Confirming that puts everything in it back to its defaults. That loosens this:`
+      : `${file} has a change waiting for you. It loosens this:`,
+    ...(many ? [`ALL ${String(pending.changes.length)} of these:`] : []),
     ...pending.changes.map(change => `  - ${terminalLine(change)}`),
     ...(keys.length === 0
       ? []
       : [`  keys: ${keys.join(', ')}${pending.keysMore === undefined ? '' : ` and ${String(pending.keysMore)} more`}`]),
-    'ALL of this goes into effect.',
+    ...(removed
+      ? []
+      : [
+          `ALL of the file goes into effect, also changes that are not listed here. Read it: ${bin} config show ${file}`,
+        ]),
     `etag: ${terminalLine(pending.etag)}`,
   ].join('\n');
 }
+
+/** What was shown, as one comparable value: the etag, every sentence and every key path, in order. */
+const shownOf = (pending: Waiting): string =>
+  JSON.stringify([pending.etag, pending.changes, pending.keys ?? null, pending.keysMore ?? null]);
 
 /** The whole report: every issue, every held edit, and one summary line. */
 function renderConfigReport(
@@ -324,14 +343,19 @@ export const configWriteVerb: ShellVerb = async ctx => {
 
 /**
  * `fy config confirm [file]`: with no file, list what waits (each with its FULL etag and the way on); with one, SHOW what waits
- * (every sentence, "ALL of this goes into effect.", the etag) and only then ask, No being the default. A yes confirms exactly the
- * etag that was SHOWN, so a change that arrived while the person read is never confirmed with it (docs/config-files.md: "by the
- * etag that was reviewed"). With no terminal it refuses, unless `--etag <full etag>` equals the etag waiting now (never a prefix).
+ * and only then ask, No being the default. A yes confirms exactly what was SHOWN: the etag, and (a held REMOVAL has the same etag,
+ * "absent", whatever it removes) the sentences and key paths read AGAIN after the answer must be the ones shown, or nothing is
+ * confirmed. A race between that second read and the POST remains (a real etag for removals is a daemon change). With no terminal it
+ * refuses, unless `--etag <full etag>` equals the etag waiting now (never a prefix; never for a removal).
  */
 export const configConfirmVerb: ShellVerb = async ctx => {
   const { pending } = await readStatus(ctx);
   const bin = binary(ctx);
   const file = ctx.invocation.args[0];
+  if (ctx.invocation.args.length > 1) {
+    ctx.world.io.err(`${bin} config confirm takes one file; nothing was confirmed\n`);
+    return EXIT.failure;
+  }
   if (file === undefined) {
     ctx.world.io.out(
       `${pending.length === 0 ? 'Nothing is waiting for your confirmation.' : pending.map(item => renderPending(item, bin, true)).join('\n')}\n`,
@@ -343,10 +367,18 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     ctx.world.io.err(`${terminalLine(file)} has no change waiting for your confirmation\n`);
     return EXIT.failure;
   }
+  // A held removal: the file is not there (the daemon's own answer, not a magic etag).
+  const removed = !(await readFile(ctx, held.path)).exists;
   const again = `run ${bin} config confirm ${terminalLine(held.path)} and read it again`;
-  ctx.world.io.out(`${renderToConfirm(held)}\n`);
+  ctx.world.io.out(`${renderToConfirm(held, removed, bin)}\n`);
   const given = text(ctx, 'etag');
   if (given !== undefined) {
+    if (removed) {
+      ctx.world.io.err(
+        'A removal has no etag of its own: confirm it at a terminal or in Settings › Files; nothing was confirmed\n',
+      );
+      return EXIT.failure;
+    }
     // Exactly the etag waiting now: never a shortened one, never one that moved on.
     if (given !== held.etag) {
       ctx.world.io.err(`--etag is not the etag waiting now, so nothing was confirmed; ${again}\n`);
@@ -354,15 +386,27 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     }
   } else if (ctx.world.io.ask === undefined) {
     ctx.world.io.err(
-      `Nothing was confirmed: there is no terminal to ask on. After reading the above, confirm exactly this with \`${bin} config confirm ${terminalLine(held.path)} --etag ${terminalLine(held.etag)}\`\n`,
+      removed
+        ? `Nothing was confirmed: there is no terminal to ask on, and a removal has no etag of its own. Confirm it at a terminal or in Settings › Files\n`
+        : `Nothing was confirmed: there is no terminal to ask on. After reading the above, confirm exactly this with \`${bin} config confirm ${terminalLine(held.path)} --etag ${terminalLine(held.etag)}\`\n`,
     );
     return EXIT.failure;
   } else {
-    const answer = await ctx.world.io.ask('Put ALL of this into effect? [y/N]').catch(() => '');
+    const many = held.changes.length > MANY ? ` (ALL ${String(held.changes.length)} loosenings above)` : '';
+    const question = removed
+      ? `Go back to the defaults${many}? [y/N]`
+      : `Put ALL of the file into effect${many}? [y/N]`;
+    const answer = await ctx.world.io.ask(question).catch(() => '');
     if (!/^\s*(y|yes)\s*$/iu.test(answer)) {
       ctx.world.io.err(`Nothing was confirmed: ${terminalLine(held.path)} still waits for your confirmation.\n`);
       return EXIT.failure;
     }
+  }
+  // Read it AGAIN: the same etag, the same sentences and the same key paths, or nothing is confirmed.
+  const now = (await readStatus(ctx)).pending.find(item => item.path === held.path);
+  if (now === undefined || shownOf(now) !== shownOf(held)) {
+    ctx.world.io.err(`${terminalLine(held.path)} changed after it was shown, so nothing was confirmed; ${again}\n`);
+    return EXIT.failure;
   }
   const result = ConfirmSchema.parse(
     await ctx.client(KERNEL).call('POST /v1/config/confirm', { body: { path: held.path, etag: held.etag } }),

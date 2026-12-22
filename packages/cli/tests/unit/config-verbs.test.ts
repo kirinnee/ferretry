@@ -416,6 +416,7 @@ describe('fy config confirm (V-0191)', () => {
       transport,
     } = world({
       'GET /v1/config/status': STATUS(HELD),
+      'GET /v1/config/file': FILE(),
       'POST /v1/config/confirm': { status: 200, body: { path: 'warden.yaml', confirmed: true } },
     });
     // No terminal in this fake world: the etag that was read is given, as a script would (docs/config-files.md).
@@ -431,6 +432,7 @@ describe('fy config confirm (V-0191)', () => {
     should(nothing.io.stderr()).containEql('warden.yaml has no change waiting for your confirmation');
     const moved = world({
       'GET /v1/config/status': STATUS(HELD),
+      'GET /v1/config/file': FILE(),
       'POST /v1/config/confirm': { status: 200, body: { path: 'warden.yaml', confirmed: false } },
     });
     should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', 'e1'], moved.world)).equal(1);
