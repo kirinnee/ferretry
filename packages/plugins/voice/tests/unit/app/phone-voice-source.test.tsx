@@ -36,7 +36,7 @@ const fakeSpeaker = (supported = true) => {
   return { speaker, spoken, unlocks: () => unlocks, finish: (event: SpeakerEvent) => finish?.(event) };
 };
 
-const source = (provider: ReplyProvider = 'kokoro') => {
+const source = (provider: ReplyProvider = 'kokoro', took = true) => {
   const saved: unknown[] = [];
   const state: ReplyVoiceSourceState = {
     choice: { ...DEFAULT_REPLY_VOICE_CHOICE, provider },
@@ -45,7 +45,10 @@ const source = (provider: ReplyProvider = 'kokoro') => {
     busy: null,
     error: null,
     pending: null,
-    save: async patch => void saved.push(patch),
+    save: async patch => {
+      saved.push(patch);
+      return took;
+    },
     loadVoices: async () => undefined,
   };
   return { state, saved };
@@ -149,9 +152,54 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
     await interact(() => radio('ElevenLabs').click());
     expect(store.get().replyOnPhone).toBe(true);
     await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    await interact(() => Promise.resolve());
     expect(saved).toEqual([{ provider: 'elevenlabs' }]);
     expect(store.get().replyOnPhone).toBe(false);
     expect(q('[data-voice-eleven-ask]')).toBeNull();
+  });
+
+  test('the question takes the focus when it opens, on "Not now", which reads the cost out as its description', async () => {
+    const { state } = source('kokoro');
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    await interact(() => radio('ElevenLabs').click());
+    const no = q('[data-voice-eleven-no]');
+    expect(document.activeElement).toBe(no);
+    const described = document.getElementById(no?.getAttribute('aria-describedby') ?? 'none');
+    expect(described?.textContent).toBe(COST);
+  });
+
+  test('the focus goes back to the source group when the question closes, whether the answer is no or yes (the choices are disabled while saving)', async () => {
+    const { state } = source('kokoro');
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-no]') as HTMLButtonElement).click());
+    expect(document.activeElement).toBe(q('[data-voice-reply-source-group]'));
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    expect(document.activeElement).toBe(q('[data-voice-reply-source-group]'));
+  });
+
+  test('a yes while the machine is already on ElevenLabs writes nothing: only this device leaves its own voice', async () => {
+    const { state, saved } = source('elevenlabs');
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    expect(saved).toEqual([]);
+    expect(store.get().replyOnPhone).toBe(false);
+  });
+
+  test('a save the machine refuses keeps the phone voice the person had', async () => {
+    const { state, saved } = source('kokoro', false);
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    await interact(() => Promise.resolve());
+    expect(saved).toEqual([{ provider: 'elevenlabs' }]);
+    expect(store.get().replyOnPhone).toBe(true);
   });
 
   test('the text behind the (i) reads as sentences: a space between the phone voice line and the ElevenLabs sentence', async () => {

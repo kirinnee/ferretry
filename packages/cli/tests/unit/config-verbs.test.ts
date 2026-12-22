@@ -409,6 +409,19 @@ describe('fy config confirm (V-0191)', () => {
     should(none.io.stdout()).equal('Nothing is waiting for your confirmation.\n');
   });
 
+  it('should end a held ElevenLabs change in ONE full stop, not two, before "It is in effect now."', async () => {
+    // The voice plugin's own entry for turning ElevenLabs on (its cost sentence without the final stop), as the daemon holds it.
+    const sentence =
+      'turning on ElevenLabs to read a ferret’s spoken lines aloud. ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat';
+    const { world: w, io } = world({
+      'GET /v1/config/status': STATUS({ pending: [{ path: 'voice.yaml', etag: 'e1', changes: [sentence] }] }),
+      'POST /v1/config/confirm': { status: 200, body: { path: 'voice.yaml', confirmed: true } },
+    });
+    should(await runFy(['config', 'confirm', 'voice.yaml'], w)).equal(0);
+    should(io.stdout()).equal(`Confirmed voice.yaml: ${sentence}. It is in effect now.\n`);
+    should(io.stdout()).not.containEql('..');
+  });
+
   it('V-0191 should confirm the edit by the etag that was reviewed', async () => {
     const {
       world: w,

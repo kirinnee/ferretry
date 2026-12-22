@@ -3,11 +3,10 @@ import { NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { VoiceGoogleChoiceSchema } from './engine.ts';
 import {
-  ELEVENLABS_COST_SENTENCE,
   ELEVENLABS_DEFAULT_DAILY_CHARS,
   ELEVENLABS_DEFAULT_MODEL,
   ELEVENLABS_MAX_DAILY_CHARS,
-  ELEVENLABS_TURNED_ON,
+  ELEVENLABS_HELD_CHANGE,
   ElevenLabsVoiceIdSchema,
   ReplyProviderSchema,
 } from './reply-elevenlabs.ts';
@@ -164,7 +163,7 @@ export function voiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig
 }
 
 /**
- * The reply voice's loosenings: a ferret's spoken lines newly sent to ElevenLabs, said in the one {@link ELEVENLABS_COST_SENTENCE} (they leave this machine and are billed
+ * The reply voice's loosenings: a ferret's spoken lines newly sent to ElevenLabs, said with the one cost sentence (they leave this machine and are billed
  * per character), a different model (priced differently), and a higher daily character cap. Moving back to Kokoro, picking
  * another voice and a lower cap never loosen.
  */
@@ -182,8 +181,7 @@ function replyVoiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig |
           `the most ElevenLabs may speak in a day rises to ${to.elevenlabs.dailyChars.toLocaleString('en-US')} characters`,
         ]
       : []),
-    // Last, because it ends in a full stop and the lists that show a held change join with "; ".
-    ...(moved ? [`${ELEVENLABS_TURNED_ON} ${ELEVENLABS_COST_SENTENCE}`] : []),
+    ...(moved ? [ELEVENLABS_HELD_CHANGE] : []),
   ];
 }
 

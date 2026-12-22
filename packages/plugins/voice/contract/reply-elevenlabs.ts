@@ -24,15 +24,22 @@ export const ELEVENLABS_DEFAULT_MODEL = 'eleven_flash_v2_5';
 export const ELEVENLABS_OUTPUT_FORMAT = 'pcm_16000';
 
 /**
- * What a person must be told BEFORE the first paid use of ElevenLabs, whichever way it is turned on (Settings, the
- * machine's files, a copied setup, a ferret's request). ONE owner: every surface that shows or asks about this cost
- * says exactly these words, so the cost is never worded two ways. It is shown before the first paid use, never after.
+ * What a person must be told BEFORE the first paid use of ElevenLabs, whichever way it is turned on. ONE owner for the
+ * words of the Settings question and of the held change (the Files panel, `fy config confirm`, a ferret's `config.write`
+ * answer). The speed-up list (`speedups/catalog.ts`) describes the same cost in its own words and is not held to these.
  */
 export const ELEVENLABS_COST_SENTENCE =
   'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.';
 
-/** What turning ElevenLabs on changes, said before its cost: what a person who confirms must read first. */
-export const ELEVENLABS_TURNED_ON = 'a ferret’s spoken lines now go to ElevenLabs to be read aloud.';
+/**
+ * What the change is, said before its cost, in words that are true while the change is held and after it took effect.
+ * The held change is this and the cost sentence without its final full stop ({@link ELEVENLABS_HELD_CHANGE}), like every
+ * other sentence `voiceLoosens` gives: the list's reader adds the stop.
+ */
+const ELEVENLABS_TURNED_ON = 'turning on ElevenLabs to read a ferret’s spoken lines aloud.';
+
+/** The one entry `voiceLoosens` gives for a move to ElevenLabs: what changes, then the cost, with no final full stop. */
+export const ELEVENLABS_HELD_CHANGE = `${ELEVENLABS_TURNED_ON} ${ELEVENLABS_COST_SENTENCE.replace(/\.$/u, '')}`;
 
 /** Characters of speech one machine-day may send to ElevenLabs. 20 000 is about 20 minutes (**guess**, ~$0.7). */
 export const ELEVENLABS_DEFAULT_DAILY_CHARS = 20_000;

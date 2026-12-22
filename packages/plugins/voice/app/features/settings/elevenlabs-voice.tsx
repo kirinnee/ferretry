@@ -16,7 +16,7 @@
  * WHAT LEAVES THE MACHINE is said in the row: the text of each spoken line, to ElevenLabs. Never your voice, never the chat.
  */
 import { AlertTriangle, ListMusic } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ELEVENLABS_COST_SENTENCE,
   ELEVENLABS_PATH,
@@ -63,7 +63,8 @@ export interface ReplyVoiceSourceState {
   readonly error: string | null;
   /** Said when a change is saved but the machine holds it for the owner to confirm. */
   readonly pending: string | null;
-  readonly save: (patch: ReplyVoicePatch) => Promise<void>;
+  /** Writes the change; true when the machine took it (applied or held), false when it was refused or failed. */
+  readonly save: (patch: ReplyVoicePatch) => Promise<boolean>;
   readonly loadVoices: () => Promise<void>;
 }
 
@@ -92,8 +93,8 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
   }, [client]);
 
   const save = useCallback(
-    async (patch: ReplyVoicePatch): Promise<void> => {
-      if (client === null) return;
+    async (patch: ReplyVoicePatch): Promise<boolean> => {
+      if (client === null) return false;
       setBusy('saving');
       setError(null);
       try {
@@ -101,7 +102,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
         const text = withReplyVoice(file.text, patch);
         if (text === null) {
           setError('voice.yaml has a problem; fix it in the Files panel first.');
-          return;
+          return false;
         }
         const written = await writeConfigFile(client, VOICE_FILE, text, file.etag);
         setChoice(readReplyVoice(text) ?? DEFAULT_REPLY_VOICE_CHOICE);
@@ -109,13 +110,15 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
           written.outcome === 'pending'
             ? {
                 kind: 'pending',
-                message: `Saved, but not in effect until you confirm it: ${(written.pending?.changes ?? []).join('; ').replace(/\.$/u, '')}.`,
+                message: `Saved, but not in effect until you confirm it: ${(written.pending?.changes ?? []).join('; ')}.`,
               }
             : { kind: 'applied' };
         setPending(saved.kind === 'pending' ? saved.message : null);
         setStatus(await client.request(ELEVENLABS_PATH, ElevenLabsStatusSchema, { quiet: true }));
+        return true;
       } catch (cause) {
         setError(changeRefusalSentence(cause));
+        return false;
       } finally {
         setBusy(null);
       }
@@ -230,9 +233,27 @@ export function ReplyVoiceSourceRow({
   };
   const accept = (): void => {
     setAsking(false);
-    device.update({ replyOnPhone: false });
-    void state.save({ provider: 'elevenlabs' });
+    // Already on ElevenLabs on the machine (only this device was on its own voice): nothing to write. Otherwise save FIRST and leave
+    // the phone's voice only once the machine took it, so a refused save keeps the person's choice.
+    if (choice.provider === 'elevenlabs') {
+      device.update({ replyOnPhone: false });
+      return;
+    }
+    void state.save({ provider: 'elevenlabs' }).then(took => {
+      if (took) device.update({ replyOnPhone: false });
+    });
   };
+  const askId = useId();
+  const noButton = useRef<HTMLButtonElement>(null);
+  const group = useRef<HTMLDivElement>(null);
+  const wasAsking = useRef(false);
+  // The question takes the focus when it opens (on "Not now", the safe answer, which reads the cost out as its description) and
+  // gives it back to the source group when it closes, on the group itself: the choices are disabled while a save runs.
+  useEffect(() => {
+    if (asking) noButton.current?.focus();
+    else if (wasAsking.current) group.current?.focus();
+    wasAsking.current = asking;
+  }, [asking]);
   const usage = status?.usage;
   // A move the machine is holding is not in effect, so the machine would still speak in Kokoro: there is nothing to hear yet.
   const ready = eleven && pending === null && status?.keySet === true && choice.voiceId !== undefined;
@@ -257,20 +278,24 @@ export function ReplyVoiceSourceRow({
       }
     >
       <div className="fy-vs-body">
-        <Segmented
-          label="Reply voice source"
-          value={source}
-          disabled={busy === 'saving'}
-          options={SOURCES.map(option => ({ id: option.id, label: option.label }))}
-          onChange={choose}
-        />
+        <div ref={group} tabIndex={-1} className="outline-none" data-voice-reply-source-group="">
+          <Segmented
+            label="Reply voice source"
+            value={source}
+            disabled={busy === 'saving'}
+            options={SOURCES.map(option => ({ id: option.id, label: option.label }))}
+            onChange={choose}
+          />
+        </div>
         {asking && (
           <section
             className="fy-vs-note flex flex-col gap-2 text-fg"
             aria-label="Use ElevenLabs?"
             data-voice-eleven-ask=""
           >
-            <p className="m-0">{ELEVENLABS_COST_SENTENCE}</p>
+            <p className="m-0" id={askId}>
+              {ELEVENLABS_COST_SENTENCE}
+            </p>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -284,6 +309,8 @@ export function ReplyVoiceSourceRow({
               <button
                 type="button"
                 className="kt-btn max-md:min-h-[44px]"
+                ref={noButton}
+                aria-describedby={askId}
                 onClick={() => setAsking(false)}
                 data-voice-eleven-no=""
               >

@@ -44,9 +44,9 @@ describe('the message after a held move to ElevenLabs', () => {
     const said = page.container.querySelector('[data-pending]')?.textContent ?? '';
     expect(said).toStartWith('Saved, but not in effect until you confirm it: ');
     expect(said).toContain(
-      'the most ElevenLabs may speak in a day rises to 50,000 characters; a ferret’s spoken lines now go to ElevenLabs to be read aloud. ',
+      'the most ElevenLabs may speak in a day rises to 50,000 characters; turning on ElevenLabs to read a ferret’s spoken lines aloud. ',
     );
-    expect(said).toEndWith(`${ELEVENLABS_COST_SENTENCE}`);
+    expect(said).toEndWith(ELEVENLABS_COST_SENTENCE);
     expect(said).not.toContain('.;');
     expect(said).not.toContain('..');
   });
