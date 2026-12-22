@@ -7,7 +7,6 @@
  */
 
 import { DonutChart, type DonutSlice } from '@ferretry/app/ui';
-import type { ReactNode } from 'react';
 import { foldRows, MetricSplit, type MetricSplitProps, splitReading } from './analytics-cost-rows.tsx';
 import { formatUsd, type AnalyticsModelShare } from './analytics-overview.ts';
 
@@ -16,11 +15,6 @@ export const NEUTRAL_TONE = 'var(--fg-soft)';
 
 /** The most parts a ring colours: the rest fold into "other N" (the theme has six chart colours, and they would repeat). */
 const MAX_PARTS = 6;
-
-/** The box a ring or a radar measures its own width in: beside its list when this wide, above it when narrow. */
-export function ChartBox({ children }: { readonly children: ReactNode }) {
-  return <div className="min-w-0 [container-type:inline-size]">{children}</div>;
-}
 
 export interface SplitDonutProps extends MetricSplitProps {
   /** What the ring's middle names, e.g. "Equivalent API cost". */
@@ -39,7 +33,8 @@ export function SplitDonut({ label, rows, format, unknownWord, limit, total }: S
   const slices: DonutSlice[] = shown.map((row, index) => {
     const { none, amount } = splitReading(row, format, unknownWord);
     return {
-      ...(none || index === foldedAt ? { tone: NEUTRAL_TONE } : {}),
+      ...(index === foldedAt ? { tone: NEUTRAL_TONE } : {}),
+      ...(none ? { unknown: true } : {}),
       key: `${String(index)}:${row.key}`,
       label: row.key,
       value: none ? 0 : row.value,
@@ -48,20 +43,18 @@ export function SplitDonut({ label, rows, format, unknownWord, limit, total }: S
     };
   });
   return (
-    <ChartBox>
-      <DonutChart
-        centre={{ value: known.reduce((sum, row) => sum + row.value, 0), label: total }}
-        format={value => `${left > 0 ? '≥ ' : ''}${format(value)}`}
-        hideTitle
-        note={
-          left === 0
-            ? undefined
-            : `${String(left)} of ${String(sessions)} session${sessions === 1 ? '' : 's'} ${unknownWord}, left out of the ring, so the total is at least this much. Shares are of the known part.`
-        }
-        slices={slices}
-        title={label}
-      />
-    </ChartBox>
+    <DonutChart
+      centre={{ value: known.reduce((sum, row) => sum + row.value, 0), label: total }}
+      format={value => `${left > 0 ? '≥ ' : ''}${format(value)}`}
+      hideTitle
+      note={
+        left === 0
+          ? undefined
+          : `${String(left)} of ${String(sessions)} session${sessions === 1 ? '' : 's'} ${unknownWord}, left out of the ring, so the total is at least this much. Shares are of the known part.`
+      }
+      slices={slices}
+      title={label}
+    />
   );
 }
 
@@ -106,24 +99,21 @@ export function CostDonut({
             value: 0,
             text: `${String(unpriced)} ${unpriced === 1 ? 'session' : 'sess.'}`,
             share: '—',
-            tone: NEUTRAL_TONE,
+            unknown: true,
           },
         ]
       : []),
   ];
   return (
-    <ChartBox>
-      <DonutChart
-        centre={{ value: shares.reduce((sum, share) => sum + share.costMicros, 0), label: 'Equivalent cost' }}
-        format={micros => `${unpriced > 0 ? '≥ ' : ''}${formatUsd(micros)}`}
-        hideTitle
-        note={
-          unpriced > 0 ? 'Unpriced sessions are left out of the ring, so the total is at least this much.' : undefined
-        }
-        slices={slices}
-        title={label}
-      />
-    </ChartBox>
+    <DonutChart
+      centre={{ value: shares.reduce((sum, share) => sum + share.costMicros, 0), label: 'Equivalent cost' }}
+      format={micros => `${unpriced > 0 ? '≥ ' : ''}${formatUsd(micros)}`}
+      note={
+        unpriced > 0 ? 'Unpriced sessions are left out of the ring, so the total is at least this much.' : undefined
+      }
+      slices={slices}
+      title={label}
+    />
   );
 }
 
@@ -141,21 +131,18 @@ export function TokensDonut({ parts }: { readonly parts: readonly TokenPart[] })
   const missing = parts.length - recorded.length;
   const count = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
   return (
-    <ChartBox>
-      <DonutChart
-        centre={{ value: recorded.reduce((sum, part) => sum + (part.value ?? 0), 0), label: 'Tokens' }}
-        format={value => `${missing > 0 ? '≥ ' : ''}${count.format(value)}`}
-        hideTitle
-        note={missing > 0 ? 'A kind this session did not record is left out of the ring.' : undefined}
-        slices={parts.map(part => ({
-          key: part.key,
-          label: part.label,
-          value: part.value ?? 0,
-          text: part.value === null ? 'not recorded' : count.format(part.value),
-          ...(part.value === null ? { share: '—', tone: NEUTRAL_TONE } : {}),
-        }))}
-        title="Tokens by kind"
-      />
-    </ChartBox>
+    <DonutChart
+      centre={{ value: recorded.reduce((sum, part) => sum + (part.value ?? 0), 0), label: 'Tokens' }}
+      format={value => `${missing > 0 ? '≥ ' : ''}${count.format(value)}`}
+      note={missing > 0 ? 'A kind this session did not record is left out of the ring.' : undefined}
+      slices={parts.map(part => ({
+        key: part.key,
+        label: part.label,
+        value: part.value ?? 0,
+        text: part.value === null ? 'not recorded' : count.format(part.value),
+        ...(part.value === null ? { share: '—', unknown: true } : {}),
+      }))}
+      title="Tokens by kind"
+    />
   );
 }

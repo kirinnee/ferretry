@@ -12,7 +12,7 @@ import {
   type MetricChartPoint,
   useDataView,
 } from '@ferretry/app/ui';
-import { ChartBox, NEUTRAL_TONE } from './analytics-cool.tsx';
+import { NEUTRAL_TONE } from './analytics-cool.tsx';
 import { isTrend, trendChartModel } from './analytics-trend-points.ts';
 import { durationAxisTicks, formatAxisDuration } from './analytics-overview.ts';
 import {
@@ -118,28 +118,25 @@ function QueryDonut({
       label: part.label,
       value: figure ?? 0,
       text: formatMetricMeasure(metric, part.measure),
-      ...(figure === null ? { share: '—' } : {}),
-      ...(figure === null || part.other === true ? { tone: NEUTRAL_TONE } : {}),
+      ...(figure === null ? { share: '—', unknown: true } : {}),
+      ...(part.other === true ? { tone: NEUTRAL_TONE } : {}),
     };
   });
   return (
-    <ChartBox>
-      <DonutChart
-        centre={{
-          value: drawn.reduce((sum, part) => sum + (figureOf(part.measure) ?? 0), 0),
-          label: ANALYTICS_METRIC_LABELS[metric],
-        }}
-        format={value => `${partial ? '≥ ' : ''}${formatMetricMeasure(metric, { value, known: 1, total: 1 })}`}
-        hideTitle
-        note={
-          partial
-            ? 'Some sessions are unknown, so a group is at least what is shown; a group with no figure is listed and left out of the ring.'
-            : undefined
-        }
-        slices={slices}
-        title={ANALYTICS_METRIC_LABELS[metric]}
-      />
-    </ChartBox>
+    <DonutChart
+      centre={{
+        value: drawn.reduce((sum, part) => sum + (figureOf(part.measure) ?? 0), 0),
+        label: ANALYTICS_METRIC_LABELS[metric],
+      }}
+      format={value => `${partial ? '≥ ' : ''}${formatMetricMeasure(metric, { value, known: 1, total: 1 })}`}
+      note={
+        partial
+          ? 'Some sessions are unknown, so a group is at least what is shown; a group with no figure is listed and left out of the ring.'
+          : undefined
+      }
+      slices={slices}
+      title={ANALYTICS_METRIC_LABELS[metric]}
+    />
   );
 }
 

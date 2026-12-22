@@ -59,6 +59,8 @@ describe('usage#0 Insights splits, Cool', () => {
       const astra = donut.container.querySelector('[data-donut-row$="astra"]') as HTMLElement;
       expect(astra.textContent).toContain('unpriced');
       expect(astra.textContent).not.toContain('0%');
+      // Not in the ring, so its dot is hollow, not a chart colour.
+      expect((astra.querySelector('span') as HTMLElement).style.background).toBe('');
       // Two sessions are unknown, so the middle and the note say "at least".
       expect(donut.container.querySelector('[data-donut-centre]')?.textContent).toContain('≥ $510.80');
       expect(donut.container.textContent).toContain('2 of 6 sessions unpriced');

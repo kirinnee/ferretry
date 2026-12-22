@@ -132,7 +132,7 @@ export function SideBySide({ rows }: { readonly rows: readonly OverviewRow[] }) 
   return (
     <section
       aria-labelledby="analytics-side-by-side"
-      className="kt-panel grid min-w-0 content-start gap-sm px-md py-md [container-type:inline-size]"
+      className="kt-panel grid min-w-0 content-start gap-sm px-md py-md"
       data-analytics-side-by-side=""
     >
       <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
@@ -159,7 +159,7 @@ export function SideBySide({ rows }: { readonly rows: readonly OverviewRow[] }) 
       <p className="m-0 text-meta text-muted">Pick up to {MAX_PICKED} to compare:</p>
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings borders and padding the chip row does not want */}
       <div
-        className="flex max-h-32 flex-wrap gap-sm overflow-y-auto"
+        className="flex max-h-[7.25rem] flex-wrap gap-sm overflow-y-auto [@media(pointer:coarse)]:max-h-[9.25rem]"
         role="group"
         aria-label={`${SPLIT_WORDS[active]}s to compare`}
       >

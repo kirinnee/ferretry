@@ -15,6 +15,8 @@ export interface DonutSlice {
   readonly text: string;
   /** The share as the page already states it elsewhere; computed from the values when left out. */
   readonly share?: string;
+  /** No known figure: listed in words and not in the ring, so its mark is a hollow neutral dot, not a colour. */
+  readonly unknown?: boolean;
   /** A CSS colour; defaults to the theme's chart colour for its place. */
   readonly tone?: string;
 }
@@ -29,6 +31,10 @@ export interface DonutChartProps {
   /** For a page whose section heading already names the figure: the name stays for a screen reader only. */
   readonly hideTitle?: boolean;
 }
+
+/** The middle's text step: a long figure ("≥ $12,345.67") takes a smaller step so it stays inside the ring. */
+const middleSize = (text: string): string =>
+  text.length > 11 ? 'text-2xs' : text.length > 8 ? 'text-meta' : 'text-cell';
 
 const RADIUS = 40;
 const RING = 2 * Math.PI * RADIUS;
@@ -49,9 +55,10 @@ export function DonutChart({ title, slices, format, centre, note, hideTitle }: D
   const share = (slice: DonutSlice): string =>
     slice.share ?? shareText(total > 0 && slice.value > 0 ? (slice.value / total) * 100 : 0);
   const focused = slices.find(slice => slice.key === lit);
+  const middle = focused === undefined ? format(centre.value) : focused.text;
   let offset = 0;
   return (
-    <figure className="m-0 grid min-w-0 max-w-[620px] gap-sm" data-donut="">
+    <figure className="m-0 grid min-w-0 max-w-[620px] gap-sm [container-type:inline-size]" data-donut="">
       <figcaption className={hideTitle === true ? 'sr-only' : 'text-cell font-semibold text-fg'}>{title}</figcaption>
       <div className="grid justify-items-center gap-md [@container(min-width:480px)]:grid-cols-[auto_minmax(0,1fr)] [@container(min-width:480px)]:items-center [@container(min-width:480px)]:justify-items-stretch">
         {total > 0 && (
@@ -88,9 +95,7 @@ export function DonutChart({ title, slices, format, centre, note, hideTitle }: D
               className="pointer-events-none absolute inset-0 grid place-content-center px-[22%] text-center"
               data-donut-centre=""
             >
-              <span className="text-cell font-semibold tabular-nums text-fg">
-                {focused === undefined ? format(centre.value) : focused.text}
-              </span>
+              <span className={`${middleSize(middle)} font-semibold tabular-nums text-fg`}>{middle}</span>
               <span className="text-meta text-muted">{focused === undefined ? centre.label : focused.label}</span>
             </div>
           </div>
@@ -108,7 +113,11 @@ export function DonutChart({ title, slices, format, centre, note, hideTitle }: D
                 <span
                   aria-hidden="true"
                   className="inline-block size-2 rounded-xs"
-                  style={{ background: toneOf(slice.key) }}
+                  style={
+                    slice.unknown === true
+                      ? { border: '1.5px solid var(--fg-soft)' }
+                      : { background: toneOf(slice.key) }
+                  }
                 />
                 <span className="min-w-0 break-words">{slice.label}</span>
                 <span className="tabular-nums">{slice.text}</span>
