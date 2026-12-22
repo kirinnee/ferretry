@@ -615,6 +615,27 @@ describe('a Codex command left running goes beside, followed by all its handles'
     expect(state.besideTotal).toBe(1);
   });
 
+  test('a command with two sessions, neither ended, is ONE row at the end of the file', () => {
+    const state = finish(fold(started('s1', ['s2']).reply(20).events));
+    expect(state.closedBeside).toHaveLength(1);
+    expect(state.besideTotal).toBe(1);
+  });
+
+  test('a failed command is one failure: its row, not also the poll that heard it and not also the call that handed it back', () => {
+    const polled = finish(fold(poll(started('s1'), 10, 'p1', 's1', { ended: { failed: true } }).events));
+    expect(polled.closedBeside).toEqual([expect.objectContaining({ failed: true })]);
+    expect(polled.spans.filter(span => span.failed === true)).toHaveLength(0);
+    const handedBack = finish(
+      fold(
+        started('s1').events.map(
+          event => (event.kind === 'tool-result' ? { ...event, exitFailed: true } : event) as typeof event,
+        ),
+      ),
+    );
+    expect(handedBack.closedBeside).toEqual([expect.objectContaining({ failed: true })]);
+    expect(handedBack.spans.filter(span => span.failed === true)).toHaveLength(0);
+  });
+
   test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
     const many = Array.from({ length: 40 }, (_, n) => `h${String(n)}`);
     const one = fold(started('h0', many.slice(1)).events);

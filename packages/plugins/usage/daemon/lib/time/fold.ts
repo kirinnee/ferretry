@@ -344,7 +344,10 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
   const failed = event.isError || event.ended?.failed === true || event.exitFailed === true;
   const live = [...(event.running === undefined ? [] : [event.running]), ...(event.alsoRunning ?? [])];
   fold.calls.splice(fold.calls.indexOf(call), 1);
-  if (failed) markFailed(fold, call.id);
+  // One failure is counted once: a poll is not failed because its command is (the command's row says so), and a call that handed
+  // its command back says it on the row, not on its own span.
+  const handedBack = event.background === undefined && call.polls === undefined && live.length > 0;
+  if (call.polls !== undefined || handedBack ? event.isError : failed) markFailed(fold, call.id);
   if (event.background !== undefined) {
     // Claude: the command goes on beside.
     placeBeside(fold, [event.background], rowOf(call, at));
@@ -581,7 +584,7 @@ export function finishedTime(fold: TimeFold, now: number | undefined, working: b
     else put(copy, gap(now !== undefined && (!working || !copy.open) ? 'idle' : 'none', copy.cursor, end, copy.seams));
     copy.cursor = end;
   }
-  for (const row of Object.values(copy.openBeside))
+  for (const row of new Set(Object.values(copy.openBeside)))
     closeBeside(copy, row.lost === true ? row : { ...row, to: lastEvent });
   copy.openBeside = {};
   const last = copy.spans.at(-1);
