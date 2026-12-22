@@ -12,7 +12,11 @@ function screen() {
   const scans: number[] = [];
   const listeners = new Map<string, (event: unknown) => void>();
   const page = {} as Page;
-  const context = { pages: () => [page], on: () => undefined } as unknown as BrowserContext;
+  const context = {
+    pages: () => [page],
+    on: () => undefined,
+    newCDPSession: async () => session,
+  } as unknown as BrowserContext;
   Object.assign(page, { context: () => context, frames: () => [], isClosed: () => false, on: () => undefined });
   let waited: number[] = [];
   let duringWait: () => void = () => undefined;
@@ -25,7 +29,9 @@ function screen() {
     },
   } as unknown as CDPSession;
   const capture = new BrowserCapture(
-    async () => session,
+    async () => {
+      throw new Error("the guard listens and scans over a session of its own, never the page's shared one");
+    },
     async () => {
       throw new Error('a clean page is never composed');
     },

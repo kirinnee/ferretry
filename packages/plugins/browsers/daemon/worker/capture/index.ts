@@ -51,6 +51,23 @@ export class BrowserCapture {
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
   private readonly sensitiveContexts = new WeakSet<BrowserContext>();
   private readonly frameWindows = new WeakMap<BrowserContext, CaptureFrameWindow>();
+  private readonly guardSessions = new WeakMap<Page, Promise<CDPSession>>();
+
+  /**
+   * The guard listens, looks and scans over a session of its OWN. Chrome's DOM.getDocument makes the session it is sent on forget every
+   * element that session was told of, and says nothing: one such read by anyone else on the page's shared session, and the guard would hear
+   * of no change until the next document (measured on Chrome 154 and 156).
+   */
+  private guardSession(page: Page): Promise<CDPSession> {
+    let session = this.guardSessions.get(page);
+    if (session === undefined) {
+      session = page.context().newCDPSession(page);
+      this.guardSessions.set(page, session);
+      // A page that could not be attached to is asked again by the next capture; this one is refused.
+      session.catch(() => this.guardSessions.delete(page));
+    }
+    return session;
+  }
 
   private frameWindow(context: BrowserContext): CaptureFrameWindow {
     let window = this.frameWindows.get(context);
@@ -99,7 +116,7 @@ export class BrowserCapture {
     let fields = this.fields.get(page);
     if (fields === undefined) {
       const context = page.context();
-      fields = new CaptureFields(page, () => this.session(page), this.masks(page), {
+      fields = new CaptureFields(page, () => this.guardSession(page), this.masks(page), {
         mark: () => this.protectedContexts.add(context),
         held: () => this.protectedContexts.has(context),
       });
