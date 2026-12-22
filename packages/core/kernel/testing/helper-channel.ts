@@ -6,6 +6,8 @@ import type {
   HelperRequest,
   ScratchDirectory,
 } from '../contract/ports.ts';
+import { hostProcessFacts } from '../host/adapters/process-facts.ts';
+import { helperChannelPort } from '../host/helper-channel.ts';
 import { judgeRequest, parseRequest } from '../host/lib/helper-attest.ts';
 
 /** One channel the fake opened, and what the plugin did with it. */
@@ -72,4 +74,16 @@ export function fakeHelperChannel(): FakeHelperChannel {
       };
     },
   };
+}
+
+/**
+ * The REAL channel (a real socket, real `/proc` or `ps` reads) for a test that runs real processes against it: a plugin's
+ * installed-program fixture, not its unit tests (those take {@link fakeHelperChannel}).
+ */
+export function realHelperChannel(options: { readonly parentWaitMs?: number } = {}): HelperChannelPort {
+  return helperChannelPort({
+    uid: process.getuid?.() ?? -1,
+    facts: hostProcessFacts({ platform: process.platform, locatePs: async () => '/bin/ps' }),
+    ...(options.parentWaitMs === undefined ? {} : { parentWaitMs: options.parentWaitMs }),
+  });
 }
