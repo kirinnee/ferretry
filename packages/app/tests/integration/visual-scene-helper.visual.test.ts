@@ -4,7 +4,7 @@
  * spinner or a long fade. Over a tiny scene (`fixtures/visual-scene-probe.tsx`).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
+import { cells, sceneOrigin, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 const MATRIX = [
   { name: '1280-dark', width: 1_280, scheme: 'dark' },
@@ -64,13 +64,19 @@ describe('cells', () => {
   it('lets a named key be dropped on purpose, and still throws for any other that differs', () => {
     const looks = [
       { name: 'a', height: 800, width: 390, scheme: 'light', look: 'genz' },
-      { name: 'b', height: 900, width: 390, scheme: 'light', look: 'studio' },
+      { name: 'b', height: 800, width: 390, scheme: 'light', look: 'studio' },
       { name: 'c', height: 800, width: 1_280, scheme: 'dark', look: 'genz' },
     ];
     expect(cells(looks, { sample: ['look'] }).map(row => row.name)).toEqual(['a', 'c']);
     process.env.FY_VISUAL_GRID = 'full';
     expect(cells(looks, { sample: ['look'] })).toHaveLength(3);
     expect(() => cells(looks)).toThrow('differ in look');
+    // A shorter window of the same width (a keyboard open) is a different state, not a label.
+    const shorter = [
+      { width: 390, height: 844, scheme: 'light' },
+      { width: 390, height: 500, scheme: 'light' },
+    ];
+    expect(() => cells(shorter)).toThrow('differ in height');
     const both = [
       { width: 390, scheme: 'light', look: 'genz', state: 'x' },
       { width: 390, scheme: 'light', look: 'studio', state: 'y' },
@@ -168,6 +174,39 @@ describe('settled', () => {
       await page.waitForSelector('[data-probe]');
       await expect(settled(page, { within: 600 })).rejects.toThrow('still loading');
       await settled(page, { loading: true, within: 600 });
+    });
+  });
+});
+
+describe('one scene server for every entry of a process', () => {
+  const first = new URL('./fixtures/visual-scene-probe.tsx', import.meta.url).pathname;
+  const second = new URL('./fixtures/visual-scene-probe-b.tsx', import.meta.url).pathname;
+  const scene = visualScene({ entry: first, server: true });
+
+  it('gives each entry an origin of its own, the same one every time, and draws each entry on its own origin', async () => {
+    const [a, b, again] = await Promise.all([sceneOrigin(first), sceneOrigin(second), sceneOrigin(first)]);
+    expect(a).not.toBe(b);
+    expect(again).toBe(a);
+    const browser = await sharedChromium();
+    for (const [origin, selector] of [
+      [a, '[data-probe]'],
+      [b, '[data-probe-b]'],
+    ] as const) {
+      const context = await browser.newContext();
+      try {
+        const page = await context.newPage();
+        await page.goto(`${origin}/`);
+        await page.waitForSelector(selector, { timeout: 30_000 });
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  it('opens a cell of a server scene through visualScene', async () => {
+    await scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await run.goto('/');
+      await page.waitForSelector('[data-probe]', { timeout: 30_000 });
     });
   });
 });

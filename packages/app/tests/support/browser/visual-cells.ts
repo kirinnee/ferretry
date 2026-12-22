@@ -44,8 +44,8 @@ const isDark = (row: CellLike): boolean => (row.scheme ?? row.mode) === 'dark';
 /** True when the nightly run asked for every cell. */
 export const fullGrid = (): boolean => process.env.FY_VISUAL_GRID === 'full';
 
-/** Keys that may differ between two rows of one width and scheme without meaning a different state. */
-const LABEL_KEYS: readonly string[] = ['name', 'height'];
+/** Keys that may differ between two rows of one width and scheme without meaning a different state: only a label. */
+const LABEL_KEYS: readonly string[] = ['name'];
 
 export interface CellsOptions {
   /** Row keys the sample may drop (a look, say): rows that differ ONLY in these may share a width and scheme. */
@@ -81,7 +81,7 @@ const refuseDroppedState = (all: readonly CellLike[], sample: readonly string[])
 /**
  * The cells a visual test runs: the first phone-light and the first desktop-dark row (the nearest the list has when one is
  * missing), or every row under `FY_VISUAL_GRID=full`. Throws on an empty list, and on two rows of one width and scheme that
- * differ in anything but `name`, `height` and the keys `options.sample` names (see `refuseDroppedState`).
+ * differ in anything but `name` and the keys `options.sample` names (see `refuseDroppedState`).
  */
 export function cells<Row extends CellLike>(all: readonly Row[], options: CellsOptions = {}): readonly Row[] {
   if (all.length === 0)
