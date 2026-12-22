@@ -8,6 +8,7 @@
  * button that opens the body, and the screen keeps one open at a time.
  */
 import { Button, useHeldLoading } from '@ferretry/app/ui';
+import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import { ChevronDown, Check, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { reasonOf } from '../../lib/client.ts';
@@ -16,6 +17,8 @@ export type SaveState =
   | { readonly phase: 'idle' }
   | { readonly phase: 'saving' }
   | { readonly phase: 'saved' }
+  /** The daemon wrote it and HOLDS it for the owner: never shown as saved. */
+  | { readonly phase: 'held' }
   | { readonly phase: 'failed'; readonly message: string };
 
 /** One write at a time. `run` is ignored while one is going; a leaving page never hears the answer. */
@@ -38,9 +41,10 @@ export function useSave(): {
     going.current = true;
     setState({ phase: 'saving' });
     write().then(
-      () => {
+      answer => {
         going.current = false;
-        if (mounted.current) setState({ phase: 'saved' });
+        // A write the daemon holds for the owner is not in effect: it is said so, never ticked as "Saved".
+        if (mounted.current) setState({ phase: answer === 'held' ? 'held' : 'saved' });
       },
       (cause: unknown) => {
         going.current = false;
@@ -101,6 +105,11 @@ export function SaveBar({
           <span className="text-meta text-muted">No changes</span>
         )}
       </div>
+      {state.phase === 'held' ? (
+        <p className="m-0 text-meta text-warn" role="status" data-save-held={section}>
+          {HELD_SAVE_WORDS}
+        </p>
+      ) : null}
       {state.phase === 'failed' ? (
         <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert" data-save-error={section}>
           <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />

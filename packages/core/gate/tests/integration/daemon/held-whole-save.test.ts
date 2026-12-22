@@ -15,6 +15,8 @@ import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/ker
 import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
+import { configItemVerbs } from '@ferretry/kernel/manifest';
+import { MCP_CONFIG } from '../../../../../plugins/mcp/contract/index.ts';
 import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway.ts';
 import { savePermissionMode } from '../../../../../plugins/runtimes/app/lib/harness-permission-files.ts';
 import { CLAUDE_CODE_CONFIG } from '../../../../../plugins/claude-code/contract/index.ts';
@@ -59,6 +61,8 @@ interface Setup {
   readonly ferret: Readonly<Record<string, string>>;
   /** How many edits are HELD after the ferret's write: absent, one per file it wrote (an invalid edit is not held). */
   readonly held?: number;
+  /** Files the ferret REMOVED (a held removal when removing loosens). */
+  readonly removed?: readonly string[];
 }
 const LIMITS: Setup = {
   defs: [{ plugin: 'ferrets', def: LimitsConfigFile }],
@@ -138,8 +142,11 @@ async function machine(setup: Setup = LIMITS) {
   await files.reload();
   // The ferret's write: straight onto the disk, as its own `config.write` leaves it, picked up by the next load.
   for (const [path, text] of Object.entries(setup.ferret)) await fs.writeAtomic(`/home/fy/config/${path}`, text, 0o600);
+  for (const path of setup.removed ?? []) await fs.remove(`/home/fy/config/${path}`);
   await files.reload();
-  expect(files.writer().held()).toHaveLength(setup.held ?? Object.keys(setup.ferret).length);
+  expect(files.writer().held()).toHaveLength(
+    setup.held ?? Object.keys(setup.ferret).length + (setup.removed ?? []).length,
+  );
 
   const handlers = config.configRoutes({
     writer: () => files.writer(),
@@ -450,5 +457,114 @@ describe('a ferret’s edit that is INVALID on disk is not held, and a repair of
     await m.files.reload();
     const answer = await m.save('host-admin', `${IN_EFFECT}ionice: true\nagentControl:\n  ferretrySettings: true\n`);
     expect(answer.json.outcome).toBe('applied');
+  });
+});
+
+describe('a waiting edit whose ONLY loosening is a new ${secret:NAME} reference is not put into effect by a save either', () => {
+  const FILE_MCP = 'mcp/srv.yaml';
+  const BASE = 'command: node\nargs:\n  - server.js\n';
+  const WITH_REFERENCE = `${BASE}env:\n  TOKEN: ${'$'}{secret:GITHUB_TOKEN}\n`;
+  const mcpMachine = () =>
+    machine({
+      defs: [{ plugin: 'mcp', def: MCP_CONFIG }],
+      seed: { [FILE_MCP]: BASE },
+      ferret: { [FILE_MCP]: WITH_REFERENCE },
+    });
+  /** What a person does that touches no key at all: a comment (or the form's own unrelated line) over the disk text. */
+  const commented = `# looked at it\n${WITH_REFERENCE}`;
+
+  test('only the normal unlock (default settings): held', async () => {
+    const m = await mcpMachine();
+    await m.unlock();
+    const answer = await m.save('unlocked-phone', commented, undefined, FILE_MCP);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('a fresh passkey proof: held', async () => {
+    const m = await mcpMachine();
+    await m.prove();
+    const answer = await m.save('fresh-phone', commented, undefined, FILE_MCP);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('the host admin: held', async () => {
+    const m = await mcpMachine();
+    const answer = await m.save('host-admin', commented, undefined, FILE_MCP);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('the real `fy mcp edit --file` as the host admin: held, and it says so', async () => {
+    const m = await mcpMachine();
+    const out: string[] = [];
+    const verbs = configItemVerbs({
+      collection: 'mcp',
+      noun: 'MCP server',
+      verbPrefix: 'mcp',
+      client: m.client('host-admin') as never,
+      io: { out: (text: string) => out.push(text), err: (text: string) => out.push(text) } as never,
+      readText: (async () => commented) as never,
+      confirm: (async () => true) as never,
+    });
+    const code = await verbs.edit({ args: ['srv'], options: { file: 'x', yes: true } } as never);
+    expect(code).toBe(0);
+    expect(out.join('')).toContain('waits for your confirmation');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('a text that drops the reference takes effect', async () => {
+    const m = await mcpMachine();
+    await m.prove();
+    expect((await m.save('fresh-phone', `# no reference\n${BASE}`, undefined, FILE_MCP)).json.outcome).toBe('applied');
+    expect(m.files.writer().held()).toEqual([]);
+  });
+});
+
+describe('the lock covers every way a change can wait: an invalid edit with a number, a held removal, a set, a setter', () => {
+  const CAPPED = 'enabled: true\nfleet:\n  tasksMax: 1000\n';
+  /** A raise to 5000 beside a bad value: the file does not check, so the last good version is in effect and nothing is held. */
+  const BROKEN_RAISE = 'enabled: true\nionice: banana\nfleet:\n  tasksMax: 5000\n';
+  const REPAIRED_RAISE = 'enabled: true\nionice: true\nfleet:\n  tasksMax: 5000\n';
+  const brokenMachine = () =>
+    machine({ defs: LIMITS.defs, seed: { [FILE]: CAPPED }, ferret: { [FILE]: BROKEN_RAISE }, held: 0 });
+
+  test('2) 5000 beside a bad ionice, repaired by the host admin: held', async () => {
+    const m = await brokenMachine();
+    expect((await m.save('host-admin', REPAIRED_RAISE)).json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('2) the same repair with a fresh proof: held, the proof stays', async () => {
+    const m = await brokenMachine();
+    await m.prove(STEP_UP_ACTS.loosenConfig);
+    expect((await m.save('fresh-phone', REPAIRED_RAISE)).json.outcome).toBe('pending');
+    expect(m.access.registry.freshlyHeld(phone, NOW_MS)).toBe(true);
+  });
+
+  test('2) the real fy setter over `agentControl: null` beside a raise: held', async () => {
+    const m = await machine({
+      defs: LIMITS.defs,
+      seed: { [FILE]: CAPPED },
+      ferret: { [FILE]: `${CAPPED.replace('1000', '5000')}agentControl: null\n` },
+      held: 0,
+    });
+    const gateway = new ClientMachineGateway({ call: async () => ({}) } as never, m.client('host-admin') as never);
+    expect(await gateway.setAgentControl('browsers', false)).toBe('held');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('4) a held REMOVAL, then a save that loosens: held, nothing goes into effect', async () => {
+    const m = await machine({ defs: LIMITS.defs, seed: { [FILE]: CAPPED }, ferret: {}, removed: [FILE] });
+    const answer = await m.save('host-admin', CAPPED.replace('1000', '2000'), 'absent');
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('4) a held removal, then a save that does not loosen, takes effect', async () => {
+    const m = await machine({ defs: LIMITS.defs, seed: { [FILE]: CAPPED }, ferret: {}, removed: [FILE] });
+    expect((await m.save('host-admin', CAPPED.replace('1000', '900'), 'absent')).json.outcome).toBe('applied');
+    expect(m.files.writer().held()).toEqual([]);
   });
 });

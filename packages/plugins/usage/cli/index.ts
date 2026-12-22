@@ -43,6 +43,8 @@ interface ConfigFileView {
   readonly exists: boolean;
   readonly text: string;
   readonly etag: string;
+  /** `pending` while an edit of the file waits for the owner: the text is then the waiting one, not what is in effect. */
+  readonly state?: string;
 }
 interface ConfigPutResult {
   readonly outcome: 'applied' | 'pending';
@@ -176,6 +178,7 @@ export default implementCli(manifest, {
             const result: Record<string, unknown> = { login: id, budget: next ?? null };
             let etag = file.etag;
             let body = text;
+            let waits = false;
             if (!sameBudget(current, next)) {
               body = withLoginBudget(body, id, next);
               if (dryRun) lines.push(`Would set ${id}'s budget to ${budgetWords(next)}.`);
@@ -186,7 +189,13 @@ export default implementCli(manifest, {
                 etag = written.etag;
                 lines.push(writeWords(written, `${id}'s budget is now ${budgetWords(next)}.`));
                 result.outcome = written.outcome;
+                waits ||= written.outcome === 'pending';
               }
+            } else if (file.state === 'pending') {
+              waits = true;
+              lines.push(
+                `${id}'s budget is written as ${budgetWords(next)}, but a change in ${USAGE_FILE} waits for the owner: it is not in effect yet. Confirm it with \`fy config confirm ${USAGE_FILE}\`.`,
+              );
             } else lines.push(`${id}'s budget is already ${budgetWords(next)}.`);
 
             if (zone !== undefined) {
@@ -199,10 +208,12 @@ export default implementCli(manifest, {
                 lines.push(writeWords(written, `Budgets now count days in ${zone}.`));
                 result.timeZone = zone;
                 result.timeZoneOutcome = written.outcome;
+                waits ||= written.outcome === 'pending';
               }
             }
             io.out(`${wantsJson(invocation) ? JSON.stringify(result, null, 2) : lines.join('\n')}\n`);
-            return OK;
+            // A budget that waits for the owner is not in effect: the exit code says so.
+            return waits ? FAILED : OK;
           } catch (error) {
             if (!(error instanceof BudgetEditError)) throw error;
             io.err(`${error.message}\n`);

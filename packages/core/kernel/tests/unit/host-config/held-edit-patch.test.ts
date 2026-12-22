@@ -36,16 +36,18 @@ function harness() {
   const log = captureLog();
   const verdicts = { other: false, owner: true };
   const asked: { sentences: readonly string[]; secretAdd?: true }[] = [];
-  const files = createConfigFiles({
-    home: HOME,
-    fs,
-    clock: manualClock(),
-    log,
-    binary: 'fy',
-    etagKey: TEST_ETAG_KEY,
-    defs: [{ plugin: 'caps', def: capsDef }],
-    judge: input => (asked.push(input), input.secretAdd === true ? verdicts.owner : verdicts.other),
-  });
+  const make = () =>
+    createConfigFiles({
+      home: HOME,
+      fs,
+      clock: manualClock(),
+      log,
+      binary: 'fy',
+      etagKey: TEST_ETAG_KEY,
+      defs: [{ plugin: 'caps', def: capsDef }],
+      judge: input => (asked.push(input), input.secretAdd === true ? verdicts.owner : verdicts.other),
+    });
+  const files = make();
   const port = files.port('caps');
   /** Both caps at 5 in effect, then a ferret's plain write raising capA: held (the judge says no). */
   const stage = async (held = FERRET_RAISE) => {
@@ -56,7 +58,7 @@ function harness() {
     expect((await port.write(capsDef, undefined, held)).kind).toBe('held');
     asked.length = 0;
   };
-  return { fs, files, port, asked, verdicts, log, stage, disk: () => String(fs.snapshot().get(PATH)) };
+  return { fs, files, port, asked, verdicts, log, stage, restart: make, disk: () => String(fs.snapshot().get(PATH)) };
 }
 
 const ownerLines = (lines: readonly string[]) => lines.filter(line => line.includes('the owner put a secret'));
@@ -142,6 +144,53 @@ describe('held-edit patch: the whole text is still the writer’s whole text', (
     const outcome = await h.port.writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: whole\n');
     expect(outcome.kind).toBe('held');
     expect(h.port.file(capsDef)).toMatchObject({ capA: 5 });
+  });
+});
+
+describe('held-edit patch: a daemon restart keeps what waits waiting', () => {
+  test('held-edit patch: after a restart a whole text over a VALID held edit that still loosens is held whole, and the judge is not asked', async () => {
+    const h = harness();
+    await h.stage();
+    const again = h.restart();
+    await again.reload();
+    h.verdicts.other = true;
+    const outcome = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: mine\n');
+    expect(outcome.kind).toBe('held');
+    expect(h.asked).toEqual([]);
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5 });
+  });
+
+  test('held-edit patch: after a restart a whole text that loosens is held, and one that loosens nothing takes effect', async () => {
+    const h = harness();
+    await h.stage();
+    const again = h.restart();
+    await again.reload();
+    const raise = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: mine\n');
+    expect(raise.kind).toBe('held');
+    const repair = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 5\ncapB: 4\n');
+    expect(repair.kind).toBe('written');
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5, capB: 4 });
+  });
+});
+
+describe('held-edit patch: an edit on disk that does not check, over a restart', () => {
+  test('held-edit patch: a ferret’s INVALID edit (a bad key beside its raise) waits like a held one: a whole text that loosens is held, one that loosens nothing takes effect', async () => {
+    const h = harness();
+    await h.files.reload();
+    h.verdicts.other = true;
+    expect((await h.port.write(capsDef, undefined, START)).kind).toBe('written');
+    h.verdicts.other = false;
+    (h.fs as unknown as { seed(path: string, text: string): void }).seed(PATH, 'capA: 50\ncapB: oops\n');
+    const again = h.restart();
+    await again.reload();
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5, capB: 5 });
+    const raise = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: mine\n');
+    expect(raise.kind).toBe('held');
+    expect(h.asked).toEqual([]);
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5 });
+    const repair = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 5\ncapB: 4\n');
+    expect(repair.kind).toBe('written');
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5, capB: 4 });
   });
 });
 

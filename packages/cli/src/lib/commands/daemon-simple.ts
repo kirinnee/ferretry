@@ -45,6 +45,13 @@ export const daemonSimple: ShellVerb = async ctx => {
   if (given === undefined) {
     const on = simpleModeOf(file.text) === true;
     const behind = on ? await othersRunning(ctx) : false;
+    // A pending file's text is the WAITING one, not what is in effect: say that instead of what the text reads.
+    if (file.state === 'pending') {
+      io.out(
+        `simple mode  waiting: config/${PLUGINS_FILE} holds a change that is not in effect yet\n  confirm it: ${binary} config confirm ${PLUGINS_FILE}\n`,
+      );
+      return EXIT.ok;
+    }
     io.out(
       `simple mode  ${on ? 'on' : 'off'}${behind ? ' (written; the daemon has not restarted yet)' : ''}\n${on ? 'Only the core and the chat set run.' : 'Every plugin you have on runs.'}\n`,
     );
@@ -70,10 +77,18 @@ export const daemonSimple: ShellVerb = async ctx => {
     );
     if (written.outcome === 'pending') {
       io.out(
-        `${writtenSentence(written, PLUGINS_FILE, binary)}\n  Once you confirm it, simple mode is ${given} on the next daemon restart: \`${binary} daemon restart\`\n`,
+        `${writtenSentence(written, PLUGINS_FILE, binary, file.state === 'pending')}\n  Once you confirm it, simple mode is ${given} on the next daemon restart: \`${binary} daemon restart\`\n`,
       );
-      return EXIT.ok;
+      // Not in effect: the exit code says so, and the daemon is not restarted for it.
+      return EXIT.failure;
     }
+  } else if (file.state === 'pending') {
+    // The file already says so because that change WAITS for the owner: nothing is in effect, so say it, and never
+    // restart the daemon for a change that has not been confirmed.
+    io.out(
+      `Simple mode ${given} is written in config/${PLUGINS_FILE} but waits for your confirmation.\n  confirm it: ${binary} config confirm ${PLUGINS_FILE}\n`,
+    );
+    return EXIT.failure;
   } else if (given === 'off' || !(await othersRunning(ctx))) {
     io.out(`Simple mode is already ${given}.\n`);
     return EXIT.ok;

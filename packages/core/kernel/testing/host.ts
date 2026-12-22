@@ -1180,13 +1180,17 @@ async function start(world: World): Promise<TestHost> {
       // ones the caller's edit introduces. One that only an edit already held on the disk names keeps the write held.
       const byCaller =
         added.length === 0 ? [] : addedSecretReferenceSentences([priorValue, onDisk.value], checked.data);
+      // As the real writer (docs/config-files.md rule 3): a whole text over a file with an edit WAITING that still loosens is
+      // held whole, whoever the judge would say yes for, and nobody is asked.
+      const overWaiting = typeof edit === 'string' && onDisk.held && sentences.length > 0;
       const ownerAdds =
+        !overWaiting &&
         asCaller === true &&
         byCaller.length > 0 &&
         byCaller.length === added.length &&
         judged(manifest.id, path, false, byCaller, true);
       const heldAdds = added.length > 0 && !ownerAdds;
-      if (heldAdds || (other.length > 0 && !judged(manifest.id, path, false, other))) {
+      if (overWaiting || heldAdds || (other.length > 0 && !judged(manifest.id, path, false, other))) {
         heldValues.set(path, { etag, value: next });
         restamp(key, { ...subject, held: etag });
         return { kind: 'held', etag, id: `${path}@held`, sentences };

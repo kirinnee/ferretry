@@ -50,14 +50,14 @@ describe('Settings › Pack mode', () => {
     const { root, patches } = await surface(ready(), {
       kind: 'pending',
       message:
-        'A change is waiting: Jev decides. Your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
+        'A change is waiting: Jev decides. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     });
     const toggle = must(root.querySelector<HTMLButtonElement>('[data-pack-switch]'), 'switch');
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     await click(toggle);
     await waitFor(() => patches.length === 1, 'the switch save');
     expect(patches[0]).toEqual({ enabled: false });
-    await waitForText(root, 'Your change waits with it');
+    await waitForText(root, 'A change is waiting');
     expect(root.querySelector('[data-pack-outcome]')?.getAttribute('data-pack-outcome')).toBe('pending');
 
     expect(textOf(must(root.querySelector('[data-pack-jev-cap]'), 'cap'))).toBe('Daily cap: $0.25 (default $0.25)');

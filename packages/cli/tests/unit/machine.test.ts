@@ -339,14 +339,14 @@ describe('fy machine set (V-0316)', () => {
     const set: [string, boolean][] = [];
     const made = (result: 'applied' | 'held') => {
       const { gateway } = fakeGateway();
-      const { deps, text } = depsOf({
+      const { deps, text, out } = depsOf({
         ...gateway,
         setAgentControl: async (field, on) => {
           set.push([field, on]);
           return result;
         },
       });
-      return { deps, text };
+      return { deps, text, out };
     };
     const off = made('applied');
     await setAgentControl(off.deps, ['terminals', 'off'], false);
@@ -355,17 +355,24 @@ describe('fy machine set (V-0316)', () => {
     const held = made('held');
     await setAgentControl(held.deps, ['settings', 'on'], false);
     should(held.text())
-      .containEql('not in effect yet')
-      .and.containEql('What you saved waits with it')
+      .containEql('Nothing has changed yet.')
+      .and.containEql('not in effect yet')
+      .and.containEql('this change needs your confirmation')
       .and.containEql('fy config confirm limits.yaml')
       .and.containEql('or take it out of limits.yaml');
     should(held.text()).not.containEql('applied');
     should(held.text()).containEql('config confirm limits.yaml');
+    // A held switch-OFF never says "applied" or guesses a state, and the command FAILS (a script that turned a switch off must not think it did).
+    const kill = made('held');
+    await setAgentControl(kill.deps, ['terminals', 'off'], false);
+    should(kill.text()).containEql('Nothing has changed yet.').and.not.containEql('STILL');
+    should(kill.out.exitCode).equal(1);
     const dry = made('applied');
     await setAgentControl(dry.deps, ['scripts', 'on'], true);
     should(set).deepEqual([
       ['terminals', false],
       ['ferretrySettings', true],
+      ['terminals', false],
     ]);
     should(dry.text()).containEql('Nothing was changed');
   });
@@ -1248,12 +1255,12 @@ const NO_KERNEL = {
 } as never;
 
 describe('the machine gateway sets "What agents may control" in limits.yaml, not through machine.settings', () => {
-  const kernelOver = (text: string, outcome: 'applied' | 'pending' = 'applied') => {
+  const kernelOver = (text: string, outcome: 'applied' | 'pending' = 'applied', state = 'ok') => {
     const sent: { route: string; init: unknown }[] = [];
     const kernel = {
       call: async (route: string, init?: unknown) => {
         sent.push({ route, init });
-        return route.startsWith('GET') ? { text, etag: 'e-1' } : { outcome };
+        return route.startsWith('GET') ? { text, etag: 'e-1', state } : { outcome };
       },
     } as never;
     return { sent, gateway: new ClientMachineGateway(NO_KERNEL, kernel) };
@@ -1282,6 +1289,10 @@ describe('the machine gateway sets "What agents may control" in limits.yaml, not
     should(await same.gateway.setAgentControl('terminals', false)).equal('applied');
     should(same.sent.map(call => call.route)).deepEqual(['GET /v1/config/file']);
     should(await kernelOver('', 'pending').gateway.setAgentControl('ferretrySettings', true)).equal('held');
+    // The file's text already says it, but a change WAITS in the file (its text is the waiting one): not "applied".
+    const waiting = kernelOver('agentControl:\n  terminals: false\n', 'applied', 'pending');
+    should(await waiting.gateway.setAgentControl('terminals', false)).equal('held');
+    should(waiting.sent.map(call => call.route)).deepEqual(['GET /v1/config/file']);
     let refused: unknown;
     await kernelOver('agentControl: nope\n')
       .gateway.setAgentControl('files', false)

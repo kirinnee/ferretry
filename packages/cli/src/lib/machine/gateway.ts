@@ -34,7 +34,7 @@ import {
 import { type IMachineGateway, type MachineHarness, MachineCommandError, type ToolShown } from './ports.ts';
 
 /** One file as the kernel's config route answers it, and what a write of it did (the parts this verb reads). */
-const ConfigFileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1) });
+const ConfigFileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1), state: z.string().optional() });
 const ConfigWrittenSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
 
 /**
@@ -128,7 +128,9 @@ export class ClientMachineGateway implements IMachineGateway {
     const edited = edit(file.text);
     if (edited === null)
       throw new MachineCommandError(`${path} has a problem; fix it first (see \`config show ${path}\`).`);
-    if (edited === file.text) return 'applied';
+    // The text already says it: in effect only when nothing waits. A file that is pending holds exactly this text
+    // (or somebody else's change beside it) on disk, and saying "applied" over it would hide the one thing to do next.
+    if (edited === file.text) return file.state === 'pending' ? 'held' : 'applied';
     const written = ConfigWrittenSchema.parse(
       await this.kernel.call('PUT /v1/config/file', { body: { path, text: edited, etag: file.etag } }),
     );

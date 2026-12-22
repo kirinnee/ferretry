@@ -37,6 +37,7 @@ const PendingSchema = z.looseObject({
   etag: NonEmpty,
   changes: z.array(NonEmpty).min(1),
   keys: z.array(z.string()).optional(),
+  keysMore: z.number().int().positive().optional(),
 });
 type Pending = z.infer<typeof PendingSchema>;
 
@@ -66,7 +67,12 @@ export const PutSchema = z.looseObject({
 });
 
 /** What a write of `file` came to, in one sentence: in effect, or held for the owner with the command that confirms it. */
-export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string, bin: string): string =>
+export const writtenSentence = (
+  written: z.infer<typeof PutSchema>,
+  file: string,
+  bin: string,
+  joined = false,
+): string =>
   written.outcome === 'applied'
     ? `Wrote ${file}; it is in effect (etag ${written.etag}).`
     : heldSaveInTerminal({
@@ -74,6 +80,8 @@ export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string
         binary: bin,
         sentences: written.pending?.changes ?? [],
         keys: written.pending?.keys ?? [],
+        keysMore: written.pending?.keysMore ?? 0,
+        joined,
       });
 
 const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
@@ -293,7 +301,8 @@ export const configWriteVerb: ShellVerb = async ctx => {
       }),
     );
     ctx.world.io.out(`${writtenSentence(written, file, binary(ctx))}\n`);
-    return EXIT.ok;
+    // A write that waits for the owner is not in effect: the exit code says so.
+    return written.outcome === 'pending' ? EXIT.failure : EXIT.ok;
   } catch (error) {
     const invalid = error instanceof DaemonRefusal ? InvalidBodySchema.safeParse(error.body) : undefined;
     if (invalid?.success !== true) throw error;

@@ -150,9 +150,10 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   );
   const saveRuntime = (): void =>
     defaultsSave.run(async () => {
-      await saveDefaultRuntime(client, project.id, runtime);
-      setSavedRuntime(runtime);
+      const written = await saveDefaultRuntime(client, project.id, runtime);
+      if (written !== 'held') setSavedRuntime(runtime);
       saved.reload();
+      return written;
     });
 
   // HOME PROFILE. The browser profile picked ('' is the machine's) against the one the file names; saved by this section alone.
@@ -166,8 +167,9 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const profileFault = profileProblem(profile);
   const saveProfile = (): void => {
     profileSave.run(async () => {
-      await saveHomeProfile(client, project.id, profile);
+      const written = await saveHomeProfile(client, project.id, profile);
       saved.reload();
+      return written;
     });
   };
 

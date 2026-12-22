@@ -246,7 +246,7 @@ describe('the Agents tab', () => {
     });
     await click(held.container, '[role="radiogroup"] input[value="auto"]');
     expect(must(held.container.querySelector('[data-agent-permissions-note]'), 'note').textContent).toBe(
-      'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
+      'Not in effect yet: this change waits for your confirmation. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     );
     const calls: Call[] = [];
     const broken = await open({
@@ -317,7 +317,7 @@ describe('the Agents tab', () => {
     await flip(held.container, 'Ferretry settings');
     await click(held.container, '[data-change-submit]');
     expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
-      'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
+      'Not in effect yet: this change waits for your confirmation. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     );
 
     const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
@@ -501,7 +501,7 @@ describe('Conversations › Keep in sync', () => {
     const held = await open({ routes: { [WRITE]: { path: 'conversation.yaml', etag: 'e', outcome: 'pending' } } });
     await flip(held.container, 'Keep in sync');
     expect(must(held.container.querySelector('[data-keep-in-sync-note]'), 'note').textContent).toBe(
-      'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
+      'Not in effect yet: this change waits for your confirmation. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     );
     const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
     await flip(refused.container, 'Keep in sync');

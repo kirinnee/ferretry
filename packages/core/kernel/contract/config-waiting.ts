@@ -10,41 +10,55 @@
  * Settings › Files in the app), or take the waiting lines out of the file and save again.
  */
 
-/** What a form says when it was only told that the save is held (no sentences or key paths to show). */
+/**
+ * What a form says when it was only told that the save is held (no sentences or key paths to show, and not whether a
+ * change was already waiting): it never says that the person's own change waits with another one, because it cannot know.
+ */
 export const HELD_SAVE_WORDS =
-  'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.';
+  'Not in effect yet: this change waits for your confirmation. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.';
 
 /** At most this many key paths are named; the rest are counted. */
 const MAX_KEY_PATHS = 6;
 
-const joinKeys = (keys: readonly string[]): string =>
-  keys.length <= MAX_KEY_PATHS
+const joinKeys = (keys: readonly string[], more = 0): string =>
+  keys.length + more <= MAX_KEY_PATHS
     ? keys.join(', ')
-    : `${keys.slice(0, MAX_KEY_PATHS).join(', ')} and ${String(keys.length - MAX_KEY_PATHS)} more`;
+    : `${keys.slice(0, MAX_KEY_PATHS).join(', ')} and ${String(keys.length + more - MAX_KEY_PATHS)} more`;
 
 /**
  * The waiting sentences the daemon gave (`pending.changes`), then the two ways out, naming the key paths to take out
- * when they are known. Never a value.
+ * when they are known. `joined` is true ONLY when the file was already waiting when the person's save came (so their
+ * change waits with it); otherwise the person's own loosening is what waits, and nothing is said about another. Never a value.
  */
-export const waitingChangeWords = (sentences: readonly string[], keys: readonly string[] = []): string =>
+export const waitingChangeWords = (
+  sentences: readonly string[],
+  keys: readonly string[] = [],
+  joined = false,
+): string =>
   sentences.length === 0
     ? HELD_SAVE_WORDS
-    : `A change is waiting: ${sentences.join('; ')}. Your change waits with it. Confirm it in Settings › Files (or with \`config confirm\`), or take it out of the file${keys.length === 0 ? '' : ` (${joinKeys(keys)})`} and save again.`;
+    : `A change is waiting: ${sentences.join('; ')}.${joined ? ' Your change waits with it.' : ''} Confirm it in Settings › Files (or with \`config confirm\`), or take it out of the file${keys.length === 0 ? '' : ` (${joinKeys(keys)})`} and save again.`;
 
 /**
  * A terminal's version: what did not happen, and the two ways out by name. `binary` is the program's own name (`fy`),
- * `file` the file under `config/`, `keys` the key paths that differ (from {@link changedKeyPaths}).
+ * `file` the file under `config/`, `keys` the key paths that differ. `joined`: see {@link waitingChangeWords}.
  */
 export const heldSaveInTerminal = (input: {
   readonly file: string;
   readonly binary: string;
   readonly sentences?: readonly string[];
   readonly keys?: readonly string[];
+  readonly keysMore?: number;
+  readonly joined?: boolean;
 }): string =>
-  `Wrote ${input.file}, but it is not in effect yet: a change in it waits for your confirmation${
-    input.sentences === undefined || input.sentences.length === 0 ? '' : `: ${input.sentences.join('; ')}`
-  }. What you saved waits with it.\n  confirm it: ${input.binary} config confirm ${input.file}\n  or take it out of ${input.file}${
-    input.keys === undefined || input.keys.length === 0 ? '' : ` (${joinKeys(input.keys)})`
+  `Wrote ${input.file}, but it is not in effect yet: ${
+    input.joined === true
+      ? 'a change in it was already waiting for your confirmation'
+      : 'this change needs your confirmation'
+  }${input.sentences === undefined || input.sentences.length === 0 ? '' : `: ${input.sentences.join('; ')}`}.${
+    input.joined === true ? ' What you saved waits with it.' : ''
+  }\n  confirm it: ${input.binary} config confirm ${input.file}\n  or take it out of ${input.file}${
+    input.keys === undefined || input.keys.length === 0 ? '' : ` (${joinKeys(input.keys, input.keysMore)})`
   } and save again`;
 
 const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>

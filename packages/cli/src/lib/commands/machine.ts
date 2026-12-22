@@ -309,8 +309,13 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
     return;
   }
   const result = await deps.gateway.setAgentControl(field, on);
-  if (result === 'held') deps.out.warn(heldSaveInTerminal({ file: LIMITS_FILE, binary: deps.binaryName }));
-  else
+  if (result === 'held') {
+    // Nobody can say from the file alone whether the switch is still on (its text is the waiting one, never what is in
+    // effect), so no state is guessed: nothing has changed yet.
+    deps.out.warn(`Nothing has changed yet. ${heldSaveInTerminal({ file: LIMITS_FILE, binary: deps.binaryName })}`);
+    // A save that is not in effect is not a success: a script that turned a switch off must not think it did.
+    deps.out.setExitCode(EXIT.failure);
+  } else
     deps.out.success(
       `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
     );
