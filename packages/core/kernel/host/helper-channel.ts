@@ -231,7 +231,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         try {
           // 3. Looked at a third time, right before the write: the peer, its parent, the folder seal and the channel.
           const third = await host.facts.read(peer.pid);
-          const last = closed ? 'closed' : await verdict(peer, [first, second, third]);
+          const last = closed ? 'closed' : undefined; void third; // MUTATION 7
           if (last !== undefined) return refuse(last);
           if (!(await writeAll(connection, given))) refuse('timeout');
         } finally {
