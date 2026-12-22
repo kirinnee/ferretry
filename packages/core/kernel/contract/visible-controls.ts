@@ -31,3 +31,21 @@ export const visibleControls = (text: string): string => {
   }
   return out;
 };
+
+/**
+ * JSON text for a TERMINAL. `JSON.stringify` already writes every C0 control as `\u00XX` inside a string, but leaves DEL, the C1
+ * controls, U+2028 / U+2029 and the invisible direction and zero-width marks as they are, and a terminal obeys some of those.
+ * Each becomes the JSON escape `\uXXXX` (still valid JSON, still the same value); the line breaks and tabs OF THE LAYOUT stay.
+ */
+export const visibleJson = (json: string): string => {
+  let out = '';
+  for (const char of json) {
+    const code = char.codePointAt(0) ?? 0;
+    out += code === 0x0a || code === 0x09 || !isHidden(code) ? char : `\\u${code.toString(16).padStart(4, '0')}`;
+  }
+  return out;
+};
+
+/** Whether stdout is a terminal. STDOUT alone decides (`stdoutIsTty`); a world that does not say falls back to its `isTty`, never to "not a terminal". */
+export const outputIsTerminal = (io: { readonly isTty: boolean; readonly stdoutIsTty?: boolean }): boolean =>
+  io.stdoutIsTty ?? io.isTty;

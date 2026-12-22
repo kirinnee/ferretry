@@ -11,7 +11,7 @@ import { registry } from '../../src/generated/commands.ts';
 import { createPluginHost } from '../../src/adapters/plugin-host.ts';
 import type { DaemonReply, SendOptions } from '../../src/lib/client.ts';
 import type { DaemonRequest } from '../../src/lib/request.ts';
-import { visibleControls } from '../../src/lib/commands/visible-controls.ts';
+import { visibleControls } from '@ferretry/kernel/contract';
 import { runFy } from '../../src/lib/run.ts';
 import { fakeWorld, RecordingTransport } from './fakes.ts';
 
@@ -90,17 +90,24 @@ describe('fy config show anywhere else keeps the daemon’s bytes', () => {
     should(io.stdout().endsWith(`\n${DIRTY}\n`)).be.true();
   });
 
-  it('a world that says nothing about stdout (older io) is not a terminal', async () => {
+  it('a world that says nothing about stdout and is not a terminal by isTty either is not a terminal', async () => {
     const { io, world } = rig({});
     await runFy(['config', 'show', 'warden.yaml'], world);
     should(io.stdout().endsWith(`\n${DIRTY}\n`)).be.true();
   });
 
-  it('--json at a terminal is the same JSON as ever (JSON already escapes controls)', async () => {
+  it('--json at a terminal: the C0 controls JSON already escapes, DEL, C1, U+2028 and bidi marks as \\uXXXX; the value is the same', async () => {
     const { io, world } = rig({ stdoutIsTty: true });
     await runFy(['config', 'show', 'warden.yaml', '--json'], world);
     should(io.stdout().includes(ESC)).be.false();
+    should(io.stdout().includes('\u202e')).be.false();
     should(JSON.parse(io.stdout()).text).equal(DIRTY);
+  });
+
+  it('a world that does not say about stdout falls back to isTty: with isTty true it is a terminal', async () => {
+    const { io, world } = rig({ isTty: true });
+    await runFy(['config', 'show', 'warden.yaml'], world);
+    should(io.stdout().includes(ESC)).be.false();
   });
 });
 

@@ -15,8 +15,7 @@
 import { heldSaveInTerminal } from '@ferretry/kernel/contract';
 import { SCHEMA_FOLDER, SCHEMA_MANIFEST } from '@ferretry/std/yaml';
 import { z } from 'zod';
-import { terminalLine } from '@ferretry/kernel/contract';
-import { visibleControls } from './visible-controls.ts';
+import { outputIsTerminal, terminalLine, visibleControls, visibleJson } from '@ferretry/kernel/contract';
 import { daemonUrlPinned } from '../address.ts';
 import { DaemonRefusal, EXIT } from '../errors.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
@@ -333,13 +332,15 @@ export const configShowVerb: ShellVerb = async ctx => {
     return EXIT.usage;
   }
   const view = await readFile(ctx, file);
+  // At a TERMINAL (stdout alone decides; a world that does not say falls back to isTty) a control character in the file is shown, not obeyed;
+  // a pipe or a file gets the bytes as they are.
+  const atTerminal = outputIsTerminal(ctx.world.io);
   if (on(ctx, 'json')) {
-    ctx.world.io.out(`${JSON.stringify(view, null, 2)}\n`);
+    const json = JSON.stringify(view, null, 2);
+    ctx.world.io.out(`${atTerminal ? visibleJson(json) : json}\n`);
     return EXIT.ok;
   }
   const state = view.exists ? (view.state ?? 'ok') : 'does not exist yet — this is the starter a new one begins with';
-  // At a TERMINAL (stdout alone decides) a control character in the file is shown, not obeyed; a pipe or a file gets the bytes as they are.
-  const atTerminal = ctx.world.io.stdoutIsTty === true;
   const words = atTerminal ? visibleControls : (text: string): string => text;
   ctx.world.io.out(
     `${[`${words(view.absolutePath ?? view.path)} (${state})`, `etag: ${words(view.etag)}`, ...(view.issues ?? []).map(renderIssue), '', words(view.text)].join('\n')}\n`,
