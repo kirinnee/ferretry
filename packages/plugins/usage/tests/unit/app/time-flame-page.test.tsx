@@ -17,13 +17,14 @@ startClosed();
 const TIME = 'GET /v1/ferrets/:ferretId/time';
 const PACK = 'GET /v1/ferrets/:ferretId/time/pack';
 
-const realRect = Element.prototype.getBoundingClientRect;
+let realRect: typeof Element.prototype.getBoundingClientRect;
 const widthOf = (px: number): void => {
   Element.prototype.getBoundingClientRect = function () {
     return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
   };
 };
 beforeEach(() => {
+  realRect = Element.prototype.getBoundingClientRect;
   timeHow.write('added');
   packHow.write('added');
 });
