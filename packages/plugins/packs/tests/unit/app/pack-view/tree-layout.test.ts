@@ -1,24 +1,30 @@
 import { describe, expect, it } from 'bun:test';
-import { ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
+import { type ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
 import {
+  belowOf,
+  cardInView,
   COL_GAP,
+  holdCard,
+  keepInView,
+  viewFollowing,
   fitView,
   openView,
   READ_SCALE,
   layoutTree,
   MAX_SCALE,
   MIN_SCALE,
-  NODE_H,
-  NODE_W,
+  CARD_H,
+  CARD_W,
   PAD,
   panBy,
   zoomAt,
 } from '../../../../app/features/pack-tree/tree-layout.ts';
 import { bigPack, mockupPack } from '../../support/pack-fixtures.ts';
 
-const layoutOf = (table = mockupPack(), limit?: number) => {
+/** The whole tree, every card open, unless an open set is named. */
+const layoutOf = (table = mockupPack(), limit?: number, open?: ReadonlySet<string>) => {
   const tree = treeOf(membersOf(table));
-  return layoutTree(tree.root, tree.nodes, limit);
+  return layoutTree(tree.root, tree.nodes, open ?? new Set(tree.nodes.keys()), limit);
 };
 
 describe('layoutTree', () => {
@@ -26,9 +32,9 @@ describe('layoutTree', () => {
     const laid = layoutOf();
     const x = new Map(laid.nodes.map(node => [node.id, node.x]));
     expect(x.get('f-mara')).toBe(PAD);
-    expect(x.get('f-tobi')).toBe(PAD + NODE_W + COL_GAP);
-    expect(x.get('f-ines')).toBe(PAD + 2 * (NODE_W + COL_GAP));
-    expect(laid.width).toBe(PAD * 2 + 3 * NODE_W + 2 * COL_GAP);
+    expect(x.get('f-tobi')).toBe(PAD + CARD_W + COL_GAP);
+    expect(x.get('f-ines')).toBe(PAD + 2 * (CARD_W + COL_GAP));
+    expect(laid.width).toBe(PAD * 2 + 3 * CARD_W + 2 * COL_GAP);
   });
   it('centres a parent on its children and never overlaps two boxes in a column', () => {
     const laid = layoutOf();
@@ -39,8 +45,8 @@ describe('layoutTree', () => {
     expect(tobi?.y).toBe(((ines?.y ?? 0) + (wren?.y ?? 0)) / 2);
     for (const a of laid.nodes)
       for (const b of laid.nodes)
-        if (a.id < b.id && a.depth === b.depth) expect(Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(NODE_H);
-    expect(laid.height).toBeGreaterThan(NODE_H);
+        if (a.id < b.id && a.depth === b.depth) expect(Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(CARD_H);
+    expect(laid.height).toBeGreaterThan(CARD_H);
   });
   it('joins every child to its parent with one curve', () => {
     const laid = layoutOf();
@@ -58,8 +64,8 @@ describe('layoutTree', () => {
     expect(layoutOf(bigPack(60, 300)).nodes).toHaveLength(361);
   });
   it('is empty for no root, an unknown root, or a lone root', () => {
-    expect(layoutTree(undefined, new Map()).nodes).toEqual([]);
-    expect(layoutTree('x', new Map()).width).toBe(0);
+    expect(layoutTree(undefined, new Map(), new Set()).nodes).toEqual([]);
+    expect(layoutTree('x', new Map(), new Set()).width).toBe(0);
     const lone = layoutOf({ ...mockupPack(), rows: [] });
     expect(lone.nodes).toHaveLength(1);
     expect(lone.links).toEqual([]);
@@ -68,7 +74,7 @@ describe('layoutTree', () => {
     const tree = treeOf(membersOf(mockupPack()));
     const nodes = new Map(tree.nodes);
     nodes.set('f-mara', { ...(nodes.get('f-mara') as PackNode), children: ['ghost', 'f-tobi'] });
-    expect(layoutTree('f-mara', nodes).nodes.map(node => node.id)).toContain('f-tobi');
+    expect(layoutTree('f-mara', nodes, new Set(nodes.keys())).nodes.map(node => node.id)).toContain('f-tobi');
   });
 });
 
@@ -93,7 +99,7 @@ describe('the view', () => {
     const lead = big.nodes.find(node => node.id === 'f-mara') as { x: number; y: number };
     const top = opened.y + lead.y * opened.scale;
     expect(top).toBeGreaterThanOrEqual(0);
-    expect(top + NODE_H * opened.scale).toBeLessThanOrEqual(viewport.height);
+    expect(top + CARD_H * opened.scale).toBeLessThanOrEqual(viewport.height);
     expect(opened.x + lead.x * opened.scale).toBeGreaterThanOrEqual(0);
     // No lead named: from the top.
     expect(openView(big, viewport, undefined).y).toBe(0);
@@ -122,7 +128,11 @@ describe('opening on "You are here" with ferrets above', () => {
       parent: index === 0 ? undefined : `f-up${index - 1}`,
     })) as ReturnType<typeof ancestorsOf>;
     const tree = treeWithAbove(above, membersOf(table));
-    return { layout: layoutTree(tree.root, tree.nodes), here: 'f-mara', starter: `f-up${count - 1}` };
+    return {
+      layout: layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys())),
+      here: 'f-mara',
+      starter: `f-up${count - 1}`,
+    };
   };
   for (const above of [1, 2, 3])
     for (const width of [560, 604, 720]) {
@@ -132,16 +142,94 @@ describe('opening on "You are here" with ferrets above', () => {
         const card = (id: string) => layout.nodes.find(node => node.id === id) as { x: number; y: number };
         const left = (id: string) => opened.x + card(id).x * opened.scale;
         expect(left(here)).toBeGreaterThanOrEqual(0);
-        expect(left(here) + NODE_W * opened.scale).toBeLessThanOrEqual(width);
+        expect(left(here) + CARD_W * opened.scale).toBeLessThanOrEqual(width);
         expect(left(starter)).toBeGreaterThanOrEqual(0);
         expect(opened.scale).toBeGreaterThanOrEqual(READ_SCALE);
+        expect(READ_SCALE).toBe(1);
       });
     }
   it('puts the asked ferret first when it and its starter cannot both fit', () => {
     const { layout, here } = chainOf(2);
     const opened = openView(layout, { width: 400, height: 340 }, here);
     const lead = layout.nodes.find(node => node.id === here) as { x: number };
-    expect(opened.x + (lead.x + NODE_W) * opened.scale).toBeLessThanOrEqual(400);
+    expect(opened.x + (lead.x + CARD_W) * opened.scale).toBeLessThanOrEqual(400);
     expect(opened.x + lead.x * opened.scale).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('folding', () => {
+  const tree = treeOf(membersOf(mockupPack()));
+  const ids = (open: string[]) => layoutTree(tree.root, tree.nodes, new Set(open)).nodes.map(node => node.id);
+  it('draws the children of open cards only, in tree order', () => {
+    expect(ids([])).toEqual(['f-mara']);
+    expect(ids(['f-mara'])).toEqual(['f-mara', 'f-tobi', 'f-odo']);
+    expect(ids(['f-mara', 'f-tobi'])).toEqual(['f-mara', 'f-tobi', 'f-ines', 'f-wren', 'f-odo']);
+    // An open card below a folded one is not reached.
+    expect(ids(['f-tobi'])).toEqual(['f-mara']);
+  });
+  it('re-centres a parent when its branch opens, and never overlaps two cards in a column', () => {
+    const folded = layoutTree(tree.root, tree.nodes, new Set(['f-mara']));
+    const open = layoutTree(tree.root, tree.nodes, new Set(['f-mara', 'f-tobi']));
+    const y = (laid: typeof folded, id: string) => laid.nodes.find(node => node.id === id)?.y ?? Number.NaN;
+    expect(y(open, 'f-tobi')).not.toBe(y(folded, 'f-tobi'));
+    expect(open.height).toBeGreaterThan(folded.height);
+    for (const a of open.nodes)
+      for (const b of open.nodes)
+        if (a.id < b.id && a.depth === b.depth) expect(Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(CARD_H);
+  });
+  it('counts everyone below a card, not only the next level, and whether one of them needs you', () => {
+    const below = belowOf(tree.nodes);
+    expect(below.get('f-mara')).toEqual({ below: 4, needsYou: true });
+    expect(below.get('f-tobi')).toEqual({ below: 2, needsYou: true });
+    expect(below.get('f-ines')).toEqual({ below: 0, needsYou: false });
+    expect(below.get('f-odo')).toEqual({ below: 0, needsYou: false });
+  });
+  it('survives a cycle and a missing child when counting', () => {
+    const nodes = new Map(tree.nodes);
+    nodes.set('f-ines', { ...(nodes.get('f-ines') as PackNode), children: ['f-mara', 'ghost'] });
+    const below = belowOf(nodes);
+    expect(below.has('f-mara')).toBe(true);
+    expect(below.get('f-ines')?.below).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('a tree that cannot be lost', () => {
+  const layout = layoutOf();
+  const viewport = { width: 600, height: 400 };
+  it('sees whether any card is in the window', () => {
+    expect(cardInView(layout, { x: 0, y: 0, scale: 1 }, viewport)).toBe(true);
+    expect(cardInView(layout, { x: -10_000, y: 0, scale: 1 }, viewport)).toBe(false);
+    expect(cardInView(layout, { x: 0, y: 10_000, scale: 1 }, viewport)).toBe(false);
+  });
+  it('makes a move that leaves a card, and refuses one that leaves none', () => {
+    const from = { x: 0, y: 0, scale: 1 };
+    expect(keepInView(from, { x: -100, y: -20, scale: 1 }, layout, viewport)).toEqual({ x: -100, y: -20, scale: 1 });
+    expect(keepInView(from, { x: -50_000, y: 0, scale: 1 }, layout, viewport)).toEqual(from);
+    expect(keepInView(from, { x: 0, y: 50_000, scale: 1 }, layout, viewport)).toEqual(from);
+    // One axis may still be made when the other would lose every card.
+    expect(keepInView(from, { x: -50_000, y: -30, scale: 1 }, layout, viewport)).toEqual({ x: 0, y: -30, scale: 1 });
+    expect(keepInView(from, { x: -20, y: 50_000, scale: 1 }, layout, viewport)).toEqual({ x: -20, y: 0, scale: 1 });
+    // No size yet, or nothing drawn: anything goes.
+    expect(keepInView(from, { x: -50_000, y: 0, scale: 1 }, layout, { width: 0, height: 0 }).x).toBe(-50_000);
+  });
+  it('holds a card where it stood on the screen when the layout moves it', () => {
+    const view = { x: 10, y: 20, scale: 2 };
+    const held = holdCard(view, { x: 100, y: 50 }, { x: 100, y: 80 });
+    expect(held.y + 80 * held.scale).toBe(view.y + 50 * view.scale);
+    expect(held.x).toBe(view.x);
+  });
+  it('moves the view the least that shows a focused card whole, and not at all when it is already', () => {
+    const at = (id: string) => layout.nodes.find(node => node.id === id) as { x: number; y: number };
+    const far = { x: -2_000, y: 0, scale: 1 };
+    const moved = viewFollowing(layout, far, viewport, 'f-tobi');
+    expect(moved.x + at('f-tobi').x).toBeGreaterThanOrEqual(0);
+    expect(moved.x + at('f-tobi').x + CARD_W).toBeLessThanOrEqual(viewport.width);
+    const here = { x: 0, y: 0, scale: 1 };
+    expect(viewFollowing(layout, here, viewport, 'f-mara')).toEqual(here);
+    expect(viewFollowing(layout, here, viewport, 'ghost')).toBe(here);
+    const down = viewFollowing(layout, { x: 0, y: -2_000, scale: 1 }, viewport, 'f-mara');
+    expect(down.y + at('f-mara').y).toBeGreaterThanOrEqual(0);
+    const tiny = viewFollowing(layout, here, { width: 100, height: 40 }, 'f-wren');
+    expect(tiny.x + at('f-wren').x).toBeGreaterThanOrEqual(0);
   });
 });

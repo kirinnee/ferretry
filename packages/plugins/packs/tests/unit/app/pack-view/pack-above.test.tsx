@@ -8,7 +8,6 @@ mockUi();
 const { ancestorsOf, figuresOf, membersOf, treeOf, treeWithAbove } = await import('../../../../app/lib/pack-model.ts');
 const { layoutTree } = await import('../../../../app/features/pack-tree/tree-layout.ts');
 const { PhoneList } = await import('../../../../app/features/pack-tree/phone-list.tsx');
-const { TreeCanvas } = await import('../../../../app/features/pack-tree/tree-canvas.tsx');
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -38,7 +37,7 @@ describe('the ferrets above the asked one', () => {
     expect([...twice.nodes.keys()].filter(key => key === 'f-mara')).toHaveLength(1);
   });
   it('lays the chain out to the LEFT of the asked ferret, one column per level', () => {
-    const laid = layoutTree(tree.root, tree.nodes);
+    const laid = layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()));
     const x = new Map(laid.nodes.map(node => [node.id, node.x]));
     expect(x.get('f-ada') ?? 0).toBeLessThan(x.get('f-bea') ?? 0);
     expect(x.get('f-bea') ?? 0).toBeLessThan(x.get('f-mara') ?? 0);
@@ -79,37 +78,6 @@ describe('what a card says of a ferret’s work', () => {
     };
     expect(figuresOf(partial).turns).toBe('≥9 turns');
     expect(figuresOf(partial).tokens.startsWith('≥')).toBe(true);
-  });
-});
-
-describe('the canvas with ferrets above', () => {
-  const table = abovePack();
-  const tree = treeWithAbove(ancestorsOf(table), membersOf(table));
-  const canvas = () => (
-    <TreeCanvas here={tree.here} limit={150} nodes={tree.nodes} nowMs={PACK_NOW} onOpen={() => {}} root={tree.root} />
-  );
-  it('draws every ferret, an arrow on every line, and says "You are here" on the asked ferret only', async () => {
-    view = await mount(canvas());
-    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(7);
-    expect(view.container.querySelectorAll('svg.fy-pk-links path[marker-end]')).toHaveLength(6);
-    expect(view.container.querySelector('svg.fy-pk-links marker')).not.toBeNull();
-    expect(view.container.querySelectorAll('[data-pack-here]')).toHaveLength(1);
-    expect(view.container.querySelector('[data-pack-node="f-mara"] [data-pack-here]')?.textContent).toContain(
-      'You are here',
-    );
-  });
-  it('says in words who started each ferret, and shows its turns, tokens and context', async () => {
-    view = await mount(canvas());
-    const mara = view.container.querySelector('[data-pack-node="f-mara"]')?.textContent ?? '';
-    expect(mara).toContain('started by bea');
-    expect(mara).toContain('9 turns');
-    expect(mara).toContain('7.97M in · 70.2k out');
-    expect(mara).toContain('context 81% now');
-    expect(view.container.querySelector('[data-pack-node="f-ada"]')?.textContent).not.toContain('started by');
-    expect(view.container.querySelector('[data-pack-node="f-bea"]')?.textContent).toContain('not shown');
-    expect(view.container.querySelector('[data-pack-node="f-mara"]')?.getAttribute('aria-label')).toContain(
-      'you are here, started by bea',
-    );
   });
 });
 

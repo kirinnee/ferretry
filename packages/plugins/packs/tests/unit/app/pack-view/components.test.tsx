@@ -22,13 +22,12 @@ import { mockUi, sidePanelRequests, testClock } from '../../support/ui-doubles.t
 import { steeredClock } from '../../support/timers.ts';
 
 mockUi();
-const { membersOf, depthsOf, totalsOf, treeOf } = await import('../../../../app/lib/pack-model.ts');
+const { membersOf, depthsOf, totalsOf } = await import('../../../../app/lib/pack-model.ts');
 const { PackLedger, missingReasons } = await import('../../../../app/features/pack-tree/pack-ledger.tsx');
 const { LastReported } = await import('../../../../app/features/pack-tree/last-reported.tsx');
 const { StateLog } = await import('../../../../app/features/pack-tree/state-log.tsx');
 const { PhoneList } = await import('../../../../app/features/pack-tree/phone-list.tsx');
 const { ReportSheet } = await import('../../../../app/features/pack-tree/report-sheet.tsx');
-const { TreeCanvas } = await import('../../../../app/features/pack-tree/tree-canvas.tsx');
 const { createPanel } = await import('../../../../app/views/pack-panel.tsx');
 const { createPanel: createRowPanel } = await import('../../../../app/views/pack-row-panel.tsx');
 
@@ -387,129 +386,6 @@ describe('the last-report sheet', () => {
   });
 });
 
-describe('the canvas', () => {
-  const tree = treeOf(members);
-  const canvas = (extra: Partial<Parameters<typeof TreeCanvas>[0]> = {}, onOpen: (id: string) => void = () => {}) => (
-    <TreeCanvas limit={150} nodes={tree.nodes} nowMs={PACK_NOW} onOpen={onOpen} root={tree.root} {...extra} />
-  );
-  it('draws a card per ferret with its figures, an underline for context, and joins them', async () => {
-    view = await mount(canvas());
-    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
-    expect(view.container.querySelector('svg.fy-pk-links')?.querySelectorAll('path[marker-end]')).toHaveLength(4);
-    const tobi = view.container.querySelector('[data-pack-node="f-tobi"]')?.textContent ?? '';
-    for (const word of ['tobi', 'Sonnet 5.5', 'Working', '&F11924', '#3874 · CI failing', '$5.98'])
-      expect(tobi).toContain(word);
-    expect(view.container.querySelector('[data-pack-node="f-wren"]')?.textContent).toContain('no PR');
-    expect((view.container.querySelector('[data-pack-node="f-tobi"] .fy-pk-ctx') as HTMLElement).style.width).toBe(
-      '84%',
-    );
-    expect(view.container.querySelector('[data-pack-node="f-mara"]')?.hasAttribute('data-here')).toBe(true);
-  });
-  it('shows what a ferret last reported while it is hovered or focused, and opens its chat on a click', async () => {
-    const opened: string[] = [];
-    view = await mount(canvas({}, id => opened.push(id)));
-    const wren = view.container.querySelector('[data-pack-node="f-wren"]') as HTMLElement;
-    await act(async () => {
-      wren.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true }));
-    });
-    expect(view.container.querySelector('[data-pack-tip]')?.textContent).toContain('I need your call');
-    await act(async () => {
-      wren.dispatchEvent(new window.PointerEvent('pointerout', { bubbles: true }));
-    });
-    expect(view.container.querySelector('[data-pack-tip]')).toBeNull();
-    await act(async () => {
-      wren.focus();
-    });
-    expect(view.container.querySelector('[data-pack-tip]')).not.toBeNull();
-    await act(async () => {
-      wren.blur();
-    });
-    expect(view.container.querySelector('[data-pack-tip]')).toBeNull();
-    await click(wren);
-    expect(opened).toEqual(['f-wren']);
-  });
-  it('pans by dragging and by keys, zooms by buttons, keys and Ctrl-wheel, and fits again', async () => {
-    view = await mount(canvas());
-    const root = view;
-    const frame = view.container.querySelector('[data-pack-canvas]') as HTMLElement;
-    const layer = () => root.container.querySelector('.fy-pk-layer') as HTMLElement;
-    const before = layer().style.transform;
-    const pointer = (type: string, x: number, y: number) =>
-      frame.dispatchEvent(new window.PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
-    await act(async () => {
-      pointer('pointermove', 5, 5);
-      pointer('pointerdown', 10, 10);
-      pointer('pointermove', 40, 30);
-      pointer('pointerup', 40, 30);
-      pointer('pointermove', 90, 90);
-    });
-    expect(layer().style.transform).not.toBe(before);
-    const key = async (name: string) =>
-      await act(async () => {
-        frame.dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
-      });
-    const scaleNow = () => Number(frame.dataset.scale);
-    const start = scaleNow();
-    await key('+');
-    expect(scaleNow()).toBeGreaterThan(start);
-    await key('-');
-    await key('-');
-    expect(scaleNow()).toBeLessThan(start);
-    await key('=');
-    for (const name of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'q']) await key(name);
-    await click(view.container.querySelector('[aria-label="Zoom in"]'));
-    await click(view.container.querySelector('[aria-label="Zoom out"]'));
-    await act(async () => {
-      frame.dispatchEvent(
-        new window.WheelEvent('wheel', {
-          bubbles: true,
-          cancelable: true,
-          ctrlKey: true,
-          deltaY: -100,
-          clientX: 50,
-          clientY: 50,
-        }),
-      );
-    });
-    const zoomed = scaleNow();
-    await act(async () => {
-      frame.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 5, deltaY: 7 }));
-    });
-    expect(scaleNow()).toBe(zoomed);
-    await click([...view.container.querySelectorAll('button')].find(node => node.textContent === 'Fit') ?? null);
-    await key('0');
-  });
-  it('does not start a pan on a card or a control', async () => {
-    view = await mount(canvas());
-    const layer = view.container.querySelector('.fy-pk-layer') as HTMLElement;
-    const before = layer.style.transform;
-    const card = view.container.querySelector('[data-pack-node="f-tobi"]') as HTMLElement;
-    await act(async () => {
-      card.dispatchEvent(
-        new window.PointerEvent('pointerdown', { bubbles: true, clientX: 1, clientY: 1, pointerId: 1 }),
-      );
-      card.dispatchEvent(
-        new window.PointerEvent('pointermove', { bubbles: true, clientX: 200, clientY: 200, pointerId: 1 }),
-      );
-    });
-    expect(layer.style.transform).toBe(before);
-  });
-  it('draws at most its limit and says how many it left out', async () => {
-    const big = treeOf(membersOf(bigPack(60, 300)));
-    view = await mount(<TreeCanvas limit={150} nodes={big.nodes} nowMs={PACK_NOW} onOpen={() => {}} root={big.root} />);
-    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(150);
-    expect(view.container.querySelector('[data-pack-held="canvas"]')?.textContent).toContain(
-      '211 more ferrets not shown',
-    );
-  });
-  it('draws nothing for an empty tree', async () => {
-    view = await mount(
-      <TreeCanvas limit={150} nodes={new Map()} nowMs={PACK_NOW} onOpen={() => {}} root={undefined} />,
-    );
-    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(0);
-  });
-});
-
 /** A client answering the table and the log, counting every call. */
 const client = (table: PackTable | Error, events: PackEvents | Error = mockupEvents()) => {
   const calls: string[] = [];
@@ -563,7 +439,8 @@ describe('the Pack panel', () => {
     ])
       expect(text).toContain(word);
     expect(view.container.querySelector('[data-pack-panel]')?.getAttribute('data-layout')).toBe('wide');
-    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
+    // "You are here" and the ferrets it started are open; the ones below those are folded.
+    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(3);
     expect(view.container.querySelector('[data-pack-list]')).toBeNull();
   });
   it('says in the summary and the ledger which ferrets are not shown to this device, and keeps them out of the total', async () => {
@@ -713,7 +590,8 @@ describe('the Pack panel', () => {
     });
     await settle();
     expect(view.container.querySelector('[role="status"]')?.textContent).toContain('Showing the last reading');
-    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
+    // "You are here" and the ferrets it started are open; the ones below those are folded.
+    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(3);
     await view.unmount();
     const LogDown = draw(createPanel(client(mockupPack(), new Error('no log')) as never));
     view = await mount(<LogDown subject="f-mara" />);
