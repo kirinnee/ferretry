@@ -60,7 +60,7 @@ const sameIndex = (left: Index, right: Index): boolean => {
 };
 
 /** How long a burst of project events is gathered before the list is read once. */
-export const PROJECT_EVENT_QUIET_MS = 100;
+const PROJECT_EVENT_QUIET_MS = 100;
 
 export const projectReferenceProof = (
   store: ProjectsStore,
