@@ -35,7 +35,12 @@ export function kernelScratchDisk(root: RootHandle): ScratchDisk {
       let seen = 0;
       const visit = async (folder: string, depth: number): Promise<string | undefined> => {
         if (depth > MAX_DEPTH) return 'it is nested too deeply to look through';
-        for (const entry of await root.entries(fence(folder), { strict: true })) {
+        const entries = await root.entries(fence(folder), { strict: true });
+        // A bare or mirror repository (or a separate git directory) has no `.git` name but holds the same unpushed commits.
+        const has = (name: string, kind: string) => entries.some(entry => entry.name === name && entry.kind === kind);
+        if (has('HEAD', 'file') && has('objects', 'directory') && has('refs', 'directory'))
+          return 'a git repository is inside';
+        for (const entry of entries) {
           // `.git` anywhere (a clone, a worktree link, a bare repository) may hold unpushed work: the whole unit is kept.
           if (entry.name === '.git') return 'a .git is inside';
           if (++seen > MAX_SCANNED_ENTRIES) return 'it holds too many entries to look through';

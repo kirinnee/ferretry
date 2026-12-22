@@ -119,6 +119,12 @@ describe('the scratch feature on the real kernel root', () => {
     expect(SCRATCH_TRASH_KEEP_MS).toBe(DAY);
   });
 
+  test('a ferret that only continued a conversation (the launch evidence says so) does not own that conversation folder', async () => {
+    const f = await fresh();
+    f.archived.set('ended1', summary({ id: 'ended1', earlierConversation: true }));
+    expect(await f.port!.scratchTrashCandidates!()).toEqual([]);
+  });
+
   test('an archived ferret that cannot be read, or an incomplete lineage, proves nothing', async () => {
     const unreadable = await fresh();
     unreadable.archived.set('ended1', undefined);

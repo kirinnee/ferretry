@@ -68,6 +68,13 @@ function world() {
     keptFails: () => {
       keptFails = true;
     },
+    holds: (...owners: string[]) => {
+      const ferrets = deps.ferrets as unknown as Record<string, unknown>;
+      ferrets.listTrashedScratch = async () => owners.map(owner => ({ path: `/held/${owner}`, owner }));
+      ferrets.restoreScratch = async (path: string) => {
+        log.push(`restore ${path}`);
+      };
+    },
     rows: (next: readonly Candidate[]) => {
       rows = next;
     },
@@ -112,6 +119,18 @@ test('a blessed owner is never moved, and a blessing list that cannot be read mo
   unreadable.keptFails();
   await unreadable.guard.look(unreadable.stopped).catch(() => undefined);
   expect(unreadable.log.some(line => line.startsWith('move'))).toBe(false);
+});
+
+test('a folder held for an owner blessed meanwhile is put back before the purge', async () => {
+  const w = world();
+  w.holds('ended-0', 'other');
+  w.bless('ended-0');
+  await w.guard.look(w.stopped);
+  expect(w.log.slice(0, 3)).toEqual(['record', 'restore /held/ended-0', 'purge']);
+  const none = world();
+  none.holds('ended-0');
+  await none.guard.look(none.stopped);
+  expect(none.log).not.toContain('restore /held/ended-0');
 });
 
 test('Core is handed an authorization that says no once the switch is off or Warden stops, and for a blessed owner', async () => {

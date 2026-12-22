@@ -22,7 +22,9 @@ const factOf = (summary: FerretSummary, archived: boolean): OwnerFact => ({
   birth: summary.birth,
   machine: summary.machine,
   conversation: summary.harnessConversation,
-  adopted: summary.transcript?.identity === 'adopted',
+  // A conversation the request named (a start that continues one) or that a later launch replaced is not proved to be this
+  // ferret's own: `earlierConversation` is set when the first launch did not open its conversation.
+  adopted: summary.transcript?.identity === 'adopted' || summary.earlierConversation === true,
   archived,
 });
 

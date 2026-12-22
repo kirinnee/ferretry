@@ -77,6 +77,15 @@ describe('the disk adapter on the real kernel root', () => {
     await writeFile(`${f.unit}/sub/.git`, 'gitdir: /elsewhere');
     expect(await disk.scan(f.unit)).toEqual({ ok: false, reason: 'a .git is inside' });
   });
+  test('a bare or mirror repository, which has no .git name, refuses the unit too', async () => {
+    const f = await fresh();
+    const disk = kernelScratchDisk(f.root);
+    await mkdir(`${f.unit}/sub/origin.git/objects`, { recursive: true });
+    await mkdir(`${f.unit}/sub/origin.git/refs`, { recursive: true });
+    expect(await disk.scan(f.unit)).toMatchObject({ ok: true });
+    await writeFile(`${f.unit}/sub/origin.git/HEAD`, 'ref: refs/heads/main\n');
+    expect(await disk.scan(f.unit)).toEqual({ ok: false, reason: 'a git repository is inside' });
+  });
   test('a recent file makes the newest time recent', async () => {
     const f = await fresh();
     await writeFile(`${f.unit}/sub/new.txt`, 'new');

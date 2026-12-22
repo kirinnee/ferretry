@@ -370,16 +370,26 @@ export class ScratchTrash {
       this.needs.kept?.(row.path, 'the held folder vanished by itself');
       return await this.drop(row, true);
     }
-    // The owner came back to life (a revive): its scratch is not ours to remove. Put it back if the name is free.
+    // The owner is proved AGAIN before the first delete, as it was before the move, and an owner that is missing, unread or
+    // changed keeps the folder (absence is not proof). A ferret that came back to life (a revive) is not ours to clear: its folder
+    // is put back when the name is free.
     const roster = await this.needs.roster(row.ferret);
-    const owner = roster.facts.find(fact => fact.id === row.ferret);
-    if (roster.complete && owner !== undefined && owner.state !== 'stopped') {
-      if ((await this.needs.disk.look(row.path)).kind === 'missing' && row.phase !== 'purging') {
+    if (!roster.complete) return refuse('kept: the ferrets could not all be read');
+    const owners = roster.facts.filter(fact => fact.id === row.ferret);
+    if (owners.length !== 1) return refuse('kept: the owner is not proved');
+    const owner = owners[0]!;
+    const same = this.ended(owner) && new Date(owner.endedAtMs!).toISOString() === row.endedAt;
+    if (!same) {
+      if (
+        owner.state !== 'stopped' &&
+        (await this.needs.disk.look(row.path)).kind === 'missing' &&
+        row.phase !== 'purging'
+      ) {
         const restoring = await this.phase(row, 'restoring');
         await this.needs.disk.put(restoring.held, restoring.path, this.identityOf(restoring));
         return await this.drop(restoring);
       }
-      return refuse('the owner is running again; kept');
+      return refuse('kept: the owner is running again, ended again or no longer provably ended');
     }
     if ((await this.needs.inUse(row.held)) !== false)
       return refuse('a process has it open, or this cannot be told; kept');

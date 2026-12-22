@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { answering, saying } from '../../../support/daemon/trash-authorization.ts';
-import { CONVERSATION, SESSION, T0, UNIT, owner, world } from '../../../support/daemon/scratch-world.ts';
+import { CONVERSATION, DAY, SESSION, T0, UNIT, owner, world } from '../../../support/daemon/scratch-world.ts';
 import { SCRATCH_TRASH_KEEP_MS } from '../../../../daemon/lib/scratch/policy.ts';
 
 const yes = answering(async () => true);
@@ -300,6 +300,42 @@ describe('purge', () => {
     expect(w.state.deletes).toBe(0);
     expect(w.nodes.has(w.held())).toBe(true);
     expect(w.doc.trash).toHaveLength(1);
+  });
+
+  describe('the owner is proved again as the last step before the first delete', () => {
+    const kept = async (change: (w: Awaited<ReturnType<typeof held>>) => void) => {
+      const w = await held();
+      w.advance(SCRATCH_TRASH_KEEP_MS);
+      change(w);
+      await w.trash.purge(yes);
+      expect(w.state.deletes).toBe(0);
+      expect(w.nodes.has(w.held())).toBe(true);
+      expect(w.doc.trash).toHaveLength(1);
+      return w;
+    };
+    test('a running owner with the roster incomplete keeps it (unknown is not proof)', async () => {
+      await kept(w => {
+        w.setFacts([owner({ state: 'busy', endedAtMs: undefined })]);
+        w.setComplete(false);
+      });
+    });
+    test('an owner revived, run, stopped an hour ago and no longer archived keeps it, and is not put back over a free name', async () => {
+      const w = await kept(w2 => w2.setFacts([owner({ endedAtMs: T0 + 5 * DAY, archived: false })]));
+      expect(w.nodes.has(UNIT)).toBe(false);
+    });
+    test('an owner stopped again at another time keeps it even when archived', async () => {
+      await kept(w => w.setFacts([owner({ endedAtMs: T0 + 1000 })]));
+    });
+    test('an owner no longer in the roster keeps it: absence is not proof', async () => {
+      await kept(w => w.setFacts([]));
+    });
+    test('two records for one owner keep it', async () => {
+      await kept(w => w.setFacts([owner(), owner()]));
+    });
+    test('an owner that stopped being provably ended (adopted, on a machine) keeps it', async () => {
+      await kept(w => w.setFacts([owner({ adopted: true })]));
+      await kept(w => w.setFacts([owner({ machine: 'other' })]));
+    });
   });
 
   test('a held folder that vanished by itself closes its row without retrying forever', async () => {

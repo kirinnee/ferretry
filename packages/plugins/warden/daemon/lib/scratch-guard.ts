@@ -72,10 +72,27 @@ export class WardenScratchGuard {
     };
   }
 
+  private async giveBack(stopped: () => boolean): Promise<void> {
+    const { ferrets } = this.needs;
+    if (ferrets.listTrashedScratch === undefined || ferrets.restoreScratch === undefined) return;
+    try {
+      const kept = await this.needs.kept();
+      if (kept.size === 0) return;
+      for (const held of await ferrets.listTrashedScratch()) {
+        if (stopped()) return;
+        if (kept.has(held.owner)) await ferrets.restoreScratch(held.path).catch(() => undefined);
+      }
+    } catch {
+      // A list that cannot be read is no news: the purge below still re-proves everything, and a blessing it cannot see keeps nothing here.
+    }
+  }
+
   private async pass(stopped: () => boolean): Promise<void> {
     const { ferrets } = this.needs;
     if (stopped() || !(await this.needs.enabled()) || ferrets.scratchTrashCandidates === undefined) return;
     await ferrets.recordScratch?.(this.authorization(stopped)).catch(() => undefined);
+    // A blessing given while a folder is held ends its removal: the folder goes back (when its name is free) before any purge.
+    await this.giveBack(stopped);
     await ferrets
       .purgeScratch?.(this.authorization(stopped))
       .catch(() =>

@@ -165,11 +165,23 @@ export function includesSubagent(lines: readonly Line[]): boolean {
   });
 }
 
+/**
+ * Whether a record states the environment with its scratch folder. The copy is the PARENT's statement, so it is marked `forkedFrom`,
+ * as Claude marks its own forks: a scratch folder is never taken from a line the fork only copied (docs/scratch-cleanup.md).
+ */
+const namesScratch = (record: Record<string, unknown>): boolean =>
+  typeof (record.attachment as { snapshot?: { scratchpadDirectory?: unknown } } | undefined)?.snapshot
+    ?.scratchpadDirectory === 'string';
+
 /** The kept lines under the new conversation id: only the records that carry the old one change, every other byte is kept. */
 function renamed(lines: readonly Line[], from: string, to: string): Uint8Array {
   const encoder = new TextEncoder();
   const parts = lines.map(({ bytes, record }) =>
-    record?.sessionId === from ? encoder.encode(`${JSON.stringify({ ...record, sessionId: to })}\n`) : bytes,
+    record?.sessionId === from
+      ? encoder.encode(
+          `${JSON.stringify({ ...record, sessionId: to, ...(namesScratch(record) ? { forkedFrom: { sessionId: from } } : {}) })}\n`,
+        )
+      : bytes,
   );
   const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let at = 0;

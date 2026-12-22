@@ -19,7 +19,7 @@ A copied `forkedFrom` line is never read; two ferrets naming one folder make it 
 ## When
 
 1. **Ended**: one owner, stopped over seven days ago, archived (so a pinned ferret, or one on a task or open agenda item, is
-   out), `mode: auto`, born from an agent or the daemon, on this machine, conversation not adopted. The newest file inside is
+   out), `mode: auto`, born from an agent or the daemon, on this machine, conversation its own (a start that only continued an earlier conversation, or any later launch that replaced it, is never proved). The newest file inside is
    also over seven days old.
 2. The folder stays at its real path for those seven days.
 3. Then it is moved to a hidden sibling (`.fy-remove-<sha256>`) and **held one day**, restorable.
@@ -36,16 +36,19 @@ anywhere on the path, a folder not owned by the daemon's user and a base anyone 
 
 ## What keeps a folder
 
-`.git` at any depth; a process whose working folder or open file is inside (checked before the move, after it and before the
+`.git` at any depth, and a bare or mirror repository (a folder holding `HEAD`, `objects/` and `refs/`); a process whose working folder or open file is inside (checked before the move, after it and before the
 purge; a same-user process that cannot be read, or a host that cannot look, keeps it); anything written in the last seven
 days; a changed `device:inode`; a held name that is taken; a roster that could not be read in full; the switch turned off
 or Warden disarmed (a purge stops where it is and resumes later); a journal write that fails (nothing is moved or deleted).
-A purge whose owner is running again puts the folder back instead.
+**The purge proves the owner again as the last step before the first delete**: every ferret read, exactly one owner record, still ended and archived, and the very end time the journal names; a missing, unread, doubled or changed owner keeps the folder (absence is not proof), and an owner running again gets it put back. A blessing given while a folder is held also puts it back before the purge.
+
+A fork never takes its parent's `s/<id>`: the environment line the fork copies is marked as copied (`forkedFrom`), and a scratch folder is read only from the conversation's own lines.
 
 ## Declared gaps
 
 - Only ferrets of the **5.0 daemon** are provable; v4 ferrets are never touched.
 - A ferret that lived under an hour may not have had its `s/<id>` recorded (kept).
+- `restoreScratch` has no route or CLI verb yet: "restorable" means Core can put it back (a revive, a blessing), not that a person can ask.
 - A revive does not restore a held folder on its own (`restoreScratch` does); if Claude has already made a new folder at the
   name, the held one is kept.
 - A conversation id shared by an archived ferret outside the window being read is not seen by the uniqueness check.
