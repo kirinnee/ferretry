@@ -221,6 +221,7 @@ export class SecretUseService {
           ),
         ),
       ),
+      ...(boundary?.masks ?? []).map((value, index) => ({ name: `helper-${String(index)}`, value })),
     ];
     // The masks open BEFORE anything spawns, and this one snapshot masks the output afterwards. A declared mask
     // provider that cannot open refuses here (S19) — after a spawn the command's side effects would be done and its

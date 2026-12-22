@@ -795,3 +795,32 @@ describe('the sign-in trees route (W1-7)', () => {
     await should(refused).be.rejected();
   });
 });
+
+describe('docker sign-in over the wire (W3-3a2)', () => {
+  it('should read off by default, refuse a ferret before the body, and turn off with no hold', async () => {
+    const h = await host();
+    const fresh = await h.request('GET', '/v1/accounts/docker-sign-in');
+    should(fresh.status).equal(200);
+    should(fresh.json<{ enabled: boolean }>().enabled).equal(false);
+    should((await h.request('GET', '/v1/accounts/docker-sign-in', { as: ferret('F1') })).status).equal(403);
+    const refused = await h.request('PUT', '/v1/accounts/docker-sign-in', { body: 'not json', as: ferret('F1') });
+    should(refused.status).equal(403);
+    const off = await h.request('PUT', '/v1/accounts/docker-sign-in', { body: { enabled: false } });
+    should(off.status).equal(200);
+    should(off.json()).have.properties({ enabled: false });
+  });
+  it('should refuse a body that is not exactly { enabled: boolean }', async () => {
+    const h = await host();
+    for (const body of [{}, { enabled: 'yes' }, { enabled: true, extra: 1 }]) {
+      const answer = await h.request('PUT', '/v1/accounts/docker-sign-in', { body });
+      should(answer.status).be.within(400, 499);
+    }
+  });
+  it('should hold a turn-on for the owner (or refuse it off Linux), never switching it on at once', async () => {
+    const h = await host();
+    const on = await h.request('PUT', '/v1/accounts/docker-sign-in', { body: { enabled: true } });
+    const code = on.json<{ code?: string }>().code;
+    should(['held_for_owner', 'linux_only']).containEql(code);
+    should((await h.request('GET', '/v1/accounts/docker-sign-in')).json<{ enabled: boolean }>().enabled).equal(false);
+  });
+});
