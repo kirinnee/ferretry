@@ -166,6 +166,8 @@ interface DockerOptions {
   /** Run the helper this many times, one after another (default 1), or this many at once. */
   times?: number;
   parallel?: boolean;
+  /** After all of them ended, the same docker runs the helper once more as an ordinary `send` (the parent can be named only once). */
+  thenOne?: boolean;
 }
 
 /** A stand-in for docker (a `sh`) whose child runs the helper against the channel; its stdout is what the helper got. */
@@ -175,7 +177,8 @@ function dockerWith(rig: Rig, options: DockerOptions = {}): { readonly docker: n
   const body = options.parallel
     ? `for i in ${Array.from({ length: times }, (_, i) => i).join(' ')}; do ${run} & done; wait`
     : Array.from({ length: times }, () => run).join('; ');
-  const child = Bun.spawn(['/bin/sh', '-c', `${body}; exit 0`, 'sh', client], {
+  const tail = options.thenOne ? `; HELPER_MODE=send ${run}` : '';
+  const child = Bun.spawn(['/bin/sh', '-c', `${body}${tail}; exit 0`, 'sh', client], {
     env: {
       PATH: rig.folder.anchored('bin'),
       HELPER_SOCKET: rig.channel.path,
@@ -451,16 +454,14 @@ describe('ITEM 4: the one time limit ENDS the connection, with the channel still
 
   test('eight silent peers hold eight slots only until the limit: all eight are timed out, none refused as busy', async () => {
     const r = await rig({ connectionMs: 400, deadlineMs: 120_000 });
-    const docker = dockerWith(r, { mode: 'silent', times: 8, parallel: true });
+    const docker = dockerWith(r, { mode: 'silent', times: 8, parallel: true, thenOne: true });
     await eventually(() => r.calls.some(call => call.reason === 'timeout' && call.count === 8), 8000);
     expect(r.calls.some(call => call.reason === 'timeout' && call.count === 8)).toBe(true);
-    expect(r.refused).not.toContain('busy');
     expect(existsSync(r.channel.path)).toBe(true);
-    // All eight connections really ended (every silent helper saw its descriptor close)…
-    expect(await endedWithin5s(docker)).toBe('');
-    // …so their slots are FREE: a ninth peer is judged and answered on its own, never refused as busy.
-    const ninth = dockerWith(r);
-    expect(await endedWithin5s(ninth)).not.toBe('still open');
+    // The same docker waits for all eight silent helpers to see their descriptor close (they only do when the channel ended
+    // the connection), and only then runs a ninth: so it answers at all only if the eight ended, and it is judged and answered on
+    // its own, never refused as busy, only if their slots are FREE.
+    expect(await endedWithin5s(docker)).not.toBe('still open');
     expect(r.answered).toEqual([SERVER]);
     expect(r.refused).not.toContain('busy');
   });
