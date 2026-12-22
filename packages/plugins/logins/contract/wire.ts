@@ -430,6 +430,16 @@ export const LoginBudgetSchema = z.strictObject({
 });
 export type LoginBudget = z.infer<typeof LoginBudgetSchema>;
 
+/**
+ * Whether a budget can be judged at all, and the words when it cannot. A request with no price counts as no dollars, so the
+ * spend is a floor; when MOST requests have none, the floor says nothing and a calm bar would be a lie. `undefined`: the
+ * priced requests are most of them (or none were counted), so the amount stands as a measure.
+ */
+export const budgetCannotBeJudged = (unpriced: number, requests: number): string | undefined =>
+  requests > 0 && unpriced * 2 > requests
+    ? `cannot be judged: ${String(unpriced)} of ${String(requests)} requests have no price`
+    : undefined;
+
 /** A login that ended: the sign-in counter it ended at, why, and since when. */
 export const LoginEndedSchema = z.strictObject({
   signIn: NonNegativeIntegerSchema,

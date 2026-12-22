@@ -59,7 +59,12 @@ export interface BudgetMeterRow {
   readonly level: LoginBudgetLevel;
 }
 
-const meterRow = (period: BudgetPeriodKey, view: LoginBudgetPeriodView, zone: string): BudgetMeterRow => {
+const meterRow = (
+  period: BudgetPeriodKey,
+  view: LoginBudgetPeriodView,
+  zone: string,
+  floor: boolean,
+): BudgetMeterRow => {
   // A period always has at least one of the two levels; the bar reaches a fifth past the higher one.
   const scale = Math.max(view.trigger ?? 0, view.hard ?? 0) * BUDGET_BAR_HEADROOM;
   const percent = (amount: number): number => Math.min(100, Math.round((amount / scale) * 100));
@@ -67,7 +72,8 @@ const meterRow = (period: BudgetPeriodKey, view: LoginBudgetPeriodView, zone: st
     view.trigger === undefined ? `of ${usdWords(view.hard as number)} hard` : `of ${usdWords(view.trigger)}`;
   return {
     label: BUDGET_PERIOD_LABELS[period],
-    words: `${usdWords(view.spentUsd)} ${ofWords} · ${budgetResetWords(view.resetsAt, zone)}`,
+    // A floor is said as one: the amount is at least what it shows.
+    words: `${floor ? 'At least ' : ''}${usdWords(view.spentUsd)} ${ofWords} · ${budgetResetWords(view.resetsAt, zone)}`,
     fillPercent: percent(view.spentUsd),
     triggerPercent: view.trigger === undefined ? null : percent(view.trigger),
     hardPercent: view.hard === undefined ? null : percent(view.hard),
@@ -78,7 +84,16 @@ const meterRow = (period: BudgetPeriodKey, view: LoginBudgetPeriodView, zone: st
 /** A budget's periods, one bar each, in the order they reset: today, then this week. */
 export const budgetMeterRows = (budget: LoginBudget): readonly BudgetMeterRow[] =>
   (Object.keys(BUDGET_PERIOD_LABELS) as readonly BudgetPeriodKey[]).flatMap(period =>
-    budget[period] === undefined ? [] : [meterRow(period, budget[period] as LoginBudgetPeriodView, budget.timeZone)],
+    budget[period] === undefined
+      ? []
+      : [
+          meterRow(
+            period,
+            budget[period] as LoginBudgetPeriodView,
+            budget.timeZone,
+            budget.partial === true || budget.unpriced > 0,
+          ),
+        ],
   );
 
 /** The badge a budget holds a login under, or `null` while it is within every one of its budgets. */
@@ -100,12 +115,16 @@ export const budgetScopeNote = (budget: LoginBudget, machineName: string): strin
   const cannotBeJudged = budgetCannotBeJudged(budget.unpriced, budget.requests ?? 0);
   return [
     `Spent on ${machineName} only`,
-    ...(budget.unpriced > 0 ? [`${plural(budget.unpriced, 'request')} without a price`] : []),
+    ...(budget.unpriced > 0
+      ? [
+          `${plural(budget.unpriced, 'request')} without a price, so the amount is at least that and the hard limit can act late`,
+        ]
+      : []),
     // Most requests have no price: the bar is a floor that says nothing, so it must not read as calm.
     ...(cannotBeJudged === undefined ? [] : [cannotBeJudged]),
     ...(budget.measured ? [] : ['Counting…']),
     // A ferret not read yet, read only in part, or with cells lost: the amount is at least what it says.
-    ...(budget.partial === true ? ['may be low: some ferrets are not counted in full yet'] : []),
+    ...(budget.partial === true ? ['Some older use is not counted, so the hard limit can act late'] : []),
   ].join(' · ');
 };
 

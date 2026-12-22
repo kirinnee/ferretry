@@ -110,10 +110,12 @@ Once a minute the meter takes what the reader holds for every ferret that is run
 asks it to read the ones it lacks. Nothing is kept on disk; after a restart the folds are read again before it judges
 anything, and a restored pause stays until that has happened.
 
-**When it is not sure, it says so.** A login's amount is **partial** ("at least", never quietly whole) when a ferret on it
+**When it is not sure, it says so, and says the hard limit can act late.** A login's amount is **partial** ("at least", never quietly whole) when a ferret on it
 has not been read yet or could not be, was read only in part, lost cells to the fold's cell cap inside the period, holds
 requests whose login could not be read, or when the period reaches back past the seven days a fold remembers (a daylight
-saving week is 169 hours). A partial amount that is already past a limit still acts: it only cannot say "all is well".
+saving week is 169 hours). A partial amount that is already past a limit still acts: it only cannot say "all is well". But a floor is below the
+truth, so **the hard limit can act late**: the page shows "At least $X" and "Some older use is not counted, so the hard
+limit can act late", and only while the amount is a floor (partial, or some requests unpriced).
 A request with **no price** counts as unpriced, never as $0, and the amount is then at least what it says. The budget view
 carries the count of unpriced requests and of all requests; when **most** requests have no price the view says
 "cannot be judged: N of M requests have no price", and a hard-limit stop gives the lead the reason "at least, N requests
