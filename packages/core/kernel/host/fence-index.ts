@@ -44,7 +44,7 @@ import type { FileIdentity, HostFs } from './adapters/node-fs.ts';
  * filesystem's clock has a step, {@link RACY_NS}, or {@link COARSE_RACY_NS} for one whose times carry no fraction of a
  * second) is "racy": it is read again at the next look, whatever its identity says, until it is old enough to trust.
  * A bind mount over one file moves no folder stamp, so what a folder holds (its members' identities and listing) is also read
- * again once it was read {@link CHILD_MAX_AGE_NS} ago (60 s), whatever the folder's identity says; a resting folder is read when its slice
+ * again once it was read {@link CHILD_MAX_AGE_NS} ago (60 s), or when the clock stepped back since, whatever the folder's identity says; a resting folder is read when its slice
  * comes round. That bounds how long a swapped inode behind an unchanged folder stamp stays unrecognised.
  * A filesystem that gives no usable status-change time (zero) leaves every folder racy for ever: it is read again at
  * every look, never trusted.
@@ -226,8 +226,9 @@ const recordOf = (
   };
 };
 
-/** Whether what a record holds was read longer ago than it may be trusted. */
-const aged = (record: FolderRecord, now: bigint): boolean => now - record.readAt >= CHILD_MAX_AGE_NS;
+/** Whether what a record holds was read longer ago than it may be trusted, or in the future (the wall clock stepped back). */
+const aged = (record: FolderRecord, now: bigint): boolean =>
+  now < record.readAt || now - record.readAt >= CHILD_MAX_AGE_NS;
 
 /** Whether a record is resting at `now`: a member folder, trusted, and unchanged for as long as it takes to rest. */
 const resting = (record: FolderRecord, now: bigint): boolean => record.restFrom !== undefined && record.restFrom < now;

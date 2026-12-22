@@ -19,10 +19,10 @@ const REAL = nodeFs(() => 'age');
 const INPUT = { pins: () => [], private: ['state/logins/credentials'] };
 const MINUTE = 60_000;
 
-/** An injected wall clock an hour past the disk's stamps (no folder is racy), that moves only when a case says so. */
+/** An injected wall clock an hour past the disk's stamps (no folder is racy), FROZEN: it moves only when a case says so, forward or back. */
 const clock = (): { readonly wall: () => bigint; readonly pass: (ms: number) => void } => {
-  let ms = 3_600_000;
-  return { wall: () => BigInt(Date.now() + ms) * 1_000_000n, pass: by => (ms += by) };
+  let ms = Date.now() + 3_600_000;
+  return { wall: () => BigInt(ms) * 1_000_000n, pass: by => (ms += by) };
 };
 
 async function world() {
@@ -106,6 +106,24 @@ describe('FI-age a kept child identity is read again after a minute', () => {
   });
 });
 
+describe('FI-age a clock stepped back', () => {
+  test('FI-age a step back of 30 minutes reads the kept identity again, and an inode swapped meanwhile is recognised', async () => {
+    const w = await world();
+    const time = clock();
+    const index = privateIndexOf(w.fs, await realpath(w.home), INPUT, { wall: time.wall });
+    const before = await keyAt(index, w.file);
+    const read = w.reads(w.file);
+    await w.swap(w.file);
+    time.pass(-30 * MINUTE);
+    expect(await keyAt(index, w.file)).not.toBe(before);
+    expect(w.reads(w.file)).toBe(read + 1);
+    // The minute starts again from the stepped-back time: quiet inside it.
+    time.pass(30_000);
+    await keyAt(index, w.file);
+    expect(w.reads(w.file)).toBe(read + 1);
+  });
+});
+
 describe('FI-age the same for a file kept in a member folder of a `*` collection', () => {
   test('FI-age a swapped inode in a member folder that is not resting is recognised after 60 s, and not before', async () => {
     const w = await world();
@@ -124,9 +142,33 @@ describe('FI-age the same for a file kept in a member folder of a `*` collection
     const before = await keyAt(index, file);
     expect(before).toBeDefined();
     await w.swap(file);
-    time.pass(MINUTE - 1_000);
+    time.pass(MINUTE - 1);
     expect(await keyAt(index, file)).toBe(before);
-    time.pass(2_000);
+    time.pass(1);
+    expect(await keyAt(index, file)).not.toBe(before);
+  });
+});
+
+describe('FI-age a resting member folder is read again when its slice comes round', () => {
+  test('FI-age a swapped inode in a resting folder is recognised in its slice once the kept identity is 60 s old', async () => {
+    const w = await world();
+    const member = `${w.home}/state/ferrets/sessions/S1`;
+    const file = `${member}/environment.json`;
+    await mkdir(member, { recursive: true });
+    await writeFile(file, 'private');
+    const time = clock();
+    // The default rest time (60 s) has long passed on this clock: the folder rests and is looked at only in its slice.
+    const index = privateIndexOf(
+      w.fs,
+      await realpath(w.home),
+      { pins: () => [], private: ['state/ferrets/sessions/*/environment.json'] },
+      { wall: time.wall },
+    );
+    const before = await keyAt(index, file);
+    await w.swap(file);
+    time.pass(MINUTE - 1);
+    expect(await keyAt(index, file)).toBe(before);
+    time.pass(1);
     expect(await keyAt(index, file)).not.toBe(before);
   });
 });
