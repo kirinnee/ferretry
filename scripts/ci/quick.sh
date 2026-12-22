@@ -120,7 +120,7 @@ if [[ ${dry_run} == 1 ]]; then
   echo "DRY RUN unit groups: ${groups[*]#unit-}"
   echo "DRY RUN unit test files: ${#planned[@]}"
   printf 'DRY RUN unit file %s\n' "${planned[@]}"
-  echo "DRY RUN always-run parts: ${static_parts[*]} guards scripts"
+  echo "DRY RUN always-run parts: ${static_parts[*]} ${static_alone[*]} scripts"
   echo "DRY RUN ${guarantee_note}"
   echo "DRY RUN ${ledger_note}"
   echo "DRY RUN check.ts guarantees ${guarantee_args[*]}"
