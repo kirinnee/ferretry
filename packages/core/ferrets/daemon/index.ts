@@ -948,7 +948,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       const state = SessionStateSchema.safeParse(
         await sessionStore.readState(ferret as unknown as SessionId).catch(() => undefined),
       );
-      if (!state.success) return {};
+      if (!state.success) return { unreadable: true };
       return await kernel.redaction.read(scope => promptOf(state.data, text => scope.text(text)));
     },
     // The stored last screen (`FerretsApi.lastSnapshot`): masked again with the Vault's values now; no frame on any failure.
@@ -1311,7 +1311,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           }),
       })),
       workFolders,
-      agentControl: agentControlReader(ferret => service.agentControl(ferret)),
+      agentControl: agentControlReader(
+        ferret => service.agentControl(ferret),
+        ferret => registry.get(ferret)?.name,
+      ),
     },
     tools: {
       // Today's `instructions`: answered for the ferret the session credential names, from what ITS launch told it.

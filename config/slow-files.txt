@@ -5,7 +5,6 @@
 35	packages/core/ferrets/tests/integration/daemon/worktrees/project-move.test.ts
 32	packages/core/ferrets/tests/integration/daemon/worktrees/quarantine.test.ts
 34	packages/core/ferrets/tests/unit/daemon/ferrets/helper-admission.test.ts
-54	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts
 62	packages/core/kernel/tests/integration/host/secure-copy-pipeline.test.ts
 54	packages/core/kernel/tests/unit/host/private-files-pinned.test.ts
 93	packages/plugins/board/tests/integration/board/clash-invariant.property.test.ts

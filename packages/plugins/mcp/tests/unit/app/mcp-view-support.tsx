@@ -1,5 +1,14 @@
 /** Helpers for the DOM suites: mount, let every read and write finish inside one `act`, click, type, read text. */
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { afterEach, beforeEach } from 'bun:test';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+} from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
 
 // happy-dom is registered here, in the support file every DOM suite imports, before any of them touches `document`;
@@ -7,7 +16,9 @@ import type { ReactElement } from 'react';
 ensureDom();
 
 const drain = async (): Promise<void> => {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  // On the real clock a turn is a zero timer, so a zero-delay update the page armed runs too; a manual clock never runs one.
+  for (let turn = 0; turn < 20; turn += 1)
+    await new Promise<void>(resolve => (clock === undefined ? setTimeout(resolve, 0) : setImmediate(resolve)));
 };
 
 /** Runs an action and lets every read and write it started finish, all inside one `act`. */
@@ -46,3 +57,19 @@ export const mountSettled = async (element: ReactElement): Promise<Mounted> => {
   });
   return must(mounted, 'the mounted view');
 };
+
+let clock: ManualClock | undefined;
+/** Puts the page's timers under a manual clock for each test of the calling file: a debounce or a spinner delay is advanced, never waited for. */
+export const withManualClock = (): void => {
+  beforeEach(() => {
+    clock = installManualClock();
+  });
+  afterEach(() => {
+    clock?.restore();
+    clock = undefined;
+  });
+};
+
+/** Moves the page's clock by `milliseconds` inside one `act`, then lets every read and write that came due finish. */
+export const elapse = async (milliseconds: number): Promise<void> =>
+  settled(() => must(clock, 'withManualClock() in this file').advance(milliseconds));

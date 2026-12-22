@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { FERRET, HISTORY, SESSION_FILES, summaryOf } from '../support/fake-ferrets.ts';
-import { snapshotOf } from '../support/real-git.ts';
 import { world } from '../support/world.ts';
+import { snapshotOfFolder, runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 const refusal = async (promise: Promise<unknown>) =>
   await promise.then(
@@ -48,7 +50,7 @@ describe('export stops the ferret politely, and complete turns the source into a
 
   test('complete records where the ferret went, keeps every file byte for byte, and frees the export', async () => {
     const w = await world();
-    const treeBefore = snapshotOf(w.fixture.folder);
+    const treeBefore = await snapshotOfFolder(w.fixture.folder);
     const made = await w.offer();
     const result = await w.relocation.export(FERRET, made.offer);
     const done = await w.relocation.complete(result.exportId, {
@@ -57,7 +59,7 @@ describe('export stops the ferret politely, and complete turns the source into a
     expect(done.movedTo).toMatchObject({ daemonId: w.targetIdentity.daemonId, ferretId: 'f-on-b' });
     expect(w.movedLedger.get(FERRET)).toMatchObject({ ferretId: 'f-on-b' });
     // the source's own files are what they were: this plugin wrote nothing but its own record
-    expect(snapshotOf(w.fixture.folder)).toEqual(treeBefore);
+    expect(await snapshotOfFolder(w.fixture.folder)).toEqual(treeBefore);
     for (const path of Object.keys(SESSION_FILES)) expect(w.source.reads.includes(`session:${path}`)).toBe(true);
     expect(HISTORY.length).toBeGreaterThan(0);
     expect(() => w.relocation.chunk(result.exportId, 0)).toThrow();

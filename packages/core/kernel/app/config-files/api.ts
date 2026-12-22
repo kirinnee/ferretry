@@ -23,7 +23,16 @@ const ConfigIssueSchema = z.looseObject({
 export type ConfigIssue = z.infer<typeof ConfigIssueSchema>;
 
 /** An edit held for the owner: the tighter version stays in effect until it is confirmed. */
-const ConfigPendingSchema = z.looseObject({ path: NonEmpty, etag: NonEmpty, changes: z.array(NonEmpty).min(1) });
+const ConfigPendingSchema = z.looseObject({
+  path: NonEmpty,
+  etag: NonEmpty,
+  changes: z.array(NonEmpty).min(1),
+  /** Whether it is the file's removal. Older daemons do not say: the card then words it "A change to". */
+  removal: z.boolean().optional(),
+  /** The Request the daemon raised for it, and one sentence on who made the edit (the ferret by callsign), when it knows them. */
+  ask: NonEmpty.optional(),
+  madeByLine: NonEmpty.optional(),
+});
 export type ConfigPending = z.infer<typeof ConfigPendingSchema>;
 
 const CONFIG_FILE_STATES = ['ok', 'invalid', 'pending'] as const;

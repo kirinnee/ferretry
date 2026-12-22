@@ -1,13 +1,13 @@
-import { createServer, type Server, type Socket } from 'node:net';
+import { connectMemory, freshPort, MemoryServer, type MemorySocket } from './memory-net.ts';
 
-/** Loopback servers a test stands up (port `:0`), all closed by {@link Loopback.closeAll}. Nothing leaves the machine. */
+/** In-memory "loopback" servers a test stands up, all closed by {@link Loopback.closeAll}. Nothing opens a real socket. */
 export class Loopback {
-  private readonly servers: Server[] = [];
-  private readonly sockets = new Set<Socket>();
+  private readonly servers: MemoryServer[] = [];
+  private readonly sockets = new Set<MemorySocket>();
 
-  /** Serves `onConnection` on a free loopback port; resolves to the port. */
-  async serve(onConnection: (socket: Socket) => void): Promise<number> {
-    const server = createServer(socket => {
+  /** Serves `onConnection` on a free port; resolves to the port. */
+  async serve(onConnection: (socket: MemorySocket) => void): Promise<number> {
+    const server = new MemoryServer(socket => {
       this.sockets.add(socket);
       socket.on('error', () => undefined);
       socket.once('close', () => this.sockets.delete(socket));
@@ -35,13 +35,9 @@ export class Loopback {
     return { port, received };
   }
 
-  /** A port nothing listens on (it was just free). */
+  /** A port nothing listens on. */
   async deadPort(): Promise<number> {
-    const server = createServer();
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as { port: number }).port;
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    return port;
+    return freshPort();
   }
 
   async closeAll(): Promise<void> {
@@ -52,13 +48,13 @@ export class Loopback {
   }
 }
 
-/** A client on loopback that keeps everything it is sent and waits for what it expects, event by event, with a deadline that says what never came. */
+/** A client that keeps everything it is sent and waits for what it expects, event by event, with a deadline that says what never came. */
 export class Client {
   text = '';
   closed = false;
   private readonly wake = new Set<() => void>();
 
-  private constructor(readonly socket: Socket) {
+  private constructor(readonly socket: MemorySocket) {
     socket.on('data', chunk => {
       this.text += Buffer.from(chunk).toString('latin1');
       this.ring();
@@ -71,9 +67,7 @@ export class Client {
   }
 
   static async open(port: number): Promise<Client> {
-    const { connect } = await import('node:net');
-    const socket = connect({ host: '127.0.0.1', port });
-    socket.setNoDelay(true);
+    const socket = connectMemory({ port });
     await new Promise<void>((resolve, reject) => socket.once('connect', resolve).once('error', reject));
     return new Client(socket);
   }

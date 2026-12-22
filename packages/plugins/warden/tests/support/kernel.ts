@@ -1,4 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from '../../contract/boot-recovery.ts';
+import { WARDEN_OUTAGES } from '../../contract/outages.ts';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { MemoryStateFolder, fixedClock, type DrivenClock } from '@ferretry/kernel/testing';
@@ -23,6 +24,7 @@ import {
 const WARDEN_STATE_FILES: readonly StateFileDef[] = [
   WARDEN_STATE,
   WARDEN_BOOT_RECOVERY,
+  WARDEN_OUTAGES,
   WARDEN_REPORTS,
   WARDEN_JEV_CHECKS,
   WARDEN_REMEMBERED,
@@ -111,6 +113,8 @@ export function fakeScratch(): ScratchPort & { readonly opened: string[]; closeA
         writeFile: async () => undefined,
         symlink: async () => undefined,
         readFile: async () => new Uint8Array(),
+        identify: async () => ({ kind: 'directory' as const, dev: 0n, ino: 0n, ctimeNs: 0n }),
+        anchored: (rel?: string) => (rel === undefined ? path : `${path}/${rel}`) as never,
         close: async () => await rm(path, { recursive: true, force: true }),
       };
     },

@@ -18,11 +18,12 @@ function register({
   currentConfig,
   late,
 }: Pick<WardenContext, 'kernel' | 'ferrets' | 'host' | 'fleetNow' | 'currentConfig'> & {
-  readonly late: Pick<WardenBindings, 'leadTeller'>;
+  readonly late: Pick<WardenBindings, 'leadTeller' | 'outage'>;
 }) {
   // ── CI waits (piece 33): a check hung at twice its usual time, or a base broken, said to the lead (`ci-waits.ts`) ────
   // Not a sweep step: its own tick, one look at a time, and a telling the teller records before it is delivered.
   const ciWaits = new WardenCiWaits({
+    offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
     config: async () => ({ enabled: (await currentConfig()).enabled }),
     fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
     pulls: async () => (host.pulls?.() === undefined ? undefined : await openPulls(host.board())),

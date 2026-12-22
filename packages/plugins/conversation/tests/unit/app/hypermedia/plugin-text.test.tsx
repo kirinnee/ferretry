@@ -3,6 +3,7 @@
  * screen is ever offered to a plugin; code, a link's address and an `fy-render` block never are; a plugin that is slow or fails
  * leaves the words exactly as they were; and each changed text says which plugin changed it.
  */
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider, type ViewPlace } from '@ferretry/app';
 import { interact, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
@@ -94,9 +95,8 @@ const draw = async (
   ) as ReactNode;
   const mounted = await mount(tree as never);
   // The first message of a run waits for the Durian reader to start: wait for the answer, not a fixed time.
-  for (let turn = 0; turn < 200 && bus.asked.length === 0 && !props.arriving; turn += 1)
-    await interact(() => new Promise(resolve => setTimeout(resolve, 3)));
-  for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 3)));
+  for (let turn = 0; turn < 200 && bus.asked.length === 0 && !props.arriving; turn += 1) await clock.wait(3);
+  for (let turn = 0; turn < 10; turn += 1) await clock.wait(3);
   return mounted;
 };
 
@@ -122,6 +122,8 @@ afterEach(async () => {
   current = null;
   setObserver(undefined);
 });
+
+const clock = pageClock();
 
 describe('withPluginText', () => {
   const nodes = (text: string): unknown[] => {
@@ -253,7 +255,7 @@ describe('a message offered to plugins', () => {
     current = await draw(bus, { plugins: 'ferret-message' });
     expect(bus.asked).toEqual([]);
     await interact(() => seen?.([{ isIntersecting: true }]));
-    for (let turn = 0; turn < 8; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 3)));
+    for (let turn = 0; turn < 8; turn += 1) await clock.wait(3);
     expect(bus.asked.length).toBeGreaterThan(0);
   });
 

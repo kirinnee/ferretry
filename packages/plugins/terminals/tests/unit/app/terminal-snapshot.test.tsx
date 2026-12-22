@@ -3,7 +3,7 @@ import { DaemonCallError } from '@ferretry/app';
 import { TerminalSnapshotView } from '../../../app/components/terminal-snapshot.tsx';
 import { readPaneSnapshot, SNAPSHOT_ROUTE } from '../../../app/components/terminal-snapshot-model.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
-import { interact, mount, must, ensureDom } from '@ferretry/app/testing';
+import { ensureDom, installManualClock, interact, mount, must } from '@ferretry/app/testing';
 
 // These suites read the document directly; register one before any hook or test runs.
 ensureDom();
@@ -274,6 +274,7 @@ describe('terminal snapshot view', () => {
   it('re-reads the age once a second without touching the daemon', async () => {
     setHidden(false);
     let clock = 0;
+    const manual = installManualClock();
     const view = await mount(
       <TerminalSnapshotView
         daemon={daemon}
@@ -287,10 +288,11 @@ describe('terminal snapshot view', () => {
       expect(view.container.textContent).toContain('updated <1s ago');
       clock = 12_000;
       await interact(async () => {
-        await new Promise(resolve => setTimeout(resolve, 1_100));
+        manual.advance(1_100);
       });
       expect(view.container.textContent).toContain('updated 12s ago');
     } finally {
+      manual.restore();
       await view.unmount();
     }
   });

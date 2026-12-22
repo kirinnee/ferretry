@@ -4,7 +4,15 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  WithAppHooks,
+} from '@ferretry/app/testing';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AGENDA_ITEM_OPENED_HOOK } from '../../../contract/app-hooks.ts';
@@ -20,10 +28,16 @@ ensureDom();
 
 const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 let mounted: Mounted | null = null;
-beforeEach(() => goTo('/'));
+// The search waits a debounce after the last keystroke: the page's timers are a clock the test moves, so no real wait is spent.
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+  goTo('/');
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  clock.restore();
 });
 
 /** `shell: false` draws with no shell at all, as a harness does (no hook provider, no route table). */
@@ -207,7 +221,7 @@ describe('the Agenda screen’s places', () => {
     const Screen = createAgendaScreen(table.runtime);
     const root = await draw(<Screen {...screenProps()} />);
     await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'task');
-    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await interact(() => clock.advance(260));
     await spin();
     const before = here();
     await click(root, '[data-hit="card:F3"] button');

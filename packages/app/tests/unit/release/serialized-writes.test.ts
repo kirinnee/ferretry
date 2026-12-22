@@ -8,6 +8,7 @@ import {
   type ReleaseNetwork,
   type ReleaseStateStore,
 } from '../../../src/release/keeper.ts';
+import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import { FetchReleaseNetwork } from '../../../src/release/storage.ts';
 import { RELEASE_MANIFEST_FILE, RELEASE_SIGNATURE_FILE, RELEASE_WORKER_FILE } from '../../../src/release/manifest.ts';
 import { type BuiltRelease, buildRelease, bytesOf, releaseSigner } from '../../support/release.ts';
@@ -361,17 +362,22 @@ describe('the absolute deadline is for background-check requests only', () => {
   };
 
   it('a slow page fetch that outlives the deadline still succeeds (red on base: it was aborted at the deadline)', async () => {
+    const clock = installManualClock(); // the slow answer comes due on the page clock, nothing really waits
     const { fetcher, seen } = slow(80);
     const network = new FetchReleaseNetwork(fetcher, ORIGIN, 20);
-    const bytes = await network.get('assets/voice/engine.wasm');
+    const reading = network.get('assets/voice/engine.wasm');
+    await new Promise(resolve => setImmediate(resolve));
+    clock.advance(80);
+    const bytes = await reading.finally(() => clock.restore());
     should(new TextDecoder().decode(bytes ?? new Uint8Array())).equal('speech engine');
     should(seen[0]?.aborted).equal(false);
   });
 
   it('a background-check fetch that outlives the deadline is aborted', async () => {
+    const clock = installManualClock(); // the slow answer never comes due: the 20 ms deadline (a native signal) aborts first
     const { fetcher, seen } = slow(80);
     const network = new FetchReleaseNetwork(fetcher, ORIGIN, 20);
-    should(await network.get('assets/a.js', new AbortController().signal)).be.null();
+    should(await network.get('assets/a.js', new AbortController().signal).finally(() => clock.restore())).be.null();
     should(seen[0]?.aborted).equal(true);
   });
 });

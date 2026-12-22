@@ -283,11 +283,7 @@ export function realAdapters(
     selfCounters: nodeSelfCounters(),
     helperChannel: helperChannelPort({
       uid: process.getuid?.() ?? -1,
-      facts: hostProcessFacts({
-        platform: process.platform,
-        locatePs: async () =>
-          await whichCommand('ps', { path: process.env.PATH, directories: PS_SYSTEM_DIRECTORIES }, nodeExecutableProbe),
-      }),
+      facts: hostProcessFacts(),
     }),
     // Today's Codex stopper's table: `/proc` on Linux, the kernel's own `ps` (system folders, then PATH) elsewhere.
     processTable: hostProcessTable({

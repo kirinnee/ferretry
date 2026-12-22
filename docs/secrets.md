@@ -560,6 +560,7 @@ daemon at all.
 
 - **A ferret's own process.** A ferret is a child with limit 0 (so it writes no core file) but is dumpable, and the secret a
   `use` puts in its environment is readable by the same user through `/proc/<pid>/environ` and `ptrace` as it is today.
+- **Another process of the same user reading a pipe through `/proc/<pid>/fd`.** Docker's credential helper hands its answer to docker over a pipe, and a same-user process can open that pipe by path; Yama `ptrace_scope` does not stop it (it restricts attach, not this read). It is the same limit as the line above, declared for the helper channel ([below](#the-helper-channel-a-one-shot-socket-the-kernel-checks-the-peer-of)).
 - **A core dump to a pipe handler.** Whether a `core_pattern` starting with `|` honours a limit of 0 depends on the kernel
   and the handler, and so for the daemon and its children alike: declared here, not measured by a test.
 - **A tmux server older than this change.** The server outlives daemon restarts in its own scope, so one started by a daemon
@@ -749,28 +750,72 @@ A `git` or `gh` child the daemon starts gets a short allow-list of non-secret na
 A secret that a child's own helper program must fetch (docker's credential helper is the first) is not put in an
 environment variable a same-user process can read. `kernel.helperChannel` opens a `0600` Unix socket inside a kernel
 scratch folder and answers one program, and **only for a manifest with `permissions.helperChannel`, which only Accounts
-may declare** (the boot refuses any other plugin). Bun's own listener hands a handler no descriptor, so the socket is
-opened through `bun:ffi`, and every fact below is read by the **kernel** about the connecting process, never claimed by it
-(`SO_PEERCRED` / `LOCAL_PEERPID` for the pid, `/proc` or `ps` for the rest). Bytes go to a peer only when **all** of these hold:
+may declare** (the boot refuses any other plugin). **Linux only for now:** on macOS `open()` refuses (`linux_only`) with a
+sentence that says docker sign-in through the channel works on Linux only and to sign in with docker's own `docker login`
+on that Mac instead; no `ps`, `xucred` or `LOCAL_PEERPID` code ships, because none was proved on a Mac. Bun's own listener
+hands a handler no descriptor, so the socket is opened through `bun:ffi`, and every fact below is read by the **kernel**
+about the connecting process, never claimed by it (`SO_PEERCRED` for the pid, `/proc` for the rest). The listener and every
+connection are non-blocking and close-on-exec, and each flag is **read back** after it is set: a descriptor that would
+block refuses to open, because it would stop the daemon's main thread.
+
+**The run folder is held, and docker is given paths through the daemon's descriptor.** The scratch folder is opened once and
+kept open. The caller gives docker `PATH`, `DOCKER_CONFIG`, the helper entry and the socket path spelled
+`/proc/<daemon pid>/fd/<n>/…` (`ScratchDirectory.anchored`), so renaming or swapping the folder's own name, or any folder
+above it, changes nothing docker resolves. The descriptor stays open until docker has ended, then the folder is closed.
+There is no fallback to the plain path: a folder that cannot be reached that way refuses to seal.
+
+Bytes go to a peer only when **all** of these hold, at **three looks** (before a byte is read, after its request, and after
+the caller's answer, right before the write):
 
 1. its uid is the daemon's uid;
 2. the pid is the socket's own, and the facts read are about that pid;
 3. it is a **direct child of the process the caller named with `parent()`**, that process has the start time recorded at
-   spawn (a **reused pid** is refused), and the peer did not start before it or change between the two looks;
-4. the file it runs is the **bound helper program** (device and inode; a swapped link or a shell wrapper is refused);
-5. its environment carries no loader variable (`LD_*`, `DYLD_*`, `GLIBC_TUNABLES`);
-6. its request is one line, exactly `get <server>` for the **approved server**; `list`, `store` and `erase` get an empty answer;
-7. the channel is open and under its **delivery cap** (1 to 4), and the caller's own answer — where Accounts rechecks its
-   approval — runs immediately before the write; a channel closed meanwhile writes nothing.
+   spawn (a **reused pid** is refused), and the peer did not start before it or change between looks;
+4. the run folder is **sealed** and **nothing in it changed** since (below);
+5. the file it runs is the file the helper program had **when it was bound** (device and inode taken at bind, never read
+   again from the path), and the bound program still verifies;
+6. its **arguments** are exactly the expected list;
+7. its **environment** holds only **allowed names** (what the daemon gives docker, what docker adds, the socket variable),
+   each with its exact value where one was given. Any other name refuses — `BUN_*`, `NODE_*`, `LD_*`, `DYLD_*`,
+   `GLIBC_TUNABLES`, anything — and an environment that is empty or cannot be read refuses;
+8. its request is one line, exactly `get <server>` for the **approved server**; `list`, `store` and `erase` get an empty answer;
+9. the channel is open and under its **delivery cap** (1 to 4), and the caller's own answer — where Accounts rechecks its
+   approval — runs between the second and third look; a channel closed meanwhile writes nothing. A `get` that arrives before
+   `serve()` is recorded as `unserved` and uses no delivery. The answer's bytes are wiped after the write.
+
+**Why a sealed folder and not a challenge to the helper.** The kernel names the process that holds the connection, but a
+pid, a parent and a start time all survive an `exec`: a program put in the helper's place could set up its own standard
+output, or share the connection, and then run the genuine file. What is true instead: **if nothing docker could start was
+changed from before docker started until the bytes are written, docker's child IS the genuine helper from its first
+instruction, so it opened its own connection, and its output goes to docker.** "Nothing docker could start" is the run
+folder: after the caller's last write, `seal()` records device, inode and change time (nanoseconds) of the folder, each
+directory, the helper entry and each file; **then** checks what is there (the entry is a link whose text is the bound
+program's path and whose target is that file; `config.json` has exactly the expected bytes), so a change made before the
+record is seen too; and returns only after the clock tick of the newest recorded time has passed (20 ms), so a later change
+is always stamped later. docker may start only after it returns. At every look the same facts are read again and **any
+difference refuses with `folder`**; a folder changed and changed back moves a change time and is refused.
+The assumptions the argument rests on: (1) the filesystem stamps a change time on every rename, link, unlink and write,
+with a clock not behind this process's by more than the tick waited; (2) the folder's content changes only through names in
+it — a same-user process that writes the daemon's memory or descriptors has the token without this channel (the same-user
+limit below); (3) the arguments and environment the kernel reads from `/proc` are the ones docker started the helper with
+(they are read-only to the process after exec). The folder is reached by docker only through the held descriptor, which is
+what makes a renamed parent harmless: without it a parent swapped and put back would leave the seal looking whole.
 
 A check that fails, **or cannot be made**, refuses: nothing falls back, the peer gets nothing, and the refusal is told by
-**reason code only** (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `loader`, `request`, `server`,
-`deliveries`, `closed`) to the caller and to the kernel log with the plugin's name. The channel closes itself at its
-deadline (10 minutes at most) and on `close()`, and the socket file goes with it. **Declared gap:** the refusal reaches the
-kernel log and the caller's own callback, not yet a Gate audit kind of its own (`helper.refused`); a same-user process that
-can ptrace the helper or its parent reads the token from memory (Linux Yama `ptrace_scope=1` stops an unrelated one; macOS
-does not for a non-hardened binary), which user space cannot prevent. The macOS half (`libSystem`, the option numbers, the
-real `ps`) is proved by the `kernel-darwin` step on a Mac, not on Linux.
+**reason code only** (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `arguments`, `environment`, `folder`,
+`request`, `server`, `deliveries`, `closed`, `busy`, `timeout`, `unserved`) to the caller and to the kernel log with the
+plugin's name — the first of a code and then each power of two with its count, not one line per connection. A wrong peer is
+closed before a byte is read. One connection has **one time limit** (5 s, reading and the caller's answer together), at
+most **8** are open, and `close()` and the deadline end every open one (the deadline is 10 minutes at most) and remove the
+socket file the channel made. **Declared gap:** the refusal reaches the kernel log and the caller's own callback, not yet a
+Gate audit kind of its own (`helper.refused`).
+
+**Declared gap: another process of the same user can open a process's pipes through `/proc/<pid>/fd`.** That is a
+read-level access which Yama `ptrace_scope=1` does **not** restrict, so "an unrelated same-user process cannot attach" does
+not close it. A same-user process that can ptrace the helper or its parent, or open docker's pipes this way, reads the token
+there; user space cannot prevent it. It is **the same limit as a secret in a child's environment** (readable through
+`/proc/<pid>/environ` and `ptrace`, see "What this does not protect against" above), not a new class. Docker sign-in is
+**off by default**, and the screen where a person turns it on says so.
 
 ## References in configuration
 
@@ -1991,17 +2036,85 @@ programs: [curl]
 
 ## Copying secrets to another machine
 
-Setting up a new machine no longer means pasting every key again. On the new machine, **Copy settings
-from another machine** offers **Copy secrets from <machine>…**; on any machine, **Settings → Secrets →
-Copy to another machine…** does the same from the other end. Either way a person picks the secrets by
-name — each row says where that machine's configuration uses it, and whether the receiving machine
-already holds one (it is **kept**: a copy only adds, never replaces) — and the sending machine asks for a
-**passkey for that copy**.
+Setting up a new machine no longer means pasting every key again. **Settings → ‹machine› → Secrets → Copy to another
+machine…** sends the secrets of THAT machine (and, if ticked, its accounts) to another machine this device has paired. A
+person picks the secrets by name — each row says whether the receiving machine already holds one (it is **kept**: a copy
+only adds, never replaces) — and the sending machine asks for a **passkey for that copy**. The panel is built; its
+sections are [The panel](#the-copy-panel) and the routes under [How it works](#how-it-works) (`POST /v1/secrets/imports`,
+`POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`).
 
-**Today a copy to another machine works only through the API** (`POST /v1/secrets/imports`, `POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`): 5.0 has no "Copy to another machine…" panel and no `fy` verb for it yet. A panel and a verb are a named follow-up, not a promise; read the panel and "Copy secrets from…" wording in this section as the design.
+**Not built, and not promised:** an `fy` verb for a copy, and "Copy secrets from <machine>…" on a new machine's setup
+screen. Read that wording, wherever it still appears in this section, as the design of those two.
 Secrets never travel as a side effect of copying configuration. The one exception is the keys of the **API-key
 logins** being cloned, which are named in the preview and follow in the same sealed copy — see
 [Sign-ins are not copied; API keys are](#sign-ins-are-not-copied-api-keys-are).
+
+### The copy panel
+
+**Where:** Settings › ‹machine› › Secrets has one button, **Copy to another machine…**. The panel is the Vault's
+(`packages/core/vault/app/features/copy`). It is a dialog of one thing at a time, and each step's heading takes focus when
+it appears. Nothing in it is a typed address, id, link or pasted offer.
+
+1. **Pick a machine.** Only the machines THIS DEVICE HAS PAIRED, by name, from the shell's own list (`useEveryDaemon`). This
+   machine itself and a pairing a newer one replaced (a machine that was reset) are left out; two with one name are told apart
+   the way the rest of the app does (`distinctDaemonName`). A machine that cannot be chosen is shown, with the reason in a few
+   words: offline, locked (its own **Unlock** press), Vault off or still connecting, or this device may not change its
+   secrets. With no other machine paired the panel says so and links to **/pair**.
+2. **Tick what to copy.** Secrets, and Accounts when Accounts is on (search, Select all). A secret the other machine already
+   holds says _already there, will be kept_; if that machine's list cannot be read it says _not known if it is there_. A
+   sign-in secret, an SSH key account and a Git account are listed with their reason and cannot be ticked. **Copy 2FA codes
+   too** is its own tick, off by default, drawn only while a ticked account has a seed.
+3. **Two presses.** The panel says up front that there are two, so no browser blocks the second passkey prompt. **1. Send from
+   this machine**: the picked machine opens the offer, this machine checks it and seals what was ticked behind its passkey.
+   **2. Save on ‹machine›**: the picked machine opens the sealed copy once and files it (behind its own passkey when it wants
+   one, always for accounts). The sentence says what goes where. For a copy WITH accounts, each press has its own **Details**
+   with the id its passkey prompt shows, so the person can compare: press 1 (this machine's prompt) shows the id of the picked
+   machine, press 2 (the other machine's prompt) shows the id of THIS machine ("copied from …"). A copy of secrets alone shows
+   no id in either prompt (its `clone-secrets` demand has no summary), so the panel says nothing of one.
+
+**The offer must be from the picked machine.** Before anything goes to this machine's export route, the panel checks that
+`offer.daemonId` is the picked row's pinned daemon id, `offer.sourceDaemonId` is this machine's id and the names are the ones
+asked; before the second press it checks the bundle's `importId`, both ids, the names, the account handles and the seeds flag the
+same way. Any mismatch stops the copy in a sentence and sends nothing further.
+
+**An offer lives five minutes.** The panel says until when, says when it ran out (also while nobody presses) and offers to
+start again. A cancelled passkey keeps the step: both routes refuse a missing passkey before they seal or file anything, so a
+cancelled prompt spends nothing, and the words say that and until when the offer or the sealed copy waits.
+
+**What it says afterwards, in names and never values:** copied, kept (already there), accounts copied (they arrive Ask first)
+and accounts skipped (_already there, as X_).
+
+- **Part-way (`copy_incomplete`)** draws short lines from the facts the daemon sends beside its sentence (`incomplete` in the
+  refusal body, `CopyIncompleteFactsSchema`: names only, no value, no path, no disk error): _Copied_, _Already there_, _Not
+  copied_, _Not sure_, with the machine's name. The sentence stays for API callers and is what the panel shows when the facts
+  are missing. Accounts that are _not confirmed_ are said so, and the panel points at the other machine's accounts list. One
+  button, **Copy the secrets again** (only while a secret is not held), opens a new copy with only those secrets ticked and NO accounts. The panel never offers to send the accounts again; a copy of accounts
+  alone that stops part-way offers no second copy at all.
+- **A lost answer** is neither "failed" nor "done": the panel says _We can't tell yet_, reads the other machine's lists and shows
+  what is there now. No request is ever sent again by itself. After press 2 ONLY an answer the daemon itself gave (status 400
+  or higher) is a refusal; everything else (a dropped connection, an answer this app cannot read, a session error, a device
+  refused mid-request) may have come after the other machine filed the copy, so it is _not known_.
+- **Names in a result are this machine's.** The handles the other machine reports are its own (it may have filed an account as
+  `BANK_2`), so the panel never looks one up in this machine's list: the accounts copied are the ones asked for minus the ones
+  it already held, and a new handle is only said as _Saved there as …_ in the details. _2FA codes went too_ is said only when
+  an account that was copied has a 2FA key here.
+- **Every list of names** on the done and part-way steps shows at most 10 and then _and N more_ with a **Show all** button; a
+  short list never looks complete. The daemon sends every name (256 at most, 64 characters each) and never cuts one.
+- **Pressing again, closing and leaving.** There is no _Start again_ while the save is on its way, and the 2FA tick turns off
+  when the ticked accounts change, when a machine is picked and on _Start again_. Closing the panel while the save is on its way
+  does not lose its result: the Secrets page keeps that run (names, phase and, until the save has an answer, the locked copy, in memory only) and the next opening shows it, not the
+  choice screen. Navigating away from the Secrets page does lose it: **declared gap**, so look at the other machine's list before
+  copying again. A run that is dropped (the panel closed in any other phase, or _Start again_) stays dropped: it sends nothing,
+  asks for no unlock and stores nothing after any wait that was already on its way.
+
+**The offer and the sealed copy live in the page's memory only**: not in storage, an address, a log, an error text or an
+attribute of the page, and leaving the panel drops them. A program error never shows its own message, which can echo what it
+failed to read.
+
+**Accounts through a hook.** The Vault never imports Accounts. It offers the app hook `vault.copy-accounts` (name, row shape and
+narrowing in `contract/app-hooks.ts`) and Accounts provides it over its own client: a handle, a title, whether a 2FA
+seed exists, and why an account is not copyable. With no provider (Accounts off) the Accounts part is not drawn and secrets
+still copy; rows that do not have the shape are not drawn either, and the panel says the accounts could not be listed.
 
 ### Sign-ins are not copied; API keys are
 
@@ -2242,14 +2355,13 @@ not proved** (the bundle is not signed by the source's identity).
 **What a copy of accounts does not change on the way.** An **archived** account arrives **active** (Ask first), and an account the
 source set to **Never** arrives **Ask first** too: both are looser than on the source. Neither a recipe nor the switch travels.
 
-**Declared gaps.** There is **no panel**: 5.0 has no "Copy to another machine…" screen at all (`ports-pending/vault-secrets-tab-copy-another.txt`), so
-today the accounts part is requested in the body of `POST /v1/secrets/exports/:importId` (`accounts: { ids, seeds }`, `names` may be
-empty) and no `fy` verb drives the copy. A panel with a secrets tab and an accounts tab (with the seeds tick) is a **follow-up, not a
-promise**. **This machine cannot know which machines you paired.** The source daemon holds no record of the other machine's identity
+**Declared gaps.** The panel is built ([The copy panel](#the-copy-panel)); no `fy` verb drives a copy (a follow-up, not a
+promise; the accounts part is `accounts: { ids, seeds }` in the body of `POST /v1/secrets/exports/:importId`, `names` may be
+empty). **This machine cannot know which machines you paired.** The source daemon holds no record of the other machine's identity
 (paired devices are browsers; a worker machine dials in; only your device pins daemon fingerprints), so it cannot refuse an offer from
 an identity somebody made up. The proof is **your passkey approval of the fingerprint shown**; the app must therefore offer only
-machines this device has pinned, with their name beside the fingerprint. That app part belongs to the later "Copy to machine" panel,
-not to this change. A sign-in's way of signing in (a "via Google" link) and the browser profile a sign-in lives in are not carried.
+machines this device has pinned, with their name beside the fingerprint: the panel lists only the machines this device
+has paired, by name, and keeps the id each passkey prompt shows in the details of its own press. A sign-in's way of signing in (a "via Google" link) and the browser profile a sign-in lives in are not carried.
 
 ### Who may do it
 

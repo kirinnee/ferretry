@@ -1,5 +1,5 @@
 /** The Actions ▾ row "Add skills…", offered through Ferrets' `ferrets.actions-row` slot: the same way in as Skills' "+ Add skills". */
-import { describe, expect, it } from 'bun:test';
+import { beforeAll, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, mount, must, noteClientDaemon, RouterProvider } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
@@ -87,6 +87,11 @@ const holdActScope = async (turns: number): Promise<void> => {
     for (let turn = 0; turn < turns; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
   });
 };
+
+// The row's file is loaded before the first mount: React holds a placeholder that shows for 300 ms, a real wait.
+beforeAll(async () => {
+  await import('../../../../app/views/add-skills-views.tsx');
+});
 
 const run = async (row: ActionsRowOffer | null | undefined): Promise<void> => {
   const offered = must(row, 'the row');

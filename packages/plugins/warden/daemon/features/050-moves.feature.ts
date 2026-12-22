@@ -9,6 +9,7 @@ import { AUTO_MOVE_FAILED_REF, AutoMoveFailures } from '../lib/auto-move-failure
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import { gated } from '../lib/offline-guard.ts';
 import { stopJobsNotBuilt } from '../lib/auto-move-ports.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
@@ -40,7 +41,7 @@ function register({
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
-> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller'> }) {
+> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
   // Ferrets' own move (same session, same conversation), under its own safety check and NEVER forced; the Warden only
@@ -138,16 +139,18 @@ function register({
     stopsJobs: () => false,
     stopJobs: stopJobsNotBuilt,
     move: async (sessionId, request) => {
-      if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
-      const moved = await ferrets.move(sessionId as FerretId, request.agent, {
-        origin: WARDEN_SWEEP_ORIGIN,
-        actor: 'warden',
-        movedBy: 'warden',
-        note: request.note,
-        expectedAgent: request.from,
-        // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
-        model: request.keep.model,
-        keep: request.keep,
+      const moved = await gated(late.outage, async () => {
+        if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
+        return await ferrets.move(sessionId as FerretId, request.agent, {
+          origin: WARDEN_SWEEP_ORIGIN,
+          actor: 'warden',
+          movedBy: 'warden',
+          note: request.note,
+          expectedAgent: request.from,
+          // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
+          model: request.keep.model,
+          keep: request.keep,
+        });
       });
       if (!moved.ok) throw new MovePreflightRefusal(moved.error);
     },

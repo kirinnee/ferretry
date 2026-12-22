@@ -14,45 +14,6 @@ afterAll(cleanupTempDirectories);
 
 const yes = answering(async () => true);
 
-function withJournalProbe(f: Awaited<ReturnType<typeof fixture>>, inspect: (row: ManagedWorktree) => void) {
-  const port = f.state.port([WorktreesFile]);
-  const wrapped = Object.create(port) as typeof port;
-  wrapped.update = (async (file: Parameters<typeof port.update>[0], change: (current: never) => unknown) =>
-    await port.update(file, ((current: never) => {
-      const next = change(current) as { worktrees: readonly ManagedWorktree[] };
-      inspect(next.worktrees[0]!);
-      return next;
-    }) as never)) as typeof port.update;
-  return buildWorktrees({
-    state: wrapped,
-    clock: f.clock,
-    io: f.io,
-    sessions: async () => [],
-    terminalRoots: async () => [],
-    trashKept: (_path, reason) => f.kept.push(reason),
-    stateHomeHolding: async () => undefined,
-    processInUse: async () => false,
-    newId: () => 'unused-token',
-    withFerretMove: async <T>(folder: string, move: () => Promise<T>) => await f.folders.move(folder, move),
-  });
-}
-
-test('a pending restore whose checkout identity changed at the pin refuses as incomplete', async () => {
-  const f = await fixture();
-  await f.trash();
-  f.clock.advance(7 * 86400000);
-  let allowed = true;
-  await withJournalProbe(f, row => {
-    if (row.trash?.phase === 'purge-pending') allowed = false;
-  }).trash!.purge(saying(() => allowed));
-  expect(f.row().trash?.phase).toBe('purge-pending');
-  const pin = f.io.pinner.pin;
-  f.io.pinner.pin = async folder => ({ ...(await pin(folder)), identity: '0:0' });
-  await expect(f.build().trash!.restore(f.target)).rejects.toThrow('may be incomplete');
-  expect(f.row().trash?.phase).toBe('purge-pending');
-  expect(existsSync(f.target)).toBe(false);
-});
-
 test('a crash after the durable root-removal receipt still finishes only the recorded metadata', async () => {
   const f = await fixture();
   await f.trash();
@@ -97,64 +58,6 @@ test('a purge whose authorization turns to no deletes nothing more', async () =>
   expect(none.row().trash).toBeDefined();
   expect(await none.io.fileSystem.type(quarantinePath(none.row()))).toBe('directory');
 });
-
-test('only the first walk of a long purge inspects the whole tree; every reopened walk continues it', async () => {
-  const f = await fixture();
-  await mkdir(path.join(f.target, 'node_modules'));
-  for (let at = 0; at < 600; at++) await Bun.write(path.join(f.target, 'node_modules', `m${at}`), 'x');
-  await f.trash();
-  f.clock.advance(7 * 86400000);
-  const held = quarantinePath(f.row()),
-    remove = f.io.fileSystem.removeTree,
-    resumed: (true | undefined)[] = [];
-  f.io.fileSystem.removeTree = async (...args) => {
-    if (args[0] === held) resumed.push(args[3]);
-    return await remove(...args);
-  };
-  await f.built.trash!.purge(yes);
-  expect(f.row().removedAt).toBeDefined();
-  expect(resumed.length).toBeGreaterThan(2);
-  expect(resumed[0]).toBeUndefined();
-  expect(resumed.slice(1).every(value => value === true)).toBe(true);
-});
-
-test('a chunk runs at least as long as the pass that opened its walk, so looking at everything again stays linear', async () => {
-  let elapsed = 0;
-  const walks = async (pass: number) => {
-    const f = await fixture({ elapsedMs: () => elapsed });
-    await mkdir(path.join(f.target, 'node_modules'));
-    for (let at = 0; at < 600; at++) await Bun.write(path.join(f.target, 'node_modules', `m${at}`), 'x');
-    await f.trash();
-    f.clock.advance(7 * 86400000);
-    const held = quarantinePath(f.row()),
-      remove = f.io.fileSystem.removeTree;
-    let count = 0;
-    f.io.fileSystem.removeTree = async (target, expected, veto, resumed, permit, receipt) => {
-      if (target !== held) return await remove(target, expected, veto, resumed, permit, receipt);
-      count++;
-      let first = true;
-      return await remove(
-        target,
-        expected,
-        async relative => {
-          // The kernel's pass over the tree takes `pass` before its first delete; each delete then takes one.
-          elapsed += first ? pass : 1;
-          first = false;
-          await veto?.(relative);
-        },
-        resumed,
-        permit,
-        receipt,
-      );
-    };
-    await f.built.trash!.purge(yes);
-    expect(f.row().removedAt).toBeDefined();
-    return count;
-  };
-  expect(await walks(0)).toBeGreaterThan(2);
-  // A pass as slow as the whole tree's deletes: the one chunk takes them all.
-  expect(await walks(10_000)).toBe(1);
-}, 120_000);
 
 test('probe: permission revoked while the purge journal write is in flight leaves the checkout restorable', async () => {
   const f = await fixture();

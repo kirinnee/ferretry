@@ -6,6 +6,7 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { BoundProgram, KernelPorts } from '../../../contract/ports.ts';
 import { bootHost, type RunningHost } from '../../../host/host.ts';
@@ -56,7 +57,14 @@ async function boot(): Promise<{ host: RunningHost; records: LogRecord[] }> {
   return { host: outcome.host, records };
 }
 
-const helper: BoundProgram = { program: process.execPath, check: { argv: [], expected: '' }, verify: async () => true };
+const exe = statSync(process.execPath, { bigint: true });
+const helper: BoundProgram = {
+  program: process.execPath,
+  identity: { device: exe.dev, inode: exe.ino },
+  check: { argv: [], expected: '' },
+  verify: async () => true,
+};
+const shape = { arguments: ['docker-credential-fy'], environment: [{ name: 'PATH' }] };
 
 test('only accounts may declare it; any other plugin is refused at boot', async () => {
   const { host } = await boot();
@@ -70,7 +78,14 @@ test('a plugin that did not declare it cannot open a channel, and the refusal na
   const scratch = await kernels.plain?.scratch.open();
   try {
     await expect(
-      kernels.plain?.helperChannel.open(scratch!, { helper, server: 's', maxDeliveries: 1, deadlineMs: 1000 }),
+      kernels.plain?.helperChannel.open(scratch!, {
+        helper,
+        server: 's',
+        maxDeliveries: 1,
+        deadlineMs: 1000,
+        ...shape,
+        refused: () => undefined,
+      }),
     ).rejects.toThrow(/plain did not declare permissions\.helperChannel/u);
   } finally {
     await scratch?.close();
@@ -86,6 +101,7 @@ test('the declaring plugin opens the real channel; a refused connection is logge
     server: 'https://index.docker.io/v1/',
     maxDeliveries: 1,
     deadlineMs: 10_000,
+    ...shape,
     refused: reason => told.push(reason),
   });
   try {

@@ -8,7 +8,7 @@
 
 import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
 import type { RuntimesClient } from './client.ts';
-import { readConfigFile, writeConfigFile } from './config-files.ts';
+import { alreadySaid, readConfigFile, writeConfigFile } from './config-files.ts';
 
 type PermissionMode = 'auto' | 'skip';
 
@@ -65,7 +65,12 @@ export async function savePermissionMode(client: RuntimesClient, mode: Permissio
     const current = await readConfigFile(client, file);
     const edited = withPermissionMode(current.text, mode);
     if (edited === null) return 'broken';
-    if (permissionModeOf(current.text) === mode) continue;
+    if (permissionModeOf(current.text) === mode) {
+      const said = alreadySaid(current);
+      if (said === 'broken') return 'broken';
+      held ||= said === 'held';
+      continue;
+    }
     const written = await writeConfigFile(client, file, edited, current.etag);
     held ||= written.outcome === 'pending';
   }

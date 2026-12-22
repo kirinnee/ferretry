@@ -25,7 +25,7 @@ const FILES = readdirSync(DATA).filter(name => name.endsWith('.yaml'));
 
 const settle = async (): Promise<void> => {
   for (let elapsed = 0; elapsed < 300; elapsed += 10)
-    await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 describe('a provider summary under a locked panel', () => {

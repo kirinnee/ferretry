@@ -335,7 +335,7 @@ function servedLooks(l: Layout, decisions: readonly Decision[]): readonly string
 const clock = {
   skewMs: 0,
   mono: 0,
-  wall: Date.now.bind(Date),
+  wall: Date.now, // the very function, so putting it back leaves the real clock and no copy of it
   now: performance.now.bind(performance), // not-a-budget: kept to restore the real clock, nothing is bounded
 };
 beforeEach(() => {

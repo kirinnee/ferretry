@@ -1,3 +1,6 @@
+import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, test } from 'bun:test';
 import type { ScratchDirectory } from '../../../contract/ports.ts';
 import { scratchPort } from '../../../host/scratch.ts';
@@ -32,4 +35,39 @@ test('a link is never followed, a name may not escape, a directory or an oversiz
   await expect(f.readFile('big')).rejects.toThrow(/regular file/u);
   await f.close();
   await expect(f.readFile('secret.txt')).rejects.toThrow(/closed/u);
+});
+
+const within = async <T>(promise: Promise<T>, ms: number): Promise<T | 'hung'> =>
+  await Promise.race([promise, Bun.sleep(ms).then(() => 'hung' as const)]);
+
+test('a middle folder swapped for a link is not followed: the read stays inside the folder', async () => {
+  const f = await folder();
+  await f.makeDirectory('docker-config');
+  await f.writeFile('docker-config/config.json', '{"inside":true}');
+  const outside = mkdtempSync(join(tmpdir(), 'fy-scr-outside-'));
+  writeFileSync(join(outside, 'config.json'), '{"outside":true}');
+  try {
+    // Another process of this user renames the real folder away and puts a link to a folder it owns in its place.
+    renameSync(join(f.path, 'docker-config'), join(f.path, 'docker-config.moved'));
+    symlinkSync(outside, join(f.path, 'docker-config'));
+    await expect(f.readFile('docker-config/config.json')).rejects.toThrow();
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('a file replaced by a named pipe is refused at once, never waited for', async () => {
+  const f = await folder();
+  const fifo = join(f.path, 'config.json');
+  expect(Bun.spawnSync(['mkfifo', fifo]).exitCode).toBe(0);
+  const outcome = await within(
+    f.readFile('config.json').then(
+      () => 'read' as const,
+      () => 'refused' as const,
+    ),
+    1500,
+  );
+  // Release a read that is still waiting, so a failing run does not leave a worker held.
+  if (outcome === 'hung') Bun.spawnSync(['sh', '-c', `: > '${fifo}'`], { timeout: 2000 });
+  expect(outcome).toBe('refused');
 });

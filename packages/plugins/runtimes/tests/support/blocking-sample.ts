@@ -1,6 +1,9 @@
 /** `FY_TEST_FULL=1` (the nightly run) reads every shape of a generated family; the blocking run reads the sample below. */
 export const FULL_RUN = process.env.FY_TEST_FULL === '1';
 
+/** One shape in this many beyond the coverage picks: the nightly full run reads them all, and no key or axis value goes unread by construction. */
+const EVERY = 40;
+
 /** A fixed scramble of an index: a pick by it cannot line up with the size of any axis the way `index % 3` can. */
 const scrambled = (index: number): number => {
   let h = index | 0;
@@ -10,7 +13,7 @@ const scrambled = (index: number): number => {
 };
 
 /**
- * The shapes a blocking run reads of a generated family: about a third of them picked by a scrambled index, the first of
+ * The shapes a blocking run reads of a generated family: about one in forty beyond those, picked by a scrambled index, the first of
  * every `key` (the axes that pick a different branch of the rule), and the first shape that carries each value of each
  * axis (`axesOf` names every axis value of a shape, as `name=value`), so no key and no axis value goes unread by
  * construction; {@link unreadAxisValues} checks it. The whole family is read when `FY_TEST_FULL=1`.
@@ -28,7 +31,7 @@ export function blockingSample<T>(
     const fresh = [...(keys.has(key) ? [] : [key]), ...axesOf(shape).filter(value => !values.has(value))];
     keys.add(key);
     for (const value of axesOf(shape)) values.add(value);
-    return fresh.length > 0 || scrambled(at) % 3 === 0;
+    return fresh.length > 0 || scrambled(at) % EVERY === 0;
   });
 }
 

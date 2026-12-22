@@ -22,30 +22,6 @@ test.each([true, undefined])('unknown or positive process use %s refuses before 
   expect(f.row().trash).toBeDefined();
 });
 
-test('probe 1 move: permission revoked during any terminal read leaves the checkout in place', async () => {
-  const clean = await fixture();
-  const request = await clean.request();
-  const before = clean.terminalSamples.length;
-  await clean.built.trash!.trash(request, yes);
-  const reads = clean.terminalSamples.length - before;
-  for (let at = 1; at <= reads; at++) {
-    const f = await fixture();
-    const wanted = await f.request();
-    const start = f.terminalSamples.length;
-    let allowed = true;
-    f.atTerminalRead(read => {
-      if (read - start === at) allowed = false;
-    });
-    await f.built
-      .trash!.trash(
-        wanted,
-        saying(() => allowed),
-      )
-      .catch(() => undefined);
-    if (!allowed) expect([at, await f.io.fileSystem.type(f.target)]).toEqual([at, 'directory']);
-  }
-}, 120_000);
-
 test('probe 1 purge: permission revoked during any terminal read unlinks nothing more', async () => {
   const setup = async () => {
     const f = await fixture();

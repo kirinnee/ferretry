@@ -1,8 +1,10 @@
-import { constants } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, readlinkSync, readSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, open, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { FencedPath } from '../contract/bound.ts';
-import type { ScratchDirectory, ScratchPort } from '../contract/ports.ts';
+import type { ScratchDirectory, ScratchEntry, ScratchPort } from '../contract/ports.ts';
+import { loadDescriptorCalls, O_CLOEXEC, type DescriptorCalls } from './adapters/pinned/descriptor-calls.ts';
+import { readBounded } from './lib/bounded-read.ts';
 
 const MAX_READ_BYTES = 1_048_576;
 
@@ -18,16 +20,26 @@ function checked(rel: string): string {
   return rel;
 }
 
+/** Flags every step of a walk opens with: no link followed, never a wait for a writer, never inherited by a child. */
+const STEP = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_CLOEXEC;
+
 /**
  * Fresh private folders (today's `mkdtemp(tmpdir(), 'ferretry-diff-')`, 0700), each removed recursively on close.
  * A link this folder made is never written THROUGH: a name at or under one is refused, and a file is created with
  * `O_CREAT|O_EXCL|O_NOFOLLOW`, so staging a symlink side cannot turn a later write into one outside the folder.
+ *
+ * The folder is HELD open from the moment it is made. Every READ (`readFile`, `identify`) walks from that descriptor one
+ * name at a time with `openat` and `O_NOFOLLOW`, so a middle folder another process of this user swaps for a link is
+ * refused, never followed, and a name that became a named pipe is refused without waiting for a writer.
  */
 export function scratchPort(prefix = 'ferretry-'): ScratchPort {
+  let loaded: DescriptorCalls | undefined;
+  const calls = (): DescriptorCalls => (loaded ??= loadDescriptorCalls());
   return {
     open: async (): Promise<ScratchDirectory> => {
       const path = await realpath(await mkdtemp(`${tmpdir()}/${prefix}`));
       await chmod(path, 0o700);
+      const held = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       const links = new Set<string>();
       let closed = false;
       const inside = (rel: string): string => {
@@ -37,6 +49,26 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
         for (let i = 1; i <= parts.length; i += 1)
           if (links.has(parts.slice(0, i).join('/'))) throw new TypeError('a scratch name may not pass through a link');
         return `${path}/${name}`;
+      };
+      /**
+       * Opens every folder above the last name of `rel`, each from the one before and never through a link, and hands
+       * the last folder's descriptor and the last name to `use`; every descriptor it opened is closed after.
+       */
+      const walk = <T>(rel: string, use: (folder: number, name: string) => T): T => {
+        if (closed) throw new Error('the scratch folder is closed');
+        const parts = checked(rel).split('/');
+        const name = parts.pop() as string;
+        const opened: number[] = [];
+        try {
+          let folder = held.fd;
+          for (const part of parts) {
+            folder = calls().openat(folder, part, STEP | constants.O_DIRECTORY, 0);
+            opened.push(folder);
+          }
+          return use(folder, name);
+        } finally {
+          for (const fd of opened) closeSync(fd);
+        }
       };
       return {
         path: path as FencedPath,
@@ -58,16 +90,32 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
             await handle.close();
           }
         },
-        readFile: async rel => {
-          const handle = await open(inside(rel), constants.O_RDONLY | constants.O_NOFOLLOW);
-          try {
-            const info = await handle.stat();
-            if (!info.isFile() || info.size > MAX_READ_BYTES)
-              throw new Error('a scratch file read is a regular file of at most 1 MiB');
-            return new Uint8Array(await handle.readFile());
-          } finally {
-            await handle.close();
-          }
+        readFile: async rel =>
+          walk(rel, (folder, name) => {
+            const fd = calls().openat(folder, name, STEP, 0);
+            try {
+              if (!fstatSync(fd).isFile()) throw new Error('a scratch file read is a regular file of at most 1 MiB');
+              return readBounded(target => readSync(fd, target, 0, target.length, null), MAX_READ_BYTES);
+            } finally {
+              closeSync(fd);
+            }
+          }),
+        identify: async rel => {
+          if (closed) throw new Error('the scratch folder is closed');
+          if (rel === '') return entryOf(fstatSync(held.fd, { bigint: true }));
+          // The last name is looked at, never opened and never followed: a link is reported as a link, with its text.
+          return walk(rel, (folder, name) => {
+            const at = `/proc/self/fd/${folder}/${name}`;
+            const info = lstatSync(at, { bigint: true });
+            return entryOf(info, info.isSymbolicLink() ? readlinkSync(at) : undefined);
+          });
+        },
+        anchored: rel => {
+          if (closed) throw new Error('the scratch folder is closed');
+          if (process.platform !== 'linux')
+            throw new Error('a scratch folder is reached through the daemon descriptor on Linux only');
+          const base = `/proc/${process.pid}/fd/${held.fd}`;
+          return (rel === undefined ? base : `${base}/${checked(rel)}`) as FencedPath;
         },
         symlink: async (rel, target) => {
           const at = inside(rel);
@@ -77,9 +125,25 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
         close: async () => {
           if (closed) return;
           closed = true;
+          await held.close();
           await rm(path, { recursive: true, force: true });
         },
       };
     },
   };
+}
+
+function entryOf(
+  info: {
+    isFile(): boolean;
+    isDirectory(): boolean;
+    isSymbolicLink(): boolean;
+    dev: bigint;
+    ino: bigint;
+    ctimeNs: bigint;
+  },
+  target?: string,
+): ScratchEntry {
+  const kind = info.isSymbolicLink() ? 'link' : info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other';
+  return { kind, dev: info.dev, ino: info.ino, ctimeNs: info.ctimeNs, ...(target === undefined ? {} : { target }) };
 }
