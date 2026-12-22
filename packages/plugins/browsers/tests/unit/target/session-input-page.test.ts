@@ -54,7 +54,7 @@ async function submit(
     const form = window.document.querySelector('form')!;
     // Read through the prototype: a control named getAttribute hides the form's own.
     const methodOf = () => window.Element.prototype.getAttribute.call(form, 'method');
-    const field = window.document.querySelector<HTMLElement>(options.field ?? '#next')!;
+    const field = window.document.querySelector(options.field ?? '#next')!;
     (field as unknown as { focus(): void }).focus();
     if (options.focus !== undefined)
       (window.document.querySelector(options.focus) as unknown as { focus(): void }).focus();
