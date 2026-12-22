@@ -226,6 +226,15 @@ export function CopyPanel({
         Next
       </Button>
     </>
+  ) : stage === 'send' && run !== undefined ? (
+    <>
+      <Button className="min-h-[44px]" onClick={again} type="button" variant="quiet">
+        Start again
+      </Button>
+      <Button className="min-h-[44px]" onClick={onClose} type="button" variant="quiet">
+        Close
+      </Button>
+    </>
   ) : (
     <Button className="min-h-[44px]" onClick={onClose} type="button" variant="quiet">
       Close
@@ -294,7 +303,6 @@ export function CopyPanel({
         accounts={askedAccounts.length}
         machineId={target?.daemon ?? ''}
         machineName={name}
-        onAgain={again}
         onSave={() => void run.save()}
         onSend={() => void run.send()}
         secrets={asked.length}

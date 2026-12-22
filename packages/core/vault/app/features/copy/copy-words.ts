@@ -39,7 +39,7 @@ export const NO_MACHINE_TITLE = 'No other machine paired';
 export const RAN_OUT = (at: string): string => `It ran out at ${at}. Nothing was copied. Start again.`;
 
 export const TRY_AGAIN_TRUE = (name: string): string =>
-  `Secrets are safe to copy again: any that ${name} holds are kept. For accounts, look at the list on ${name} first.`;
+  `Check again first. Secrets are safe to copy again: any that ${name} holds are kept. For accounts, look at the list on ${name} first.`;
 
 /** "Copy 3 secrets and 2 accounts to Home Desk." */
 export function whatGoesWhere(secrets: number, accounts: number, name: string): string {

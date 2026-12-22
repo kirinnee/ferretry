@@ -383,7 +383,6 @@ export function SendStep({
   state,
   onSend,
   onSave,
-  onAgain,
 }: {
   readonly machineName: string;
   /** The machine's id, which the passkey prompt shows: kept in the details, never in the sentence. */
@@ -394,19 +393,23 @@ export function SendStep({
   readonly state: RunState;
   readonly onSend: () => void;
   readonly onSave: () => void;
-  readonly onAgain: () => void;
 }) {
   const sealed = state.phase === 'sealed' || state.phase === 'saving';
   const notice = state.phase === 'ready' || state.phase === 'sealed' ? state.notice : undefined;
   const until =
     state.phase === 'ready' || state.phase === 'sealed' || state.phase === 'saving' ? state.openUntil : undefined;
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-copy-step="send">
+    <div className="flex min-w-0 flex-col gap-2" data-copy-step="send">
       <StepHeading>{sendTitle(accounts)}</StepHeading>
       <p className="m-0 text-ui leading-base text-fg" data-copy-sentence="">
         {whatGoesWhere(secrets, accounts, machineName)}
         {accounts > 0 ? (seeds ? ' 2FA codes go too.' : ' 2FA codes stay behind.') : ''}
       </p>
+      {until === undefined ? null : (
+        <p className="m-0 text-cell text-muted" data-copy-until="">
+          Ready until {new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
+        </p>
+      )}
       <details className="text-cell text-muted" data-copy-details="">
         <summary className="min-h-[44px] cursor-pointer py-2.5">Details</summary>
         <p className="m-0 break-all">
@@ -417,7 +420,7 @@ export function SendStep({
         {stepsLine(accounts, machineName)}
       </p>
       {accounts > 0 ? <p className="m-0 text-cell leading-base text-muted">{arriveAskFirst(machineName)}</p> : null}
-      <ol className="m-0 flex list-none flex-col gap-3 p-0">
+      <ol className="m-0 flex list-none flex-col gap-2 p-0">
         <li className="flex flex-col gap-1" data-copy-press="1">
           {sealed ? (
             <p className="m-0 flex min-h-[44px] items-center gap-2 text-ui font-medium text-fg" data-copy-sent="">
@@ -459,14 +462,6 @@ export function SendStep({
         </li>
       </ol>
       {notice === undefined ? null : <Announce>{notice}</Announce>}
-      {until === undefined ? null : (
-        <p className="m-0 text-meta text-muted" data-copy-until="">
-          Ready until {new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
-        </p>
-      )}
-      <button className="kt-btn min-h-[44px] self-start" onClick={onAgain} type="button">
-        Start again
-      </button>
     </div>
   );
 }
