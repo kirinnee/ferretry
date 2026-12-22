@@ -186,9 +186,6 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
       adapters: {
         ...real,
         hosted: hostedAdapters,
-        fetch: {
-          request: () => Promise.reject(new Error('the two-release fixture reaches no network')),
-        },
       },
       contractHash: contractHashOf(release.daemon),
       pid: process.pid,
