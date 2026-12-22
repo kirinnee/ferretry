@@ -1,41 +1,20 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  chmodSync,
-  closeSync,
-  constants,
-  existsSync,
-  openSync,
-  symlinkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
-import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import { testHost } from '@ferretry/kernel/testing';
-import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
-import { ghVerbs, GH_DOCTOR_ENV } from '../../cli/gh.ts';
-import { gitAccountsDaemon } from '../../daemon/index.ts';
+import { GH_DOCTOR_ENV } from '../../cli/gh.ts';
 import { GH_INSTRUCTION, ghShimLaunchParts } from '../../daemon/features/gh-shim/parts.ts';
 import { ghShimFolders, installGhShim, shimScript } from '../../daemon/features/gh-shim/shim.ts';
 import { testClient, tmpRunFolder } from './run-folder.ts';
-import { ghHost } from './gh-host.ts';
+import { bootGhShimDaemon as boot } from '../support/gh-shim-daemon-rig.ts';
+import { ghCli as cli, ghInvocation as typed } from '../support/gh-cli-rig.ts';
+
+// The cases that need a real process (the written shim run through `/bin/sh`, a work tree real git made, a FIFO on the real disk)
+// are tests/integration/daemon/gh-shim-real.test.ts and tests/integration/cli/gh-head-real.test.ts.
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const undo of cleanup.splice(0)) undo();
 });
-const scratch = (): string => {
-  const path = mkdtempSync(join(tmpdir(), 'fy-b10-'));
-  cleanup.push(() => rmSync(path, { recursive: true, force: true }));
-  return path;
-};
 const runFolder = () => {
   const folder = tmpRunFolder();
   cleanup.push(() => folder.destroy());
@@ -88,31 +67,6 @@ describe('the gh shim file', () => {
     expect(await installGhShim(folder, testClient('fy'))).toBeUndefined();
     expect(readdirSync(folder.path)).toEqual([]);
   });
-
-  test('keeps argv intact through a real sh: spaces, newlines, quotes, globs, `--`, empty words', async () => {
-    const folder = runFolder();
-    const folders = await installGhShim(folder, testClient('fy'));
-    // A stand-in `fy` that prints each argument on its own line, NUL-delimited so a newline inside one is visible.
-    const bin = scratch();
-    writeFileSync(join(bin, 'fy'), '#!/bin/sh\nfor a in "$@"; do printf \'%s\\0\' "$a"; done\n', { mode: 0o755 });
-    const args = ['pr', 'list', '--search', 'is:open label:"a b"', 'two\nlines', "it's", '*', '--', '', '$HOME', '-x'];
-    const run = Bun.spawnSync([`${folders?.shims}/gh`, ...args], { env: { PATH: `${bin}:/usr/bin:/bin` } });
-    expect(run.exitCode).toBe(0);
-    const seen = new TextDecoder().decode(run.stdout).split('\0');
-    seen.pop();
-    expect(seen).toEqual(['gh', '--', ...args]);
-  });
-
-  test('a pane that puts the shim folder first finds the shim as `gh`, ahead of a host gh', async () => {
-    const folder = runFolder();
-    const folders = await installGhShim(folder, testClient('fy'));
-    const host = scratch();
-    writeFileSync(join(host, 'gh'), '#!/bin/sh\necho host-gh\n', { mode: 0o755 });
-    const found = Bun.spawnSync(['/bin/sh', '-c', 'command -v gh'], {
-      env: { PATH: `${folders?.shims}:${host}:/usr/bin:/bin` },
-    });
-    expect(new TextDecoder().decode(found.stdout).trim()).toBe(`${folders?.shims}/gh`);
-  });
 });
 
 describe('every ferret’s launch gets the shim, and never a token', () => {
@@ -159,61 +113,6 @@ describe('every ferret’s launch gets the shim, and never a token', () => {
     ).rejects.toThrow('GitHub client unavailable');
   });
 });
-
-type Calls = { route: string; body: unknown; timeoutMs?: number }[];
-function cli(
-  answer: unknown,
-  options: {
-    env?: Record<string, string>;
-    read?: Record<string, string>;
-    exists?: string[];
-    texts?: Record<string, string>;
-  } = {},
-) {
-  const calls: Calls = [];
-  const out: string[] = [];
-  const err: string[] = [];
-  let read = false;
-  const context = {
-    client: {
-      call: async (route: string, request?: { body?: unknown; timeoutMs?: number }) => {
-        calls.push({
-          route,
-          body: request?.body,
-          ...(request?.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
-        });
-        return answer;
-      },
-    },
-    io: { out: (text: string) => void out.push(text), err: (text: string) => void err.push(text), isTty: false },
-    env: options.env ?? { PWD: '/work/app' },
-    readEnvironment: (names: readonly string[]) =>
-      Object.fromEntries(
-        names.flatMap(name => (options.read?.[name] === undefined ? [] : [[name, options.read[name]]])),
-      ),
-    exists: async (path: string) => options.exists?.includes(path) ?? false,
-    // `fy gh` reads no file and no stdin: touching either fails the test.
-    readText: async (path: string) => {
-      if (options.texts?.[path] !== undefined) return options.texts[path];
-      read = true;
-      return '';
-    },
-    readBytes: async () => {
-      read = true;
-      return new Uint8Array();
-    },
-    stdin: () => {
-      read = true;
-      throw new Error('stdin');
-    },
-  };
-  // The made-up paths here are not on the disk: a path is a regular file when the test says it holds text.
-  const verbs = ghVerbs(context as never, {
-    isRegularFile: async path => options.exists?.includes(path) === true || options.texts?.[path] !== undefined,
-  });
-  return { verbs, calls, out, err, read: () => read };
-}
-const typed = (words: string[], options: Record<string, string | boolean> = {}) => ({ args: words, words, options });
 
 describe('fy gh -- <args>', () => {
   test('sends the argv after `--` and the folder, prints the streams and exits with gh’s code', async () => {
@@ -351,68 +250,6 @@ describe('gh pr create names the ferret’s branch (the daemon runs in an empty 
     expect(bodyOf(run)).toEqual(['pr', 'create', '--title', 't', '--body', 'b']);
   });
 
-  test('a linked WORKTREE (its .git is a file) names the worktree’s own branch, never the main checkout’s', async () => {
-    const root = scratch();
-    const git = (cwd: string, ...args: string[]) => {
-      const run = Bun.spawnSync(['git', ...args], {
-        cwd,
-        env: {
-          PATH: process.env['PATH'] ?? '',
-          HOME: root,
-          GIT_CONFIG_GLOBAL: '/dev/null',
-          GIT_CONFIG_SYSTEM: '/dev/null',
-        },
-      });
-      expect(run.exitCode).toBe(0);
-    };
-    const main = join(root, 'main');
-    mkdirSync(main);
-    git(main, 'init', '-q', '-b', 'main');
-    git(main, '-c', 'user.name=t', '-c', 'user.email=t@e.x', 'commit', '-q', '--allow-empty', '-m', 'one');
-    const tree = join(root, 'tree');
-    git(main, 'worktree', 'add', '-q', '-b', 'feat/mine', tree);
-    mkdirSync(join(tree, 'src', 'deep'), { recursive: true });
-    expect(statSync(join(tree, '.git')).isFile()).toBe(true);
-    const files = {
-      exists: async (path: string) => existsSync(path),
-      texts: (path: string): string => {
-        try {
-          return readFileSync(path, 'utf8');
-        } catch {
-          return '';
-        }
-      },
-    };
-    const make = (cwd: string) => {
-      const run = cli({ exitCode: 0, stdout: '', stderr: '' }, { env: { PWD: cwd } });
-      const context = {
-        client: {
-          call: async (_route: string, request?: { body?: unknown }) => {
-            run.calls.push({ route: _route, body: request?.body });
-            return { exitCode: 0, stdout: '', stderr: '' };
-          },
-        },
-        io: { out: () => undefined, err: () => undefined, isTty: false },
-        env: { PWD: cwd },
-        exists: files.exists,
-        readText: async (path: string) => {
-          if (!existsSync(path)) throw new Error('ENOENT');
-          return files.texts(path);
-        },
-      };
-      return { run, verbs: ghVerbs(context as never) };
-    };
-    for (const [cwd, branch] of [
-      [tree, 'feat/mine'],
-      [join(tree, 'src', 'deep'), 'feat/mine'],
-      [main, 'main'],
-    ] as const) {
-      const made = make(cwd);
-      await made.verbs.gh(typed(create));
-      expect(bodyOf(made.run).slice(-2)).toEqual(['--head', branch]);
-    }
-  });
-
   test('a worktree .git file that points at nothing readable, or is no pointer at all, adds nothing and does not climb to the parent', async () => {
     const parentHead = '/work/.git/HEAD';
     const gone = cli(
@@ -462,107 +299,6 @@ describe('gh pr create names the ferret’s branch (the daemon runs in an empty 
   });
 });
 
-/** A real FIFO named like the git file it stands in for: reading one blocks until a writer opens it, so nothing may. */
-describe('gh pr create never blocks on a .git file a ferret made into a FIFO (L52)', () => {
-  const create = ['--', 'pr', 'create', '--title', 't', '--body', 'b'];
-  const PLAIN = ['pr', 'create', '--title', 't', '--body', 'b'];
-
-  /** The real reads (`Bun.file`, the disk), as `fy` gives a verb, so only the verb's own caution can keep it from hanging. */
-  function realCli(cwd: string) {
-    const bodies: unknown[] = [];
-    const context = {
-      client: {
-        call: async (_route: string, request?: { body?: unknown }) => {
-          bodies.push(request?.body);
-          return { exitCode: 0, stdout: '', stderr: '' };
-        },
-      },
-      io: { out: () => undefined, err: () => undefined, isTty: false },
-      env: { PWD: cwd },
-      exists: async (path: string) => existsSync(path),
-      readText: async (path: string) => await Bun.file(path).text(),
-    };
-    return { verbs: ghVerbs(context as never), bodies };
-  }
-  const fifo = (path: string) => expect(Bun.spawnSync(['mkfifo', path]).exitCode).toBe(0);
-  /** Opens the write end of a FIFO and closes it, so a reader that DID block ends (a failing run must not leak). */
-  const release = (path: string) => closeSync(openSync(path, constants.O_RDWR));
-
-  // (The 100 ms bound is the perf tier's: tests/perf/cli/gh-head-fifo.test.ts.)
-  test('a .git/HEAD FIFO returns the argv unchanged, and the verb is not left waiting on it', async () => {
-    const root = scratch();
-    mkdirSync(join(root, '.git'));
-    const head = join(root, '.git', 'HEAD');
-    fifo(head);
-    const { verbs, bodies } = realCli(root);
-    const code = await Promise.race([
-      verbs.gh(typed(create)),
-      new Promise<'hung'>(resolve => setTimeout(() => resolve('hung'), 2_000)),
-    ]);
-    release(head);
-    expect(code).toBe(0);
-    expect(bodies).toEqual([{ argv: PLAIN, cwd: root }]);
-  });
-
-  test('a worktree .git pointer that is a FIFO, or whose HEAD is one, adds nothing and never blocks', async () => {
-    const root = scratch();
-    // `.git` itself a FIFO (it would be read for its `gitdir:` line).
-    const pointerFifo = join(root, 'a');
-    mkdirSync(pointerFifo);
-    fifo(join(pointerFifo, '.git'));
-    // `.git` a real pointer, whose target's HEAD is a FIFO.
-    const linked = join(root, 'b');
-    const gitdir = join(root, 'b-gitdir');
-    mkdirSync(linked);
-    mkdirSync(gitdir);
-    writeFileSync(join(linked, '.git'), `gitdir: ${gitdir}\n`);
-    fifo(join(gitdir, 'HEAD'));
-    for (const cwd of [pointerFifo, linked]) {
-      const { verbs, bodies } = realCli(cwd);
-      const code = await Promise.race([
-        verbs.gh(typed(create)),
-        new Promise<'hung'>(resolve => setTimeout(() => resolve('hung'), 2_000)),
-      ]);
-      if (code === 'hung') {
-        release(join(pointerFifo, '.git'));
-        release(join(gitdir, 'HEAD'));
-      }
-      expect(code).toBe(0);
-      expect(bodies).toEqual([{ argv: PLAIN, cwd }]);
-    }
-  });
-
-  test('a regular HEAD, and a symlink to one, still name the branch; a symlink to a FIFO does not', async () => {
-    const root = scratch();
-    mkdirSync(join(root, '.git'));
-    writeFileSync(join(root, '.git', 'HEAD'), 'ref: refs/heads/feat/real\n');
-    const direct = realCli(root);
-    await direct.verbs.gh(typed(create));
-    expect(direct.bodies).toEqual([{ argv: [...PLAIN, '--head', 'feat/real'], cwd: root }]);
-
-    const linked = join(root, 'link');
-    mkdirSync(join(linked, '.git'), { recursive: true });
-    symlinkSync(join(root, '.git', 'HEAD'), join(linked, '.git', 'HEAD'));
-    const viaLink = realCli(linked);
-    await viaLink.verbs.gh(typed(create));
-    expect(viaLink.bodies).toEqual([{ argv: [...PLAIN, '--head', 'feat/real'], cwd: linked }]);
-
-    const trap = join(root, 'trap');
-    mkdirSync(join(trap, '.git'), { recursive: true });
-    const target = join(root, 'the-fifo');
-    fifo(target);
-    symlinkSync(target, join(trap, '.git', 'HEAD'));
-    const viaFifo = realCli(trap);
-    const code = await Promise.race([
-      viaFifo.verbs.gh(typed(create)),
-      new Promise<'hung'>(resolve => setTimeout(() => resolve('hung'), 2_000)),
-    ]);
-    release(target);
-    expect(code).toBe(0);
-    expect(viaFifo.bodies).toEqual([{ argv: PLAIN, cwd: trap }]);
-  });
-});
-
 describe('fy gh-doctor (inside a pane)', () => {
   const CONFIG = '/fy/state/git-accounts/downloads/pane-gh-config';
   const SHIM = '/fy/state/git-accounts/downloads/shims/gh';
@@ -607,58 +343,6 @@ describe('fy gh-doctor (inside a pane)', () => {
 });
 
 describe('the daemon half', () => {
-  type Item = { id: string; item: { parts(spec: object): Promise<readonly LaunchPart[]> } };
-  async function boot(
-    folder: ReturnType<typeof tmpRunFolder>,
-    clients: readonly string[] = ['/preview/bin/fy'],
-    clientName = 'fy',
-  ) {
-    const held: { items: readonly Item[] } = { items: [] };
-    const impl = gitAccountsDaemon({
-      runFolder: folder,
-      commonDirectory: async path => (path === '/linked' ? '/linked/.git' : undefined),
-    });
-    const wrapped = {
-      ...impl,
-      build: (ctx: never) => {
-        const half = (impl.build as (ctx: never) => unknown)(ctx) as {
-          hooks: { 'launch.parts': () => readonly Item[] };
-        };
-        held.items = half.hooks['launch.parts']();
-        return half;
-      },
-    } as unknown as ReturnType<typeof gitAccountsDaemon>;
-    const gate = new FakeGate();
-    const host = await testHost({
-      plugins: [wrapped],
-      identity: {
-        daemonId: 'synthetic-daemon',
-        daemonName: 'test-daemon',
-        binaries: { client: clientName, daemon: 'fyd' },
-      },
-      ...ghHost(clients.map(path => path.slice(0, path.lastIndexOf('/'))).join(':') || '/preview/bin', clients),
-      stateHomeHolding: async path => (path.startsWith('/synthetic-state/') ? '/synthetic-state' : undefined),
-      gate: new StandInAdmission(() => ownerStanding()),
-      fakes: { sealed: new FakeSealedDocuments(), gate },
-      uses: {
-        projects: {
-          list: async () => [
-            {
-              id: 'synthetic',
-              name: 'synthetic',
-              path: '/linked',
-              accounts: ['github-4242'],
-              source: 'existing-folder',
-              createdAt: '2026-11-19T00:00:00.000Z',
-            },
-          ],
-        },
-      },
-      spawn: () => ({ exitCode: 1, signal: null, stdout: '', stderr: '' }),
-    });
-    return { host, held };
-  }
-
   test('writes the shim at boot, and every launch (no project at all) is handed it', async () => {
     const folder = runFolder();
     const { held } = await boot(folder);
@@ -693,22 +377,6 @@ describe('the daemon half', () => {
       rmSync(`${folder.path}/shims/gh`);
       await gh?.item.parts({ folder: '/anywhere' });
       expect(readFileSync(`${folder.path}/shims/gh`, 'utf8')).toBe(shimScript(testClient('/preview/bin/fy')));
-    } finally {
-      await host.stop();
-    }
-  });
-
-  test('E76: the launch pins the daemon-discovered client even when the pane PATH has no client', async () => {
-    const folder = runFolder();
-    const bin = scratch();
-    const client = join(bin, 'fy-preview');
-    writeFileSync(client, '#!/bin/sh\nprintf \'%s\\n\' "$@"\n', { mode: 0o755 });
-    const { host, held } = await boot(folder, [client], 'fy-preview');
-    try {
-      await held.items.find(entry => entry.id === 'git-accounts-gh')?.item.parts({ folder: '/anywhere' });
-      const run = Bun.spawnSync([`${folder.path}/shims/gh`, 'pr', 'list'], { env: { PATH: '/nonexistent' } });
-      expect(run.exitCode).toBe(0);
-      expect(new TextDecoder().decode(run.stdout)).toBe('gh\n--\npr\nlist\n');
     } finally {
       await host.stop();
     }
