@@ -1,9 +1,4 @@
-/**
- * The chart of a query result: ONE metric, drawn with the shared metric chart. A result with a day or week
- * in its grouping is a TREND — bars in time order, one stacked series per other group (see
- * `analytics-trend-points.ts`); any other grouping is a set of bars, biggest first.
- */
-
+/** The chart of a query result: one metric. A day or week in the grouping makes a trend (time order, stacked); anything else is bars, biggest first. */
 import type { AnalyticsMetric } from '../../../contract/index.ts';
 import { AnalyticsMetricChart, type MetricChartPoint } from '@ferretry/app/ui';
 import { isTrend, trendChartModel } from './analytics-trend-points.ts';
@@ -11,6 +6,7 @@ import { durationAxisTicks, formatAxisDuration } from './analytics-overview.ts';
 import {
   ANALYTICS_METRIC_LABELS,
   type AnalyticsAggregateResponse,
+  analyticsGroupName,
   analyticsMetricMeasure,
   formatMetricMeasure,
 } from './analytics-result-table.tsx';
@@ -22,18 +18,13 @@ export const QUERY_CHART_MAX_BARS = 12;
 export const queryChartMetric = (response: AnalyticsAggregateResponse): AnalyticsMetric =>
   response.parsed.metric ?? (response.aggregation === 'count' ? 'sessions' : 'cost_usd');
 
-const pointLabel = (labels: Readonly<Record<string, string | null>>): string =>
-  Object.values(labels)
-    .map(value => value ?? 'unknown')
-    .join(' · ') || 'All sessions';
-
 /** One bar per group; a group the metric is not fully known for is flagged as a lower bound. */
 export const queryChartPoints = (response: AnalyticsAggregateResponse, metric: AnalyticsMetric): MetricChartPoint[] => {
   const points = response.results.map((result, index): MetricChartPoint => {
     const measure = analyticsMetricMeasure(result, metric);
     // A group some sessions could not state still draws what the others did, hatched as a lower bound.
     const value = measure.value ?? measure.knownSum ?? 0;
-    const label = pointLabel(result.labels);
+    const label = analyticsGroupName(result.labels);
     return {
       key: `${index}:${label}`,
       label,

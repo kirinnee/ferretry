@@ -2,21 +2,21 @@ import { interact, mount, must, runAsync, settleUntil } from '@ferretry/app/test
 import { describe, expect, it } from 'bun:test';
 import type { PerformanceProfileView, PerformanceReport } from '../../../../../contract/index.ts';
 import { fullReport, minimalReport } from '../../../contract/performance-report-fixtures.ts';
-import type { PerformanceClient } from '../../../../../app/features/settings/performance-api.ts';
+import type { PerformanceClient } from '../../../../../app/features/settings/performance-settings.tsx';
 import {
   PROFILE_LOST_SENTENCE,
   PROFILE_REFUSED_INTRO,
   PROFILE_REFUSED_REMEDY,
   PROFILE_TOO_SLOW_SENTENCE,
   PWA_REPORT_UNAVAILABLE,
-} from '../../../../../app/features/settings/performance-model.ts';
+} from '../../../../../app/features/settings/performance-settings.tsx';
 import {
   downloadText,
   PerformanceSettings,
   type PerformanceTimer,
 } from '../../../../../app/features/settings/performance-settings.tsx';
 import { daemonConnection } from '../../support/shell.ts';
-import { PerformanceRecorder } from '../../../../../app/lib/performance/recorder.ts';
+import { PerformanceRecorder } from '../../../../../app/lib/performance.ts';
 
 const alpha = daemonConnection({
   daemonId: 'alpha',

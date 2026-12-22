@@ -1,16 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import type { AnalyticsAggregateResult, AnalyticsMeasure } from '../../../../contract/index.ts';
+import type { AnalyticsMeasure } from '../../../../contract/index.ts';
 import { costGapReason, unpricedLabel } from '../../../../app/features/analytics/analytics-cost-gaps.ts';
 import {
   type AnalyticsAggregateResponse,
   AnalyticsResultTable,
-  analyticsMetricMeasure,
-  analyticsTableRows,
-  analyticsTotalRow,
-  formatEquivalentCost,
-  formatMetricMeasure,
-  formatTokenMeasure,
-  sortAnalyticsRows,
 } from '../../../../app/features/analytics/analytics-result-table.tsx';
 import { render } from '@ferretry/app/testing';
 
@@ -69,40 +62,23 @@ const response = (results: readonly unknown[]): AnalyticsAggregateResponse =>
 const textOf = (node: unknown): string => JSON.stringify(node);
 
 describe('a cost that some sessions could not state', () => {
-  it('prints the sessions that did state one as a lower bound, never as Unpriced', () => {
-    expect(formatEquivalentCost(measure(null, 320, 330, 412_500_000))).toBe('≥ $412.50');
-    expect(formatTokenMeasure(measure(null, 320, 330, 900_000_000))).toBe('≥ 900,000,000');
-    expect(formatMetricMeasure('cost_usd', measure(null, 320, 330, 412.5))).toBe('≥ $412.50');
-    expect(formatMetricMeasure('cost_now_usd', measure(null, 0, 3))).toBe('Unpriced');
-  });
-
-  it('keeps a group nothing could price as Unpriced', () => {
-    expect(formatEquivalentCost(measure(null, 0, 2))).toBe('Unpriced');
-  });
-
-  it('puts the lower bound in the metric unit', () => {
-    const [row] = response([opus]).results as AnalyticsAggregateResult[];
-    const metric = analyticsMetricMeasure(row!, 'cost_usd');
-    expect(metric.value).toBeNull();
-    expect(metric.knownSum).toBeCloseTo(412.5);
-  });
-
   it('sorts by what a group is known to have cost, with groups that know nothing last', () => {
-    const rows = analyticsTableRows(response([unpriced, sonnet, opus]));
-    expect(sortAnalyticsRows(rows, 'cost', 'desc').map(row => row.group)).toEqual([
+    const renderer = render(<AnalyticsResultTable response={response([unpriced, sonnet, opus])} />);
+    expect(renderer.root.findAllByProps({ scope: 'row' }).map(cell => cell.props.title)).toEqual([
       'claude-opus-5-5',
       'claude-sonnet-5-5',
       'mystery',
+      'Total',
     ]);
   });
 
   it('adds the stated part of an incomplete group into the total, which stays a lower bound', () => {
-    const rows = analyticsTableRows(response([opus, sonnet, unpriced]));
-    const total = analyticsTotalRow(rows);
-    expect(total.cost).toEqual({ value: 414_500_000, known: 324, total: 336 });
-    expect(total.costNow).toEqual({ value: 432_500_000, known: 324, total: 336 });
-    expect(formatEquivalentCost(total.cost)).toBe('≥ $414.50');
-    expect(total.costGaps).toEqual({ transcript_unresolved: 6, missing_pricing_model: 4, unknown_pricing_model: 2 });
+    const renderer = render(<AnalyticsResultTable response={response([opus, sonnet, unpriced])} />);
+    const total = textOf(renderer.toJSON());
+    expect(total).toContain('≥ $414.50');
+    expect(total).toContain('≥ $432.50');
+    expect(total).toContain('12 unpriced');
+    expect(total).toContain('[324/336]');
   });
 
   it('says why in plain words, and falls back to the reason itself', () => {
@@ -147,5 +123,16 @@ describe('the ledger over an incomplete group', () => {
     const { equivalentApiCostCurrentUsdMicros: _omitted, ...older } = sonnet;
     const renderer = render(<AnalyticsResultTable response={response([older])} today="2026-10-31" />);
     expect(textOf(renderer.toJSON())).toContain('$2.00');
+  });
+
+  it('says how many sessions a figure at today’s prices leaves out, though every session had a price on its day', () => {
+    const row = {
+      ...sonnet,
+      sessions: 3,
+      equivalentApiCostUsdMicros: measure(50_000_000, 3, 3),
+      equivalentApiCostCurrentUsdMicros: measure(null, 1, 3, 36_860_000),
+    };
+    const shown = render(<AnalyticsResultTable response={response([row])} metric="cost_usd" today="2026-10-31" />);
+    expect(textOf(shown.toJSON())).toContain('priced 1 of 3');
   });
 });

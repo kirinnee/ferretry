@@ -1,26 +1,12 @@
-/**
- * INSIGHTS › OVERVIEW — what a period took, across every machine: equivalent API cost, tokens, turns
- * and time, then where they went and which sessions took them.
- *
- * Answer first, in the order a reader asks: a status line (the period and which machines answered), a
- * strip of four equal figures, one chart of the chosen measure, the same measure split by model,
- * runtime, machine and project, and the sessions that took the most — each of which opens that
- * session on its own machine.
- *
- * The figures are computed from per-session rows (see `analytics-overview.ts`), so an unknown value
- * never wipes out a known total: the total stays a number and the gap is counted beside it, once.
- */
-
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
-
+/** Insights › Overview: what a period took across every machine (cost, tokens, turns, time), where it went, and which sessions took it. */
 import { useOptionalRouter } from '@ferretry/app';
-import { RouteLink } from '@ferretry/app/ui';
+import { AnalyticsMetricChart, type MetricChartPoint, type MetricChartSeries, RouteLink } from '@ferretry/app/ui';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import type { AnalyticsRequest } from './analytics-custom-query.tsx';
 import { type AnalyticsMachine, type MachineOutcome, machinesSummary, readEveryMachine } from './analytics-fanout.ts';
-import { AnalyticsMetricChart, type MetricChartPoint, type MetricChartSeries } from '@ferretry/app/ui';
 import {
   ANALYTICS_BUCKETINGS,
   ANALYTICS_RANGES,
@@ -35,21 +21,24 @@ import {
   formatAxisUsd,
   formatCount,
   formatDay,
+  formatDollars,
   formatDuration,
   formatMetric,
   formatTokens,
   formatUsd,
   formatWeek,
+  type MachineWindowRead,
   metricReading,
   OVERVIEW_METRICS,
   OVERVIEW_SPLITS,
   type OverviewBucket,
   type OverviewMetric,
-  type OverviewSplit,
   type OverviewTopSession,
+  type OverviewTotals,
   overviewGroups,
   overviewWeeks,
   rankTopSessions,
+  readMachineWindow,
   TOKEN_KIND_LABELS,
   TOKEN_KINDS,
   TOP_SESSION_ORDERS,
@@ -57,63 +46,42 @@ import {
   tokenTotal,
   topSessionValue,
 } from './analytics-overview.ts';
-import { type MachineWindowRead, readMachineWindow } from './analytics-overview-load.ts';
 
 /** How many sessions the overview lists before "See all". */
 export const TOP_SESSIONS_SHOWN = 5;
 
-const METRIC_LABELS: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'Cost',
-  tokens: 'Tokens',
-  turns: 'Turns',
-  active: 'Active time',
+/** Per measure: its chart title, its short label, and what a session with no figure for it is called. */
+const METRICS: Readonly<Record<OverviewMetric, { title: string; label: string; unknown: string }>> = {
+  cost: { title: 'Equivalent API cost', label: 'Cost', unknown: 'unpriced' },
+  tokens: { title: 'Tokens', label: 'Tokens', unknown: 'not counted' },
+  turns: { title: 'Turns', label: 'Turns', unknown: 'not counted' },
+  active: { title: 'Active time', label: 'Active time', unknown: 'not timed' },
 };
 
-const METRIC_TITLES: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'Equivalent API cost',
-  tokens: 'Tokens',
-  turns: 'Turns',
-  active: 'Active time',
-};
-
-/** What a session with no figure for the metric is called. */
-const UNKNOWN_WORDS: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'unpriced',
-  tokens: 'not counted',
-  turns: 'not counted',
-  active: 'not timed',
-};
-
-const SPLIT_TITLES: Readonly<Record<OverviewSplit, string>> = {
-  model: 'By model',
-  runtime: 'By runtime',
-  machine: 'By machine',
-  project: 'By project',
-  purpose: 'By purpose',
-};
-
-const ORDER_LABELS: Readonly<Record<TopSessionOrder, string>> = {
-  tokens: 'Tokens',
-  duration: 'Duration',
-  cost: 'Cost',
-};
-
-const ORDER_UNKNOWN: Readonly<Record<TopSessionOrder, string>> = {
-  tokens: 'not counted',
-  duration: 'not timed',
-  cost: 'unpriced',
+/** Per ranking: its label, the number it shows, how it is spelled and what a session without it is called. */
+const ORDERS: Readonly<
+  Record<
+    TopSessionOrder,
+    { label: string; unknown: string; format: (value: number) => string; missing: (totals: OverviewTotals) => number }
+  >
+> = {
+  tokens: { label: 'Tokens', unknown: 'not counted', format: formatTokens, missing: totals => totals.tokensUnknown },
+  duration: {
+    label: 'Duration',
+    unknown: 'not timed',
+    format: formatDuration,
+    missing: totals => totals.activeUnknown,
+  },
+  cost: { label: 'Cost', unknown: 'unpriced', format: formatDollars, missing: totals => totals.unpriced },
 };
 
 const TOKEN_SERIES: readonly MetricChartSeries[] = TOKEN_KINDS.map((kind, index) => ({
   key: kind,
   label: TOKEN_KIND_LABELS[kind],
-  tone: (['accent', 'ok', 'pend', 'info'] as const)[index]!,
+  tone: (['accent', 'ok', 'pend', 'info'] as const)[index] ?? 'accent',
 }));
 
 const plural = (count: number, word: string): string => `${formatCount(count)} ${word}${count === 1 ? '' : 's'}`;
-
-const unknownCount = (bucket: OverviewBucket, metric: OverviewMetric): number =>
-  metricReading(bucket.totals, metric).unknown;
 
 /** The chart's points for one measure: a value per bucket, stacked by token kind for tokens. */
 export const overviewChartPoints = (
@@ -122,13 +90,9 @@ export const overviewChartPoints = (
   bucketing: AnalyticsBucketing,
 ): readonly MetricChartPoint[] =>
   buckets.map(bucket => {
-    const unknown = unknownCount(bucket, metric);
+    const { value, unknown } = metricReading(bucket.totals, metric);
     const label = bucketing === 'day' ? formatDay(bucket.key) : formatWeek(bucket.key);
-    const values =
-      metric === 'tokens'
-        ? TOKEN_KINDS.map(kind => bucket.totals.tokens[kind])
-        : [metricReading(bucket.totals, metric).value];
-    const total = values.reduce((sum, value) => sum + value, 0);
+    const values = metric === 'tokens' ? TOKEN_KINDS.map(kind => bucket.totals.tokens[kind]) : [value];
     return {
       key: bucket.key,
       label,
@@ -137,15 +101,16 @@ export const overviewChartPoints = (
       empty: bucket.countedSessions === 0,
       readout: [
         label,
-        formatMetric(metric, total),
+        formatMetric(
+          metric,
+          values.reduce((sum, each) => sum + each, 0),
+        ),
         plural(bucket.countedSessions, 'session'),
-        ...(unknown > 0 ? [`${unknown} ${UNKNOWN_WORDS[metric]}`] : []),
+        ...(unknown > 0 ? [`${unknown} ${METRICS[metric].unknown}`] : []),
         ...(bucket.partial ? ['only partly listed'] : []),
       ].join(' · '),
     };
   });
-
-type MachineReads = readonly MachineOutcome<MachineWindowRead>[];
 
 export interface AnalyticsOverviewPageProps {
   readonly machines: readonly AnalyticsMachine[];
@@ -158,22 +123,21 @@ export interface AnalyticsOverviewPageProps {
 export function AnalyticsOverviewPage({ machines, requestAnalytics, now, timeZone }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
-  const [reads, setReads] = useState<MachineReads>([]);
+  const [reads, setReads] = useState<readonly MachineOutcome<MachineWindowRead>[]>([]);
   const [clock] = useState(now);
   const days = useMemo(() => analyticsRangeDays(range, clock, timeZone), [clock, range, timeZone]);
 
+  // Each machine lands as it answers, so a slow one never holds the others' figures back.
   useEffect(() => {
     let current = true;
     setReads([]);
     void readEveryMachine(
       machines,
-      connection => {
-        const machine = machines.find(candidate => candidate.connection === connection)!;
-        return readMachineWindow(query => requestAnalytics(connection, query), days, {
+      connection =>
+        readMachineWindow(query => requestAnalytics(connection, query), days, {
           daemonId: connection.daemonId,
-          name: machine.name,
-        });
-      },
+          name: machines.find(machine => machine.connection === connection)?.name ?? '',
+        }),
       outcome => {
         if (current) setReads(previous => [...previous, outcome]);
       },
@@ -183,11 +147,8 @@ export function AnalyticsOverviewPage({ machines, requestAnalytics, now, timeZon
     };
   }, [days, machines, requestAnalytics]);
 
-  const answered = useMemo(
-    () => reads.flatMap(outcome => (outcome.status === 'answered' ? [outcome.value] : [])),
-    [reads],
-  );
-  const failed = reads.flatMap(outcome => (outcome.status === 'failed' ? [outcome] : []));
+  const answered = useMemo(() => reads.flatMap(read => (read.status === 'answered' ? [read.value] : [])), [reads]);
+  const failed = reads.flatMap(read => (read.status === 'failed' ? [read] : []));
   const overview = useMemo(
     () =>
       analyticsOverview(
@@ -253,7 +214,7 @@ export function AnalyticsOverviewPage({ machines, requestAnalytics, now, timeZon
             No machine answered, so there is nothing to show. Nothing was assumed to be zero.
           </p>
         ) : (
-          <OverviewSections overview={overview} bucketing={bucketing} machines={machines.length} />
+          <Sections overview={overview} bucketing={bucketing} machines={machines.length} />
         )}
       </div>
     </div>
@@ -282,16 +243,42 @@ function Figure({
 
 function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
   const { totals } = overview;
-  const tokens = tokenTotal(totals.tokens);
-  const input = totals.tokens.input + totals.tokens.cacheRead + totals.tokens.cacheWrite;
+  const { tokens } = totals;
+  const input = tokens.input + tokens.cacheRead + tokens.cacheWrite;
   const activeSessions = totals.sessions - totals.activeUnknown;
   const wallSessions = totals.sessions - totals.wallUnknown;
   const busiest = overview.days.reduce<OverviewBucket | null>(
-    (best, bucket) =>
-      bucket.countedSessions > 0 && (best === null || bucket.countedSessions > best.countedSessions) ? bucket : best,
+    (best, day) => (day.countedSessions > (best?.countedSessions ?? 0) ? day : best),
     null,
   );
-  const allUnpriced = totals.sessions > 0 && totals.unpriced === totals.sessions;
+  const activeNote =
+    activeSessions === 0
+      ? totals.sessions === 0
+        ? 'No sessions'
+        : 'Not recorded for these sessions'
+      : [
+          `${formatDuration(totals.activeMs / 1000 / activeSessions)} / session`,
+          ...(totals.activeTurns > 0 ? [`${formatDuration(totals.activeMs / 1000 / totals.activeTurns)} / turn`] : []),
+        ].join(' · ');
+  const tokenNote = [
+    ...(input > 0 ? [`${Math.round((100 * tokens.cacheRead) / input)}% of input from cache`] : []),
+    ...(totals.tokensUnknown > 0 ? [`${totals.tokensUnknown} not counted`] : []),
+  ].join(' · ');
+  const secondary: readonly (readonly [string, ReactNode])[] = [
+    ['Sessions', formatCount(totals.sessions)],
+    [
+      'Wall time',
+      <>
+        {wallSessions === 0 ? '—' : formatDuration(totals.wallMs / 1000)}
+        {wallSessions > 0 && (
+          <span className="text-muted"> · {formatDuration(totals.wallMs / 1000 / wallSessions)} / session</span>
+        )}
+      </>,
+    ],
+    ...(busiest
+      ? [['Busiest day', `${formatDay(busiest.key)} · ${plural(busiest.countedSessions, 'session')}`] as const]
+      : []),
+  ];
   return (
     <>
       <section
@@ -300,7 +287,7 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
       >
         <Figure
           label="Equivalent API cost"
-          value={allUnpriced ? 'Unpriced' : formatUsd(totals.costMicros)}
+          value={totals.sessions > 0 && totals.unpriced === totals.sessions ? 'Unpriced' : formatUsd(totals.costMicros)}
           warn={totals.unpriced > 0}
           note={
             totals.unpriced > 0
@@ -308,16 +295,7 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
               : 'At API rates; not what a plan bills'
           }
         />
-        <Figure
-          label="Tokens"
-          value={formatTokens(tokens)}
-          note={
-            [
-              ...(input > 0 ? [`${Math.round((100 * totals.tokens.cacheRead) / input)}% of input from cache`] : []),
-              ...(totals.tokensUnknown > 0 ? [`${totals.tokensUnknown} not counted`] : []),
-            ].join(' · ') || 'Input and output'
-          }
-        />
+        <Figure label="Tokens" value={formatTokens(tokenTotal(tokens))} note={tokenNote || 'Input and output'} />
         <Figure
           label="Turns"
           value={formatCount(totals.turns)}
@@ -327,48 +305,22 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
           label="Active time"
           value={formatDuration(totals.activeMs / 1000)}
           warn={totals.activeUnknown > 0 && activeSessions === 0}
-          note={
-            activeSessions === 0
-              ? totals.sessions === 0
-                ? 'No sessions'
-                : 'Not recorded for these sessions'
-              : [
-                  `${formatDuration(totals.activeMs / 1000 / activeSessions)} / session`,
-                  ...(totals.activeTurns > 0
-                    ? [`${formatDuration(totals.activeMs / 1000 / totals.activeTurns)} / turn`]
-                    : []),
-                ].join(' · ')
-          }
+          note={activeNote}
         />
       </section>
       <dl className="m-0 flex flex-wrap gap-x-md gap-y-xs text-meta text-muted" data-analytics-secondary="">
-        <div className="flex gap-xs">
-          <dt>Sessions</dt>
-          <dd className="m-0 tabular-nums text-fg">{formatCount(totals.sessions)}</dd>
-        </div>
-        <div className="flex gap-xs">
-          <dt>Wall time</dt>
-          <dd className="m-0 tabular-nums text-fg">
-            {wallSessions === 0 ? '—' : formatDuration(totals.wallMs / 1000)}
-            {wallSessions > 0 && (
-              <span className="text-muted"> · {formatDuration(totals.wallMs / 1000 / wallSessions)} / session</span>
-            )}
-          </dd>
-        </div>
-        {busiest && (
-          <div className="flex gap-xs">
-            <dt>Busiest day</dt>
-            <dd className="m-0 tabular-nums text-fg">
-              {formatDay(busiest.key)} · {plural(busiest.countedSessions, 'session')}
-            </dd>
+        {secondary.map(([name, value]) => (
+          <div key={name} className="flex gap-xs">
+            <dt>{name}</dt>
+            <dd className="m-0 tabular-nums text-fg">{value}</dd>
           </div>
-        )}
+        ))}
       </dl>
     </>
   );
 }
 
-function OverviewSections({
+function Sections({
   overview,
   bucketing,
   machines,
@@ -378,16 +330,17 @@ function OverviewSections({
   readonly machines: number;
 }) {
   const [metric, setMetric] = useState<OverviewMetric>('cost');
+  const { title, unknown } = METRICS[metric];
   const buckets = bucketing === 'day' ? overview.days : overviewWeeks(overview.days, overview.rows);
-  const points = overviewChartPoints(buckets, metric, bucketing);
+  const { partialDays } = overview;
   return (
     <>
       <Figures overview={overview} />
 
-      {overview.partialDays > 0 && (
+      {partialDays > 0 && (
         <p role="status" className="m-0 text-meta text-warn">
-          {overview.partialDays} busy day{overview.partialDays === 1 ? ' was' : 's were'} only partly listed, so the
-          figures for {overview.partialDays === 1 ? 'it are' : 'them are'} a lower bound.
+          {partialDays} busy day{partialDays === 1 ? ' was' : 's were'} only partly listed, so the figures for{' '}
+          {partialDays === 1 ? 'it are' : 'them are'} a lower bound.
         </p>
       )}
 
@@ -397,21 +350,19 @@ function OverviewSections({
             fit
             label="Measure"
             name="analytics-metric"
-            options={OVERVIEW_METRICS.map(option => ({ id: option, label: METRIC_LABELS[option] }))}
+            options={OVERVIEW_METRICS.map(option => ({ id: option, label: METRICS[option].label }))}
             value={metric}
             onChoose={setMetric}
           />
         </div>
         <AnalyticsMetricChart
-          title={`${METRIC_TITLES[metric]} per ${bucketing}`}
-          series={metric === 'tokens' ? TOKEN_SERIES : [{ key: metric, label: METRIC_TITLES[metric], tone: 'accent' }]}
-          points={points}
+          title={`${title} per ${bucketing}`}
+          series={metric === 'tokens' ? TOKEN_SERIES : [{ key: metric, label: title, tone: 'accent' }]}
+          points={overviewChartPoints(buckets, metric, bucketing)}
           format={value => formatMetric(metric, value)}
-          formatAxis={
-            metric === 'cost' ? formatAxisUsd : metric === 'active' ? formatAxisDuration : value => formatTokens(value)
-          }
+          formatAxis={metric === 'cost' ? formatAxisUsd : metric === 'active' ? formatAxisDuration : formatTokens}
           {...(metric === 'active' ? { axisTicks: durationAxisTicks } : {})}
-          flagNote={`has ${UNKNOWN_WORDS[metric]} sessions`}
+          flagNote={`has ${unknown} sessions`}
           emptyText="Nothing in this period."
         />
       </section>
@@ -425,22 +376,18 @@ function OverviewSections({
             data-analytics-split={split}
           >
             <h3 id={`analytics-split-${split}`} className="m-0 flex items-baseline justify-between gap-md text-cell">
-              <span className="font-semibold text-fg">{SPLIT_TITLES[split]}</span>
-              <span className="text-meta font-normal text-muted">{METRIC_TITLES[metric]}</span>
+              <span className="font-semibold text-fg">By {split}</span>
+              <span className="text-meta font-normal text-muted">{title}</span>
             </h3>
             <MetricSplit
-              label={`${METRIC_TITLES[metric]} ${SPLIT_TITLES[split].toLowerCase()}`}
-              rows={overviewGroups(overview.rows, split, metric).map(group => {
-                const reading = metricReading(group.totals, metric);
-                return {
-                  key: group.key,
-                  value: reading.value,
-                  unknown: reading.unknown,
-                  sessions: group.totals.sessions,
-                };
-              })}
+              label={`${title} by ${split}`}
+              rows={overviewGroups(overview.rows, split, metric).map(group => ({
+                key: group.key,
+                ...metricReading(group.totals, metric),
+                sessions: group.totals.sessions,
+              }))}
               format={value => formatMetric(metric, value)}
-              unknownWord={UNKNOWN_WORDS[metric]}
+              unknownWord={unknown}
               limit={split === 'purpose' ? 6 : 5}
             />
           </section>
@@ -451,19 +398,6 @@ function OverviewSections({
     </>
   );
 }
-
-const ORDER_FORMAT: Readonly<Record<TopSessionOrder, (value: number) => string>> = {
-  tokens: formatTokens,
-  duration: formatDuration,
-  cost: value => formatUsd(Math.round(value * 1_000_000)),
-};
-
-const orderUnknown = (session: OverviewTopSession, order: TopSessionOrder): number =>
-  order === 'tokens'
-    ? session.totals.tokensUnknown
-    : order === 'duration'
-      ? session.totals.activeUnknown
-      : session.totals.unpriced;
 
 function TopSessions({
   sessions,
@@ -489,7 +423,7 @@ function TopSessions({
           <Segmented<TopSessionOrder>
             label="Rank sessions by"
             name="analytics-top-order"
-            options={TOP_SESSION_ORDERS.map(option => ({ id: option, label: ORDER_LABELS[option] }))}
+            options={TOP_SESSION_ORDERS.map(option => ({ id: option, label: ORDERS[option].label }))}
             value={order}
             onChoose={setOrder}
           />
@@ -498,7 +432,7 @@ function TopSessions({
       {shown.length === 0 ? (
         <p className="m-0 text-cell text-muted">No sessions in this period.</p>
       ) : (
-        <ul aria-label={`Sessions by ${ORDER_LABELS[order].toLowerCase()}`} className="m-0 grid list-none gap-0 p-0">
+        <ul aria-label={`Sessions by ${ORDERS[order].label.toLowerCase()}`} className="m-0 grid list-none gap-0 p-0">
           {shown.map(session => (
             <TopSessionRow
               key={`${session.daemonId}\n${session.id}`}
@@ -533,8 +467,9 @@ function TopSessionRow({
   readonly showMachine: boolean;
 }) {
   const router = useOptionalRouter();
+  const { format, missing, unknown: unknownWord } = ORDERS[order];
   const value = topSessionValue(session, order);
-  const unknown = orderUnknown(session, order);
+  const unknown = missing(session.totals);
   const meta = [
     session.runtime,
     session.project,
@@ -553,13 +488,9 @@ function TopSessionRow({
         <span className="min-w-0 truncate font-semibold text-fg">{session.label ?? session.id}</span>
         <span
           className={`mono whitespace-nowrap text-right font-semibold tabular-nums ${value === null ? 'text-warn' : 'text-fg'}`}
-          title={
-            unknown > 0
-              ? `${unknown} of ${plural(session.totals.sessions, 'session')} ${ORDER_UNKNOWN[order]}`
-              : undefined
-          }
+          title={unknown > 0 ? `${unknown} of ${plural(session.totals.sessions, 'session')} ${unknownWord}` : undefined}
         >
-          {value === null ? ORDER_UNKNOWN[order] : `${unknown > 0 ? '≥ ' : ''}${ORDER_FORMAT[order](value)}`}
+          {value === null ? unknownWord : `${unknown > 0 ? '≥ ' : ''}${format(value)}`}
         </span>
         <span className="col-span-2 min-w-0 truncate text-2xs text-muted">{meta.join(' · ')}</span>
       </RouteLink>

@@ -1,9 +1,7 @@
-/** Accessible, grammar-aware query input for daemon-scoped analytics surfaces. */
-
+/** The query box: a textarea that is one logical line, with grammar-aware suggestions under it. */
 import { Loading } from '@ferretry/app/ui';
 import { Search, SearchX, ShieldAlert } from 'lucide-react';
-import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type AnalyticsCompletion,
   type AnalyticsCompletionSources,
@@ -13,10 +11,10 @@ import {
 export type AnalyticsAutocompleteStatus = 'ready' | 'loading' | 'error';
 export type AnalyticsAutocompleteAction =
   | { readonly type: 'ignore' }
-  | { readonly type: 'navigate'; readonly index: number }
-  | { readonly type: 'accept'; readonly index: number }
   | { readonly type: 'close' }
-  | { readonly type: 'run' };
+  | { readonly type: 'run' }
+  | { readonly type: 'navigate'; readonly index: number }
+  | { readonly type: 'accept'; readonly index: number };
 
 export const nextAnalyticsCompletionIndex = (count: number, current: number, direction: 1 | -1): number =>
   count <= 0 ? -1 : current < 0 ? (direction === 1 ? 0 : count - 1) : (current + direction + count) % count;
@@ -25,23 +23,19 @@ export const analyticsAutocompleteKeyAction = (
   key: string,
   state: { readonly open: boolean; readonly count: number; readonly activeIndex: number; readonly composing?: boolean },
 ): AnalyticsAutocompleteAction => {
-  if (state.composing) return { type: 'ignore' };
+  const ignore = { type: 'ignore' } as const;
+  if (state.composing) return ignore;
   const usable = state.open && state.count > 0;
-  if (key === 'Escape') return state.open ? { type: 'close' } : { type: 'ignore' };
-  if (key === 'ArrowDown' || key === 'ArrowUp')
-    return usable
-      ? {
-          type: 'navigate',
-          index: nextAnalyticsCompletionIndex(state.count, state.activeIndex, key === 'ArrowDown' ? 1 : -1),
-        }
-      : { type: 'ignore' };
-  if (key === 'Tab')
-    return usable && state.activeIndex >= 0 ? { type: 'accept', index: state.activeIndex } : { type: 'ignore' };
-  return key === 'Enter'
-    ? usable && state.activeIndex >= 0
-      ? { type: 'accept', index: state.activeIndex }
-      : { type: 'run' }
-    : { type: 'ignore' };
+  const accept = usable && state.activeIndex >= 0 ? ({ type: 'accept', index: state.activeIndex } as const) : undefined;
+  if (key === 'Escape') return state.open ? { type: 'close' } : ignore;
+  if (key === 'Tab') return accept ?? ignore;
+  if (key === 'Enter') return accept ?? { type: 'run' };
+  if ((key === 'ArrowDown' || key === 'ArrowUp') && usable)
+    return {
+      type: 'navigate',
+      index: nextAnalyticsCompletionIndex(state.count, state.activeIndex, key === 'ArrowDown' ? 1 : -1),
+    };
+  return ignore;
 };
 
 export const applyAnalyticsCompletion = (
@@ -51,32 +45,31 @@ export const applyAnalyticsCompletion = (
 ) => {
   const start = Math.max(0, Math.min(value.length, range.start));
   const end = Math.max(start, Math.min(value.length, range.end));
-  const next = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
   const caret = start + replacement.length;
-  return { value: next, selection: { start: caret, end: caret } };
+  return {
+    value: `${value.slice(0, start)}${replacement}${value.slice(end)}`,
+    selection: { start: caret, end: caret },
+  };
 };
 
 export type ValueCacheEntry =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly values: readonly string[] }
   | { readonly status: 'error'; readonly error: string };
-export interface LabelValueCache {
-  entry(label: string): ValueCacheEntry | undefined;
-  request(label: string): Promise<void>;
-}
 
+/** Loads each label's values once; every change is published as a snapshot. */
 export const createLabelValueCache = (
   load: (label: string) => Promise<readonly string[]>,
   notify: (snapshot: ReadonlyMap<string, ValueCacheEntry>) => void,
-): LabelValueCache => {
+) => {
   const entries = new Map<string, ValueCacheEntry>();
   const publish = (label: string, entry: ValueCacheEntry) => {
     entries.set(label, entry);
     notify(new Map(entries));
   };
   return {
-    entry: label => entries.get(label),
-    async request(label) {
+    entry: (label: string) => entries.get(label),
+    async request(label: string): Promise<void> {
       if (entries.has(label)) return;
       publish(label, { status: 'loading' });
       try {
@@ -88,7 +81,7 @@ export const createLabelValueCache = (
   };
 };
 
-const contextLabel = {
+const CONTEXT_LABEL = {
   aggregation: 'Aggregation',
   clause: 'Next clause',
   'grouping-label': 'Group by label',
@@ -97,6 +90,8 @@ const contextLabel = {
   metric: 'Metric',
   range: 'Time range',
 } as const;
+
+const NOTE_ROW = 'flex min-h-[44px] items-center gap-sm px-control-x py-row-y text-meta';
 
 export function AnalyticsCompletionList({
   open,
@@ -114,13 +109,13 @@ export function AnalyticsCompletionList({
   readonly candidates: readonly AnalyticsCompletion[];
   readonly activeIndex: number;
   readonly listboxId: string;
-  readonly context: keyof typeof contextLabel;
+  readonly context: keyof typeof CONTEXT_LABEL;
   readonly notice?: string;
   readonly error?: string;
   readonly onAccept: (index: number) => void;
 }) {
   if (!open) return null;
-  const copy =
+  const spoken =
     status === 'loading'
       ? 'Loading label values'
       : status === 'error'
@@ -131,30 +126,28 @@ export function AnalyticsCompletionList({
   return (
     <div
       className="kt-popover absolute inset-x-0 top-[calc(100%+var(--gap-xs))] z-40 overflow-hidden"
-      data-analytics-autocomplete={contextLabel[context]}
+      data-analytics-autocomplete={CONTEXT_LABEL[context]}
     >
       <div className="flex min-h-[34px] items-center border-b border-border-soft bg-surface-2 px-control-x py-1">
         <span className="min-w-0 flex-1 truncate text-meta font-semibold uppercase tracking-label text-fg-soft">
-          {contextLabel[context]}
+          {CONTEXT_LABEL[context]}
         </span>
       </div>
       <div className="relative max-h-[min(240px,max(88px,calc(var(--app-h,100dvh)*0.3)))] overflow-y-auto overscroll-contain scroll-thin [touch-action:pan-y]">
-        {status === 'loading' ? (
-          <Loading kind="bar" label="Loading values…" />
-        ) : status === 'error' ? (
-          <div className="flex min-h-[44px] items-center gap-sm px-control-x py-row-y text-meta text-err" role="alert">
+        {status === 'loading' && <Loading kind="bar" label="Loading values…" />}
+        {status === 'error' && (
+          <div className={`${NOTE_ROW} text-err`} role="alert">
             <ShieldAlert size={15} aria-hidden="true" />
             {error ?? 'Label values unavailable'}
           </div>
-        ) : candidates.length === 0 ? (
-          <div
-            className="flex min-h-[44px] items-center gap-sm px-control-x py-row-y text-meta text-muted"
-            role="status"
-          >
+        )}
+        {status === 'ready' && candidates.length === 0 && (
+          <div className={`${NOTE_ROW} text-muted`} role="status">
             <SearchX size={15} aria-hidden="true" />
             {notice ?? 'No matching insights suggestions'}
           </div>
-        ) : (
+        )}
+        {status === 'ready' && candidates.length > 0 && (
           <div id={listboxId} role="listbox" aria-label="Insights query suggestions">
             {candidates.map((candidate, index) => (
               <CompletionRow
@@ -178,12 +171,13 @@ export function AnalyticsCompletionList({
         </div>
       )}
       <span className="sr-only" aria-live="polite" aria-atomic="true">
-        {copy}
+        {spoken}
       </span>
     </div>
   );
 }
 
+/** A row accepts only the pointer that went down on it, so a scroll that ends over it picks nothing. */
 function CompletionRow({
   candidate,
   index,
@@ -229,8 +223,7 @@ function CompletionRow({
   );
 }
 
-/** A query is one logical line: typed or pasted line breaks become single spaces. */
-const normaliseQueryLineBreaks = (text: string): string => text.replace(/\r?\n/g, ' ');
+const oneLine = (text: string): string => text.replace(/\r?\n/g, ' ');
 
 export function AnalyticsQueryAutocomplete({
   value,
@@ -251,26 +244,26 @@ export function AnalyticsQueryAutocomplete({
   readonly sources?: Pick<AnalyticsCompletionSources, 'treeIds'>;
   readonly loadValues: (label: string) => Promise<readonly string[]>;
 }) {
-  const generatedId = useId();
-  const listboxId = `analytics-completions-${generatedId.replace(/:/g, '')}`;
+  const listboxId = `analytics-completions-${useId().replace(/:/g, '')}`;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [caret, setCaret] = useState(value.length);
   const [focused, setFocused] = useState(false);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [cache, setCache] = useState<ReadonlyMap<string, ValueCacheEntry>>(new Map());
+  /** The selection to restore once the controlled value has committed. */
   const pending = useRef<{ readonly expected: string; readonly start: number; readonly end: number } | null>(null);
   const values = useMemo(() => createLabelValueCache(loadValues, setCache), [loadValues]);
-  const valuesFor = useCallback(
-    (label: string) => {
-      const entry = cache.get(label);
-      return entry?.status === 'ready' ? entry.values : undefined;
-    },
-    [cache],
-  );
   const result = useMemo(
-    () => analyticsCompletions(value, caret, { valuesFor, treeIds: sources?.treeIds }),
-    [caret, sources?.treeIds, value, valuesFor],
+    () =>
+      analyticsCompletions(value, caret, {
+        valuesFor: label => {
+          const entry = cache.get(label);
+          return entry?.status === 'ready' ? entry.values : undefined;
+        },
+        treeIds: sources?.treeIds,
+      }),
+    [cache, caret, sources?.treeIds, value],
   );
   const entry = result.pendingValueLabel ? cache.get(result.pendingValueLabel) : undefined;
   const status: AnalyticsAutocompleteStatus =
@@ -289,18 +282,15 @@ export function AnalyticsQueryAutocomplete({
     input.setSelectionRange(next.start, next.end);
     setCaret(next.end);
   }, [value]);
-  const accept = useCallback(
-    (index: number) => {
-      const candidate = candidates[index];
-      if (!candidate) return;
-      const next = applyAnalyticsCompletion(value, result.replaceRange, candidate.replacement);
-      pending.current = { expected: next.value, start: next.selection.start, end: next.selection.end };
-      setActiveIndex(0);
-      setDismissedAt(null);
-      onValueChange(next.value);
-    },
-    [candidates, onValueChange, result.replaceRange, value],
-  );
+  const accept = (index: number) => {
+    const candidate = candidates[index];
+    if (!candidate) return;
+    const next = applyAnalyticsCompletion(value, result.replaceRange, candidate.replacement);
+    pending.current = { expected: next.value, ...next.selection };
+    setActiveIndex(0);
+    setDismissedAt(null);
+    onValueChange(next.value);
+  };
   const syncCaret = (input: HTMLTextAreaElement) => setCaret(input.selectionStart ?? input.value.length);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const action = analyticsAutocompleteKeyAction(event.key, {
@@ -337,28 +327,22 @@ export function AnalyticsQueryAutocomplete({
         autoComplete="off"
         spellCheck={false}
         disabled={disabled}
-        // `!` because `.kt-input` sets its padding after the utilities layer: a plain `pl-9` lost to it, and
-        // the search icon sat on top of the first letters of the query.
-        // A phone is ~390px wide: the query wraps onto more lines (and the box grows with it) rather than
-        // clipping its tail behind the Run button. `field-sizing` grows the box where supported; elsewhere it
-        // stays two rows tall and scrolls. A query is one logical line, so Enter runs it and pasted line breaks
-        // become spaces.
+        // `!` because `.kt-input` sets its padding after the utilities layer, so a plain `pl-9` lost to it. On a phone the
+        // query wraps (the box grows with `field-sizing`) instead of clipping its tail behind the Run button.
         className="kt-input mono block min-h-[44px] w-full resize-none whitespace-pre-wrap [overflow-wrap:anywhere] !pl-9 !pr-3 [field-sizing:content]"
         rows={2}
         value={value}
         placeholder={placeholder}
         onChange={event => {
           const input = event.currentTarget;
-          const normalised = normaliseQueryLineBreaks(input.value);
-          if (normalised !== input.value) {
-            // Applying the normalised value makes the browser drop the caret at the end: re-seat it right
-            // after whatever was typed or pasted (`\r\n` collapses to one space, so measure the prefix).
+          const normalised = oneLine(input.value);
+          // Applying the normalised value drops the caret at the end: re-seat it after what was typed or pasted.
+          if (normalised !== input.value)
             pending.current = {
               expected: normalised,
-              start: normaliseQueryLineBreaks(input.value.slice(0, input.selectionStart)).length,
-              end: normaliseQueryLineBreaks(input.value.slice(0, input.selectionEnd)).length,
+              start: oneLine(input.value.slice(0, input.selectionStart)).length,
+              end: oneLine(input.value.slice(0, input.selectionEnd)).length,
             };
-          }
           setActiveIndex(0);
           setDismissedAt(null);
           onValueChange(normalised);

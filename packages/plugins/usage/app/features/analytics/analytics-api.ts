@@ -1,55 +1,25 @@
-/**
- * Daemon-bound transport for the Insights pages.
- *
- * Insights data is never read from the page origin or a module singleton: the daemon's client is an
- * explicit input to every request (`GET /v1/usage/insights`).
- */
-import { type AnalyticsResponse, AnalyticsResponseSchema } from '../../../contract/index.ts';
-import { normalizeAnalyticsResponse } from '../../../contract/analytics-token-schema.ts';
+/** Daemon-bound transport for the Insights pages: the daemon's client is an explicit input to every request. */
+import { normalizeAnalyticsResponse, type AnalyticsResponse } from '../../../contract/index.ts';
+import { usageRoutes } from '../../api.ts';
 import type { DaemonConnection, DaemonSessionScope, UsageClient } from '../../shell.ts';
 
-const INSIGHTS_ROUTE = 'GET /v1/usage/insights';
+const insights = async (client: UsageClient, query: Record<string, string>): Promise<AnalyticsResponse> =>
+  normalizeAnalyticsResponse(await usageRoutes(client).insights({ query }));
 
-const assertScopeDaemon = (daemon: DaemonConnection, scope: DaemonSessionScope): void => {
-  if (daemon.daemonId !== scope.daemonId) throw new Error('insights scope must belong to the requested daemon');
-};
+const trimmed = (query?: string): Record<string, string> => (query?.trim() ? { q: query.trim() } : {});
 
-const insightsRead = async (client: UsageClient, query: Record<string, string>): Promise<AnalyticsResponse> =>
-  normalizeAnalyticsResponse(AnalyticsResponseSchema.parse(await client.call(INSIGHTS_ROUTE, { query })));
+/** One insights query from the daemon the client belongs to; `timeZone` is the zone whose calendar counts `day` and `week` (UTC without). */
+export const fetchAnalytics = (client: UsageClient, query?: string, timeZone?: string): Promise<AnalyticsResponse> =>
+  insights(client, { ...trimmed(query), ...(timeZone ? { tz: timeZone } : {}) });
 
-/**
- * Reads one insights query from the daemon the client belongs to.
- *
- * `timeZone` is the IANA zone whose calendar the daemon counts `day` and `week` in; without it the answer
- * is UTC's.
- */
-export const fetchAnalytics = async (
-  client: UsageClient,
-  query?: string,
-  timeZone?: string,
-): Promise<AnalyticsResponse> => {
-  const search: Record<string, string> = {};
-  if (query?.trim()) search.q = query.trim();
-  if (timeZone) search.tz = timeZone;
-  return await insightsRead(client, search);
-};
-
-/**
- * Reads one ferret's insights from the daemon the client belongs to.
- *
- * Scope travels separately from editable query text so the daemon enforces it.
- * The response echoes the canonical scoped query, which the surface writes back
- * into its input after a request.
- */
-export const fetchSessionAnalytics = async (
+/** One ferret's insights; the scope travels apart from the editable query text so the daemon enforces it. */
+export const fetchSessionAnalytics = (
   daemon: DaemonConnection,
   client: UsageClient,
   scope: DaemonSessionScope,
   query?: string,
 ): Promise<AnalyticsResponse> => {
-  assertScopeDaemon(daemon, scope);
-  const search: Record<string, string> = {};
-  if (query?.trim()) search.q = query.trim();
-  search.session = scope.sessionId;
-  return await insightsRead(client, search);
+  if (daemon.daemonId !== scope.daemonId)
+    return Promise.reject(new Error('insights scope must belong to the requested daemon'));
+  return insights(client, { ...trimmed(query), session: scope.sessionId });
 };

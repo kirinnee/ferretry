@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { QUOTAS_STATE } from '../../contract/index.ts';
-import { StateProviderQuotas } from '../../daemon/adapters/usage/provider-quota/state.ts';
+import { StateProviderQuotas } from '../../daemon/lib/quota/service.ts';
 
 test('quota storage restores a reading and readAt, handles missing state and preserves damaged files', async () => {
   const folder = new MemoryStateFolder();

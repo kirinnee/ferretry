@@ -1,9 +1,7 @@
-/**
- * The analytics ledger is intentionally a table, not a dashboard: a reader can
- * sort exact daemon-supplied aggregates without losing unknown prices or making
- * the surrounding pane scroll sideways on a phone.
- */
-
+/** An aggregate answer as a sortable table (a list on a phone): every figure says how much of it is known. */
+import { cn } from '@ferretry/app/ui';
+import { ArrowDown, ArrowDownUp, ArrowUp } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import {
   ANALYTICS_METRIC_MEASURES,
   ANALYTICS_RATIO_METRICS,
@@ -13,9 +11,6 @@ import {
   type AnalyticsResponse,
   analyticsMetricValue,
 } from '../../../contract/index.ts';
-import { ArrowDown, ArrowDownUp, ArrowUp } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { cn } from '@ferretry/app/ui';
 import { browserClock } from '../../shell.ts';
 import {
   type AnalyticsCostGaps,
@@ -26,97 +21,20 @@ import {
 } from './analytics-cost-gaps.ts';
 import { formatDollars } from './analytics-overview.ts';
 
-export type AnalyticsSortKey =
-  | 'group'
-  | 'sessions'
-  | 'input'
-  | 'output'
-  | 'cacheRead'
-  | 'cacheWrite'
-  | 'total'
-  | 'cost'
-  | 'costNow'
-  | 'metric';
-export type AnalyticsSortDirection = 'asc' | 'desc';
 export type AnalyticsAggregateResponse = Extract<AnalyticsResponse, { readonly kind: 'aggregate' }>;
+type Direction = 'asc' | 'desc';
+type Sort = { readonly key: string; readonly direction: Direction };
+type Fmt = (measure: AnalyticsMeasure) => string;
 
-export interface AnalyticsTableRow {
-  readonly key: string;
-  readonly group: string;
-  readonly sessions: number;
-  readonly input: AnalyticsMeasure;
-  readonly output: AnalyticsMeasure;
-  readonly cacheRead: AnalyticsMeasure;
-  readonly cacheWrite: AnalyticsMeasure;
-  readonly total: AnalyticsMeasure;
-  /** What the tokens cost at the rate in force on each session's day. */
-  readonly cost: AnalyticsMeasure;
-  /** The same tokens at the catalog rate as of today. */
-  readonly costNow: AnalyticsMeasure;
-  /** `costNow` in dollars, for a spend query that prints dollars and cents. */
-  readonly costNowDollars: AnalyticsMeasure;
-  /** Why some sessions have no cost, counted by reason; absent when every session has one. */
-  readonly costGaps?: AnalyticsCostGaps | undefined;
-  /** The selected metric in its own unit (dollars, seconds, a count); unknown when none is selected. */
-  readonly metric: AnalyticsMeasure;
-}
+const UNKNOWN: AnalyticsMeasure = { value: null, known: 0, total: 0 };
+const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const isCost = (metric: AnalyticsMetric): boolean => metric === 'cost_usd' || metric === 'cost_now_usd';
+/** What a measure shows and sorts by: its value, else the sum of what is known. */
+const shown = (measure: AnalyticsMeasure): number | null => measure.value ?? measure.knownSum ?? null;
+const bound = (measure: AnalyticsMeasure): string => (measure.known < measure.total ? '≥ ' : '');
+const coverage = (measure: AnalyticsMeasure): string | undefined =>
+  measure.known < measure.total ? `${measure.known}/${measure.total}` : undefined;
 
-interface Column {
-  readonly key: AnalyticsSortKey;
-  readonly header: string;
-  readonly hint?: string;
-  readonly numeric: boolean;
-}
-
-const ANALYTICS_TABLE_COLUMNS: readonly Column[] = [
-  { key: 'group', header: 'Group', numeric: false },
-  { key: 'sessions', header: 'Sessions', numeric: true },
-  {
-    key: 'input',
-    header: 'Input',
-    hint: 'uncached input; cache reads and writes are the next two columns',
-    numeric: true,
-  },
-  { key: 'output', header: 'Output', numeric: true },
-  { key: 'cacheRead', header: 'Cache read', numeric: true },
-  { key: 'cacheWrite', header: 'Cache write', numeric: true },
-  { key: 'total', header: 'Total', numeric: true },
-  {
-    key: 'cost',
-    header: 'Equivalent API cost',
-    hint: 'what these tokens would cost at API rates, at the rate in force the day each session ran; never billed spend',
-    numeric: true,
-  },
-  {
-    key: 'costNow',
-    header: "At today's prices",
-    hint: 'the same tokens at the API rates in the catalog today; never billed spend',
-    numeric: true,
-  },
-];
-
-const UNKNOWN_MEASURE: AnalyticsMeasure = { value: null, known: 0, total: 0 };
-const NUMBER_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
-
-/** A row is named by its values; the column header names the labels, so `day=` is said once. */
-const groupName = (result: AnalyticsAggregateResult): string =>
-  Object.values(result.labels)
-    .map(value => value ?? 'unknown')
-    .join(' · ') || 'All sessions';
-
-const LABEL_NAMES: Readonly<Record<string, string>> = { pricing_model: 'pricing model', token_data: 'token data' };
-
-/** The group column header: the labels the rows are grouped by, in words. */
-export const analyticsGroupHeader = (response: AnalyticsAggregateResponse): string => {
-  const labels = Object.keys(response.results[0]?.labels ?? {});
-  if (labels.length === 0) return 'Group';
-  const words = labels.map(label => LABEL_NAMES[label] ?? label).join(' · ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-};
-
-const TIME_LABELS: ReadonlySet<string> = new Set(['day', 'week']);
-
-/** What each metric is called as a column header; a mapped type, so a new metric cannot be missed. */
 export const ANALYTICS_METRIC_LABELS: { readonly [M in AnalyticsMetric]: string } = {
   tokens: 'Tokens',
   tokens_input: 'Input tokens',
@@ -133,184 +51,32 @@ export const ANALYTICS_METRIC_LABELS: { readonly [M in AnalyticsMetric]: string 
   duration_active_seconds_per_turn: 'Active time per turn',
 };
 
-/** One group's value for a metric, in the metric's unit, with how many sessions it is known for. */
+/** One metric of one group as a measure in the metric's own unit; a floor stays a floor (`knownSum`). */
 export const analyticsMetricMeasure = (result: AnalyticsAggregateResult, metric: AnalyticsMetric): AnalyticsMeasure => {
-  const { measure } = ANALYTICS_METRIC_MEASURES[metric];
+  const { measure, scale } = ANALYTICS_METRIC_MEASURES[metric];
   if (measure === 'sessions') return { value: result.sessions, known: result.sessions, total: result.sessions };
-  // The protocol owns the arithmetic: the unit scale, and the division of a per-turn ratio.
-  // A daemon older than the today-price figure sends no measure for it: unknown, never zero.
-  const { knownSum, ...stated } = (result[measure] as AnalyticsMeasure | undefined) ?? UNKNOWN_MEASURE;
+  const { knownSum, ...stated } = (result[measure] as AnalyticsMeasure | undefined) ?? UNKNOWN;
   const value = analyticsMetricValue(result, metric);
-  // A lower bound is a sum, so it scales like one; a ratio of sums has no lower bound.
   if (knownSum === undefined || value !== null || ANALYTICS_RATIO_METRICS.has(metric)) return { ...stated, value };
-  return { ...stated, value, knownSum: knownSum * ANALYTICS_METRIC_MEASURES[metric].scale };
+  return { ...stated, value, knownSum: knownSum * scale };
 };
 
-/** Flattens a daemon response without inventing a value for missing pricing. */
-export const analyticsTableRows = (
-  response: AnalyticsAggregateResponse,
-  metric?: AnalyticsMetric,
-): AnalyticsTableRow[] =>
-  response.results.map((result, index) => ({
-    key: `${index}:${groupName(result)}`,
-    group: groupName(result),
-    sessions: result.sessions,
-    input: result.inputTokens,
-    output: result.outputTokens,
-    cacheRead: result.cachedInputTokens,
-    cacheWrite: result.cacheWriteInputTokens,
-    total: result.tokens,
-    cost: result.equivalentApiCostUsdMicros,
-    costNow: result.equivalentApiCostCurrentUsdMicros ?? UNKNOWN_MEASURE,
-    costNowDollars: analyticsMetricMeasure(result, 'cost_now_usd'),
-    costGaps: result.costGaps,
-    metric: metric ? analyticsMetricMeasure(result, metric) : UNKNOWN_MEASURE,
-  }));
-
-const measureFor = (row: AnalyticsTableRow, key: AnalyticsSortKey): AnalyticsMeasure | undefined =>
-  key === 'group' || key === 'sessions' ? undefined : row[key];
-
-/** What a group is known to be worth: its value, or the part of it that sessions did state. */
-const sortableValue = (measure: AnalyticsMeasure | undefined): number | null =>
-  measure?.value ?? measure?.knownSum ?? null;
-
-/** Unknown numeric values remain last in either order; they are never zero. */
-export const sortAnalyticsRows = (
-  rows: readonly AnalyticsTableRow[],
-  key: AnalyticsSortKey,
-  direction: AnalyticsSortDirection,
-): AnalyticsTableRow[] => {
-  const sign = direction === 'desc' ? -1 : 1;
-  return rows
-    .map((row, index) => ({ row, index }))
-    .sort((left, right) => {
-      if (key === 'group') return sign * left.row.group.localeCompare(right.row.group) || left.index - right.index;
-      const a = key === 'sessions' ? left.row.sessions : sortableValue(measureFor(left.row, key));
-      const b = key === 'sessions' ? right.row.sessions : sortableValue(measureFor(right.row, key));
-      if (a === null && b === null) return left.index - right.index;
-      if (a === null) return 1;
-      if (b === null) return -1;
-      return sign * (a - b) || left.index - right.index;
-    })
-    .map(item => item.row);
-};
-
-/**
- * Adds what every group states: its value, or for an incomplete group the part its stated sessions
- * add up to. `known < total` says the sum is short, and the renderer prints it as a lower bound
- * ("≥ $614.80") instead of letting one unpriced session erase it.
- */
-const sumMeasures = (measures: readonly AnalyticsMeasure[]): AnalyticsMeasure => ({
-  value: measures.some(measure => sortableValue(measure) !== null)
-    ? measures.reduce((sum, measure) => sum + (sortableValue(measure) ?? 0), 0)
-    : null,
-  known: measures.reduce((sum, measure) => sum + measure.known, 0),
-  total: measures.reduce((sum, measure) => sum + measure.total, 0),
-});
-
-/** The roll-up: complete groups summed, incomplete ones left out and counted. */
-export const analyticsTotalRow = (rows: readonly AnalyticsTableRow[]): AnalyticsTableRow => ({
-  key: 'total',
-  group: 'Total',
-  sessions: rows.reduce((sum, row) => sum + row.sessions, 0),
-  input: sumMeasures(rows.map(row => row.input)),
-  output: sumMeasures(rows.map(row => row.output)),
-  cacheRead: sumMeasures(rows.map(row => row.cacheRead)),
-  cacheWrite: sumMeasures(rows.map(row => row.cacheWrite)),
-  total: sumMeasures(rows.map(row => row.total)),
-  cost: sumMeasures(rows.map(row => row.cost)),
-  costNow: sumMeasures(rows.map(row => row.costNow)),
-  costNowDollars: sumMeasures(rows.map(row => row.costNowDollars)),
-  costGaps: sumCostGaps(rows.map(row => row.costGaps)),
-  metric: sumMeasures(rows.map(row => row.metric)),
-});
-
-const lowerBound = (measure: AnalyticsMeasure): string => (measure.known < measure.total ? '≥ ' : '');
-
-/** The figure to print: the group's value, or the lower bound its stated sessions add up to. */
-const shownValue = (measure: AnalyticsMeasure | undefined): number | null => sortableValue(measure);
-
-export const formatTokenMeasure = (measure: AnalyticsMeasure | undefined): string => {
-  const value = shownValue(measure);
-  return value === null || measure === undefined ? '—' : `${lowerBound(measure)}${NUMBER_FORMAT.format(value)}`;
-};
-
-/** Whole dollars and fractional micros are formatted without a floating dollar value. */
 export const formatUsdMicros = (value: bigint): string => {
-  const sign = value < 0n ? '-' : '';
   const absolute = value < 0n ? -value : value;
-  const whole = absolute / 1_000_000n;
   const fraction = (absolute % 1_000_000n).toString().padStart(6, '0').replace(/0+$/u, '').padEnd(2, '0');
-  return `${sign}$${whole.toLocaleString('en-US')}.${fraction}`;
+  return `${value < 0n ? '-' : ''}$${(absolute / 1_000_000n).toLocaleString('en-US')}.${fraction}`;
 };
 
-export const formatEquivalentCost = (measure: AnalyticsMeasure | undefined): string => {
-  const value = shownValue(measure);
-  return value === null || measure === undefined
-    ? 'Unpriced'
-    : `${lowerBound(measure)}${formatUsdMicros(BigInt(Math.round(value)))}`;
-};
-
-export const coverageNote = (measure: AnalyticsMeasure | undefined): string | undefined => {
-  const resolved = measure ?? UNKNOWN_MEASURE;
-  return resolved.known < resolved.total ? `${resolved.known}/${resolved.total}` : undefined;
-};
-
-const isCostMetric = (metric: AnalyticsMetric | undefined): boolean =>
-  metric === 'cost_usd' || metric === 'cost_now_usd';
-
-const METRIC_COLUMN: Column = { key: 'metric', header: 'Value', numeric: true };
-
-/** The metric answers the question, so it is the first value column; without one, the whole ledger. */
-export const analyticsColumnsFor = (
-  aggregation: AnalyticsAggregateResponse['aggregation'],
-  metric?: AnalyticsMetric,
-): readonly Column[] => {
-  if (aggregation === 'count')
-    return ANALYTICS_TABLE_COLUMNS.filter(column => column.key === 'group' || column.key === 'sessions');
-  if (metric === undefined) return ANALYTICS_TABLE_COLUMNS;
-  const named = { ...METRIC_COLUMN, header: ANALYTICS_METRIC_LABELS[metric] };
-  // Spend always reads with both prices and the tokens behind it, so the two costs sit side by side.
-  if (metric === 'cost_usd')
-    return [
-      ANALYTICS_TABLE_COLUMNS[0]!,
-      named,
-      ANALYTICS_TABLE_COLUMNS.find(column => column.key === 'costNow')!,
-      { ...ANALYTICS_TABLE_COLUMNS.find(column => column.key === 'total')!, header: 'Tokens' },
-      ANALYTICS_TABLE_COLUMNS[1]!,
-    ];
-  return [ANALYTICS_TABLE_COLUMNS[0]!, named, ANALYTICS_TABLE_COLUMNS[1]!];
-};
-
-/**
- * A ledger over time reads in time order; any other grouping reads biggest first — sessions for a
- * count, cost for everything else.
- */
-export const defaultAnalyticsSort = (
-  response: AnalyticsAggregateResponse,
-  metric?: AnalyticsMetric,
-): { readonly key: AnalyticsSortKey; readonly direction: AnalyticsSortDirection } => {
-  const labels = Object.keys(response.results[0]?.labels ?? {});
-  if (labels.length > 0 && labels.every(label => TIME_LABELS.has(label))) return { key: 'group', direction: 'asc' };
-  if (response.aggregation === 'count') return { key: 'sessions', direction: 'desc' };
-  return { key: metric === undefined ? 'cost' : 'metric', direction: 'desc' };
-};
-
-const nextDirection = (column: AnalyticsSortKey, current: AnalyticsSortKey, direction: AnalyticsSortDirection) =>
-  column !== current ? (column === 'group' ? 'asc' : 'desc') : direction === 'desc' ? 'asc' : 'desc';
-
-const DURATION_UNITS: readonly (readonly [string, number])[] = [
-  ['h', 3600],
-  ['m', 60],
-  ['s', 1],
-];
-
-/** Seconds as the two largest non-zero units: 4h 05m, 12m 08s, 38s. */
-export const formatDurationSeconds = (seconds: number): string => {
+/** `1h 02m`, `3m 05s`, `42s`: two units at most. */
+const duration = (seconds: number): string => {
   let rest = Math.round(seconds);
   if (rest <= 0) return '0s';
   const parts: string[] = [];
-  for (const [unit, size] of DURATION_UNITS) {
+  for (const [unit, size] of [
+    ['h', 3600],
+    ['m', 60],
+    ['s', 1],
+  ] as const) {
     const count = Math.floor(rest / size);
     rest -= count * size;
     if (count > 0 || parts.length > 0)
@@ -319,53 +85,186 @@ export const formatDurationSeconds = (seconds: number): string => {
   return parts.slice(0, 2).join(' ');
 };
 
-/** A metric's value in its own unit; the gap is worded per metric, never a zero. */
 export const formatMetricMeasure = (metric: AnalyticsMetric, measure: AnalyticsMeasure): string => {
-  const isCost = metric === 'cost_usd' || metric === 'cost_now_usd';
-  const value = shownValue(measure);
-  if (value === null) return isCost ? 'Unpriced' : 'Unknown';
-  const bound = lowerBound(measure);
-  // The metric column is read, not audited: to the cent, as every other cost on the page.
-  if (isCost) return `${bound}${formatDollars(value)}`;
-  if (metric.startsWith('duration_')) return `${bound}${formatDurationSeconds(value)}`;
-  return `${bound}${NUMBER_FORMAT.format(value)}`;
+  const value = shown(measure);
+  if (value === null) return isCost(metric) ? 'Unpriced' : 'Unknown';
+  if (isCost(metric)) return `${bound(measure)}${formatDollars(value)}`;
+  return `${bound(measure)}${metric.startsWith('duration_') ? duration(value) : NUMBER.format(value)}`;
 };
 
-/** The gap said in words: "priced 3 of 5". Present only when some sessions are missing. */
-export const metricCoverageNote = (metric: AnalyticsMetric, measure: AnalyticsMeasure): string | undefined =>
+const metricNote = (metric: AnalyticsMetric, measure: AnalyticsMeasure): string | undefined =>
   measure.known < measure.total
-    ? `${isCostMetric(metric) ? 'priced' : 'known'} ${measure.known} of ${measure.total}`
+    ? `${isCost(metric) ? 'priced' : 'known'} ${measure.known} of ${measure.total}`
     : undefined;
 
-function MetricCell({
-  metric,
-  measure,
-  gaps,
-}: {
-  readonly metric: AnalyticsMetric;
-  readonly measure: AnalyticsMeasure;
-  readonly gaps?: AnalyticsCostGaps | undefined;
-}) {
-  const note = gaps ? undefined : metricCoverageNote(metric, measure);
-  return (
-    <td className="whitespace-nowrap px-cell-x py-row-y text-right font-mono tabular-nums text-fg">
-      <span className={shownValue(measure) === null ? 'text-muted' : 'font-semibold'}>
-        {formatMetricMeasure(metric, measure)}
-      </span>
-      {note && <span className="ml-1 text-2xs text-faint">{note}</span>}
-      <UnpricedReasons gaps={gaps} />
-    </td>
-  );
+const tokens: Fmt = measure => {
+  const value = shown(measure);
+  return value === null ? '—' : `${bound(measure)}${NUMBER.format(value)}`;
+};
+const equivalentCost: Fmt = measure => {
+  const value = shown(measure);
+  return value === null ? 'Unpriced' : `${bound(measure)}${formatUsdMicros(BigInt(Math.round(value)))}`;
+};
+
+interface Column {
+  readonly key: string;
+  readonly header: string;
+  readonly hint?: string;
+  readonly numeric: boolean;
+  readonly measure?: (result: AnalyticsAggregateResult) => AnalyticsMeasure;
+  readonly fmt?: Fmt;
+  /** A named metric: the note is worded for it, and an unknown figure is muted. */
+  readonly metric?: AnalyticsMetric;
+  /** The unpriced reasons hang under this figure. */
+  readonly gaps?: boolean;
+  readonly bold?: boolean;
 }
 
-/** "10 unpriced", openable: the reasons the sessions have no cost, biggest first. Never guessed. */
-function UnpricedReasons({
-  gaps,
-  className,
-}: {
-  readonly gaps: AnalyticsCostGaps | undefined;
-  readonly className?: string;
-}) {
+const LABEL_NAMES: Readonly<Record<string, string>> = { pricing_model: 'pricing model', token_data: 'token data' };
+const groupHeader = (labels: readonly string[]): string => {
+  if (labels.length === 0) return 'Group';
+  const words = labels.map(label => LABEL_NAMES[label] ?? label).join(' · ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const COST_HINT =
+  'what these tokens would cost at API rates, at the rate in force the day each session ran; never billed spend';
+const NOW_HINT = 'the same tokens at the API rates in the catalog today; never billed spend';
+
+const column = (
+  key: string,
+  header: string,
+  measure: Column['measure'],
+  fmt: Fmt = tokens,
+  extra: Partial<Column> = {},
+): Column => ({ key, header, numeric: true, measure, fmt, ...extra });
+
+const columnsFor = (response: AnalyticsAggregateResponse, metric?: AnalyticsMetric): readonly Column[] => {
+  const group: Column = {
+    key: 'group',
+    header: groupHeader(Object.keys(response.results[0]?.labels ?? {})),
+    numeric: false,
+  };
+  const sessions: Column = { key: 'sessions', header: 'Sessions', numeric: true };
+  if (response.aggregation === 'count') return [group, sessions];
+  const total = column('total', 'Total', r => r.tokens);
+  const cost = column('cost', 'Equivalent API cost', r => r.equivalentApiCostUsdMicros, equivalentCost, {
+    hint: COST_HINT,
+    gaps: true,
+    bold: true,
+  });
+  const costNow = column(
+    'costNow',
+    "At today's prices",
+    r => r.equivalentApiCostCurrentUsdMicros ?? UNKNOWN,
+    equivalentCost,
+    { hint: NOW_HINT, bold: true },
+  );
+  if (metric === undefined)
+    return [
+      group,
+      sessions,
+      column('input', 'Input', r => r.inputTokens, tokens, {
+        hint: 'uncached input; cache reads and writes are the next two columns',
+      }),
+      column('output', 'Output', r => r.outputTokens),
+      column('cacheRead', 'Cache read', r => r.cachedInputTokens),
+      column('cacheWrite', 'Cache write', r => r.cacheWriteInputTokens),
+      total,
+      cost,
+      costNow,
+    ];
+  const named = column(
+    'metric',
+    ANALYTICS_METRIC_LABELS[metric],
+    r => analyticsMetricMeasure(r, metric),
+    m => formatMetricMeasure(metric, m),
+    { metric, gaps: isCost(metric), bold: true },
+  );
+  if (metric !== 'cost_usd') return [group, named, sessions];
+  const now = {
+    ...costNow,
+    measure: (r: AnalyticsAggregateResult) => analyticsMetricMeasure(r, 'cost_now_usd'),
+    fmt: (m: AnalyticsMeasure) => formatMetricMeasure('cost_now_usd', m),
+    metric: 'cost_now_usd',
+    gaps: true,
+  } satisfies Column;
+  return [group, named, now, { ...total, header: 'Tokens' }, sessions];
+};
+
+interface Row {
+  readonly key: string;
+  readonly group: string;
+  readonly sessions: number;
+  readonly costGaps?: AnalyticsCostGaps | undefined;
+  readonly cells: Readonly<Record<string, AnalyticsMeasure>>;
+}
+
+const sumMeasures = (measures: readonly AnalyticsMeasure[]): AnalyticsMeasure => ({
+  value: measures.some(m => shown(m) !== null) ? measures.reduce((sum, m) => sum + (shown(m) ?? 0), 0) : null,
+  known: measures.reduce((sum, m) => sum + m.known, 0),
+  total: measures.reduce((sum, m) => sum + m.total, 0),
+});
+
+/** A group's name: its label values joined, or "All sessions" when the query does not group. */
+export const analyticsGroupName = (labels: Readonly<Record<string, string | null>>): string =>
+  Object.values(labels)
+    .map(value => value ?? 'unknown')
+    .join(' · ') || 'All sessions';
+
+const buildRows = (response: AnalyticsAggregateResponse, columns: readonly Column[], withTotal: boolean): Row[] => {
+  const measured = columns.filter(col => col.measure);
+  const rows = response.results.map((result, index): Row => {
+    const group = analyticsGroupName(result.labels);
+    return {
+      key: `${index}:${group}`,
+      group,
+      sessions: result.sessions,
+      costGaps: result.costGaps,
+      cells: Object.fromEntries(measured.map(col => [col.key, col.measure?.(result) ?? UNKNOWN])),
+    };
+  });
+  if (!withTotal) return rows;
+  const cells = Object.fromEntries(
+    measured.map(col => [col.key, sumMeasures(rows.map(row => row.cells[col.key] ?? UNKNOWN))]),
+  );
+  return [
+    ...rows,
+    {
+      key: 'total',
+      group: 'Total',
+      sessions: rows.reduce((sum, row) => sum + row.sessions, 0),
+      costGaps: sumCostGaps(rows.map(row => row.costGaps)),
+      cells,
+    },
+  ];
+};
+
+const defaultSort = (response: AnalyticsAggregateResponse, metric?: AnalyticsMetric): Sort => {
+  const labels = Object.keys(response.results[0]?.labels ?? {});
+  if (labels.length > 0 && labels.every(label => label === 'day' || label === 'week'))
+    return { key: 'group', direction: 'asc' };
+  if (response.aggregation === 'count') return { key: 'sessions', direction: 'desc' };
+  return { key: metric === undefined ? 'cost' : 'metric', direction: 'desc' };
+};
+
+/** Groups that know nothing sort last in either direction; ties keep their order. */
+const sorted = (rows: readonly Row[], { key, direction }: Sort): Row[] => {
+  const sign = direction === 'desc' ? -1 : 1;
+  const rank = (row: Row): number | null => (key === 'sessions' ? row.sessions : shown(row.cells[key] ?? UNKNOWN));
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((left, right) => {
+      if (key === 'group') return sign * left.row.group.localeCompare(right.row.group) || left.index - right.index;
+      const a = rank(left.row);
+      const b = rank(right.row);
+      if (a === null || b === null) return a === b ? left.index - right.index : a === null ? 1 : -1;
+      return sign * (a - b) || left.index - right.index;
+    })
+    .map(item => item.row);
+};
+
+function Unpriced({ gaps, className }: { readonly gaps: AnalyticsCostGaps | undefined; readonly className?: string }) {
   const label = unpricedLabel(gaps);
   if (label === undefined || gaps === undefined) return null;
   return (
@@ -374,7 +273,7 @@ function UnpricedReasons({
       <ul className="m-0 list-none p-0">
         {costGapEntries(gaps).map(([reason, count]) => (
           <li key={reason}>
-            {NUMBER_FORMAT.format(count)} · {costGapReason(reason)}
+            {NUMBER.format(count)} · {costGapReason(reason)}
           </li>
         ))}
       </ul>
@@ -382,144 +281,69 @@ function UnpricedReasons({
   );
 }
 
-function MeasureCell({
-  measure,
-  cost = false,
-  gaps,
-}: {
-  readonly measure: AnalyticsMeasure;
-  readonly cost?: boolean;
-  readonly gaps?: AnalyticsCostGaps | undefined;
-}) {
-  const coverage = coverageNote(measure);
+const CELL = 'whitespace-nowrap px-cell-x py-row-y text-right font-mono tabular-nums';
+
+function Cell({ row, col }: { readonly row: Row; readonly col: Column }) {
+  const measure = row.cells[col.key] ?? UNKNOWN;
+  const gaps = col.gaps ? row.costGaps : undefined;
+  const known = shown(measure) !== null;
+  const text = col.metric && !known ? 'text-muted' : col.bold && known ? 'font-semibold' : undefined;
+  const note = gaps ? undefined : col.metric ? metricNote(col.metric, measure) : coverage(measure);
   return (
-    <td className="whitespace-nowrap px-cell-x py-row-y text-right font-mono tabular-nums text-fg">
-      <span className={cost && shownValue(measure) !== null ? 'font-semibold' : undefined}>
-        {cost ? formatEquivalentCost(measure) : formatTokenMeasure(measure)}
-      </span>
-      {coverage && !gaps && (
-        <span className="ml-1 text-2xs text-faint" title={`counted for ${coverage} sessions`}>
-          [{coverage}]
+    <td className={`${CELL} text-fg`}>
+      <span className={text}>{col.fmt?.(measure)}</span>
+      {note && (
+        <span className="ml-1 text-2xs text-faint" title={col.metric ? undefined : `counted for ${note} sessions`}>
+          {col.metric ? note : `[${note}]`}
         </span>
       )}
-      <UnpricedReasons gaps={gaps} />
+      <Unpriced gaps={gaps} />
     </td>
   );
 }
 
-function Row({
-  row,
-  columns,
-  metric,
-  emphasis = false,
-}: {
-  readonly row: AnalyticsTableRow;
-  readonly columns: readonly Column[];
-  readonly metric?: AnalyticsMetric;
-  readonly emphasis?: boolean;
-}) {
+function TableRow({ row, columns, emphasis = false }: { row: Row; columns: readonly Column[]; emphasis?: boolean }) {
   return (
     <tr className={cn('kt-row', emphasis && 'border-t border-border font-semibold')}>
-      {columns.map(column => {
-        if (column.key === 'group')
-          return (
-            <th
-              key={column.key}
-              scope="row"
-              className="sticky left-0 z-10 max-w-[16rem] truncate bg-surface px-cell-x py-row-y text-left font-normal text-fg"
-              title={row.group}
-            >
-              {row.group}
-            </th>
-          );
-        if (column.key === 'sessions')
-          return (
-            <td
-              key={column.key}
-              className="whitespace-nowrap px-cell-x py-row-y text-right font-mono tabular-nums text-muted"
-            >
-              {NUMBER_FORMAT.format(row.sessions)}
-            </td>
-          );
-        if (column.key === 'costNow' && metric === 'cost_usd')
-          return <MetricCell key={column.key} metric="cost_now_usd" measure={row.costNowDollars} gaps={row.costGaps} />;
-        if (column.key === 'metric' && metric)
-          return (
-            <MetricCell
-              key={column.key}
-              metric={metric}
-              measure={row.metric}
-              gaps={isCostMetric(metric) ? row.costGaps : undefined}
-            />
-          );
-        return (
-          <MeasureCell
-            key={column.key}
-            measure={row[column.key]}
-            cost={column.key === 'cost' || column.key === 'costNow'}
-            gaps={column.key === 'cost' ? row.costGaps : undefined}
-          />
-        );
-      })}
+      {columns.map(col =>
+        col.key === 'group' ? (
+          <th
+            key={col.key}
+            scope="row"
+            className="sticky left-0 z-10 max-w-[16rem] truncate bg-surface px-cell-x py-row-y text-left font-normal text-fg"
+            title={row.group}
+          >
+            {row.group}
+          </th>
+        ) : col.key === 'sessions' ? (
+          <td key={col.key} className={`${CELL} text-muted`}>
+            {NUMBER.format(row.sessions)}
+          </td>
+        ) : (
+          <Cell key={col.key} row={row} col={col} />
+        ),
+      )}
     </tr>
   );
 }
 
-/**
- * THE PHONE LEDGER: one row per group with the cost on the right, where the eight-column table would
- * have put it off screen. Sessions and total tokens go on the line under the group name.
- */
-function AnalyticsResultList({
-  rows,
-  cost,
-  metric,
-}: {
-  readonly rows: readonly AnalyticsTableRow[];
-  readonly cost: boolean;
-  readonly metric?: AnalyticsMetric;
-}) {
-  if (metric)
-    return (
-      <ul className="kt-panel m-0 grid list-none p-0 sm:hidden" data-analytics-result-list="">
-        {rows.map(row => {
-          const note = metricCoverageNote(metric, row.metric);
-          return (
-            <li
-              key={row.key}
-              className={cn(
-                'grid grid-cols-[minmax(0,1fr)_auto] gap-x-md px-cell-x py-row-y text-cell',
-                row.key === 'total'
-                  ? 'border-t border-border font-semibold'
-                  : 'border-t border-border-soft first:border-t-0',
-              )}
-            >
-              <span className="min-w-0 break-words text-fg">{row.group}</span>
-              <span className="mono text-right tabular-nums text-fg">{formatMetricMeasure(metric, row.metric)}</span>
-              <span className="text-2xs text-muted">
-                {NUMBER_FORMAT.format(row.sessions)} session{row.sessions === 1 ? '' : 's'}
-                {metric === 'cost_usd' ? ` · ${formatTokenMeasure(row.total)} tokens` : ''}
-              </span>
-              {metric === 'cost_usd' && row.costNow.total > 0 ? (
-                <span className="text-right text-2xs text-muted">
-                  today{' '}
-                  <span className="mono tabular-nums">{formatMetricMeasure('cost_now_usd', row.costNowDollars)}</span>
-                </span>
-              ) : (
-                <span className="text-right text-2xs text-faint">
-                  {isCostMetric(metric) && row.costGaps ? undefined : note}
-                </span>
-              )}
-              {isCostMetric(metric) && <UnpricedReasons gaps={row.costGaps} className="col-span-2" />}
-            </li>
-          );
-        })}
-      </ul>
-    );
+/** The phone's list: one line per group, its sessions and tokens under it. */
+function ResultList({ rows, columns }: { readonly rows: readonly Row[]; readonly columns: readonly Column[] }) {
+  const find = (key: string) => columns.find(col => col.key === key);
+  const primary = find('metric') ?? find('cost');
+  const now = find('costNow');
+  const total = find('total');
   return (
     <ul className="kt-panel m-0 grid list-none p-0 sm:hidden" data-analytics-result-list="">
       {rows.map(row => {
-        const coverage = coverageNote(row.cost);
-        const showNow = cost && row.costNow.total > 0;
+        const measure = primary && (row.cells[primary.key] ?? UNKNOWN);
+        const nowMeasure = now && (row.cells[now.key] ?? UNKNOWN);
+        const note =
+          primary?.gaps && row.costGaps
+            ? undefined
+            : primary?.metric
+              ? measure && metricNote(primary.metric, measure)
+              : measure && coverage(measure) && `priced for ${coverage(measure)}`;
         return (
           <li
             key={row.key}
@@ -531,25 +355,23 @@ function AnalyticsResultList({
             )}
           >
             <span className="min-w-0 break-words text-fg">{row.group}</span>
-            {cost ? (
-              <span className="mono text-right tabular-nums text-fg">{formatEquivalentCost(row.cost)}</span>
+            {primary && measure ? (
+              <span className="mono text-right tabular-nums text-fg">{primary.fmt?.(measure)}</span>
             ) : (
               <span />
             )}
             <span className="text-2xs text-muted">
-              {NUMBER_FORMAT.format(row.sessions)} session{row.sessions === 1 ? '' : 's'}
-              {cost ? ` · ${formatTokenMeasure(row.total)} tokens` : ''}
+              {NUMBER.format(row.sessions)} session{row.sessions === 1 ? '' : 's'}
+              {total ? ` · ${tokens(row.cells[total.key] ?? UNKNOWN)} tokens` : ''}
             </span>
-            {showNow ? (
+            {now && nowMeasure && nowMeasure.total > 0 ? (
               <span className="text-right text-2xs text-muted">
-                today <span className="mono tabular-nums">{formatEquivalentCost(row.costNow)}</span>
+                today <span className="mono tabular-nums">{now.fmt?.(nowMeasure)}</span>
               </span>
-            ) : cost && coverage && !row.costGaps ? (
-              <span className="text-right text-2xs text-faint">priced for {coverage}</span>
             ) : (
-              <span />
+              <span className="text-right text-2xs text-faint">{note}</span>
             )}
-            {cost && <UnpricedReasons gaps={row.costGaps} className="col-span-2" />}
+            {primary?.gaps && <Unpriced gaps={row.costGaps} className="col-span-2" />}
           </li>
         );
       })}
@@ -557,108 +379,93 @@ function AnalyticsResultList({
   );
 }
 
-export interface AnalyticsResultTableProps {
-  readonly response: AnalyticsAggregateResponse;
-  readonly caption?: string;
-  /** The selected metric: its column comes first and carries the sort. */
-  readonly metric?: AnalyticsMetric;
-  /** The date "today's prices" are read at, as the page shows it; defaults to the current day. */
-  readonly today?: string;
-}
+const word = (direction: Direction): 'ascending' | 'descending' => (direction === 'desc' ? 'descending' : 'ascending');
 
-/** Says which rate each cost uses, so two figures for one thing are never a puzzle. */
-function RateLegend({ today }: { readonly today: string }) {
-  return (
-    <p className="m-0 text-2xs text-muted" data-analytics-rate-legend="">
-      <strong className="font-semibold">At the time</strong>: each session at the rate in force the day it ran.{' '}
-      <strong className="font-semibold">At today's prices</strong> ({today}): the same tokens at the catalog rate now.
-    </p>
-  );
-}
-
-/** A responsive, sortable aggregate ledger from one daemon-bound response. */
 export function AnalyticsResultTable({
   response,
   caption = 'Analytics aggregate result',
   metric,
   today = browserClock.now().toISOString().slice(0, 10),
-}: AnalyticsResultTableProps) {
-  const [sort, setSort] = useState<{ key: AnalyticsSortKey; direction: AnalyticsSortDirection } | null>(null);
-  const columns = analyticsColumnsFor(response.aggregation, metric);
-  const shownMetric = columns.some(column => column.key === 'metric') ? metric : undefined;
-  const activeSort =
-    sort && columns.some(column => column.key === sort.key) ? sort : defaultAnalyticsSort(response, metric);
-  const groupHeader = analyticsGroupHeader(response);
-  const headerOf = (column: Column): string => (column.key === 'group' ? groupHeader : column.header);
-  const rows = useMemo(() => analyticsTableRows(response, metric), [response, metric]);
-  const sorted = useMemo(
-    () => sortAnalyticsRows(rows, activeSort.key, activeSort.direction),
-    [activeSort.direction, activeSort.key, rows],
+}: {
+  readonly response: AnalyticsAggregateResponse;
+  readonly caption?: string;
+  readonly metric?: AnalyticsMetric;
+  /** The day "at today's prices" is as of. */
+  readonly today?: string;
+}) {
+  const [picked, setPicked] = useState<Sort | null>(null);
+  const columns = useMemo(() => columnsFor(response, metric), [response, metric]);
+  const withTotal =
+    response.aggregation === 'sum' && response.results.length > 1 && !(metric && ANALYTICS_RATIO_METRICS.has(metric));
+  const all = useMemo(() => buildRows(response, columns, withTotal), [response, columns, withTotal]);
+  const sort = picked && columns.some(col => col.key === picked.key) ? picked : defaultSort(response, metric);
+  const body = useMemo(
+    () =>
+      sorted(
+        all.filter(row => row.key !== 'total'),
+        sort,
+      ),
+    [all, sort],
   );
-  // A ratio of sums does not add across groups, so a per-turn result has no total row.
-  const total =
-    response.aggregation === 'sum' && rows.length > 1 && !(metric !== undefined && ANALYTICS_RATIO_METRICS.has(metric))
-      ? analyticsTotalRow(rows)
-      : null;
-
-  if (rows.length === 0)
+  const total = all.find(row => row.key === 'total');
+  if (response.results.length === 0)
     return (
       <p className="m-0 text-cell text-muted" role="status">
         No groups matched. Nothing was assumed to be zero.
       </p>
     );
-
-  const showsCost = columns.some(column => column.key === 'cost') || isCostMetric(shownMetric);
+  const costShown = columns.some(col => col.key === 'cost' || (col.key === 'metric' && col.gaps));
+  const active = columns.find(col => col.key === sort.key) ?? (columns[0] as Column);
   return (
     <div className="grid min-w-0 gap-2">
-      {showsCost && <RateLegend today={today} />}
-      <AnalyticsResultList
-        rows={total ? [...sorted, total] : sorted}
-        cost={columns.some(column => column.key === 'cost')}
-        metric={shownMetric}
-      />
+      {costShown && (
+        <p className="m-0 text-2xs text-muted" data-analytics-rate-legend="">
+          <strong className="font-semibold">At the time</strong>: each session at the rate in force the day it ran.{' '}
+          <strong className="font-semibold">At today's prices</strong> ({today}): the same tokens at the catalog rate
+          now.
+        </p>
+      )}
+      <ResultList rows={total ? [...body, total] : body} columns={columns} />
       <div className="kt-panel hidden min-w-0 max-w-full overflow-x-auto overscroll-x-contain scroll-thin sm:block">
         <table className="w-full min-w-[44rem] border-collapse text-cell">
           <caption className="sr-only">
-            {caption}. Sorted by {headerOf(columns.find(column => column.key === activeSort.key) ?? columns[0]!)}{' '}
-            {activeSort.direction === 'desc' ? 'descending' : 'ascending'}.
+            {caption}. Sorted by {active.header} {word(sort.direction)}.
           </caption>
           <thead>
             <tr>
-              {columns.map(column => {
-                const active = column.key === activeSort.key;
-                const direction = nextDirection(column.key, activeSort.key, activeSort.direction);
+              {columns.map(col => {
+                const isActive = col.key === sort.key;
+                const next: Direction = isActive
+                  ? sort.direction === 'desc'
+                    ? 'asc'
+                    : 'desc'
+                  : col.key === 'group'
+                    ? 'asc'
+                    : 'desc';
+                const Arrow = !isActive ? ArrowDownUp : sort.direction === 'desc' ? ArrowDown : ArrowUp;
                 return (
                   <th
-                    key={column.key}
+                    key={col.key}
                     scope="col"
-                    aria-sort={active ? (activeSort.direction === 'desc' ? 'descending' : 'ascending') : 'none'}
+                    aria-sort={isActive ? word(sort.direction) : 'none'}
                     className={cn(
                       'kt-label border-b border-border bg-surface-2 p-0',
-                      column.key === 'group' && 'sticky left-0 z-20',
+                      col.key === 'group' && 'sticky left-0 z-20',
                     )}
                   >
                     <button
                       type="button"
-                      onClick={() => setSort({ key: column.key, direction })}
-                      title={column.hint}
-                      aria-label={`${headerOf(column)}: sort ${direction === 'desc' ? 'descending' : 'ascending'}`}
+                      onClick={() => setPicked({ key: col.key, direction: next })}
+                      title={col.hint}
+                      aria-label={`${col.header}: sort ${word(next)}`}
                       className={cn(
                         'flex min-h-[44px] w-full items-center gap-1 whitespace-nowrap px-cell-x py-row-y',
-                        column.numeric ? 'justify-end text-right' : 'justify-start text-left',
-                        active ? 'text-accent' : 'text-muted hover:text-fg',
+                        col.numeric ? 'justify-end text-right' : 'justify-start text-left',
+                        isActive ? 'text-accent' : 'text-muted hover:text-fg',
                       )}
                     >
-                      {headerOf(column)}
-                      {active ? (
-                        activeSort.direction === 'desc' ? (
-                          <ArrowDown size={12} aria-hidden="true" />
-                        ) : (
-                          <ArrowUp size={12} aria-hidden="true" />
-                        )
-                      ) : (
-                        <ArrowDownUp size={12} className="opacity-50" aria-hidden="true" />
-                      )}
+                      {col.header}
+                      <Arrow size={12} className={isActive ? undefined : 'opacity-50'} aria-hidden="true" />
                     </button>
                   </th>
                 );
@@ -666,13 +473,13 @@ export function AnalyticsResultTable({
             </tr>
           </thead>
           <tbody>
-            {sorted.map(row => (
-              <Row key={row.key} row={row} columns={columns} metric={shownMetric} />
+            {body.map(row => (
+              <TableRow key={row.key} row={row} columns={columns} />
             ))}
           </tbody>
           {total && (
             <tfoot>
-              <Row row={total} columns={columns} metric={shownMetric} emphasis />
+              <TableRow row={total} columns={columns} emphasis />
             </tfoot>
           )}
         </table>

@@ -12,9 +12,9 @@ import {
   UsageAccountViewSchema,
   UsageFeedViewSchema,
 } from '../../contract/index.ts';
-import { usageProbeUrls } from '../../daemon/lib/usage/probe-origin.ts';
-import { planProviderQuota } from '../../daemon/lib/usage/provider-quota/plan.ts';
-import { ProviderQuotaService } from '../../daemon/lib/usage/provider-quota/service.ts';
+import { usageProbeUrls } from '../../daemon/lib/quota/probe-origin.ts';
+import { planProviderQuota } from '../../daemon/lib/quota/plan.ts';
+import { ProviderQuotaService } from '../../daemon/lib/quota/service.ts';
 import { NOW_MS, ZAI_QUOTA } from './usage/provider-quota/fixtures.ts';
 import { login as makeLogin, preset } from './usage/provider-quota/logins.ts';
 

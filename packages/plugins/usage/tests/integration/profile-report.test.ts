@@ -9,7 +9,7 @@ import type { PolledDirectory, SelfCountersPort } from '@ferretry/kernel/contrac
 import { testHost } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import { renderPerformanceReport } from '../../contract/performance-render.ts';
+import { renderPerformanceReport } from '../../contract/index.ts';
 import type { PerformanceProfileView } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';

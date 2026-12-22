@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * WHAT `fy status` SHOWS OF A SESSION'S SPEND, read from Usage's `GET /v1/usage/cost?under=<ferret>` and nowhere else.
  *
- * Usage OWNS that wire (`packages/plugins/usage/contract/cost.ts`); Ferrets must not depend on a plugin's contract, so this
+ * Usage OWNS that wire (`packages/plugins/usage/contract/spend.ts`); Ferrets must not depend on a plugin's contract, so this
  * reads only the few fields it prints and ignores the rest. A daemon without Usage, or one that cannot answer, gives
  * `undefined` and the status shows no spend line: a detail line is never a failure, and a number is never made up. A figure
  * that is not there is SAID, never printed as $0 (the same words as `fy usage spend` and the Info card).

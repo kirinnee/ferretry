@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
-import { GrowthData } from '../../../app/features/context/growth-data.tsx';
+import { GrowthChart } from '../../../app/features/context/growth-chart.tsx';
 import { contextAnalysis } from './support/context-analysis.ts';
 
 test('the disclosure exposes the exact plotted request values, cache misses and compactions in bounded pages', async () => {
@@ -17,10 +17,10 @@ test('the disclosure exposes the exact plotted request values, cache misses and 
   input.compactions = [
     { ferret, at: new Date(at + 3_000).toISOString(), turn: 1, before: 10_003, after: 3_000, trigger: 'auto' },
   ];
-  const view = await mount(<GrowthData analysis={input} />);
+  const view = await mount(<GrowthChart analysis={input} selected={undefined} />);
   try {
-    const details = view.container.querySelector('details')!;
-    expect(view.container.querySelector('summary')?.textContent).toContain('55 points, 2 markers');
+    const details = view.container.querySelector<HTMLDetailsElement>('.ctx-chart-data')!;
+    expect(view.container.querySelector('.ctx-chart-data summary')?.textContent).toContain('55 points, 2 markers');
     expect(view.container.querySelector('table')).toBeNull();
     // Act: a native disclosure opens without requiring a pointer or seeing the SVG.
     await interact(() => {

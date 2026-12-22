@@ -1,18 +1,8 @@
 /**
- * INSIGHTS — two screens under one Insights tab: the OVERVIEW of a period, and the QUERY screen.
- *
- * Each has its own address (`…/insights` and `…/insights/query?q=…`), and the switch between them is
- * the segmented control at the top, which stays put while the page under it scrolls. A link still lands
- * on the page it names and Back goes where it came from. A `?q=` link to the Overview address is a query
- * link: it is REPLACED by the Query address, so Back does not bounce through the Overview, and the
- * Query page's own runs are mirrored into `?q=` the same way, without new history.
- *
- * Both pages read the machines they are given (see `analytics-fanout.ts`) and say which machines
- * answered. A half is built per daemon (§9.6), so that is this daemon alone unless a host passes more. The
- * body is keyed by the machine set, so a change of machines mounts a fresh one and a late answer from the
- * previous set cannot reach the screen.
+ * Insights: the Overview of a period and the Query screen under one tab, each at its own address. A `?q=` link to the
+ * Overview address is a query link and is REPLACED by the Query address, so Back does not bounce through the Overview.
+ * The body is keyed by the machine set, so a late answer from the previous set cannot reach the screen.
  */
-
 import { type ComponentType, useEffect, useMemo, useState } from 'react';
 
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
@@ -77,9 +67,7 @@ export function GlobalAnalyticsPage({
   initialQuery,
   QueryPage = AnalyticsQueryPage,
 }: GlobalAnalyticsPageProps) {
-  // Through the shell's per-daemon client by default.
-  // The zone days are counted in is the READER's (kept on this device); every request carries it, so the
-  // daemon groups and filters `day`/`week` on the same calendar the page draws.
+  // The zone days are counted in is the reader's; every request carries it, so the daemon groups on the calendar the page draws.
   const { choice: zoneChoice, zone, setChoice: chooseZone } = useInsightsTimeZone();
   const requestAnalytics = useMemo<AnalyticsRequest>(
     () => injected ?? ((_daemon, query) => fetchAnalytics(client, query, zone)),
@@ -89,14 +77,12 @@ export function GlobalAnalyticsPage({
     () => given ?? [{ connection, name: THIS_MACHINE_NAME }],
     [connection, given],
   );
-  // READ ONCE, when the page arrives. A run mirrors its own canonical query into the address; reading
-  // the address again on a later render would hand the page a "new" link query and run it a second time.
+  // Read once: a run mirrors its own query into the address, and reading it again would run it a second time.
   const [linkQuery] = useState(() =>
     initialQuery === undefined ? analyticsLinkQuery(globalThis.location?.search ?? '') : initialQuery,
   );
   const machineKey = machines.map(machine => machine.connection.daemonId).join('\n');
-  // The reader's run asks every machine and merges, keeping who did not answer WITH its result; value
-  // suggestions ask the same way and report nothing, so they never move the run's banner.
+  // A run keeps who did not answer with its result; value suggestions report nothing, so they never move its banner.
   const requestRun = useMemo(
     () => (query: string | undefined) => askEveryMachine(machines, requestAnalytics, query),
     [machines, requestAnalytics],
@@ -109,7 +95,6 @@ export function GlobalAnalyticsPage({
   useEffect(() => {
     if (queryLink === null) return;
     replaceAddress(daemonInsightsQueryPath(connection.daemonId, queryLink));
-    // The router reads the address on popstate, so it now names the Query page.
     globalThis.dispatchEvent(new PopStateEvent('popstate'));
   }, [connection.daemonId, queryLink]);
   if (queryLink !== null) return null;

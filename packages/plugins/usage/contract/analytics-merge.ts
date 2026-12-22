@@ -1,3 +1,4 @@
+/** One answer from several machines' answers to the same query: the fleet view. */
 import {
   type AnalyticsAggregateResult,
   AnalyticsAggregateResultSchema,
@@ -10,8 +11,8 @@ import {
   type AnalyticsRawSession,
   type AnalyticsResponse,
   analyticsRawMetricValue,
+  normalizeAnalyticsResponse,
 } from './analytics.ts';
-import { normalizeAnalyticsResponse } from './analytics-token-schema.ts';
 
 /** Two answers that are not answers to the same question, so no merge of them means anything. */
 export class AnalyticsMergeError extends Error {
@@ -21,32 +22,20 @@ export class AnalyticsMergeError extends Error {
   }
 }
 
-/**
- * Every measure field of an aggregate row, DERIVED from the schema rather than listed: a measure the
- * protocol grows is merged the day it lands, instead of being silently dropped from a fleet view.
- */
+type Aggregate = Extract<AnalyticsResponse, { kind: 'aggregate' }>;
+
+// Derived from the schema, so a measure the protocol grows is merged the day it lands instead of silently dropped.
 const NOT_MEASURES = new Set(['labels', 'sessions', 'rates', 'costGaps']);
 const MEASURE_KEYS = Object.keys(AnalyticsAggregateResultSchema.shape).filter(
   key => !NOT_MEASURES.has(key),
 ) as AnalyticsMeasureKey[];
 
-/** What a part of a sum stated: its whole value when complete, else its lower bound, else nothing. */
+/** What a part of a sum stated: its whole value when complete, else its lower bound. */
 const statedSum = (part: AnalyticsMeasure): number | undefined => part.value ?? part.knownSum;
 
-function addKnownSums(left: AnalyticsMeasure, right: AnalyticsMeasure): number | undefined {
-  const a = statedSum(left);
-  const b = statedSum(right);
-  return a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
-}
+const PICK = { sum: (a: number, b: number) => a + b, min: Math.min, max: Math.max } as const;
 
-/**
- * Two parts of one measure, as one.
- *
- * The daemon's own rule carries over: a value is stated only when every session behind it stated one,
- * so a null part makes the merged value null, and `known`/`total` still add so the reader sees how much
- * is known. `avg` merges weighted by `known`, which for a stated value equals its session count. A part
- * with `total: 0` adds nothing; `partOf` decides what such a part means before it gets here.
- */
+/** A value is stated only when every session behind it stated one, so a null part makes the merge null while `known`/`total` still add; `avg` weighs by `known`. */
 function mergeMeasure(
   left: AnalyticsMeasure,
   right: AnalyticsMeasure,
@@ -58,29 +47,17 @@ function mergeMeasure(
   const total = left.total + right.total;
   if (aggregation === 'count') return { value: null, known, total };
   if (left.value === null || right.value === null) {
+    const [a, b] = [statedSum(left), statedSum(right)];
     // A sum keeps its lower bound across the merge: what each part stated, added.
-    const bound = aggregation === 'sum' ? addKnownSums(left, right) : undefined;
-    return bound === undefined ? { value: null, known, total } : { value: null, known, total, knownSum: bound };
+    if (aggregation !== 'sum' || (a === undefined && b === undefined)) return { value: null, known, total };
+    return { value: null, known, total, knownSum: (a ?? 0) + (b ?? 0) };
   }
-  const value =
-    aggregation === 'sum'
-      ? left.value + right.value
-      : aggregation === 'min'
-        ? Math.min(left.value, right.value)
-        : aggregation === 'max'
-          ? Math.max(left.value, right.value)
-          : (left.value * left.known + right.value * right.known) / known;
-  return { value, known, total };
+  const [a, b] = [left.value, right.value];
+  if (aggregation === 'avg') return { value: (a * left.known + b * right.known) / known, known, total };
+  return { value: PICK[aggregation](a, b), known, total };
 }
 
-/**
- * A row's measure as the merge must read it.
- *
- * `total: 0` on a row that HAS sessions is not "no sessions": it is an older daemon that never sent the
- * measure, defaulted on read. Those sessions exist and stated nothing, so they merge as unknown —
- * `{ value: null, known: 0, total: sessions }` — and the fleet value turns unknown instead of silently
- * describing only the machines that answered. `count` is the exception: it states no measure at all.
- */
+/** `total: 0` on a row that HAS sessions is an older daemon that never sent the measure: those sessions merge as unknown, not as absent. */
 function partOf(
   row: AnalyticsAggregateResult,
   key: AnalyticsMeasureKey,
@@ -92,24 +69,13 @@ function partOf(
     : measure;
 }
 
-/** Reason counts add; absent on both sides stays absent. */
-function mergeCostGaps(
-  left: Readonly<Record<string, number>> | undefined,
-  right: Readonly<Record<string, number>> | undefined,
-): Record<string, number> | undefined {
-  if (left === undefined && right === undefined) return undefined;
-  const merged: Record<string, number> = { ...left };
-  for (const [reason, count] of Object.entries(right ?? {})) merged[reason] = (merged[reason] ?? 0) + count;
-  return merged;
-}
-
 function mergeRow(
   left: AnalyticsAggregateResult,
   right: AnalyticsAggregateResult,
   aggregation: AnalyticsAggregation,
 ): AnalyticsAggregateResult {
   const sessions = left.sessions + right.sessions;
-  // Rates are percentages OF SESSIONS, so they weigh by sessions; every row has at least one.
+  // Rates are percentages OF SESSIONS, so they weigh by sessions.
   const rate = (key: keyof AnalyticsAggregateResult['rates']) =>
     (left.rates[key] * left.sessions + right.rates[key] * right.sessions) / sessions;
   const measures = Object.fromEntries(
@@ -118,7 +84,12 @@ function mergeRow(
       mergeMeasure(partOf(left, key, aggregation), partOf(right, key, aggregation), aggregation),
     ]),
   ) as { [K in AnalyticsMeasureKey]: AnalyticsMeasure };
-  const costGaps = mergeCostGaps(left.costGaps, right.costGaps);
+  let costGaps: Record<string, number> | undefined;
+  if (left.costGaps !== undefined || right.costGaps !== undefined) {
+    costGaps = { ...left.costGaps };
+    for (const [reason, count] of Object.entries(right.costGaps ?? {}))
+      costGaps[reason] = (costGaps[reason] ?? 0) + count;
+  }
   return {
     labels: left.labels,
     sessions,
@@ -136,13 +107,7 @@ export function analyticsGroupSortKey(
   return groupBy.map(label => `${labels[label] === null ? '1' : '0'}${labels[label] ?? ''}`).join('\u0000');
 }
 
-/**
- * The order raw rows are returned in, ONE definition for a daemon and for a fleet merge.
- *
- * Newest first. A bare-metric query (`cost_usd {…}`) is "top sessions by that metric": highest first,
- * an unknown value after every known one, newest first among equals. Ties end on the session id and
- * then the machine, because two machines may hold the same id and the order must still be total.
- */
+/** ONE order for a daemon and a fleet merge: newest first, a bare metric highest first with unknown last; ties end on session id then machine (two machines may hold one id). */
 export function compareAnalyticsRawSessions(
   metric: AnalyticsMetric | undefined,
 ): (left: AnalyticsRawSession, right: AnalyticsRawSession) => number {
@@ -160,32 +125,33 @@ export function compareAnalyticsRawSessions(
     if (recency !== 0) return recency;
     if (left.id !== right.id) return left.id < right.id ? -1 : 1;
     const [a, b] = [left.machine ?? '', right.machine ?? ''];
-    return a === b ? 0 : a < b ? -1 : 1;
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
   };
 }
 
-function laterInstant(left: string | undefined, right: string | undefined): string | undefined {
-  if (left === undefined) return right;
-  if (right === undefined) return left;
+function later(left: string | undefined, right: string | undefined): string | undefined {
+  if (left === undefined || right === undefined) return left ?? right;
   return Date.parse(right) > Date.parse(left) ? right : left;
 }
 
+/** A side that does not report a count (a lineage-narrowed answer) leaves the sum unknown, so it is absent, never low. */
+const sumIfBoth = (left: number | undefined, right: number | undefined): number | undefined =>
+  left === undefined || right === undefined ? undefined : left + right;
+
 function mergeIndex(left: AnalyticsIndexStatus, right: AnalyticsIndexStatus): AnalyticsIndexStatus {
-  const lastTokenRefreshAt = laterInstant(left.lastTokenRefreshAt, right.lastTokenRefreshAt);
+  const pending = sumIfBoth(left.pendingTranscriptSources, right.pendingTranscriptSources);
+  const errors = sumIfBoth(left.sourceErrors, right.sourceErrors);
+  const lastTokenRefreshAt = later(left.lastTokenRefreshAt, right.lastTokenRefreshAt);
   return {
-    // The OLDEST derivation in the fleet, so a reader never mistakes a mixed fleet for an upgraded one.
+    // The OLDEST derivation in the fleet, so a mixed fleet is never mistaken for an upgraded one.
     schemaVersion: Math.min(left.schemaVersion, right.schemaVersion),
     sessions: left.sessions + right.sessions,
     tokenSessions: left.tokenSessions + right.tokenSessions,
     transcriptSources: left.transcriptSources + right.transcriptSources,
     indexedTranscriptSources: left.indexedTranscriptSources + right.indexedTranscriptSources,
-    // A side that does not report one (a lineage-narrowed answer) leaves the sum unknown, so it is absent, never a low count.
-    ...(left.pendingTranscriptSources === undefined || right.pendingTranscriptSources === undefined
-      ? {}
-      : { pendingTranscriptSources: left.pendingTranscriptSources + right.pendingTranscriptSources }),
-    ...(left.sourceErrors === undefined || right.sourceErrors === undefined
-      ? {}
-      : { sourceErrors: left.sourceErrors + right.sourceErrors }),
+    ...(pending === undefined ? {} : { pendingTranscriptSources: pending }),
+    ...(errors === undefined ? {} : { sourceErrors: errors }),
     ...(left.refreshing === undefined || right.refreshing === undefined
       ? {}
       : { refreshing: left.refreshing || right.refreshing }),
@@ -194,15 +160,14 @@ function mergeIndex(left: AnalyticsIndexStatus, right: AnalyticsIndexStatus): An
 }
 
 function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['scope']): AnalyticsResponse['scope'] {
+  const [a, b] = [left.window, right.window];
   const window =
-    left.window === undefined
-      ? right.window
-      : right.window === undefined
-        ? left.window
-        : {
-            from: Date.parse(right.window.from) < Date.parse(left.window.from) ? right.window.from : left.window.from,
-            to: laterInstant(left.window.to, right.window.to) ?? left.window.to,
-          };
+    a === undefined || b === undefined
+      ? (a ?? b)
+      : {
+          from: Date.parse(b.from) < Date.parse(a.from) ? b.from : a.from,
+          to: later(a.to, b.to) ?? a.to,
+        };
   return {
     allSessions: true,
     indexed: left.indexed + right.indexed,
@@ -214,14 +179,12 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
 function assertSameQuestion(left: AnalyticsResponse, right: AnalyticsResponse): void {
   if (left.kind !== right.kind)
     throw new AnalyticsMergeError(`cannot merge a ${left.kind} answer with a ${right.kind} one`);
-  if (left.parsed.aggregation !== right.parsed.aggregation) {
+  if (left.parsed.aggregation !== right.parsed.aggregation)
     throw new AnalyticsMergeError('cannot merge answers aggregated differently');
-  }
   if (left.parsed.metric !== right.parsed.metric)
     throw new AnalyticsMergeError('cannot merge answers about different metrics');
-  if (left.parsed.groupBy.join('\u0000') !== right.parsed.groupBy.join('\u0000')) {
+  if (left.parsed.groupBy.join('\u0000') !== right.parsed.groupBy.join('\u0000'))
     throw new AnalyticsMergeError('cannot merge answers grouped differently');
-  }
 }
 
 function mergePair(left: AnalyticsResponse, right: AnalyticsResponse): AnalyticsResponse {
@@ -247,30 +210,21 @@ function mergePair(left: AnalyticsResponse, right: AnalyticsResponse): Analytics
     };
   }
   // assertSameQuestion proved both kinds equal, so both are aggregate here.
-  const aggregate = left as Extract<AnalyticsResponse, { kind: 'aggregate' }>;
-  const other = right as Extract<AnalyticsResponse, { kind: 'aggregate' }>;
-  const { groupBy } = aggregate.parsed;
+  const [first, second] = [left as Aggregate, right as Aggregate];
+  const { groupBy } = first.parsed;
   const key = (row: AnalyticsAggregateResult) => JSON.stringify(groupBy.map(label => row.labels[label] ?? null));
   const rows = new Map<string, AnalyticsAggregateResult>();
-  for (const row of [...aggregate.results, ...other.results]) {
+  for (const row of [...first.results, ...second.results]) {
     const existing = rows.get(key(row));
-    rows.set(key(row), existing === undefined ? row : mergeRow(existing, row, aggregate.aggregation));
+    rows.set(key(row), existing === undefined ? row : mergeRow(existing, row, first.aggregation));
   }
   const results = [...rows.values()].sort((a, b) =>
     analyticsGroupSortKey(a.labels, groupBy).localeCompare(analyticsGroupSortKey(b.labels, groupBy)),
   );
-  return { ...base, kind: 'aggregate', aggregation: aggregate.aggregation, results };
+  return { ...base, kind: 'aggregate', aggregation: first.aggregation, results };
 }
 
-/**
- * One answer from several machines' answers to the same query.
- *
- * EXACT for sum, count, min and max, and for avg up to floating-point rounding, because each part is
- * merged from what it carries rather than from a rounded summary: averages weigh by `known`, rates by
- * sessions, and a ratio metric (active time per turn) is read AFTER the merge from the merged
- * numerator and denominator, never by averaging per-machine ratios. Rows merge only when every grouping
- * label matches. Refuses an empty list and answers to different questions.
- */
+/** EXACT for sum, count, min, max (avg up to rounding): parts merge from what they carry, rates weigh by sessions, a ratio metric is read AFTER the merge. Refuses an empty list and mismatched questions. */
 export function mergeAnalyticsResponses(responses: readonly AnalyticsResponse[]): AnalyticsResponse {
   const [first, ...rest] = responses.map(response => normalizeAnalyticsResponse(response));
   if (first === undefined) throw new AnalyticsMergeError('there is no answer to merge');

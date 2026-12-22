@@ -1,16 +1,23 @@
 /** @ferretry/plugin-usage/contract/testing — the contract's fake and conformance suite (§7.8). */
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { ANALYTICS_PRICING_RATE_APPLICABILITY } from '../analytics-pricing.ts';
-import type { AnalyticsPricingPatch, AnalyticsPricingView } from '../analytics-pricing-api.ts';
-import { AnalyticsPricingViewSchema } from '../analytics-pricing-api.ts';
 import { type AnalyticsResponse, AnalyticsResponseSchema } from '../analytics.ts';
-import { type LoginId, LoginIdSchema } from '../ids.ts';
-import type { LoginPause } from '../pause.ts';
+import type { LoginPause } from '../budget.ts';
+import { type LoginId, LoginIdSchema } from '../common.ts';
 import type { UsageApi } from '../port.ts';
-import { type UsageFeedView, UsageFeedViewSchema } from '../feed.ts';
-import { SpentTodaySchema } from '../spend.ts';
-import { UsageLoginReadingSchema, UsageReadingsRequestSchema } from '../readings.ts';
+import {
+  ANALYTICS_PRICING_RATE_APPLICABILITY,
+  type AnalyticsPricingPatch,
+  type AnalyticsPricingView,
+  AnalyticsPricingViewSchema,
+} from '../pricing.ts';
+import {
+  SpentTodaySchema,
+  type UsageFeedView,
+  UsageFeedViewSchema,
+  UsageLoginReadingSchema,
+  UsageReadingsRequestSchema,
+} from '../spend.ts';
 
 const AT = '2026-11-07T09:00:00.000Z' as Instant;
 
@@ -34,10 +41,7 @@ const emptyInsights = (query: string): AnalyticsResponse => ({
   results: [],
 });
 
-/**
- * In-memory `UsageApi`: nothing is paused, nothing is known (headroom and quota are `undefined`, never 0), the index is
- * empty, the catalog starts empty and a patch with a stale fingerprint is refused by throwing.
- */
+/** In-memory `UsageApi`: nothing paused, nothing known (`undefined`, never 0), an empty index and catalog; a patch with a stale fingerprint throws. */
 export function fakeUsage(options: { readonly paused?: readonly LoginPause[] } = {}): UsageApi {
   const paused = options.paused ?? [];
   let catalog: AnalyticsPricingView['catalog'] = [];

@@ -4,7 +4,7 @@
  * read, which variable carries the key and what the preset suggests that secret be called.
  */
 import type { ProviderQuotaSource } from '../../../../contract/index.ts';
-import type { ProviderQuotaLogin } from '../../../../daemon/lib/usage/provider-quota/plan.ts';
+import type { ProviderQuotaLogin } from '../../../../daemon/lib/quota/plan.ts';
 
 export interface TestPreset {
   readonly id: string;
@@ -117,6 +117,5 @@ export function login(id: string, input: LoginInput, from: TestPreset | undefine
     ...(codexBaseUrl === undefined ? {} : { codexBaseUrl }),
     builtIn: from?.origin === 'built-in',
     unverified: from?.unverified ?? false,
-    agent: `${id}-agent`,
   };
 }

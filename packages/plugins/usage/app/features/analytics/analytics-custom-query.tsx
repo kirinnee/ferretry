@@ -1,11 +1,4 @@
-/**
- * THE QUERY EDITOR — the text box, its helpers and the inline parse error.
- *
- * The text is the source of truth: the metric picker, aggregation picker, range chips and group-by
- * chips all rewrite it through the protocol grammar (`analytics-query-text.ts`), and typing in it
- * moves the helpers. A text the grammar rejects shows the parser's own sentence under the box and
- * switches the helpers off rather than guessing what was meant.
- */
+/** The query editor: the text is the source of truth and the helpers rewrite it through the protocol grammar; a text the grammar rejects shows its sentence and switches them off. */
 
 import {
   ANALYTICS_RATIO_METRICS,
@@ -17,7 +10,7 @@ import {
   type AnalyticsResponse,
 } from '../../../contract/index.ts';
 
-import { type ReactNode, useId, useMemo } from 'react';
+import { useId, useMemo } from 'react';
 
 import { Button, cn, SelectBox, Spinner } from '@ferretry/app/ui';
 import type { DaemonConnection } from '../../shell.ts';
@@ -153,68 +146,56 @@ export function AnalyticsQueryEditor({ value, onValueChange, onRun, querying, lo
         </div>
       </fieldset>
 
-      <ChipRow label="Range">
-        {ANALYTICS_RANGE_PRESETS.map(preset => (
-          <Chip
-            key={preset}
-            pressed={range === preset}
-            disabled={!parsed}
-            onClick={() => onValueChange(withRange(value, range === preset ? undefined : preset))}
-          >
-            {preset}
-          </Chip>
-        ))}
-      </ChipRow>
-
-      <ChipRow label="Group by">
-        {ANALYTICS_GROUP_HELPERS.map(label => (
-          <Chip
-            key={label}
-            pressed={parsed?.groupBy.includes(label) ?? false}
-            disabled={!parsed}
-            onClick={() => onValueChange(toggleGroupLabel(value, label))}
-          >
-            {label}
-          </Chip>
-        ))}
-      </ChipRow>
+      <Chips
+        label="Range"
+        items={ANALYTICS_RANGE_PRESETS}
+        pressed={preset => range === preset}
+        disabled={!parsed}
+        onToggle={preset => onValueChange(withRange(value, range === preset ? undefined : preset))}
+      />
+      <Chips
+        label="Group by"
+        items={ANALYTICS_GROUP_HELPERS}
+        pressed={label => parsed?.groupBy.includes(label) ?? false}
+        disabled={!parsed}
+        onToggle={label => onValueChange(toggleGroupLabel(value, label))}
+      />
     </div>
   );
 }
 
-function ChipRow({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+function Chips<Item extends string>({
+  label,
+  items,
+  pressed,
+  disabled,
+  onToggle,
+}: {
+  readonly label: string;
+  readonly items: readonly Item[];
+  readonly pressed: (item: Item) => boolean;
+  readonly disabled: boolean;
+  readonly onToggle: (item: Item) => void;
+}) {
   return (
     <fieldset className="m-0 flex min-w-0 flex-wrap items-center gap-xs border-0 p-0">
       <legend className="sr-only">{label}</legend>
       <span aria-hidden="true" className="w-16 shrink-0 text-meta text-muted">
         {label}
       </span>
-      {children}
+      {items.map(item => (
+        <button
+          key={item}
+          type="button"
+          aria-pressed={pressed(item)}
+          disabled={disabled}
+          onClick={() => onToggle(item)}
+          data-variant={pressed(item) ? undefined : 'ghost'}
+          className={cn('kt-btn kt-btn--sm min-h-[44px] min-w-[44px]', pressed(item) ? 'text-accent' : 'text-muted')}
+        >
+          {item}
+        </button>
+      ))}
     </fieldset>
-  );
-}
-
-function Chip({
-  pressed,
-  disabled,
-  onClick,
-  children,
-}: {
-  readonly pressed: boolean;
-  readonly disabled: boolean;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-      data-variant={pressed ? undefined : 'ghost'}
-      className={cn('kt-btn kt-btn--sm min-h-[44px] min-w-[44px]', pressed ? 'text-accent' : 'text-muted')}
-    >
-      {children}
-    </button>
   );
 }

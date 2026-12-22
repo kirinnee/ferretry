@@ -1,52 +1,78 @@
 import { describe, expect, test } from 'bun:test';
 import type { AnalyticsResponse } from '../../../contract/index.ts';
-import { compactNumber, DASH, duration, measure, percent, renderTable, usdMicros } from '../../../cli/lib/format.ts';
 import { renderAnalytics } from '../../../cli/lib/render.ts';
 import { aggregateResponse, group, measure as cell } from '../app/support/analytics-query-fixtures.ts';
 import { rawResponse, rawRow } from '../app/support/analytics-rows.ts';
 
+const DASH = '—';
+
 describe('number formats', () => {
-  test('compactNumber keeps integers below a thousand exact and shortens the rest', () => {
-    expect(compactNumber(7)).toBe('7');
-    expect(compactNumber(7.25)).toBe('7.3');
-    expect(compactNumber(1_500)).toBe('1.5k');
-    expect(compactNumber(-2_500_000)).toBe('-2.5m');
-    expect(compactNumber(3_200_000_000)).toBe('3.2b');
+  test('a table shortens counts, picks the largest time unit, keeps cheap costs visible and shows what is not whole', () => {
+    const response = aggregateResponse('sum by (model)', [
+      group(
+        { model: 'x' },
+        {
+          inputTokens: cell(1_500),
+          outputTokens: cell(7),
+          cachedInputTokens: cell(3_200_000_000),
+          cacheWriteInputTokens: cell(5, 3, 40),
+          tokens: cell(-2_500_000),
+          equivalentApiCostUsdMicros: cell(12_340),
+          turns: cell(null, 0, 4),
+          durationMs: cell(45_000),
+          activeDurationMs: cell(3_725_000),
+          timeToFirstOutputMs: cell(125_000),
+          contextEndPercent: cell(5),
+        },
+      ),
+    ]);
+    const row =
+      renderAnalytics(response)
+        .split('\n')
+        .find(line => line.startsWith('model=x')) ?? '';
+    expect(row.split(/\s{2,}/u).slice(2, 13)).toEqual([
+      '1.5k',
+      '7',
+      '3.2b',
+      '5[3/40]',
+      '-2.5m',
+      '$0.0123',
+      `${DASH}[0/4]`,
+      '45s',
+      '1h02m',
+      '2m05s',
+      '5.00%',
+    ]);
   });
 
-  test('duration picks the largest unit that keeps the number small', () => {
-    expect(duration(250.4)).toBe('250ms');
-    expect(duration(45_000)).toBe('45s');
-    expect(duration(125_000)).toBe('2m05s');
-    expect(duration(3_725_000)).toBe('1h02m');
+  test('rounds a fraction, a short time, a share and a cost to what is worth reading', () => {
+    const cells = (values: Parameters<typeof group>[1]): string[] =>
+      (
+        renderAnalytics(aggregateResponse('sum by (model)', [group({ model: 'x' }, values)]))
+          .split('\n')
+          .find(line => line.startsWith('model=x')) ?? ''
+      ).split(/\s{2,}/u);
+    const first = cells({
+      tokens: cell(7.25),
+      equivalentApiCostUsdMicros: cell(12_340_000),
+      turns: cell(null, 2, 2),
+      durationMs: cell(250.4),
+      contextEndPercent: cell(12.34),
+    });
+    expect([first[6], first[7], first[8], first[9], first[12]]).toEqual(['7.3', '$12.34', DASH, '250ms', '12.3%']);
+    const second = cells({ equivalentApiCostUsdMicros: cell(1_234_000), contextEndPercent: cell(-12.34) });
+    expect([second[7], second[12]]).toEqual(['$1.234', '-12.3%']);
   });
 
-  test('percent has more precision where the number is small', () => {
-    expect(percent(5)).toBe('5.00%');
-    expect(percent(12.34)).toBe('12.3%');
-    expect(percent(-12.34)).toBe('-12.3%');
-  });
-
-  test('usdMicros keeps enough decimals that a cheap run is not rounded to nothing', () => {
-    expect(usdMicros(12_340_000)).toBe('$12.34');
-    expect(usdMicros(1_234_000)).toBe('$1.234');
-    expect(usdMicros(12_340)).toBe('$0.0123');
-  });
-});
-
-describe('measure', () => {
-  test('a complete measure prints bare, a partial one carries [known/total], an unknown one a dash', () => {
-    expect(measure({ value: 5, known: 3, total: 3 }, String)).toBe('5');
-    expect(measure({ value: 5, known: 3, total: 40 }, String)).toBe('5[3/40]');
-    expect(measure({ value: null, known: 0, total: 4 }, String)).toBe(`${DASH}[0/4]`);
-    expect(measure({ value: null, known: 2, total: 2 }, String)).toBe(DASH);
-  });
-});
-
-describe('renderTable', () => {
-  test('pads every column but the last, rules under the header, and tolerates a short row', () => {
-    const text = renderTable(['NAME', 'N'], [['alpha', '1'], ['b']]);
-    expect(text.split('\n')).toEqual(['NAME   N', '─────  ─', 'alpha  1', 'b']);
+  test('a table lines its columns up under a rule and leaves no blanks at a line’s end', () => {
+    const lines = renderAnalytics(
+      aggregateResponse('count by (model)', [group({ model: 'long-name' }), group({ model: 'x' })], {}, 'count'),
+    ).split('\n');
+    const at = lines.findIndex(line => line.startsWith('GROUP'));
+    const column = lines[at]?.indexOf('SESSIONS') ?? -1;
+    expect(lines[at + 1]).toMatch(/^─+ {2}─{8} {2}/u);
+    for (const line of lines.slice(at + 2, at + 4)) expect(line.slice(column - 2, column + 1)).toMatch(/^ {2}\d$/u);
+    expect(lines.filter(line => line !== line.trimEnd())).toEqual([]);
   });
 });
 

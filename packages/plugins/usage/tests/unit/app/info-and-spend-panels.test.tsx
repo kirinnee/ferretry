@@ -404,6 +404,25 @@ describe('usage#1 Spend today tile (daemon.status)', () => {
     }
   });
 
+  it('never shows one machine’s spend as another’s: a switch starts from the dash, and stays there while the other refuses', async () => {
+    const first = fakeClient({
+      'GET /v1/usage/insights': () =>
+        rawResponse([rawRow({ id: 'a', day: '2026-10-16', equivalentApiCostUsdMicros: 12_340_000 })]),
+    });
+    const silent = fakeClient({ 'GET /v1/usage/insights': () => new Promise(() => {}) });
+    const view = await mount(<SpendTodayPanel client={first} now={NOW_DAY} />);
+    try {
+      expect(text(view.container)).toContain('$12.34');
+      for (const other of [silent, refusingClient(503, 'daemon_unreachable', 'offline')]) {
+        await view.render(<SpendTodayPanel client={other} now={NOW_DAY} />);
+        expect(text(view.container)).not.toContain('$12.34');
+        expect(text(view.container)).toContain('not available');
+      }
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('says a zero day and a hundred-dollar day the way the tile always did', () => {
     expect(spendDollars(0)).toBe('$0');
     expect(spendDollars(12.5)).toBe('$12.50');

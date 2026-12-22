@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { callProblems, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
-import { readMachineTimeZone, withLoginBudget, withMachineTimeZone } from '../../../app/lib/usage-file.ts';
+import {
+  readMachineTimeZone,
+  withLoginBudget,
+  withMachineTimeZone,
+} from '../../../app/features/settings/budgets-settings.tsx';
 import { boundFor, HOSTILE_TEXTS } from '../../support/hostile-usage-yaml.ts';
 
 /** A refusal that costs ~100 ms (the 128 KiB string aliased 18 000 times) is a p90 of 11 calls; every other shape a p99 of 101. */

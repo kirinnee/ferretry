@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { USAGE_CONFIG, usageLoosens } from '../../../contract/config.ts';
+import { USAGE_CONFIG, usageLoosens } from '../../../contract/budget.ts';
 
 describe('usageLoosens', () => {
   it('holds a FIRST file that switches the public feed on, because a missing file means a private feed', () => {
     // Arrange / Act
     const sentences = usageLoosens(undefined, { publicFeed: true });
 
-    // Assert
     expect(sentences).toEqual(['the usage feed is served to callers with no credential']);
   });
 

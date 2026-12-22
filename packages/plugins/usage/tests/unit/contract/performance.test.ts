@@ -74,37 +74,28 @@ const fullReport = () => ({
 
 describe('PerformanceReportSchema', () => {
   it('should accept a full valid report', () => {
-    // Arrange
     const input = fullReport();
 
-    // Act
     const actual = PerformanceReportSchema.safeParse(input);
 
-    // Assert
     should(actual.success).be.true();
   });
 
   it('should accept a report without its optional sections', () => {
-    // Arrange
     const { fleet, syscallTrace, ...rest } = fullReport();
     const { syscalls, ...process } = rest.resources;
     const input = { ...rest, resources: { ...process, cpu: { userMs: 1, systemMs: 1, percentOfCore: 0 } } };
 
-    // Act
     const actual = PerformanceReportSchema.safeParse(input);
 
-    // Assert
     should(actual.success).be.true();
   });
 
   it('should refuse a version it does not know', () => {
-    // Arrange
     const input = { ...fullReport(), version: 2 };
 
-    // Act
     const actual = PerformanceReportSchema.safeParse(input);
 
-    // Assert
     should(actual.success).be.false();
   });
 });
@@ -117,38 +108,29 @@ describe('PerformanceProfileRequestSchema', () => {
     [PERFORMANCE_PROFILE_MAX_SECONDS + 1, false],
     [30.5, false],
   ])('should bound the window (%d seconds -> accepted: %s)', (seconds, expected) => {
-    // Arrange
     const input = { seconds };
 
-    // Act
     const actual = PerformanceProfileRequestSchema.safeParse(input).success;
 
-    // Assert
     should(actual).equal(expected);
   });
 });
 
 describe('PerformanceProfileViewSchema', () => {
   it('should accept a running profile and a finished one', () => {
-    // Arrange
     const running = { state: 'running', id: 'p1', startedAt: 'a', endsAt: 'b' };
     const finished = { state: 'finished', id: 'p1', report: fullReport() };
 
-    // Act
     const actual = [running, finished].map(input => PerformanceProfileViewSchema.safeParse(input).success);
 
-    // Assert
     should(actual).deepEqual([true, true]);
   });
 
   it('should refuse an unknown state', () => {
-    // Arrange
     const input = { state: 'paused', id: 'p1' };
 
-    // Act
     const actual = PerformanceProfileViewSchema.safeParse(input);
 
-    // Assert
     should(actual.success).be.false();
   });
 });

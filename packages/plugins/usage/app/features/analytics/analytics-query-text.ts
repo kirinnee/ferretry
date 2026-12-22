@@ -1,9 +1,4 @@
-/**
- * The query text is the source of truth; the metric picker, range chips and group-by chips are
- * editors of it. Each edit parses the text with the protocol grammar, changes one part and re-emits
- * the protocol's canonical spelling — there is no second parser or spelling here.
- */
-
+/** The query text is the source of truth: each edit parses it with the protocol grammar, changes one part and re-emits the canonical spelling. */
 import {
   type AnalyticsAggregation,
   type AnalyticsLabel,

@@ -15,8 +15,7 @@ import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testin
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
-import { MemoryFoldCache } from '../../daemon/lib/context/fold-cache.ts';
-import { FoldReads } from '../../daemon/lib/context/fold-reads.ts';
+import { FoldReads, MemoryFoldCache } from '../../daemon/lib/context/reads.ts';
 import { CATALOG } from '../support/context-fixtures.ts';
 
 // Invented records with the keys observed in local rollouts. No real text, paths or identifiers are fixtures.

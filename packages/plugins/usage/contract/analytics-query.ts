@@ -1,3 +1,4 @@
+/** The bounded PromQL-like insights query: parsed into data, written back in one canonical spelling (grammar: docs/insights-query.md). */
 import {
   ANALYTICS_RATIO_METRICS,
   type AnalyticsAggregation,
@@ -16,43 +17,27 @@ export const DEFAULT_ANALYTICS_QUERY = 'sum by (day)';
 export const DEFAULT_SESSION_ANALYTICS_QUERY = 'sum by (model)';
 export const MAX_ANALYTICS_QUERY_CHARS = 2_048;
 export const MAX_ANALYTICS_GROUP_LABELS = 4;
+/** The wire code the daemon refuses an over-limit query with; the page reads it to explain the fix. */
+export const ANALYTICS_TOO_MANY_GROUPS_CODE = 'too_many_groups';
 
-/** The units a relative range may be written in, smallest first. */
-export const ANALYTICS_RANGE_UNITS = ['s', 'm', 'h', 'd', 'w'] as const;
-export type AnalyticsRangeUnit = (typeof ANALYTICS_RANGE_UNITS)[number];
-export const ANALYTICS_RANGE_UNIT_SECONDS: { readonly [U in AnalyticsRangeUnit]: number } = {
-  s: 1,
-  m: 60,
-  h: 3_600,
-  d: 86_400,
-  w: 604_800,
-};
-
-/**
- * The longest relative range, about ten years. A bound rather than a convenience: past it a window's
- * start leaves the instants an ISO timestamp can spell, and the window could not be reported back.
- */
-export const MAX_ANALYTICS_RANGE_SECONDS = 3_660 * ANALYTICS_RANGE_UNIT_SECONDS.d;
-
-/**
- * The units a canonical relative range is WRITTEN in, largest first. Weeks are accepted on input and
- * never emitted, so `[14d]` stays `[14d]` instead of turning into `[2w]` under a range chip.
- */
-const CANONICAL_RANGE_UNITS: readonly AnalyticsRangeUnit[] = ['d', 'h', 'm', 's'];
+const RANGE_UNIT_SECONDS = { s: 1, m: 60, h: 3_600, d: 86_400, w: 604_800 } as const;
+type RangeUnit = keyof typeof RANGE_UNIT_SECONDS;
+/** About ten years: past it a window's start leaves the instants an ISO timestamp can spell. */
+const MAX_RANGE_SECONDS = 3_660 * RANGE_UNIT_SECONDS.d;
+/** Written largest first. Weeks are accepted and never emitted, so `[14d]` stays `[14d]`. */
+const CANONICAL_RANGE_UNITS: readonly RangeUnit[] = ['d', 'h', 'm', 's'];
 
 const DAY_MS = 86_400_000;
-/** 9999-12-31T23:59:59.999Z — the last instant a four-digit-year ISO timestamp spells. */
+/** 9999-12-31T23:59:59.999Z, the last instant a four-digit-year ISO timestamp spells. */
 const MAX_INSTANT_MS = 253_402_300_799_999;
 
-// DERIVED, never respelled. A second copy of either list proves soundness — no wrong member — and
-// says nothing about completeness, so a label added to the schema would parse everywhere except in
-// the query grammar, and the only symptom would be a query an operator was told does not exist.
-const ANALYTICS_AGGREGATIONS: readonly AnalyticsAggregation[] = AnalyticsAggregationSchema.options;
-const ANALYTICS_LABELS: readonly AnalyticsLabel[] = AnalyticsLabelSchema.options;
-const ANALYTICS_METRICS: readonly AnalyticsMetric[] = AnalyticsMetricSchema.options;
-const aggregations = new Set<string>(ANALYTICS_AGGREGATIONS);
-const labels = new Set<string>(ANALYTICS_LABELS);
-const metrics = new Set<string>(ANALYTICS_METRICS);
+// Derived from the schemas, never respelled: a label added there must parse here too.
+const AGGREGATIONS: readonly AnalyticsAggregation[] = AnalyticsAggregationSchema.options;
+const LABELS: readonly AnalyticsLabel[] = AnalyticsLabelSchema.options;
+const METRICS: readonly AnalyticsMetric[] = AnalyticsMetricSchema.options;
+const aggregations = new Set<string>(AGGREGATIONS);
+const labels = new Set<string>(LABELS);
+const metrics = new Set<string>(METRICS);
 
 export class AnalyticsQueryError extends Error {
   public constructor(message: string) {
@@ -61,13 +46,7 @@ export class AnalyticsQueryError extends Error {
   }
 }
 
-/**
- * A query the parser accepted whose answer would be more groups than a reader can take in.
- *
- * Its own type, not a bare `AnalyticsQueryError`, so the daemon can give it a code of its own and the
- * page can tell the reader what to change ("add a matcher") instead of echoing a parse failure. Still
- * the CALLER's question to rewrite, never the daemon's fault.
- */
+/** Its own type so the daemon gives it a code and the page says "add a matcher"; still the CALLER's question to rewrite. */
 export class AnalyticsGroupLimitError extends AnalyticsQueryError {
   public readonly limit: number;
 
@@ -78,11 +57,11 @@ export class AnalyticsGroupLimitError extends AnalyticsQueryError {
   }
 }
 
-/** The wire code the daemon refuses an over-limit query with; the page reads it to explain the fix. */
-export const ANALYTICS_TOO_MANY_GROUPS_CODE = 'too_many_groups';
+const fail = (message: string): never => {
+  throw new AnalyticsQueryError(message);
+};
 
-/** A query as data: everything `formatAnalyticsQuery` needs to write its one canonical spelling. */
-export interface AnalyticsQueryParts {
+interface QueryParts {
   readonly aggregation?: AnalyticsAggregation;
   readonly metric?: AnalyticsMetric;
   readonly groupBy: readonly AnalyticsLabel[];
@@ -92,77 +71,47 @@ export interface AnalyticsQueryParts {
 
 const MATCHER_HEAD = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*(?:==|=~|=)\s*$/;
 
-function splitMatchers(source: string): string[] {
+/** A quote opens a value only straight after `label op`, so a `,` or `}` inside a quoted value never splits or closes the selector. */
+function scanMatchers(source: string, from: number, closing: boolean): { parts: string[]; end: number } {
   const parts: string[] = [];
-  let start = 0;
+  let start = from;
   let quote: '"' | "'" | undefined;
   let escaped = false;
-  for (let index = 0; index < source.length; index += 1) {
-    const char = source[index]!;
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (char === '\\' && quote !== undefined) {
-      escaped = true;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      if (quote === char) quote = undefined;
-      else if (quote === undefined && MATCHER_HEAD.test(source.slice(start, index))) quote = char;
-      continue;
-    }
-    if (char === ',' && quote === undefined) {
-      parts.push(source.slice(start, index));
-      start = index + 1;
-    }
-  }
-  parts.push(source.slice(start));
-  return parts;
-}
-
-/**
- * The index of the `}` closing the selector that opens at `open`.
- *
- * Quotes are tracked by the same rule `splitMatchers` uses — a quote opens a value only straight after
- * `label op` — so a `}` inside a quoted value never closes the selector, and the range that may follow
- * the selector is never read as part of it.
- */
-function selectorEnd(source: string, open: number): number {
-  let start = open + 1;
-  let quote: '"' | "'" | undefined;
-  let escaped = false;
-  for (let index = open + 1; index < source.length; index += 1) {
+  for (let index = from; index < source.length; index += 1) {
     const char = source[index]!;
     if (escaped) escaped = false;
     else if (char === '\\' && quote !== undefined) escaped = true;
     else if (char === '"' || char === "'") {
       if (quote === char) quote = undefined;
       else if (quote === undefined && MATCHER_HEAD.test(source.slice(start, index))) quote = char;
-    } else if (quote === undefined && char === ',') start = index + 1;
-    else if (quote === undefined && char === '}') return index;
+    } else if (quote === undefined && char === ',') {
+      parts.push(source.slice(start, index));
+      start = index + 1;
+    } else if (quote === undefined && closing && char === '}') {
+      parts.push(source.slice(start, index));
+      return { parts, end: index };
+    }
   }
-  if (quote !== undefined) throw new AnalyticsQueryError('unterminated quoted filter value');
-  throw new AnalyticsQueryError('unterminated filter selector: expected }');
+  if (closing)
+    fail(quote === undefined ? 'unterminated filter selector: expected }' : 'unterminated quoted filter value');
+  parts.push(source.slice(start));
+  return { parts, end: source.length };
 }
 
 function parseValue(source: string): string {
   const value = source.trim();
-  if (value === '') throw new AnalyticsQueryError('filter values may not be empty');
+  if (value === '') fail('filter values may not be empty');
   const first = value[0];
   if (first !== '"' && first !== "'") return value;
-  if (value.length < 2 || value.at(-1) !== first) throw new AnalyticsQueryError('unterminated quoted filter value');
-
-  // Double-quoted values are bounded JSON strings: decode via JSON.parse so CR, BS, FF, NUL,
-  // \uXXXX and astral surrogate pairs round-trip exactly against canonical JSON.stringify.
+  if (value.length < 2 || value.at(-1) !== first) fail('unterminated quoted filter value');
+  // Double-quoted values are JSON strings, so CR, BS, FF, NUL, \uXXXX and surrogate pairs round-trip against JSON.stringify.
   if (first === '"') {
     try {
       return JSON.parse(value) as string;
     } catch {
-      throw new AnalyticsQueryError('malformed double-quoted filter value');
+      return fail('malformed double-quoted filter value');
     }
   }
-
   let result = '';
   for (let index = 1; index < value.length - 1; index += 1) {
     const char = value[index]!;
@@ -172,34 +121,29 @@ function parseValue(source: string): string {
     }
     index += 1;
     const escaped = value[index]!;
-    result += escaped === 'n' ? '\n' : escaped === 't' ? '\t' : escaped;
+    result += SINGLE_QUOTE_ESCAPES[escaped] ?? escaped;
   }
   return result;
 }
 
-function unknownLabel(label: string): AnalyticsQueryError {
-  return new AnalyticsQueryError(
-    `unknown analytics label ${JSON.stringify(label)} (choose ${ANALYTICS_LABELS.join(', ')})`,
-  );
-}
+const SINGLE_QUOTE_ESCAPES: Readonly<Record<string, string>> = { n: '\n', t: '\t' };
 
-function parseMatchers(source: string): AnalyticsMatcher[] {
-  if (source.trim() === '') return [];
-  return splitMatchers(source).flatMap(raw => {
+const unknownLabel = (label: string): never =>
+  fail(`unknown analytics label ${JSON.stringify(label)} (choose ${LABELS.join(', ')})`);
+
+function parseMatchers(parts: readonly string[]): AnalyticsMatcher[] {
+  return parts.flatMap(raw => {
     const part = raw.trim();
     if (part === '') return [];
     const match = part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*(==|=~|=)\s*(.+)$/s);
-    if (match === null) throw new AnalyticsQueryError(`could not parse filter matcher ${JSON.stringify(part)}`);
+    if (match === null) return fail(`could not parse filter matcher ${JSON.stringify(part)}`);
     const label = match[1]!;
-    if (!labels.has(label)) throw unknownLabel(label);
-
+    if (!labels.has(label)) unknownLabel(label);
     const syntaxOp = match[2] as '==' | '=' | '=~';
     const op = syntaxOp === '=~' ? '=~' : '=';
     const value = parseValue(match[3]!);
     const wildcard = syntaxOp !== '==' && (op === '=~' || /[*?]/.test(value));
-    if (label === 'tree' && wildcard) {
-      throw new AnalyticsQueryError('tree filters take one exact session id: use {tree=<session-id>}');
-    }
+    if (label === 'tree' && wildcard) fail('tree filters take one exact session id: use {tree=<session-id>}');
     return [{ label: label as AnalyticsLabel, op, value, wildcard }];
   });
 }
@@ -209,40 +153,29 @@ function parseGroupBy(source: string): AnalyticsLabel[] {
   for (const raw of source.split(',')) {
     const label = raw.trim();
     if (label === '') continue;
-    if (!labels.has(label)) throw unknownLabel(label);
-    if (groupBy.includes(label as AnalyticsLabel)) {
-      throw new AnalyticsQueryError(`duplicate grouping label ${JSON.stringify(label)}`);
-    }
+    if (!labels.has(label)) unknownLabel(label);
+    if (groupBy.includes(label as AnalyticsLabel)) fail(`duplicate grouping label ${JSON.stringify(label)}`);
     groupBy.push(label as AnalyticsLabel);
   }
-  if (groupBy.length === 0) throw new AnalyticsQueryError('by (...) needs at least one label');
-  if (groupBy.length > MAX_ANALYTICS_GROUP_LABELS) {
-    throw new AnalyticsQueryError(`at most ${MAX_ANALYTICS_GROUP_LABELS} grouping labels are allowed`);
-  }
+  if (groupBy.length === 0) fail('by (...) needs at least one label');
+  if (groupBy.length > MAX_ANALYTICS_GROUP_LABELS)
+    fail(`at most ${MAX_ANALYTICS_GROUP_LABELS} grouping labels are allowed`);
   return groupBy;
 }
 
-/**
- * One end of an absolute range, in epoch milliseconds, and whether it was written as a date. A date is a
- * UTC day; `end` makes it inclusive.
- */
+/** One end of an absolute range, in epoch ms, and whether it was written as a date (a UTC day; `end` makes it inclusive). */
 function rangeBound(source: string, end: boolean): { readonly at: number; readonly date: boolean } {
   const text = source.trim();
   const date = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (date !== null) {
-    const [year, month, day] = [Number(date[1]), Number(date[2]), Number(date[3])];
-    const start = Date.UTC(year, month - 1, day);
+    const start = Date.UTC(Number(date[1]), Number(date[2]) - 1, Number(date[3]));
     // Date.UTC rolls 2026-02-30 over into March; a date that does not name itself is not a date.
-    if (new Date(start).toISOString().slice(0, 10) !== text) {
-      throw new AnalyticsQueryError(`range date ${JSON.stringify(text)} is not a calendar date`);
-    }
+    if (new Date(start).toISOString().slice(0, 10) !== text)
+      fail(`range date ${JSON.stringify(text)} is not a calendar date`);
     return { at: end ? start + DAY_MS : start, date: true };
   }
-  if (!InstantSchema.safeParse(text).success) {
-    throw new AnalyticsQueryError(
-      `range bound ${JSON.stringify(text)} must be a date (2026-10-01) or an ISO instant with a timezone`,
-    );
-  }
+  if (!InstantSchema.safeParse(text).success)
+    fail(`range bound ${JSON.stringify(text)} must be a date (2026-10-01) or an ISO instant with a timezone`);
   return { at: Date.parse(text), date: false };
 }
 
@@ -250,29 +183,21 @@ function parseRange(source: string): AnalyticsRange {
   const text = source.trim();
   const relative = text.match(/^(\d{1,9})([A-Za-z]+)$/);
   if (relative !== null) {
-    const unit = relative[2]! as AnalyticsRangeUnit;
-    if (!ANALYTICS_RANGE_UNITS.includes(unit)) {
-      throw new AnalyticsQueryError(
-        `unknown range unit ${JSON.stringify(relative[2])} (choose ${ANALYTICS_RANGE_UNITS.join(', ')})`,
-      );
-    }
-    const seconds = Number(relative[1]) * ANALYTICS_RANGE_UNIT_SECONDS[unit];
-    if (seconds === 0) throw new AnalyticsQueryError('a range must be longer than zero');
-    if (seconds > MAX_ANALYTICS_RANGE_SECONDS) {
-      throw new AnalyticsQueryError(`a range may be at most ${MAX_ANALYTICS_RANGE_SECONDS / 86_400}d`);
-    }
+    const unit = relative[2]! as RangeUnit;
+    if (!Object.hasOwn(RANGE_UNIT_SECONDS, unit))
+      fail(`unknown range unit ${JSON.stringify(relative[2])} (choose ${Object.keys(RANGE_UNIT_SECONDS).join(', ')})`);
+    const seconds = Number(relative[1]) * RANGE_UNIT_SECONDS[unit];
+    if (seconds === 0) fail('a range must be longer than zero');
+    if (seconds > MAX_RANGE_SECONDS) fail(`a range may be at most ${MAX_RANGE_SECONDS / 86_400}d`);
     return { kind: 'relative', seconds };
   }
   const bounds = text.split('..');
-  if (bounds.length !== 2) {
-    throw new AnalyticsQueryError('a range must look like [7d] or [2026-10-01..2026-10-20]');
-  }
+  if (bounds.length !== 2) fail('a range must look like [7d] or [2026-10-01..2026-10-20]');
   const from = rangeBound(bounds[0]!, false);
   const to = rangeBound(bounds[1]!, true);
-  if (from.at < 0 || to.at > MAX_INSTANT_MS) throw new AnalyticsQueryError('range bounds must fall in 1970..9999');
-  // One date bound and one instant bound are ordered on the reader's clock, which only the daemon knows
-  // (`tz`): a range such as [2026-10-15..2026-10-14T20:00:00Z] is empty in UTC and four hours in Singapore.
-  if (from.date === to.date && !(from.at < to.at)) throw new AnalyticsQueryError('a range must end after it starts');
+  if (from.at < 0 || to.at > MAX_INSTANT_MS) fail('range bounds must fall in 1970..9999');
+  // One date bound and one instant bound are ordered on the reader's clock, which only the daemon knows.
+  if (from.date === to.date && !(from.at < to.at)) fail('a range must end after it starts');
   return {
     kind: 'absolute',
     from: new Date(from.at).toISOString(),
@@ -281,72 +206,48 @@ function parseRange(source: string): AnalyticsRange {
   };
 }
 
-function quoteValue(value: string): string {
-  return /^[A-Za-z0-9_./:@+*?-]+$/.test(value) ? value : JSON.stringify(value);
-}
+const quoteValue = (value: string): string => (/^[A-Za-z0-9_./:@+*?-]+$/.test(value) ? value : JSON.stringify(value));
 
-/** A bound written as the form it was read in: a date only where it was one, else the exact instant. */
+/** A bound written as it was read: a date only where it was one, else the exact instant. */
 function formatBound(instant: string, end: boolean, date: boolean): string {
   const at = Date.parse(instant);
   if (!date || at % DAY_MS !== 0) return new Date(at).toISOString();
   return new Date(end ? at - DAY_MS : at).toISOString().slice(0, 10);
 }
 
-/** The canonical range suffix, without the leading space. */
 function formatRange(range: AnalyticsRange): string {
-  if (range.kind === 'absolute') {
+  if (range.kind === 'absolute')
     return `[${formatBound(range.from, false, range.dates?.from === true)}..${formatBound(range.to, true, range.dates?.to === true)}]`;
-  }
-  const unit = CANONICAL_RANGE_UNITS.find(candidate => range.seconds % ANALYTICS_RANGE_UNIT_SECONDS[candidate] === 0);
-  // `s` divides every whole number of seconds, so the find cannot miss; the fallback keeps it total.
-  const chosen = unit ?? 's';
-  return `[${range.seconds / ANALYTICS_RANGE_UNIT_SECONDS[chosen]}${chosen}]`;
+  // `s` divides every whole number of seconds, so the find cannot miss.
+  const unit = CANONICAL_RANGE_UNITS.find(candidate => range.seconds % RANGE_UNIT_SECONDS[candidate] === 0) ?? 's';
+  return `[${range.seconds / RANGE_UNIT_SECONDS[unit]}${unit}]`;
 }
 
-/**
- * The one canonical spelling, written from parts WITHOUT checking them.
- *
- * Private, because unchecked parts can spell something the grammar refuses; the exported
- * `formatAnalyticsQuery` re-parses what this writes, so nothing outside can emit an invalid query.
- */
-function emit(parts: AnalyticsQueryParts): string {
-  const head =
-    parts.aggregation === undefined
-      ? (parts.metric ?? '')
-      : parts.metric === undefined
-        ? parts.aggregation
-        : `${parts.aggregation}(${parts.metric})`;
+/** Written from parts WITHOUT checking them, so private: `formatAnalyticsQuery` re-parses what this writes. */
+function emit(parts: QueryParts): string {
+  let head = parts.metric ?? '';
+  if (parts.aggregation !== undefined)
+    head = parts.metric === undefined ? parts.aggregation : `${parts.aggregation}(${parts.metric})`;
   const grouping = parts.groupBy.length === 0 ? '' : ` by (${parts.groupBy.join(', ')})`;
-  const filters =
-    parts.matchers.length === 0
-      ? ''
-      : ` {${parts.matchers
-          .map(matcher => {
-            const operator = matcher.op === '=' && !matcher.wildcard && /[*?]/.test(matcher.value) ? '==' : matcher.op;
-            return `${matcher.label}${operator}${quoteValue(matcher.value)}`;
-          })
-          .join(', ')}}`;
+  const filters = parts.matchers.map(matcher => {
+    const operator = matcher.op === '=' && !matcher.wildcard && /[*?]/.test(matcher.value) ? '==' : matcher.op;
+    return `${matcher.label}${operator}${quoteValue(matcher.value)}`;
+  });
+  const selector = filters.length === 0 ? '' : ` {${filters.join(', ')}}`;
   const range = parts.range === undefined ? '' : ` ${formatRange(parts.range)}`;
-  const written = `${head}${grouping}${filters}${range}`.trim();
-  // Every session, raw, is `{}`: an empty string is not this query, it is the DEFAULT one.
-  return written === '' ? '{}' : written;
+  // Every session, raw, is `{}`: an empty string is the DEFAULT query.
+  return `${head}${grouping}${selector}${range}`.trim() || '{}';
 }
 
-/**
- * Write a query's one canonical spelling from its parts.
- *
- * For editors — a metric picker, range chips, group-by chips — that change a parsed query and must
- * hand back text. The result is re-parsed, so parts the grammar refuses (a `by` with no aggregation,
- * five grouping labels) raise `AnalyticsQueryError` here instead of producing a link that fails later.
- */
-export function formatAnalyticsQuery(parts: AnalyticsQueryParts): string {
+/** For editors (metric picker, range chips) that change a parsed query: the result is re-parsed, so parts the grammar refuses raise here. */
+export function formatAnalyticsQuery(parts: QueryParts): string {
   return parseAnalyticsQuery(emit(parts)).canonical;
 }
 
 /** Force a query onto one exact session and expose the enforced scope canonically. */
 export function scopeAnalyticsQuery(input: string | undefined, sessionId: string): string {
-  // trim only gates an all-whitespace id; the exact bytes must survive into the mandatory matcher
-  if (sessionId.trim() === '') throw new AnalyticsQueryError('session analytics scope needs an exact session id');
+  // Trim only gates an all-whitespace id; the exact bytes must survive into the mandatory matcher.
+  if (sessionId.trim() === '') fail('session analytics scope needs an exact session id');
   const parsed = parseAnalyticsQuery((input ?? '').trim() || DEFAULT_SESSION_ANALYTICS_QUERY);
   return emit({
     ...parsed,
@@ -363,14 +264,18 @@ class Cursor {
 
   public readonly source: string;
 
-  // A plain field, not a parameter property: vite.config.ts loads protocol through Node's strip-only
-  // TypeScript, which refuses parameter properties.
+  // A plain field, not a parameter property: vite.config.ts loads this through Node's strip-only TypeScript.
   public constructor(source: string) {
     this.source = source;
   }
 
-  public skipSpace(): void {
+  private skipSpace(): void {
     while (this.index < this.source.length && /\s/.test(this.source[this.index]!)) this.index += 1;
+  }
+
+  private wordAt(): string | undefined {
+    this.skipSpace();
+    return this.source.slice(this.index).match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0];
   }
 
   public peek(): string | undefined {
@@ -378,20 +283,16 @@ class Cursor {
     return this.source[this.index];
   }
 
-  /** The identifier at the cursor, consumed, or `undefined` when there is none. */
+  /** The identifier at the cursor, consumed. */
   public word(): string | undefined {
-    this.skipSpace();
-    const match = this.source.slice(this.index).match(/^[A-Za-z_][A-Za-z0-9_]*/);
-    if (match === null) return undefined;
-    this.index += match[0].length;
-    return match[0];
+    const word = this.wordAt();
+    if (word !== undefined) this.index += word.length;
+    return word;
   }
 
-  /** Whether the identifier at the cursor is `word` (case-insensitively), without consuming it. */
+  /** Whether the identifier at the cursor is `word` (any case), not consumed. */
   public at(word: string): boolean {
-    this.skipSpace();
-    const match = this.source.slice(this.index).match(/^[A-Za-z_][A-Za-z0-9_]*/);
-    return match !== null && match[0].toLowerCase() === word;
+    return this.wordAt()?.toLowerCase() === word;
   }
 
   public rest(): string {
@@ -407,9 +308,9 @@ interface Body {
 /** `by (label, …)` at the cursor, consumed. */
 function readGroupBy(cursor: Cursor): AnalyticsLabel[] {
   cursor.word();
-  cursor.skipSpace();
+  cursor.peek();
   const grouping = cursor.source.slice(cursor.index).match(/^\(\s*([^)]*)\s*\)/);
-  if (grouping === null) throw new AnalyticsQueryError('grouping must look like by (model, status)');
+  if (grouping === null) return fail('grouping must look like by (model, status)');
   cursor.index += grouping[0].length;
   return parseGroupBy(grouping[1]!);
 }
@@ -417,15 +318,15 @@ function readGroupBy(cursor: Cursor): AnalyticsLabel[] {
 /** An optional `{…}` selector and an optional `[…]` range at the cursor, into `body`. */
 function readBody(cursor: Cursor, body: Body): void {
   if (cursor.peek() === '{') {
-    if (body.matchers !== undefined) throw new AnalyticsQueryError('filters may be given once');
-    const end = selectorEnd(cursor.source, cursor.index);
-    body.matchers = parseMatchers(cursor.source.slice(cursor.index + 1, end));
+    if (body.matchers !== undefined) fail('filters may be given once');
+    const { parts, end } = scanMatchers(cursor.source, cursor.index + 1, true);
+    body.matchers = parseMatchers(parts);
     cursor.index = end + 1;
   }
   if (cursor.peek() === '[') {
-    if (body.range !== undefined) throw new AnalyticsQueryError('a range may be given once');
+    if (body.range !== undefined) fail('a range may be given once');
     const end = cursor.source.indexOf(']', cursor.index);
-    if (end === -1) throw new AnalyticsQueryError('unterminated range: expected ]');
+    if (end === -1) fail('unterminated range: expected ]');
     body.range = parseRange(cursor.source.slice(cursor.index + 1, end));
     cursor.index = end + 1;
   }
@@ -433,29 +334,16 @@ function readBody(cursor: Cursor, body: Body): void {
 
 function readMetric(cursor: Cursor): AnalyticsMetric {
   const name = cursor.word();
-  if (name === undefined || !metrics.has(name)) {
-    throw new AnalyticsQueryError(
-      `unknown analytics metric ${JSON.stringify(name ?? cursor.rest())} (choose ${ANALYTICS_METRICS.join(', ')})`,
-    );
-  }
+  if (name === undefined || !metrics.has(name))
+    fail(`unknown analytics metric ${JSON.stringify(name ?? cursor.rest())} (choose ${METRICS.join(', ')})`);
   return name as AnalyticsMetric;
 }
 
-/**
- * Parse the bounded PromQL-like analytics query surface into pure data.
- *
- * Grammar (EBNF and every definition: docs/insights-query.md):
- *
- *   query  = [ head ] [ selector ] [ range ]
- *   head   = agg [ "(" metric ")" ] [ by ]       canonical: sum(cost_usd) by (model)
- *          | agg [ by ] "(" metric [ selector ] [ range ] ")" [ by ]     PromQL style
- *          | metric                               raw rows, sorted by the metric
- */
+/** query = [ head ] [ selector ] [ range ]; head = agg [ "(" metric ")" ] [ by ] | agg [ by ] "(" metric [ selector ] [ range ] ")" [ by ] | metric (raw rows, sorted by it) */
 export function parseAnalyticsQuery(input?: string): ParsedAnalyticsQuery {
   const source = (input ?? '').trim() || DEFAULT_ANALYTICS_QUERY;
-  if (source.length > MAX_ANALYTICS_QUERY_CHARS) {
-    throw new AnalyticsQueryError(`analytics query exceeds ${MAX_ANALYTICS_QUERY_CHARS} characters`);
-  }
+  if (source.length > MAX_ANALYTICS_QUERY_CHARS)
+    fail(`analytics query exceeds ${MAX_ANALYTICS_QUERY_CHARS} characters`);
 
   const cursor = new Cursor(source);
   let aggregation: AnalyticsAggregation | undefined;
@@ -471,34 +359,30 @@ export function parseAnalyticsQuery(input?: string): ParsedAnalyticsQuery {
       cursor.index += 1;
       metric = readMetric(cursor);
       readBody(cursor, body);
-      if (cursor.peek() !== ')') throw new AnalyticsQueryError(`expected ) after ${aggregation}(${metric}`);
+      if (cursor.peek() !== ')') fail(`expected ) after ${aggregation}(${metric}`);
       cursor.index += 1;
     }
     if (cursor.at('by')) {
-      if (groupBy.length > 0) throw new AnalyticsQueryError('by (...) may be given once');
+      if (groupBy.length > 0) fail('by (...) may be given once');
       groupBy = readGroupBy(cursor);
     }
-    if (metric !== undefined && ANALYTICS_RATIO_METRICS.has(metric) && aggregation !== 'sum' && aggregation !== 'avg') {
-      throw new AnalyticsQueryError(`${metric} is a ratio of sums: use sum(${metric}) or avg(${metric})`);
-    }
-    if (aggregation === 'count' && metric !== undefined && metric !== 'sessions') {
-      throw new AnalyticsQueryError('count counts sessions: write count or count(sessions)');
-    }
+    if (metric !== undefined && ANALYTICS_RATIO_METRICS.has(metric) && aggregation !== 'sum' && aggregation !== 'avg')
+      fail(`${metric} is a ratio of sums: use sum(${metric}) or avg(${metric})`);
+    if (aggregation === 'count' && metric !== undefined && metric !== 'sessions')
+      fail('count counts sessions: write count or count(sessions)');
   } else if (head !== undefined && head.toLowerCase() === 'by') {
-    throw new AnalyticsQueryError('by (...) requires an aggregation');
+    fail('by (...) requires an aggregation');
   } else if (head !== undefined && metrics.has(head)) {
     metric = head as AnalyticsMetric;
-    if (cursor.at('by')) throw new AnalyticsQueryError('by (...) requires an aggregation');
+    if (cursor.at('by')) fail('by (...) requires an aggregation');
   } else if (head !== undefined) {
-    throw new AnalyticsQueryError(
-      `unknown analytics aggregation or metric ${JSON.stringify(head)} (choose ${ANALYTICS_AGGREGATIONS.join(', ')}, or a metric: ${ANALYTICS_METRICS.join(', ')})`,
+    fail(
+      `unknown analytics aggregation or metric ${JSON.stringify(head)} (choose ${AGGREGATIONS.join(', ')}, or a metric: ${METRICS.join(', ')})`,
     );
   }
 
   readBody(cursor, body);
-  if (cursor.rest() !== '') {
-    throw new AnalyticsQueryError(`unexpected analytics query suffix ${JSON.stringify(cursor.rest())}`);
-  }
+  if (cursor.rest() !== '') fail(`unexpected analytics query suffix ${JSON.stringify(cursor.rest())}`);
 
   const parts: ParsedAnalyticsQuery = {
     source,
@@ -510,13 +394,9 @@ export function parseAnalyticsQuery(input?: string): ParsedAnalyticsQuery {
     ...(body.range === undefined ? {} : { range: body.range }),
   };
   const canonical = emit(parts);
-  // Escaping can lengthen a value six-fold, and a canonical form the parser would refuse is not a
-  // spelling of this query at all: every accepted query's canonical form must parse back.
-  if (canonical.length > MAX_ANALYTICS_QUERY_CHARS) {
-    throw new AnalyticsQueryError(
-      `analytics query exceeds ${MAX_ANALYTICS_QUERY_CHARS} characters once written canonically`,
-    );
-  }
+  // Escaping can lengthen a value six-fold, and every accepted query's canonical form must parse back.
+  if (canonical.length > MAX_ANALYTICS_QUERY_CHARS)
+    fail(`analytics query exceeds ${MAX_ANALYTICS_QUERY_CHARS} characters once written canonically`);
   return { ...parts, canonical };
 }
 

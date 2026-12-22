@@ -275,7 +275,6 @@ describe('merging analytics answers across machines', () => {
   describe('properties', () => {
     it('should agree with one answer over every machine’s sessions, however they are split', () => {
       for (const seed of SEEDS) {
-        // Arrange
         const next = random(seed);
         const all = sessions(next, 1 + Math.floor(next() * 30));
         const machines = 1 + Math.floor(next() * 4);
@@ -285,10 +284,8 @@ describe('merging analytics answers across machines', () => {
         const aggregation = AGGREGATIONS[seed % AGGREGATIONS.length]!;
         const groupBy = GROUP_LABELS.slice(0, seed % 4);
 
-        // Act
         const merged = mergeAnalyticsResponses(parts.map(part => answer(part, groupBy, aggregation)));
 
-        // Assert
         close(merged, answer(all, groupBy, aggregation), `seed ${seed}`);
         should(AnalyticsResponseSchema.safeParse(merged).success).be.true();
       }
@@ -296,7 +293,6 @@ describe('merging analytics answers across machines', () => {
 
     it('should be commutative exactly and associative up to rounding', () => {
       for (const seed of SEEDS) {
-        // Arrange
         const next = random(seed);
         const aggregation = AGGREGATIONS[seed % AGGREGATIONS.length]!;
         const groupBy = GROUP_LABELS.slice(0, 1 + (seed % 3));
@@ -304,13 +300,11 @@ describe('merging analytics answers across machines', () => {
           answer(sessions(next, 1 + Math.floor(next() * 12)), groupBy, aggregation),
         );
 
-        // Act
         const ab = mergeAnalyticsResponses([a!, b!]);
         const ba = mergeAnalyticsResponses([b!, a!]);
         const left = mergeAnalyticsResponses([ab, c!]);
         const right = mergeAnalyticsResponses([a!, mergeAnalyticsResponses([b!, c!])]);
 
-        // Assert
         should(JSON.stringify(ab.results)).equal(JSON.stringify(ba.results), `seed ${seed}`);
         close(left, right, `seed ${seed}`);
       }
@@ -330,7 +324,6 @@ describe('merging analytics answers across machines', () => {
       const left = answer([row(100_000, 1)], [], 'sum');
       const right = answer([row(100_000, 9)], [], 'sum');
 
-      // Act
       const merged = mergeAnalyticsResponses([left, right]);
       const result = merged.kind === 'aggregate' ? merged.results[0]! : undefined;
 
@@ -340,7 +333,6 @@ describe('merging analytics answers across machines', () => {
 
     it('should merge raw rows into one ordered, bounded list', () => {
       for (const seed of SEEDS) {
-        // Arrange
         const next = random(seed);
         const rows = Array.from({ length: 1 + Math.floor(next() * 20) }, (_, index) =>
           raw(`s${Math.floor(index / 3)}`, {
@@ -358,10 +350,8 @@ describe('merging analytics answers across machines', () => {
           .map(part => rawAnswer(part, 1_000, { parsed }));
         const expected = [...rows].sort(order);
 
-        // Act
         const merged = mergeAnalyticsResponses(byMachine.map(part => ({ ...part, limit })));
 
-        // Assert
         should(merged.kind).equal('raw');
         if (merged.kind !== 'raw') continue;
         should(merged.results).deepEqual(expected.slice(0, limit), `seed ${seed}`);
@@ -388,7 +378,6 @@ describe('merging analytics answers across machines', () => {
         results: (older.kind === 'aggregate' ? older.results : []).map(({ activeDurationMs: _, ...row }) => row),
       });
 
-      // Act
       const merged = mergeAnalyticsResponses([fresh, defaulted]);
       const reversed = mergeAnalyticsResponses([defaulted, fresh]);
       const row = merged.kind === 'aggregate' ? merged.results[0]! : undefined;
@@ -427,12 +416,10 @@ describe('merging analytics answers across machines', () => {
       const b = part({ value: 40, known: 3, total: 3 });
       const c = part({ value: null, known: 0, total: 1 }, { transcript_damaged: 1, unknown_pricing_model: 2 });
 
-      // Act
       const merged = mergeAnalyticsResponses([a, b, c]);
       const reversed = mergeAnalyticsResponses([c, b, a]);
       const row = merged.kind === 'aggregate' ? merged.results[0]! : undefined;
 
-      // Assert
       should(row!.equivalentApiCostUsdMicros).deepEqual({ value: null, known: 4, total: 6, knownSum: 140 });
       should(row!.costGaps).deepEqual({ unknown_pricing_model: 3, transcript_damaged: 1 });
       should(reversed.kind === 'aggregate' && reversed.results[0]!.equivalentApiCostUsdMicros).deepEqual(
@@ -441,14 +428,11 @@ describe('merging analytics answers across machines', () => {
     });
 
     it('should leave a complete merged sum without a lower bound', () => {
-      // Arrange
       const zero = Object.fromEntries(MEASURES.map(key => [key, 3])) as Record<AnalyticsMeasureKey, number>;
       const one = answer([{ labels: {}, values: zero, status: 'completed' }], [], 'sum');
 
-      // Act
       const merged = mergeAnalyticsResponses([one, one]);
 
-      // Assert
       const row = merged.kind === 'aggregate' ? merged.results[0]! : undefined;
       should(row!.equivalentApiCostUsdMicros).deepEqual({ value: 6, known: 2, total: 2 });
       should(row!.costGaps).be.undefined();
@@ -460,18 +444,15 @@ describe('merging analytics answers across machines', () => {
       const older = answer([{ labels: {}, values: { ...zero, turns: 10 }, status: 'completed' }], [], 'sum');
       const row = older.kind === 'aggregate' ? older.results[0]! : undefined;
 
-      // Act
       const perTurn = analyticsMetricValue(
         { ...row!, activeDurationMs: { value: null, known: 0, total: 0 } },
         'duration_active_seconds_per_turn',
       );
 
-      // Assert
       should(perTurn).be.null();
     });
 
     it('should combine the index accounts and the resolved windows', () => {
-      // Arrange
       const left = rawAnswer([raw('a')], 10, {
         index: { ...INDEX, schemaVersion: 3, sourceErrors: 1, lastTokenRefreshAt: '2026-10-02T00:00:00.000Z' },
         scope: {
@@ -492,12 +473,10 @@ describe('merging analytics answers across machines', () => {
       });
       const windowless = rawAnswer([raw('c')], 10);
 
-      // Act
       const merged = mergeAnalyticsResponses([left, right]);
       const reversed = mergeAnalyticsResponses([right, left]);
       const withWindowless = mergeAnalyticsResponses([windowless, left, windowless]);
 
-      // Assert
       should(merged.index).deepEqual({
         ...INDEX,
         schemaVersion: 3,
@@ -519,7 +498,6 @@ describe('merging analytics answers across machines', () => {
     });
 
     it('should leave the daemon-wide refresh state absent when any part omits it, never a low sum', () => {
-      // Arrange
       const narrowed: AnalyticsIndexStatus = {
         schemaVersion: INDEX.schemaVersion,
         sessions: 0,
@@ -530,10 +508,8 @@ describe('merging analytics answers across machines', () => {
       const whole = rawAnswer([raw('a')], 10, { index: { ...INDEX, pendingTranscriptSources: 2, sourceErrors: 1 } });
       const lineage = rawAnswer([raw('b')], 10, { index: narrowed });
 
-      // Act
       const merged = mergeAnalyticsResponses([whole, lineage]);
 
-      // Assert
       should(merged.index.pendingTranscriptSources).be.undefined();
       should(merged.index.sourceErrors).be.undefined();
       should(merged.index.refreshing).be.undefined();
@@ -541,7 +517,6 @@ describe('merging analytics answers across machines', () => {
     });
 
     it('should order raw ties by id and then by machine, and unknown metrics last', () => {
-      // Arrange
       const order = compareAnalyticsRawSessions('cost_usd');
       const rows = [
         raw('b', { machine: 'm2' }),
@@ -552,10 +527,8 @@ describe('merging analytics answers across machines', () => {
         raw('y', { equivalentApiCostUsdMicros: 9, createdAt: null }),
       ];
 
-      // Act
       const sorted = [...rows].sort(order).map(row => `${row.id}${row.machine ?? ''}`);
 
-      // Assert
       should(sorted).deepEqual(['y', 'z', 'a', 'a', 'bm1', 'bm2']);
     });
 
@@ -585,7 +558,6 @@ describe('merging analytics answers across machines', () => {
         message: 'grouped differently',
       },
     ])('should refuse $name', ({ responses, message }) => {
-      // Act
       let actual: unknown;
       try {
         mergeAnalyticsResponses(responses());
@@ -593,7 +565,6 @@ describe('merging analytics answers across machines', () => {
         actual = error;
       }
 
-      // Assert
       should(actual).be.instanceof(AnalyticsMergeError);
       should((actual as Error).message).containEql(message);
     });

@@ -1,11 +1,4 @@
-/**
- * "DAYS IN …" — the control that says which clock Insights counts a day on.
- *
- * A `SelectBox` (the app's own list: a phone gets a centred dialog, and 400 zones are searchable). The first option
- * is the device's zone and is the default; the choice is kept on this device and shared by every
- * Insights page (see `insights-time-zone.ts`). The visible text always names the zone in force, so a
- * number is never read against an unstated day.
- */
+/** "Days in …": which clock Insights counts a day on. The first option is this device's zone; the choice is kept on this device. */
 import { SelectBox } from '@ferretry/app/ui';
 import { useId, useMemo } from 'react';
 

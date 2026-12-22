@@ -166,16 +166,13 @@ const analyticsCases: SchemaCase[] = [
 
 describe('analytics schemas', () => {
   it('should round-trip every public analytics schema', () => {
-    // Arrange
     const cases = analyticsCases;
 
-    // Act + Assert
     assertRoundTrips(cases);
     assertCoversEverySchema(analytics, cases);
   });
 
   it('should resolve every aggregation, label, and matcher operator', () => {
-    // Arrange
     const aggregations = ['sum', 'avg', 'min', 'max', 'count'];
     const labels = [
       'id',
@@ -201,10 +198,8 @@ describe('analytics schemas', () => {
       'machine',
     ];
 
-    // Act
     const parsedLabels = analytics.ParsedAnalyticsQuerySchema.parse({ ...parsedQuery, groupBy: labels }).groupBy;
 
-    // Assert
     // Listed here AND checked against the schema, because a list that only proves no wrong member
     // reads exactly the same when a member is missing.
     should([...labels].sort()).deepEqual([...analytics.AnalyticsLabelSchema.options].sort());
@@ -216,30 +211,24 @@ describe('analytics schemas', () => {
   });
 
   it('should resolve both response union members', () => {
-    // Arrange
     const values = [aggregateResponse, rawResponse];
 
-    // Act
     const parsed = values.map(value => analytics.AnalyticsResponseSchema.parse(value));
 
-    // Assert
     should(parsed.map(entry => entry.kind)).deepEqual(['aggregate', 'raw']);
     should(parsed[0]).deepEqual(aggregateResponse);
     should(parsed[1]).deepEqual(rawResponse);
   });
 
   it('should accept an aggregation-free query and an omitted optional column', () => {
-    // Arrange
     const bareQuery = { source: 'tokens', canonical: 'tokens', groupBy: [], matchers: [] };
     const { tree: _tree, ...treelessSession } = rawSession;
     const { lastTokenRefreshAt: _refreshedAt, ...unrefreshedIndex } = indexStatus;
 
-    // Act
     const parsedQueryValue = analytics.ParsedAnalyticsQuerySchema.parse(bareQuery);
     const parsedSession = analytics.AnalyticsRawSessionSchema.parse(treelessSession);
     const parsedIndex = analytics.AnalyticsIndexStatusSchema.parse(unrefreshedIndex);
 
-    // Assert
     should(parsedQueryValue.aggregation).be.undefined();
     should(parsedSession).not.have.property('tree');
     should(parsedIndex).not.have.property('lastTokenRefreshAt');
@@ -251,15 +240,12 @@ describe('analytics schemas', () => {
     // a row, so omitting it is not a claim anyone is entitled to make — a reader would keep a
     // fallback for a case that can no longer occur. Unknown is `null`, and a stated zero is the
     // separate claim that this session did no reasoning.
-    // Arrange
     const { reasoningTokens: _sessionCount, ...sessionWithoutCount } = rawSession;
     const { reasoningTokens: _aggregateMeasure, ...aggregateWithoutMeasure } = aggregateResult;
 
-    // Act
     const parsedSession = analytics.AnalyticsRawSessionSchema.parse(rawSession);
     const parsedAggregate = analytics.AnalyticsAggregateResultSchema.parse(aggregateResult);
 
-    // Assert
     should(parsedSession.reasoningTokens).equal(4_096);
     should(
       analytics.AnalyticsRawSessionSchema.parse({ ...rawSession, reasoningTokens: null }).reasoningTokens,
@@ -271,7 +257,6 @@ describe('analytics schemas', () => {
   });
 
   it('should accept the inclusive bounds of every percentage and known-count constraint', () => {
-    // Arrange
     const boundaryRates = { stall: 0, failure: 100, completion: 0 };
     const exhaustedMeasure = { value: 0, known: 4, total: 4 };
     const boundarySessions = [
@@ -279,7 +264,6 @@ describe('analytics schemas', () => {
       { ...rawSession, contextEndPercent: 100 },
     ];
 
-    // Act + Assert
     should(analytics.AnalyticsRatesSchema.parse(boundaryRates)).deepEqual(boundaryRates);
     should(analytics.AnalyticsMeasureSchema.parse(exhaustedMeasure)).deepEqual(exhaustedMeasure);
     for (const value of boundarySessions)
@@ -287,7 +271,6 @@ describe('analytics schemas', () => {
   });
 
   it('should reject measures and rates outside their arithmetic bounds', () => {
-    // Arrange
     const cases: SchemaCase[] = [
       { name: 'known above total', schema: analytics.AnalyticsMeasureSchema, value: { value: 1, known: 5, total: 4 } },
       {
@@ -316,12 +299,10 @@ describe('analytics schemas', () => {
       },
     ];
 
-    // Act + Assert
     assertRejects(cases);
   });
 
   it('should reject malformed queries, index status, and raw sessions', () => {
-    // Arrange
     const cases: SchemaCase[] = [
       { name: 'unknown label', schema: analytics.AnalyticsMatcherSchema, value: { ...matcher, label: 'kernel' } },
       { name: 'unknown operator', schema: analytics.AnalyticsMatcherSchema, value: { ...matcher, op: '!=' } },
@@ -374,12 +355,10 @@ describe('analytics schemas', () => {
       },
     ];
 
-    // Act + Assert
     assertRejects(cases);
   });
 
   it('should reject responses that contradict their own scope or aggregation', () => {
-    // Arrange
     const cases: SchemaCase[] = [
       {
         name: 'matched above indexed',
@@ -428,14 +407,12 @@ describe('analytics schemas', () => {
       },
     ];
 
-    // Act + Assert
     assertRejects(cases);
   });
 });
 
 describe('analytics metrics', () => {
   it('should answer every metric from its measure in the metric unit', () => {
-    // Arrange
     const result = analytics.AnalyticsAggregateResultSchema.parse({
       ...aggregateResult,
       equivalentApiCostUsdMicros: { value: 2_500_000, known: 1, total: 1 },
@@ -444,12 +421,10 @@ describe('analytics metrics', () => {
       reasoningTokens: { value: null, known: 0, total: 1 },
     });
 
-    // Act
     const values = Object.fromEntries(
       analytics.AnalyticsMetricSchema.options.map(metric => [metric, analytics.analyticsMetricValue(result, metric)]),
     );
 
-    // Assert
     should(values.cost_usd).equal(2.5);
     should(values.duration_wall_seconds).equal(90);
     should(values.duration_active_seconds).equal(30);
@@ -459,15 +434,12 @@ describe('analytics metrics', () => {
   });
 
   it('should answer every metric from one raw session row', () => {
-    // Arrange
     const row = analytics.AnalyticsRawSessionSchema.parse({ ...rawSession, equivalentApiCostUsdMicros: 1_000_000 });
 
-    // Act
     const values = Object.fromEntries(
       analytics.AnalyticsMetricSchema.options.map(metric => [metric, analytics.analyticsRawMetricValue(row, metric)]),
     );
 
-    // Assert
     should(values.sessions).equal(1);
     should(values.cost_usd).equal(1);
     should(values.duration_active_seconds).equal(600);
@@ -475,25 +447,20 @@ describe('analytics metrics', () => {
   });
 
   it('should default the v2 fields an older daemon does not send', () => {
-    // Arrange
     const { activeDurationMs: _measure, ...olderAggregate } = aggregateResult;
     const { activeDurationMs: _active, machine: _machine, ...olderRow } = rawSession;
 
-    // Act
     const aggregate = analytics.AnalyticsAggregateResultSchema.parse(olderAggregate);
     const row = analytics.AnalyticsRawSessionSchema.parse(olderRow);
 
-    // Assert
     should(aggregate.activeDurationMs).deepEqual({ value: null, known: 0, total: 0 });
     should(row.activeDurationMs).be.null();
     should(row.machine).be.null();
   });
 
   it('should refuse an absolute range that does not end after it starts', () => {
-    // Arrange
     const instant = '2026-10-01T00:00:00.000Z';
 
-    // Act
     const empty = analytics.AnalyticsRangeSchema.safeParse({ kind: 'absolute', from: instant, to: instant });
     const ordered = analytics.AnalyticsRangeSchema.safeParse({
       kind: 'absolute',
@@ -509,7 +476,6 @@ describe('analytics metrics', () => {
       dates: { from: true, to: false },
     });
 
-    // Assert
     should(mixed.success).be.true();
     should(empty.success).be.false();
     should(ordered.success).be.true();
@@ -518,14 +484,12 @@ describe('analytics metrics', () => {
 
 describe('the per-turn active time metric', () => {
   it('should divide summed active time by summed turns, and say nothing it cannot divide', () => {
-    // Arrange
     const result = analytics.AnalyticsAggregateResultSchema.parse({
       ...aggregateResult,
       activeDurationMs: { value: 120_000, known: 2, total: 2 },
       turns: { value: 8, known: 2, total: 2 },
     });
 
-    // Act
     const perTurn = analytics.analyticsMetricValue(result, 'duration_active_seconds_per_turn');
     const noTurns = analytics.analyticsMetricValue(
       { ...result, turns: { value: 0, known: 2, total: 2 } },
@@ -536,7 +500,6 @@ describe('the per-turn active time metric', () => {
       'duration_active_seconds_per_turn',
     );
 
-    // Assert
     should(perTurn).equal(15);
     should(noTurns).be.null();
     should(partial).be.null();
@@ -544,14 +507,11 @@ describe('the per-turn active time metric', () => {
   });
 
   it('should answer one session row from its own active time and turns', () => {
-    // Arrange
     const row = analytics.AnalyticsRawSessionSchema.parse({ ...rawSession, activeDurationMs: 90_000, turns: 3 });
 
-    // Act
     const perTurn = analytics.analyticsRawMetricValue(row, 'duration_active_seconds_per_turn');
     const unknown = analytics.analyticsRawMetricValue({ ...row, turns: null }, 'duration_active_seconds_per_turn');
 
-    // Assert
     should(perTurn).equal(30);
     should(unknown).be.null();
   });

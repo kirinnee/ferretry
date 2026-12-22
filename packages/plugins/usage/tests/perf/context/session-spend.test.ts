@@ -1,28 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import { callProblems, gapsOf, holdProblems, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { ok } from '@ferretry/std';
-import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
-import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
-import { SessionSpendReader } from '../../../daemon/lib/context/session-spend.ts';
+import { SessionSpendReader } from '../../../daemon/lib/context/cost.ts';
+import { FoldReads, MemoryFoldCache } from '../../../daemon/lib/context/reads.ts';
 import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
 
 const MiB = 1024 * 1024;
 
 // What a list of sessions waits for when it asks for their spend: nothing. The answer's wording and numbers are
-// tests/unit/context/session-spend.test.ts; this file holds only the time and the event loop, on 60 sessions, one of them 200 MB.
+// tests/unit/context/cost.test.ts; this file holds only the time and the event loop, on 60 sessions, one of them 200 MB.
 
 const sessions = Array.from({ length: 60 }, (_, n) => `s${String(n)}`);
 
 const readerOver = (events: FoldReadsEvents) => {
-  const kept = new Map<string, FerretFold>();
   const nowMs = (): number => T0;
   const yieldToLoop = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 0));
   const reads = new FoldReads({
     events,
-    store: {
-      read: async ferret => kept.get(ferret),
-      write: async (ferret, fold) => void kept.set(ferret, JSON.parse(JSON.stringify(fold)) as FerretFold),
-    },
+    store: new MemoryFoldCache(),
     nowMs,
     yieldToLoop,
     pageBytes: 4 * MiB,

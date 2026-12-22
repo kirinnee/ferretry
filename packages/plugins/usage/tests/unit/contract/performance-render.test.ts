@@ -5,18 +5,15 @@ import {
   describeDaemonService,
   describeSessionWorkerPool,
   renderPerformanceReport,
-} from '../../../contract/performance-render.ts';
+} from '../../../contract/performance.ts';
 import { fullReport, minimalReport, wallStats } from './performance-report-fixtures.ts';
 
 describe('renderPerformanceReport', () => {
   it('should lay out every section of a full report', () => {
-    // Arrange
     const input = fullReport();
 
-    // Act
     const actual = renderPerformanceReport(input);
 
-    // Assert
     should(actual).containEql('Daemon profile — 30 s · 1.2.3 on linux/x64 (bun 1.3) · up 90.0 s');
     should(actual).containEql('Fleet: 36 sessions, 4 running');
     should(actual).containEql('Budgets (an idle daemon)');
@@ -60,13 +57,10 @@ describe('renderPerformanceReport', () => {
   });
 
   it('should list a broken budget before one that held', () => {
-    // Arrange
     const input = fullReport();
 
-    // Act
     const actual = renderPerformanceReport(input);
 
-    // Assert
     const over = actual.indexOf('OVER  stall: 400 ms (limit 200)');
     const ok = actual.indexOf('ok    idle cpu: 0.4 % (limit 1)');
     should(over).be.above(-1);
@@ -74,13 +68,10 @@ describe('renderPerformanceReport', () => {
   });
 
   it('should omit every optional section of a minimal report', () => {
-    // Arrange
     const input = minimalReport();
 
-    // Act
     const actual = renderPerformanceReport(input);
 
-    // Assert
     for (const absent of [
       'Fleet:',
       'Budgets',
@@ -100,22 +91,18 @@ describe('renderPerformanceReport', () => {
   });
 
   it('should show a trace without any programs started', () => {
-    // Arrange
     const input: PerformanceReport = {
       ...minimalReport(),
       syscallTrace: { tool: 'fs_usage', seconds: 5, total: 0, perSecond: 0, top: [], executions: [] },
     };
 
-    // Act
     const actual = renderPerformanceReport(input);
 
-    // Assert
     should(actual).containEql('System calls (fs_usage, 5 s)  0 (0/s)');
     should(actual).not.containEql('programs started:');
   });
 
   it('should cut each table to its top rows', () => {
-    // Arrange
     const input: PerformanceReport = {
       ...minimalReport(),
       activities: Array.from({ length: 20 }, (_, index) => ({
@@ -135,10 +122,8 @@ describe('renderPerformanceReport', () => {
       },
     };
 
-    // Act
     const actual = renderPerformanceReport(input);
 
-    // Assert
     should(actual).containEql('act11 —');
     should(actual).not.containEql('act12 —');
     should(actual).containEql('during4');
@@ -153,16 +138,13 @@ describe('renderPerformanceReport', () => {
     [1_000, '1.0 s'],
     [12_345, '12.3 s'],
   ])('should format %d ms durations as %s', (input, expected) => {
-    // Arrange
     const report = {
       ...minimalReport(),
       resources: { ...minimalReport().resources, cpu: { userMs: input, systemMs: 0, percentOfCore: 0 } },
     };
 
-    // Act
     const actual = renderPerformanceReport(report);
 
-    // Assert
     should(actual).containEql(`user ${expected}`);
   });
 
@@ -171,13 +153,10 @@ describe('renderPerformanceReport', () => {
     [3, '3'],
     [2.71, '2.7'],
   ])('should format the count %d as %s', (input, expected) => {
-    // Arrange
     const report = { ...minimalReport(), childProcesses: { total: input, perMinute: 0, commands: [] } };
 
-    // Act
     const actual = renderPerformanceReport(report);
 
-    // Assert
     should(actual).containEql(`Child processes  ${expected} (0/min)`);
   });
 });
@@ -196,24 +175,20 @@ describe('describeSessionWorkerPool', () => {
     [{ enabled: true, max: 2, threads: 1, sessionsPerThread: [3] }, 'pool of 2 · 1 thread observing 3 sessions'],
     [{ enabled: true, max: 8, threads: 2, sessionsPerThread: [3, 2] }, 'pool of 8 · 2 threads observing 3, 2 sessions'],
   ])('should describe %j', (input, expected) => {
-    // Act + Assert
     should(describeSessionWorkerPool(input)).equal(expected);
   });
 });
 
 describe('the session-worker pool in a report', () => {
   it('should show the pool when the report carries it, and nothing when it does not', () => {
-    // Arrange
     const input: PerformanceReport = {
       ...minimalReport(),
       sessionWorkers: { enabled: true, max: 2, threads: 2, sessionsPerThread: [3, 2] },
     };
 
-    // Act
     const withPool = renderPerformanceReport(input);
     const without = renderPerformanceReport(minimalReport());
 
-    // Assert
     should(withPool).containEql('Session workers  pool of 2 · 2 threads observing 3, 2 sessions');
     should(without).not.containEql('Session workers');
   });
@@ -234,15 +209,12 @@ describe('describeDaemonService', () => {
       'launchd · ProcessType Background, so macOS throttles the daemon — its next update or restart rewrites the job',
     ],
   ])('should describe %j', (input, expected) => {
-    // Act + Assert
     should(describeDaemonService(input)).equal(expected);
   });
 
   it('should show the service line only when the report carries it', () => {
-    // Act
     const withService = renderPerformanceReport({ ...minimalReport(), service: { manager: 'systemd' } });
 
-    // Assert
     should(withService).containEql('Service  systemd');
     should(renderPerformanceReport(minimalReport())).not.containEql('Service  ');
   });

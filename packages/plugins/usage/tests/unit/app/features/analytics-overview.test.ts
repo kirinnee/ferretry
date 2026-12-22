@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { AnalyticsResponse } from '../../../../contract/index.ts';
 
 import {
+  analyticsDayQuery,
   analyticsModelShares,
   analyticsMonthGlobs,
   analyticsOverview,
@@ -25,16 +26,13 @@ import {
   overviewWeeks,
   projectName,
   rankTopSessions,
+  readAnalyticsWindow,
+  readMachineWindow,
   tokenTotal,
   topSessionValue,
   utcDay,
   weekStart,
 } from '../../../../app/features/analytics/analytics-overview.ts';
-import {
-  analyticsDayQuery,
-  readAnalyticsWindow,
-  readMachineWindow,
-} from '../../../../app/features/analytics/analytics-overview-load.ts';
 import {
   sessionCost,
   sessionDescendants,

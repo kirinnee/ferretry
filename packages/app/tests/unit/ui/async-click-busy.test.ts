@@ -84,7 +84,7 @@ const MOVED: readonly string[] = [
   'packages/plugins/shells/app/views/shells-settings.tsx',
   'packages/plugins/terminals/app/components/session-terminal-deck.tsx',
   'packages/plugins/updates/app/views/install-offer.tsx',
-  'packages/plugins/usage/app/features/settings/budget-editor.tsx',
+  'packages/plugins/usage/app/features/settings/budgets-settings.tsx',
   'packages/plugins/usage/app/features/settings/pricing-settings.tsx',
   'packages/plugins/warden/app/features/onboarding/warden-step-page.tsx',
 ];

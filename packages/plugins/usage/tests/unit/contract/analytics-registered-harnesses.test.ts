@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { HARNESS_PLUGIN_IDS, Harnesses } from '@ferretry/core-ferrets/contract';
 import { loadManifests, loadWorkspace } from '../../../../../../scripts/gen/lib/workspace.ts';
-import { normalizeAnalyticsTokens } from '../../../contract/analytics-token-schema.ts';
+import { normalizeAnalyticsTokens } from '../../../contract/analytics.ts';
 
 test('every registered harness key has a deliberate schema-4 accounting expectation', async () => {
   const workspace = loadWorkspace(fileURLToPath(new URL('../../../../../../', import.meta.url)));

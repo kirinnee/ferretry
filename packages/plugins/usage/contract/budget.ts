@@ -1,24 +1,19 @@
-/**
- * Spend budgets, pure (docs/budgets.md). The schemas (`Budget`, `BudgetLimit`, `BUDGET_PERIODS`) are Logins' (a
- * login's `LoginId` and its budget views are its words, §2.4); the period arithmetic, the levels and the pause a level
- * puts on a login are Usage's, and are shared by the daemon (judging) and the app (the budget editor's preview).
- *
- * A day starts at local midnight and a week at Monday 00:00, both in the machine's time zone. The clock, the zone and
- * the spend are the caller's.
- */
+/** Spend budgets (docs/budgets.md): periods, levels, pauses, wire shapes, events and `config/usage.yaml`. A day starts at local midnight and a week at Monday 00:00 in the machine's zone; the clock, zone and spend are the caller's. */
+import { defineConfig, defineEvent, type Loosens } from '@ferretry/kernel/contract';
 import {
   type Budget,
   BUDGET_PERIODS,
   type BudgetLimit,
   BudgetLimitSchema,
   BudgetSchema,
+  LoginBudgetSchema,
 } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
+import { LoginIdSchema, NonEmptyStringSchema } from './common.ts';
 
 export { type Budget, BUDGET_PERIODS, type BudgetLimit, BudgetLimitSchema, BudgetSchema };
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
-/** Whether `zone` is an IANA time zone this runtime knows. */
 export function isTimeZone(zone: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });
@@ -28,7 +23,6 @@ export function isTimeZone(zone: string): boolean {
   }
 }
 
-/** An IANA time zone (`Asia/Singapore`, `America/Los_Angeles`, `UTC`). */
 export const TimeZoneSchema = z
   .string()
   .min(1)
@@ -37,40 +31,30 @@ export const TimeZoneSchema = z
 // ── Periods ──────────────────────────────────────────────────────────────────────────────────────
 
 const DAY_MS = 86_400_000;
-
-interface LocalParts {
-  readonly year: number;
-  readonly month: number;
-  readonly day: number;
-  readonly hour: number;
-  readonly minute: number;
-  readonly second: number;
-  /** 0 = Monday … 6 = Sunday. */
-  readonly weekday: number;
-}
-
 const WEEKDAYS: Readonly<Record<string, number>> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 function formatterFor(zone: string): Intl.DateTimeFormat {
-  const known = formatters.get(zone);
-  if (known !== undefined) return known;
-  const made = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-    weekday: 'short',
-  });
-  formatters.set(zone, made);
+  let made = formatters.get(zone);
+  if (made === undefined) {
+    made = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+      weekday: 'short',
+    });
+    formatters.set(zone, made);
+  }
   return made;
 }
 
-function localParts(ms: number, zone: string): LocalParts {
+/** The wall clock in `zone` at `ms`; `weekday` is 0 = Monday … 6 = Sunday. */
+function localParts(ms: number, zone: string) {
   const parts: Record<string, string> = {};
   for (const part of formatterFor(zone).formatToParts(ms)) parts[part.type] = part.value;
   return {
@@ -84,37 +68,31 @@ function localParts(ms: number, zone: string): LocalParts {
   };
 }
 
-/** How far `zone` is ahead of UTC at instant `ms`, in milliseconds (whole seconds). */
+/** How far `zone` is ahead of UTC at `ms`, in whole seconds' milliseconds. */
 function zoneOffsetMs(ms: number, zone: string): number {
   const local = localParts(ms, zone);
-  const asUtc = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second);
-  return asUtc - Math.floor(ms / 1000) * 1000;
+  return (
+    Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second) -
+    Math.floor(ms / 1000) * 1000
+  );
 }
 
-/**
- * The instant the calendar day `year-month-day` begins in `zone`. Midnight usually exists; where a
- * transition skips it (a zone that moves its clocks at 00:00), the day begins at the first instant
- * that is on that date, which the second correction lands on.
- */
+/** When a transition skips midnight (a zone that moves its clocks at 00:00) the day begins at the first instant on that date. */
 function localMidnightMs(year: number, month: number, day: number, zone: string): number {
   const wall = Date.UTC(year, month - 1, day);
   let guess = wall - zoneOffsetMs(wall, zone);
   guess = wall - zoneOffsetMs(guess, zone);
   const landed = localParts(guess, zone);
-  // A skipped midnight: the guess fell on the previous day's last hour; the day starts an offset later.
-  if (Date.UTC(landed.year, landed.month - 1, landed.day) < wall) {
+  if (Date.UTC(landed.year, landed.month - 1, landed.day) < wall)
     return guess + (DAY_MS - ((landed.hour * 60 + landed.minute) * 60 + landed.second) * 1000);
-  }
   return guess;
 }
 
-/** The calendar date `days` after `year-month-day` (negative goes back). */
 function addDays(year: number, month: number, day: number, days: number): [number, number, number] {
   const moved = new Date(Date.UTC(year, month - 1, day + days));
   return [moved.getUTCFullYear(), moved.getUTCMonth() + 1, moved.getUTCDate()];
 }
 
-/** One period's span: the instant it began and the instant it resets, in milliseconds. */
 export interface BudgetSpan {
   readonly startMs: number;
   readonly endMs: number;
@@ -123,49 +101,40 @@ export interface BudgetSpan {
 /** The daily or weekly period `nowMs` falls in, in `zone`. DST-safe: a day may be 23 or 25 hours long. */
 export function budgetSpan(period: BudgetPeriod, nowMs: number, zone: string): BudgetSpan {
   const local = localParts(nowMs, zone);
-  const back = period === 'daily' ? 0 : local.weekday;
-  const length = period === 'daily' ? 1 : 7;
-  const start = addDays(local.year, local.month, local.day, -back);
-  const end = addDays(...start, length);
+  const start = addDays(local.year, local.month, local.day, period === 'daily' ? 0 : -local.weekday);
+  const end = addDays(...start, period === 'daily' ? 1 : 7);
   return { startMs: localMidnightMs(...start, zone), endMs: localMidnightMs(...end, zone) };
 }
 
-// ── Levels ───────────────────────────────────────────────────────────────────────────────────────
+// ── Levels and pauses ────────────────────────────────────────────────────────────────────────────
 
-/** Where a login stands against one period's limits, from best to worst. */
+/** Best to worst. */
 export const BUDGET_LEVELS = ['ok', 'over_trigger', 'over_hard'] as const;
 export type BudgetLevel = (typeof BUDGET_LEVELS)[number];
 
-/** The level `spentUsd` reaches against `limit`. Reaching a limit exactly counts as over it. */
+/** Reaching a limit exactly counts as over it. */
 export function budgetLevel(limit: BudgetLimit, spentUsd: number): BudgetLevel {
   if (limit.hard !== undefined && spentUsd >= limit.hard) return 'over_hard';
   if (limit.trigger !== undefined && spentUsd >= limit.trigger) return 'over_trigger';
   return 'ok';
 }
 
-/** The worse of two levels. */
 export const worseBudgetLevel = (left: BudgetLevel, right: BudgetLevel): BudgetLevel =>
   BUDGET_LEVELS.indexOf(left) >= BUDGET_LEVELS.indexOf(right) ? left : right;
 
-/**
- * Why a login is held by its budget: the period that holds it, which limit it reached, and when it
- * resets. What the fleet publishes as the login's unavailable reason — so it carries NO running amount:
- * a figure that moved with every request would republish the fleet every minute. The amount spent is
- * on the credential's own view.
- */
-export interface Pause {
-  readonly period: BudgetPeriod;
-  readonly level: Exclude<BudgetLevel, 'ok'>;
-  /** The limit reached: the hard limit when `level` is `over_hard`, the trigger otherwise. */
-  readonly limitUsd: number;
-  readonly resetsAtMs: number;
-  readonly timeZone: string;
-}
+/** Carries NO running amount: a figure that moved with every request would republish the fleet every minute. */
+export const PauseSchema = z.strictObject({
+  period: z.enum(['daily', 'weekly']),
+  level: z.enum(['over_trigger', 'over_hard']),
+  limitUsd: z.number().finite().positive(),
+  resetsAtMs: z.number().finite().nonnegative(),
+  timeZone: NonEmptyStringSchema,
+});
+export type Pause = z.infer<typeof PauseSchema>;
 
-/** `$41.20` — two decimals, as a bill reads. */
 export const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
 
-/** `Sat 00:00 (America/Los_Angeles)` — a reset time in the zone the budget is counted in. */
+/** `Sat 00:00 (America/Los_Angeles)` */
 export function budgetResetWords(resetsAtMs: number, zone: string): string {
   const text = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
@@ -183,7 +152,6 @@ export function pausePhrase(hold: Pause): string {
   return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, hold.timeZone)}`;
 }
 
-/** The hold one period puts on a login, or `undefined` when it is within that period's limits. */
 export function periodPause(
   period: BudgetPeriod,
   limit: BudgetLimit,
@@ -197,13 +165,107 @@ export function periodPause(
   return { period, level, limitUsd, resetsAtMs: span.endMs, timeZone };
 }
 
-/**
- * The hold that speaks for a login: the worse level, and between two of the same level the one that
- * lasts longer — a ferret moved off a login over both budgets must not be told it is back tomorrow.
- */
+/** The worse level speaks for a login; of two equal levels the longer one, so a moved ferret is not told "back tomorrow" wrongly. */
 export function strongerPause(left: Pause | undefined, right: Pause | undefined): Pause | undefined {
   if (left === undefined) return right;
   if (right === undefined) return left;
   if (left.level !== right.level) return worseBudgetLevel(left.level, right.level) === left.level ? left : right;
   return right.resetsAtMs > left.resetsAtMs ? right : left;
 }
+
+// ── State files and wire shapes ──────────────────────────────────────────────────────────────────
+
+/** `state/usage/pauses.json`: kept so a restart starts from them. */
+export const PausesFileSchema = z.strictObject({ pauses: z.record(z.string(), PauseSchema) });
+/** `state/usage/pause-told.json`: which (login, period, period start) the owner was told about; never twice. */
+export const PauseToldFileSchema = z.strictObject({ told: z.array(z.string()) });
+
+export const LoginPauseSchema = z.strictObject({ login: LoginIdSchema, pause: PauseSchema, phrase: z.string() });
+export type LoginPause = z.infer<typeof LoginPauseSchema>;
+
+export const BudgetStandingSchema = z.strictObject({
+  login: LoginIdSchema,
+  budget: LoginBudgetSchema,
+  pause: LoginPauseSchema.optional(),
+});
+export type BudgetStanding = z.infer<typeof BudgetStandingSchema>;
+
+/** `GET /v1/usage/budgets`: empty until the meter has read once. */
+export const BudgetsViewSchema = z.strictObject({ budgets: z.array(BudgetStandingSchema).readonly() });
+export type BudgetsView = z.infer<typeof BudgetsViewSchema>;
+
+/** What a FERRET reads: whether each login is paused, never an amount or level (those derive from every ferret on the login). */
+export const FerretBudgetsViewSchema = z.strictObject({
+  budgets: z.array(z.strictObject({ login: LoginIdSchema, paused: z.boolean() })).readonly(),
+});
+export type FerretBudgetsView = z.infer<typeof FerretBudgetsViewSchema>;
+
+// ── Events: wake-ups published after the write landed; the truth is `UsageApi` ──────────────────
+
+export const LoginPaused = defineEvent(
+  'usage.login-paused',
+  z.strictObject({
+    login: LoginIdSchema,
+    level: z.enum(['over_trigger', 'over_hard']),
+    period: z.enum(['daily', 'weekly']),
+  }),
+);
+export const LoginResumed = defineEvent('usage.login-resumed', z.strictObject({ login: LoginIdSchema }));
+export const InsightsChanged = defineEvent('usage.insights-changed', z.strictObject({}));
+/** A login passed its hard limit; `ref` is stable per login and period start, so the owner's list never holds it twice. */
+export const BudgetReached = defineEvent(
+  'usage.budget-reached',
+  z.strictObject({
+    ref: z.string().min(1),
+    login: LoginIdSchema,
+    period: z.enum(['daily', 'weekly']),
+    ferret: z.string().min(1),
+    title: z.string().min(1),
+    summary: z.string().min(1),
+    body: z.string().min(1),
+  }),
+);
+
+// ── config/usage.yaml ────────────────────────────────────────────────────────────────────────────
+
+export const UsageFileSchema = z.strictObject({
+  budgets: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/u), BudgetSchema).optional(),
+  timeZone: TimeZoneSchema.optional(),
+  publicFeed: z.boolean().optional(),
+});
+export type UsageFile = z.infer<typeof UsageFileSchema>;
+
+const raised = (before: number, after: number, what: string): readonly string[] =>
+  after > before ? [`${what} goes up from ${String(before)} to ${String(after)}`] : [];
+
+/** Loosening: a limit up or removed, ANY time-zone change, the public feed switched on. Adding or lowering a limit tightens. */
+export const usageLoosens: Loosens<UsageFile> = (before, after) => {
+  const sentences: string[] = [];
+  for (const [id, was] of Object.entries(before?.budgets ?? {})) {
+    const now = after?.budgets?.[id];
+    for (const period of BUDGET_PERIODS)
+      for (const level of ['trigger', 'hard'] as const) {
+        const had = was[period]?.[level];
+        if (had === undefined) continue;
+        const what = `login "${id}"'s ${period} ${level === 'hard' ? 'hard limit' : 'trigger'} in dollars`;
+        const has = now?.[period]?.[level];
+        if (has === undefined) sentences.push(`${what} is removed (was ${String(had)})`);
+        else sentences.push(...raised(had, has, what));
+      }
+  }
+  // Any zone change is held: moving from the host's zone to one where the next day has begun would lift a hold unseen.
+  if (after?.timeZone !== before?.timeZone)
+    sentences.push(
+      `budgets now reset in ${after?.timeZone ?? "the host's time zone"} instead of ${before?.timeZone ?? "the host's time zone"}`,
+    );
+  if (before?.publicFeed !== true && after?.publicFeed === true)
+    sentences.push('the usage feed is served to callers with no credential');
+  return sentences;
+};
+
+export const USAGE_CONFIG = defineConfig({
+  file: 'usage.yaml',
+  schema: UsageFileSchema,
+  axis: 'configure',
+  loosens: usageLoosens,
+});

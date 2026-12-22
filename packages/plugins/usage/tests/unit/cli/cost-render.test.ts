@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CostRow, CostWindows, LiveCost } from '../../../contract/index.ts';
-import { costCell, liveCostSummary, renderLiveCost } from '../../../cli/lib/cost-render.ts';
+import { costCell, liveCostSummary, renderLiveCost } from '../../../cli/lib/render.ts';
 
 const win = (micros: number, calls = 1, unpriced = 0) => ({ usdMicros: micros, calls, unpricedCalls: unpriced });
 const windows = (hour: number, day: number, week: number, unpriced = 0): CostWindows => ({
@@ -53,58 +53,6 @@ const COST: LiveCost = {
     why: '1 of 2 sessions are not read yet.',
   },
 };
-
-describe('a partly read session', () => {
-  const partlyRead = (calls: number, micros: number): LiveCost => ({
-    ...COST,
-    leads: [],
-    logins: [],
-    models: [],
-    windows: { '1h': win(micros, calls), '24h': win(micros, calls), '7d': win(micros, calls) },
-    sessions: [
-      {
-        ...COST.sessions[0]!,
-        status: 'partial',
-        note: 'Reading paused: the next transcript record is incomplete or too large.',
-        windows: { '1h': win(micros, calls), '24h': win(micros, calls), '7d': win(micros, calls) },
-        total: win(micros, calls),
-      },
-    ],
-    coverage: {
-      sessions: 1,
-      read: 1,
-      partial: 1,
-      pending: 0,
-      unreadable: 0,
-      omitted: 0,
-      notAsked: 0,
-      why: '1 of 1 sessions is partly read.',
-    },
-  });
-
-  test('prints no figure, never ~$0, when the read paused before its first counted call', () => {
-    const text = renderLiveCost(partlyRead(0, 0)).join('\n');
-    expect(text).not.toContain('~$0');
-    expect(text).toContain('not counted yet');
-    expect(text).toContain('Reading paused');
-    expect(liveCostSummary(partlyRead(0, 0))).toContain('not counted yet');
-  });
-
-  test('marks a priced prefix as a floor and says what the star means', () => {
-    const text = renderLiveCost(partlyRead(3, 500_000)).join('\n');
-    expect(text).toContain('~$0.500*');
-    expect(text).toContain('partly read');
-  });
-});
-
-describe('a cost cell', () => {
-  test('is marked as an estimate, and a floor when some calls had no price', () => {
-    expect(costCell(win(123_400))).toBe('~$0.123');
-    expect(costCell(win(0, 0))).toBe('~$0.0000');
-    expect(costCell(win(500_000, 4, 2))).toBe('~$0.500*');
-  });
-});
-
 describe('the live cost table', () => {
   const text = renderLiveCost(COST).join('\n');
 
@@ -162,10 +110,8 @@ describe('a number that is not there is never printed as zero', () => {
   };
 
   test('says nothing has been read yet, with the reason, instead of three zero-dollar estimates', () => {
-    // Act
     const text = renderLiveCost(cold).join('\n');
 
-    // Assert
     expect(text).toContain('not read yet');
     expect(text).not.toContain('$0');
     expect(text).toContain('Nothing could be stated yet');
@@ -174,21 +120,19 @@ describe('a number that is not there is never printed as zero', () => {
   });
 
   test('says unpriced, and how many calls, when calls ran and none could be priced', () => {
-    // Arrange
     const none = { '1h': win(0, 3, 3), '24h': win(0, 5, 5), '7d': win(0, 9, 9) };
 
-    // Act
     const text = renderLiveCost({ ...COST, windows: none, leads: [row('wren', none)], models: [], logins: [] }).join(
       '\n',
     );
 
-    // Assert
     expect(text).toContain('unpriced (3)');
     expect(text).toContain('unpriced (9)');
     expect(text).toContain('none had a price in the catalog, so there is no figure; it is not $0');
   });
 
   test('keeps a marked floor where only some calls were priced, and for a total with a session missing', () => {
+    expect(costCell(win(0, 4))).toBe('~$0.0000');
     expect(costCell(win(500_000, 4, 1))).toBe('~$0.500*');
     expect(costCell(win(500_000, 4), { ...COST.coverage, pending: 1 })).toBe('~$0.500*');
     expect(costCell(empty['1h'], { ...COST.coverage, pending: 1 })).toBe('~$0.0000*');

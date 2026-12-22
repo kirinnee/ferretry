@@ -1,23 +1,9 @@
 /**
- * A TIME SERIES FROM AN AGGREGATE ANSWER: one bar per day (or week), one stacked series per other group.
- *
- * `sum(tokens) by (day)` is one series. `sum(tokens) by (model, day)` is a stack with one series per
- * model — it can only be a stack when the figures ADD (sum, count of a plain measure), so an avg/min/max, or
- * a ratio metric, split by another label is not drawn as a trend at all (the Query page says why instead).
- *
- * What keeps it honest:
- *
- * - A DAY WITH NO SESSIONS IS A KNOWN ZERO between the first and last day the answer has, so a quiet day
- *   reads as quiet rather than being squeezed out of the axis. Only for sum and count: an average of
- *   nothing is not zero, so avg/min/max series skip a day they have no figure for.
- * - A BAR THAT IS A LOWER BOUND (a group some sessions could not state) keeps the hatched cap, and its
- *   readout says "at least"; a bucket nothing could state is UNKNOWN in the readout, never $0.00.
- * - AT MOST FOUR SERIES: the three biggest, then everything else together as "Other", because the chart has
- *   four theme tones and a legend of twelve models is not readable.
+ * A time series from an aggregate answer: one bar per day (or week), one stacked series per other group. Honest by rule:
+ * a day with no sessions is a known zero (sum and count only; an average of nothing is not zero), a bar some sessions could
+ * not state keeps the hatched lower-bound cap and reads "at least", and at most four series are drawn (three, then "Other").
  */
-
-import type { AnalyticsAggregateResult, AnalyticsMeasure, AnalyticsMetric } from '../../../contract/index.ts';
-
+import type { AnalyticsMeasure, AnalyticsMetric } from '../../../contract/index.ts';
 import type { MetricChartPoint, MetricChartSeries, MetricChartTone } from '@ferretry/app/ui';
 import {
   type AnalyticsAggregateResponse,
@@ -95,56 +81,48 @@ const addMeasures = (measures: readonly AnalyticsMeasure[]): AnalyticsMeasure =>
   return { value: null, known, total, ...(any ? { knownSum: stated } : {}) };
 };
 
+interface Series {
+  readonly key: string;
+  readonly name: string;
+  readonly cells: ReadonlyMap<string, AnalyticsMeasure>;
+}
+
 /** The chart series and bars for a trend answer, in time order; empty when the answer has nothing. */
 export const trendChartModel = (
   response: AnalyticsAggregateResponse,
   metric: AnalyticsMetric,
 ): { readonly series: readonly MetricChartSeries[]; readonly points: readonly MetricChartPoint[] } => {
+  const none = { series: [], points: [] };
   const bucket = trendBucketLabel(response);
-  if (bucket === undefined) return { series: [], points: [] };
-  const additive = isAdditive(response.aggregation, metric);
+  if (bucket === undefined) return none;
   const others = response.parsed.groupBy.filter(label => label !== bucket);
-  // A series is its tuple of label values, kept apart from how it is spelled: a missing label is not the
-  // text "unknown", and a value containing the display delimiter is still one value.
-  const split = (result: AnalyticsAggregateResult): readonly (string | null)[] =>
-    others.map(label => result.labels[label] ?? null);
-
-  // Group the rows: series tuple -> bucket -> the measure the metric reads.
-  const byName = new Map<string, { readonly name: string; readonly cells: Map<string, AnalyticsMeasure> }>();
+  // A series is its tuple of label values, so a missing label is not the text "unknown".
+  const byKey = new Map<string, { name: string; cells: Map<string, AnalyticsMeasure> }>();
   for (const result of response.results) {
     const when = result.labels[bucket];
     if (when === null || when === undefined) continue;
-    const values = split(result);
+    const values = others.map(label => result.labels[label] ?? null);
     const key = JSON.stringify(values);
-    const series = byName.get(key) ?? {
-      name: values.map(value => value ?? MISSING).join(' · '),
-      cells: new Map<string, AnalyticsMeasure>(),
-    };
-    series.cells.set(when, analyticsMetricMeasure(result, metric));
-    byName.set(key, series);
+    const entry = byKey.get(key) ?? { name: values.map(value => value ?? MISSING).join(' · '), cells: new Map() };
+    entry.cells.set(when, analyticsMetricMeasure(result, metric));
+    byKey.set(key, entry);
   }
-  const present = [...new Set([...byName.values()].flatMap(({ cells }) => [...cells.keys()]))].sort();
-  if (present.length === 0) return { series: [], points: [] };
-  const buckets = additive ? filledBuckets(present, bucket === 'week' ? 7 : 1) : present;
+  const present = [...new Set([...byKey.values()].flatMap(({ cells }) => [...cells.keys()]))].sort();
+  if (present.length === 0) return none;
+  const buckets = isAdditive(response.aggregation, metric)
+    ? filledBuckets(present, bucket === 'week' ? 7 : 1)
+    : present;
 
   // The biggest series first; beyond four, the rest are summed into one.
-  const total = (cells: ReadonlyMap<string, AnalyticsMeasure>): number =>
-    [...cells.values()].reduce((sum, cell) => sum + drawn(cell), 0);
-  const ranked = [...byName.entries()].sort(
-    (left, right) =>
-      total(right[1].cells) - total(left[1].cells) ||
-      left[1].name.localeCompare(right[1].name) ||
-      left[0].localeCompare(right[0]),
-  );
+  const size = ({ cells }: Series): number => [...cells.values()].reduce((sum, cell) => sum + drawn(cell), 0);
+  const ranked: Series[] = [...byKey].map(([key, entry]) => ({ key, ...entry }));
+  ranked.sort((a, b) => size(b) - size(a) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
   const kept = ranked.length > TONES.length ? ranked.slice(0, TONES.length - 1) : ranked;
+  const columns: Series[] = kept.map(entry => (others.length === 0 ? { ...entry, key: metric } : entry));
   const rest = ranked.slice(kept.length);
-  const columns: { key: string; name: string; cells: Map<string, AnalyticsMeasure> }[] = kept.map(
-    ([key, { name, cells }]) => ({ key: others.length === 0 ? metric : key, name, cells: new Map(cells) }),
-  );
   if (rest.length > 0) {
     const parts = new Map<string, AnalyticsMeasure[]>();
-    for (const [, { cells }] of rest)
-      for (const [when, cell] of cells) parts.set(when, [...(parts.get(when) ?? []), cell]);
+    for (const { cells } of rest) for (const [when, cell] of cells) parts.set(when, [...(parts.get(when) ?? []), cell]);
     // A tuple key is a JSON array, so "Other" can never be the key of a real series.
     columns.push({
       key: OTHER,
@@ -156,7 +134,7 @@ export const trendChartModel = (
     (column, index): MetricChartSeries => ({
       key: column.key,
       label: column.name || 'All sessions',
-      tone: TONES[index]!,
+      tone: TONES[index] ?? 'accent',
     }),
   );
 
@@ -176,7 +154,7 @@ export const trendChartModel = (
       texts,
       flagged: measures.some(isPartial),
       empty: measures.every(measure => measure.value === 0 && !isPartial(measure)),
-      readout: parts === '' ? `${named} · ${texts[0]}` : `${named} · ${parts}`,
+      readout: `${named} · ${parts === '' ? texts[0] : parts}`,
     };
   });
   return { series, points };

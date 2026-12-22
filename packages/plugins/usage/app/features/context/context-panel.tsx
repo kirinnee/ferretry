@@ -1,27 +1,21 @@
-/**
- * THE CONTEXT VIEW (`ferret.side:context`): where a ferret's, or a whole pack's, tokens went, turn by turn. It opens as an
- * instance tab from "+" or the ferret menu and is never a fixed tab. One scrollable page of sections under hairlines
- * (no boxes): a strip of figures, the context growth chart, where the billed input went, the turns and the tools.
- *
- * A section is drawn only when it has something to say. Where the transcripts hold no figure the page says why in a
- * sentence; it never shows a blank or a zero for a number it does not have.
- */
-import { useEffect, useState } from 'react';
+/** Context (ferret.side): where a ferret's, or its pack's, tokens went, from the daemon's analysis of the transcripts. */
+import { SelectBox } from '@ferretry/app/ui';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
-import { agoText } from './format.ts';
-import { CompareTable } from './compare-table.tsx';
-import { FixedLoadTable } from './fixed-load-table.tsx';
+import {
+  CompareTable,
+  FixedLoadTable,
+  RepeatsTable,
+  SubFerretsTable,
+  ToolsTable,
+  TurnsTable,
+  WhereInputWent,
+} from './context-tables.tsx';
+import { agoText, durationText, percentText, tokensText, usdText } from './format.ts';
 import { GrowthChart } from './growth-chart.tsx';
 import { InsightList } from './insight-list.tsx';
-import { KpiStrip } from './kpi-strip.tsx';
-import { RepeatsTable } from './repeats-table.tsx';
-import { ScopeSwitch } from './scope-switch.tsx';
-import { SubFerretsTable } from './sub-ferrets-table.tsx';
-import { ToolsTable } from './tools-table.tsx';
-import { TurnsTable } from './turns-table.tsx';
 import { useContextAnalysis, useContextPanelVisible } from './use-context.ts';
-import { WhereInputWent } from './where-input-went.tsx';
 
 function Section({
   title,
@@ -30,7 +24,7 @@ function Section({
 }: {
   readonly title: string;
   readonly hint?: string;
-  readonly children: React.ReactNode;
+  readonly children: ReactNode;
 }) {
   return (
     <section className="ctx-sec">
@@ -43,36 +37,116 @@ function Section({
   );
 }
 
-/** What the page says above its figures: the scope's size, what is estimated and when it was computed. */
-function Header({
-  analysis,
-  now,
-  busy,
-  onReload,
-}: {
-  readonly analysis: ContextAnalysis;
-  readonly now: number;
-  readonly busy: boolean;
-  readonly onReload: () => void;
-}) {
-  const { kpis } = analysis;
+function Kpi({ label, value, sub, title }: { label: string; value: string; sub: string; title?: string | undefined }) {
   return (
-    <div className="ctx-vt">
-      <span>
-        {kpis.turns} turns · {kpis.calls} calls · {kpis.ferrets} {kpis.ferrets === 1 ? 'ferret' : 'ferrets'}
-      </span>
-      <span className="ctx-mut ctx-hint">
-        ~ = estimated · the rest measured ·{' '}
-        {busy ? 'reading…' : `computed ${agoText(now - Date.parse(analysis.computedAt))}`}
-      </span>
-      <button type="button" className="ctx-btn" onClick={onReload} disabled={busy}>
-        Recompute
-      </button>
+    <div className="ctx-kpi" {...(title === undefined ? {} : { title })}>
+      <div className="ctx-kpi-l">{label}</div>
+      <div className="ctx-kpi-v">{value}</div>
+      <div className="ctx-kpi-s">{sub}</div>
     </div>
   );
 }
 
-/** The sentences that say what was not read, and why. */
+function KpiStrip({ analysis }: { readonly analysis: ContextAnalysis }) {
+  const { kpis } = analysis;
+  const { cost, peak } = kpis;
+  const peakName =
+    peak === null ? '' : (analysis.members.find(member => member.id === peak.ferret)?.name ?? peak.ferret);
+  const peakSub =
+    peak === null
+      ? 'no request stated one'
+      : peak.window === null
+        ? `${peakName} #${peak.turn} · window not stated`
+        : `${peakName} #${peak.turn} · ${percentText((peak.tokens / peak.window) * 100)} of ${tokensText(peak.window)}`;
+  return (
+    <div className="ctx-kpis" data-context-kpis="">
+      <Kpi
+        label="Cost"
+        value={cost.unpricedCalls === 0 || cost.usdMicros > 0 ? usdText(cost.usdMicros) : '—'}
+        sub={
+          cost.unpricedCalls === 0
+            ? analysis.partial === null
+              ? 'at list prices'
+              : 'at least · at list prices'
+            : `${cost.unpricedCalls} of ${kpis.calls} calls unpriced`
+        }
+        title={cost.why}
+      />
+      <Kpi label="Tokens in" value={tokensText(kpis.tokensIn)} sub={`${tokensText(kpis.tokensInNew)} not cached`} />
+      <Kpi
+        label="Tokens out"
+        value={tokensText(kpis.tokensOut)}
+        sub={kpis.tokensIn > 0 ? `${((kpis.tokensOut / kpis.tokensIn) * 100).toFixed(1)}% of in` : 'no input billed'}
+      />
+      <Kpi
+        label="Cache hit"
+        value={kpis.cacheHitPercent === null ? '—' : percentText(kpis.cacheHitPercent)}
+        sub={kpis.cacheHitPercent === null ? 'no input billed' : 'of billed input'}
+      />
+      <Kpi
+        label="In per turn"
+        value={kpis.inPerTurn === null ? '—' : tokensText(kpis.inPerTurn)}
+        sub={kpis.inPerTurn === null ? 'no turns' : `${kpis.turns} turns`}
+      />
+      <Kpi label="Peak context" value={peak === null ? '—' : tokensText(peak.tokens)} sub={peakSub} />
+      <Kpi
+        label="Wall time"
+        value={kpis.wallMs === null ? '—' : durationText(kpis.wallMs)}
+        sub={`${kpis.calls} calls`}
+      />
+    </div>
+  );
+}
+
+const CHIPS_UP_TO = 5;
+
+/** Pack, this ferret, and each other member: as chips up to five, as one searchable picker beyond. */
+function ScopeSwitch({
+  members,
+  subject,
+  selected,
+  onChoose,
+}: {
+  readonly members: readonly ContextMember[];
+  readonly subject: string;
+  readonly selected: string | undefined;
+  readonly onChoose: (ferret: string | undefined) => void;
+}) {
+  if (members.length < 2) return null;
+  const others = members.filter(member => member.id !== subject);
+  const otherSelected = selected !== undefined && selected !== subject;
+  const chip = (id: string | undefined, label: string, title?: string) => (
+    <button key={id ?? 'pack'} type="button" aria-pressed={selected === id} title={title} onClick={() => onChoose(id)}>
+      {label}
+    </button>
+  );
+  return (
+    <div className="ctx-scope" role="toolbar" aria-label="Scope" data-context-scope="">
+      {chip(undefined, 'Pack')}
+      {chip(subject, 'This ferret')}
+      {others.length <= CHIPS_UP_TO ? (
+        others.map(member => chip(member.id, member.name, member.note ?? member.name))
+      ) : (
+        <div className="ctx-pick" data-context-pick="" data-chosen={otherSelected ? '' : undefined}>
+          <SelectBox
+            label="Another ferret"
+            className="ctx-pick-box"
+            placeholder={`Another ferret (${others.length})`}
+            value={otherSelected ? selected : ''}
+            onChange={next => onChoose(next === '' ? undefined : next)}
+            searchable="always"
+            options={others.map(member => ({
+              value: member.id,
+              label: member.name,
+              hint: `${member.harness} · ${member.turns} turns${member.note === undefined ? '' : ` · ${member.note}`}`,
+            }))}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Notes({ analysis }: { readonly analysis: ContextAnalysis }) {
   const unread = analysis.members.filter(member => member.note !== undefined);
   if (analysis.partial === null && unread.length === 0) return null;
@@ -100,7 +174,6 @@ export function ContextPanel({
   now = () => Date.now(),
 }: {
   readonly client: UsageClient;
-  /** The ferret whose page this is: the root of the pack. */
   readonly subject: string | undefined;
   readonly initialScope?: ContextScope;
   readonly now?: () => number;
@@ -108,16 +181,15 @@ export function ContextPanel({
   const [chosen, setChosen] = useState<string | undefined>(initialScope === 'self' ? subject : undefined);
   const [members, setMembers] = useState<readonly ContextMember[]>([]);
   const ferret = chosen ?? subject ?? '';
-  const scope: ContextScope = chosen === undefined ? 'pack' : 'self';
   const { ref, shown } = useContextPanelVisible(ferret);
-  const { read, reload } = useContextAnalysis(client, ferret, scope, shown);
+  const { read, reload } = useContextAnalysis(client, ferret, chosen === undefined ? 'pack' : 'self', shown);
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
-  // The chips are the PACK's ferrets: kept while one of them is chosen, whose own answer names only itself.
+  // The pack's members stay in the switch while one of them is shown alone.
   useEffect(() => {
     if (read.kind === 'ready' && read.analysis.scope === 'pack') setMembers(read.analysis.members);
   }, [read]);
-
   if (subject === undefined) return <p className="ctx-cap">Open a ferret to see where its tokens went.</p>;
+  const { kpis } = analysis ?? {};
   return (
     <div ref={ref} className="ctx" data-context-panel="">
       <ScopeSwitch members={members} subject={subject} selected={chosen} onChoose={setChosen} />
@@ -128,16 +200,27 @@ export function ContextPanel({
             Try again
           </button>
         </div>
-      ) : analysis === undefined ? (
+      ) : analysis === undefined || kpis === undefined ? (
         <p className="ctx-cap" role="status">
           Reading the transcripts…
         </p>
       ) : (
         <>
-          <Header analysis={analysis} now={now()} busy={read.kind === 'loading'} onReload={() => reload(true)} />
+          <div className="ctx-vt">
+            <span>
+              {kpis.turns} turns · {kpis.calls} calls · {kpis.ferrets} {kpis.ferrets === 1 ? 'ferret' : 'ferrets'}
+            </span>
+            <span className="ctx-mut ctx-hint">
+              ~ = estimated · the rest measured ·{' '}
+              {read.kind === 'loading' ? 'reading…' : `computed ${agoText(now() - Date.parse(analysis.computedAt))}`}
+            </span>
+            <button type="button" className="ctx-btn" onClick={() => reload(true)} disabled={read.kind === 'loading'}>
+              Recompute
+            </button>
+          </div>
           <Notes analysis={analysis} />
           <KpiStrip analysis={analysis} />
-          {analysis.kpis.calls === 0 && analysis.growth.series.every(series => series.points.length === 0) ? (
+          {kpis.calls === 0 && analysis.growth.series.every(series => series.points.length === 0) ? (
             <p className="ctx-cap">
               No model request was found in the transcripts read, so there are no per-turn numbers yet.
             </p>

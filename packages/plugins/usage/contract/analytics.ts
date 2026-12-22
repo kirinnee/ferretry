@@ -1,16 +1,15 @@
+/** Insights: the query's parsed form, the index's answer, how a metric reads off it, and the schema-4 token convention. */
 import { z } from 'zod';
 import { InstantSchema, NonNegativeFiniteSchema, NonNegativeIntegerSchema, PositiveIntegerSchema } from './common.ts';
 
 export const AnalyticsAggregationSchema = z.enum(['sum', 'avg', 'min', 'max', 'count']);
 export type AnalyticsAggregation = z.infer<typeof AnalyticsAggregationSchema>;
 
+/** `pricing_model` is what a transcript was PRICED against (grouping cost by `model` would mis-attribute it); `purpose` is NULL when none was given, never guessed; `runtime`/`project`/`session` rename `agent`/`repo`/`id`; `machine` is stamped at query time. */
 export const AnalyticsLabelSchema = z.enum([
   'id',
   'agent',
   'model',
-  // The model a transcript was PRICED against, which is not always the model a person selected: a
-  // selector spelling and a transcript spelling disagree often enough that grouping cost by `model`
-  // silently attributes it to the wrong row.
   'pricing_model',
   'context_window',
   'harness',
@@ -24,12 +23,7 @@ export const AnalyticsLabelSchema = z.enum([
   'day',
   'week',
   'token_data',
-  // What the ferret was started FOR (`fy new --purpose`: comms, review, planning, implementation, other). A session
-  // started without one is NULL here and is read as Unlabelled — never guessed from its transcript.
   'purpose',
-  // The v2 vocabulary. Each is a NAME for a fact the row already carries, chosen so a query reads the
-  // way the Insights page talks: `runtime` is the session's `agent`, `project` is `repo`, `session`
-  // is `id`. `machine` is new evidence — the daemon that answered — and is stamped at query time.
   'runtime',
   'project',
   'session',
@@ -37,11 +31,7 @@ export const AnalyticsLabelSchema = z.enum([
 ]);
 export type AnalyticsLabel = z.infer<typeof AnalyticsLabelSchema>;
 
-/**
- * The quantity a query is about. Exactly one measure of the aggregate result answers each, through
- * `ANALYTICS_METRIC_MEASURES`; the unit is the metric's own (USD, seconds, a count), never the
- * measure's storage unit. Definitions: docs/insights-query.md.
- */
+/** The unit is the metric's own (USD, seconds, a count), never the measure's storage unit; definitions: docs/insights-query.md. */
 export const AnalyticsMetricSchema = z.enum([
   'tokens',
   'tokens_input',
@@ -50,38 +40,23 @@ export const AnalyticsMetricSchema = z.enum([
   'tokens_cache_write',
   'tokens_reasoning',
   'cost_usd',
-  // The same tokens re-priced at the catalog's CURRENT rates, where `cost_usd` is what the rate in
-  // force when each session ran made them cost.
+  // The same tokens at the catalog's CURRENT rates; `cost_usd` is what the rate in force when each session ran made them cost.
   'cost_now_usd',
   'turns',
   'sessions',
   'duration_active_seconds',
   'duration_wall_seconds',
-  // A RATIO OF SUMS — Σ active time ÷ Σ turns over the group — never an average of per-session
-  // ratios, which would weigh a one-turn session the same as a hundred-turn one.
-  'duration_active_seconds_per_turn',
-]);
-
-/**
- * Metrics that are a ratio of two measures. Only `sum` and `avg` answer them, and both give the same
- * number: avg(a) ÷ avg(b) and sum(a) ÷ sum(b) agree whenever both are known for every session.
- */
-export const ANALYTICS_RATIO_METRICS: ReadonlySet<AnalyticsMetric> = new Set<AnalyticsMetric>([
+  // A RATIO OF SUMS (Σ active time ÷ Σ turns), never an average of per-session ratios, which weighs a one-turn session like a hundred-turn one.
   'duration_active_seconds_per_turn',
 ]);
 export type AnalyticsMetric = z.infer<typeof AnalyticsMetricSchema>;
 
-/**
- * Which sessions a query reads, by creation instant.
- *
- * RELATIVE is a rolling window ending when the daemon answers (`[7d]` = the last 7 × 24 h). ABSOLUTE
- * is half-open, `from` inclusive and `to` exclusive, so two adjacent ranges never count a session
- * twice; the date spelling `[2026-10-01..2026-10-20]` includes the whole of its last day.
- *
- * `dates` says which bounds were WRITTEN as dates. A date and the same UTC midnight written as an
- * instant are one instant on the wire, but a reader's zone moves only the date. Absent (an older
- * producer), both bounds are instants, exactly what they name. It is a date flag only on a UTC midnight.
- */
+/** Only `sum` and `avg` answer a ratio metric, and give the same number. */
+export const ANALYTICS_RATIO_METRICS: ReadonlySet<AnalyticsMetric> = new Set<AnalyticsMetric>([
+  'duration_active_seconds_per_turn',
+]);
+
+/** RELATIVE is a rolling window ending when the daemon answers; ABSOLUTE is half-open (`[2026-10-01..2026-10-20]` includes the whole last day); `dates` marks bounds WRITTEN as dates, which a reader's zone moves. */
 export const AnalyticsRangeSchema = z
   .discriminatedUnion('kind', [
     z.object({ kind: z.literal('relative'), seconds: PositiveIntegerSchema }),
@@ -93,19 +68,15 @@ export const AnalyticsRangeSchema = z
     }),
   ])
   .superRefine((value, context) => {
-    // A range written with one date bound and one instant bound is ordered on the READER'S clock, which this
-    // schema cannot see: the daemon refuses it once the zone is applied, so only the rest are checked here.
-    const mixed = value.kind === 'absolute' && value.dates !== undefined && value.dates.from !== value.dates.to;
-    if (value.kind === 'absolute' && !mixed && !(Date.parse(value.from) < Date.parse(value.to))) {
+    if (value.kind !== 'absolute') return;
+    // One date bound and one instant bound are ordered on the READER'S clock, which the daemon applies; only the rest is checked here.
+    const mixed = value.dates !== undefined && value.dates.from !== value.dates.to;
+    if (!mixed && !(Date.parse(value.from) < Date.parse(value.to)))
       context.addIssue({ code: 'custom', message: 'range must end after it starts', path: ['to'] });
-    }
-    if (value.kind === 'absolute' && value.dates !== undefined) {
-      for (const end of ['from', 'to'] as const) {
-        if (value.dates[end] && Date.parse(value[end]) % 86_400_000 !== 0) {
-          context.addIssue({ code: 'custom', message: 'a date bound must be a UTC midnight', path: ['dates', end] });
-        }
-      }
-    }
+    if (value.dates === undefined) return;
+    for (const end of ['from', 'to'] as const)
+      if (value.dates[end] && Date.parse(value[end]) % 86_400_000 !== 0)
+        context.addIssue({ code: 'custom', message: 'a date bound must be a UTC midnight', path: ['dates', end] });
   });
 export type AnalyticsRange = z.infer<typeof AnalyticsRangeSchema>;
 
@@ -117,34 +88,27 @@ export const AnalyticsMatcherSchema = z.object({
 });
 export type AnalyticsMatcher = z.infer<typeof AnalyticsMatcherSchema>;
 
-export const ParsedAnalyticsQuerySchema = z.object({
-  source: z.string(),
-  canonical: z.string(),
+const queryShape = {
   aggregation: AnalyticsAggregationSchema.optional(),
   metric: AnalyticsMetricSchema.optional(),
   groupBy: z.array(AnalyticsLabelSchema),
   matchers: z.array(AnalyticsMatcherSchema),
   range: AnalyticsRangeSchema.optional(),
-});
+};
+export const ParsedAnalyticsQuerySchema = z.object({ source: z.string(), canonical: z.string(), ...queryShape });
 export type ParsedAnalyticsQuery = z.infer<typeof ParsedAnalyticsQuerySchema>;
 
+/** `known` of `total` sessions stated a figure; `knownSum` is a sum's lower bound ("at least"), present only when `value` is null. */
 export const AnalyticsMeasureSchema = z
   .object({
     value: z.number().finite().nullable(),
     known: NonNegativeIntegerSchema,
     total: NonNegativeIntegerSchema,
-    /**
-     * A `sum`'s lower bound: the total of the sessions that stated a figure, present only when some
-     * did not (`value` is then null, because a partial sum is not the group's total). A reader shows it
-     * as "at least", never as the value. Absent from a daemon older than this field and from complete or
-     * non-sum measures.
-     */
     knownSum: z.number().finite().nonnegative().optional(),
   })
   .superRefine((value, context) => {
-    if (value.known > value.total) {
+    if (value.known > value.total)
       context.addIssue({ code: 'custom', message: 'known may not exceed total', path: ['known'] });
-    }
   });
 export type AnalyticsMeasure = z.infer<typeof AnalyticsMeasureSchema>;
 
@@ -155,6 +119,9 @@ export const AnalyticsRatesSchema = z.object({
 });
 export type AnalyticsRates = z.infer<typeof AnalyticsRatesSchema>;
 
+const Unknown = { value: null, known: 0, total: 0 };
+
+/** `activeDurationMs` and the current-cost measure DEFAULT on read to an unknown measure: an older daemon's silence is no evidence, never a zero. */
 export const AnalyticsAggregateResultSchema = z.object({
   labels: z.record(z.string(), z.string().nullable()),
   sessions: NonNegativeIntegerSchema,
@@ -166,44 +133,22 @@ export const AnalyticsAggregateResultSchema = z.object({
   cacheWriteInputTokens: AnalyticsMeasureSchema,
   cacheWrite5mInputTokens: AnalyticsMeasureSchema,
   cacheWrite1hInputTokens: AnalyticsMeasureSchema,
-  /**
-   * Reasoning tokens, which are billed at their own rate.
-   *
-   * REQUIRED, because this is now a fact the contract OWNS. It was optional while nothing folded the
-   * figure and a responder had to be able to say "I cannot count these at all" — but a build that
-   * counts them and still admits omission leaves every reader writing a fallback for a case that can
-   * no longer happen. Unknown is said with `{ value: null }`, a measure that was attempted and came
-   * back empty, which is what a session whose harness names no reasoning figure produces.
-   */
   reasoningTokens: AnalyticsMeasureSchema,
   equivalentApiCostUsdMicros: AnalyticsMeasureSchema,
-  /**
-   * The same sessions' tokens priced at the catalog's current rates, in USD micros. DEFAULTED on read
-   * for the reason `activeDurationMs` is: an older daemon says nothing about it, which is a measure
-   * with no evidence and never a zero.
-   */
-  equivalentApiCostCurrentUsdMicros: AnalyticsMeasureSchema.default({ value: null, known: 0, total: 0 }),
+  equivalentApiCostCurrentUsdMicros: AnalyticsMeasureSchema.default(Unknown),
   turns: AnalyticsMeasureSchema,
-  /** Wall time: session finish − session start, in milliseconds. */
+  /** Session finish − start, ms. */
   durationMs: AnalyticsMeasureSchema,
-  /**
-   * Active time: Σ over the session's turns of (last record − prompt), in milliseconds, from the
-   * transcript's own timestamps. DEFAULTED on read, not required: a daemon older than this field
-   * answers without it, and a merged fleet view must still parse that machine's answer — as a measure
-   * with no evidence (`known: 0, total: 0`), never as a zero.
-   */
-  activeDurationMs: AnalyticsMeasureSchema.default({ value: null, known: 0, total: 0 }),
+  /** Σ over the turns of (last record − prompt), ms, from the transcript's own timestamps. */
+  activeDurationMs: AnalyticsMeasureSchema.default(Unknown),
   timeToFirstOutputMs: AnalyticsMeasureSchema,
   contextEndPercent: AnalyticsMeasureSchema,
-  /**
-   * Why the sessions without a cost have none: a count per reason (a pricing reason such as
-   * `unknown_pricing_model`, or a transcript refusal such as `transcript_damaged`). Sums to the group's
-   * `equivalentApiCostUsdMicros.total - known`. Absent from an older daemon, and empty-or-absent when
-   * every session is priced.
-   */
+  /** A count per reason the sessions without a cost have none; sums to the cost measure's `total - known`. */
   costGaps: z.record(z.string(), PositiveIntegerSchema).optional(),
 });
 export type AnalyticsAggregateResult = z.infer<typeof AnalyticsAggregateResultSchema>;
+
+const Figure = z.number().finite().nonnegative().nullable();
 
 export const AnalyticsRawSessionSchema = z.object({
   id: z.string().min(1),
@@ -217,46 +162,31 @@ export const AnalyticsRawSessionSchema = z.object({
   cwd: z.string().nullable(),
   parent: z.string().nullable(),
   tree: z.string().nullable().optional(),
-  /** What the ferret was started for; null when none was named (and for every session from before the field). */
   purpose: z.string().nullable().optional(),
   day: z.string().nullable(),
   week: z.string().nullable(),
   createdAt: InstantSchema.nullable(),
   pricingModel: z.string().nullable(),
-  equivalentApiCostUsdMicros: z.number().finite().nonnegative().nullable(),
-  /**
-   * This session's tokens priced at the catalog's current rates, stamped when the query ran and never
-   * stored. Null when the session has no token evidence or the catalog holds no current rate for its
-   * model; absent from a daemon older than this field.
-   */
-  equivalentApiCostCurrentUsdMicros: z.number().finite().nonnegative().nullable().optional(),
-  tokens: z.number().finite().nonnegative().nullable(),
-  inputTokens: z.number().finite().nonnegative().nullable(),
-  outputTokens: z.number().finite().nonnegative().nullable(),
-  cachedInputTokens: z.number().finite().nonnegative().nullable(),
-  cacheWriteInputTokens: z.number().finite().nonnegative().nullable(),
-  cacheWrite5mInputTokens: z.number().finite().nonnegative().nullable(),
-  cacheWrite1hInputTokens: z.number().finite().nonnegative().nullable(),
-  /**
-   * The part of `outputTokens` a harness named as reasoning, or null when it named none.
-   *
-   * A SUBSET, NOT AN ADDITION: it is already counted in `outputTokens` and in `tokens`. (The cache
-   * counts are the opposite: separate from `inputTokens`, added to it in `tokens`.) Null is not zero — a harness that
-   * reports no reasoning figure has said nothing, and a stated zero says the session did none.
-   */
-  reasoningTokens: z.number().finite().nonnegative().nullable(),
-  /**
-   * Why this session has no cost (see `costGaps` on the aggregate); absent when it has one, and from a
-   * daemon older than this field, which reads as "no reason given", never as "priced".
-   */
+  equivalentApiCostUsdMicros: Figure,
+  /** Priced at the catalog's current rates, stamped when the query ran and never stored. */
+  equivalentApiCostCurrentUsdMicros: Figure.optional(),
+  tokens: Figure,
+  inputTokens: Figure,
+  outputTokens: Figure,
+  cachedInputTokens: Figure,
+  cacheWriteInputTokens: Figure,
+  cacheWrite5mInputTokens: Figure,
+  cacheWrite1hInputTokens: Figure,
+  /** A SUBSET of `outputTokens` (already in it and in `tokens`); the cache counts are separate from `inputTokens`. Null is not zero. */
+  reasoningTokens: Figure,
+  /** Why this session has no cost; absent from a daemon that predates it, which reads as "no reason given", never "priced". */
   costGap: z.string().nullable().optional(),
-  turns: z.number().finite().nonnegative().nullable(),
-  durationMs: z.number().finite().nonnegative().nullable(),
-  /** See the aggregate measure. Defaulted on read for the same older-daemon reason. */
-  activeDurationMs: z.number().finite().nonnegative().nullable().default(null),
-  /** The daemon that answered for this row, stamped when the query ran. Defaulted for older daemons. */
+  turns: Figure,
+  durationMs: Figure,
+  activeDurationMs: Figure.default(null),
+  /** The daemon that answered for this row, stamped when the query ran. */
   machine: z.string().nullable().default(null),
-  timeToFirstOutputMs: z.number().finite().nonnegative().nullable(),
+  timeToFirstOutputMs: Figure,
   contextEndPercent: z.number().finite().min(0).max(100).nullable(),
   stalled: z.boolean(),
   failed: z.boolean(),
@@ -270,10 +200,7 @@ export const AnalyticsIndexStatusSchema = z.object({
   tokenSessions: NonNegativeIntegerSchema,
   transcriptSources: NonNegativeIntegerSchema,
   indexedTranscriptSources: NonNegativeIntegerSchema,
-  /**
-   * The next three describe the daemon's own refresh work across EVERY ferret, so they are absent from an answer narrowed to
-   * one lineage (a ferret's), where they could only say something about sessions outside it.
-   */
+  // The next three describe the daemon's refresh work across EVERY ferret, so a lineage-narrowed answer omits them.
   pendingTranscriptSources: NonNegativeIntegerSchema.optional(),
   sourceErrors: NonNegativeIntegerSchema.optional(),
   refreshing: z.boolean().optional(),
@@ -281,25 +208,16 @@ export const AnalyticsIndexStatusSchema = z.object({
 });
 export type AnalyticsIndexStatus = z.infer<typeof AnalyticsIndexStatusSchema>;
 
-const AnalyticsResponseBaseShape = {
+const responseShape = {
   /** Token convention after client normalization; the index still reports the oldest daemon schema. */
   tokenSchemaVersion: PositiveIntegerSchema.optional(),
   query: z.string(),
-  parsed: z.object({
-    aggregation: AnalyticsAggregationSchema.optional(),
-    metric: AnalyticsMetricSchema.optional(),
-    groupBy: z.array(AnalyticsLabelSchema),
-    matchers: z.array(AnalyticsMatcherSchema),
-    range: AnalyticsRangeSchema.optional(),
-  }),
+  parsed: z.object(queryShape),
   scope: z.object({
     allSessions: z.literal(true),
     indexed: NonNegativeIntegerSchema,
     matched: NonNegativeIntegerSchema,
-    /**
-     * The instants a range resolved to when the daemon answered, half-open. Present exactly when the
-     * query carried a range, so a relative `[7d]` can be drawn on an axis without guessing the clock.
-     */
+    /** What a range resolved to when the daemon answered, half-open; present exactly when the query carried a range. */
     window: z.object({ from: InstantSchema, to: InstantSchema }).optional(),
   }),
   index: AnalyticsIndexStatusSchema,
@@ -308,13 +226,13 @@ const AnalyticsResponseBaseShape = {
 export const AnalyticsResponseSchema = z
   .discriminatedUnion('kind', [
     z.object({
-      ...AnalyticsResponseBaseShape,
+      ...responseShape,
       kind: z.literal('aggregate'),
       aggregation: AnalyticsAggregationSchema,
       results: z.array(AnalyticsAggregateResultSchema),
     }),
     z.object({
-      ...AnalyticsResponseBaseShape,
+      ...responseShape,
       kind: z.literal('raw'),
       limit: PositiveIntegerSchema,
       truncated: z.boolean(),
@@ -322,15 +240,12 @@ export const AnalyticsResponseSchema = z
     }),
   ])
   .superRefine((value, context) => {
-    if (value.scope.matched > value.scope.indexed) {
+    if (value.scope.matched > value.scope.indexed)
       context.addIssue({ code: 'custom', message: 'matched may not exceed indexed', path: ['scope', 'matched'] });
-    }
-    if (value.kind === 'aggregate' && value.parsed.aggregation !== value.aggregation) {
+    if (value.kind === 'aggregate' && value.parsed.aggregation !== value.aggregation)
       context.addIssue({ code: 'custom', message: 'parsed aggregation must match aggregation', path: ['parsed'] });
-    }
-    if (value.kind === 'raw' && value.parsed.aggregation !== undefined) {
+    if (value.kind === 'raw' && value.parsed.aggregation !== undefined)
       context.addIssue({ code: 'custom', message: 'raw responses may not carry an aggregation', path: ['parsed'] });
-    }
   });
 export type AnalyticsResponse = z.infer<typeof AnalyticsResponseSchema>;
 
@@ -341,13 +256,7 @@ export type AnalyticsMeasureKey = {
     : never;
 }[keyof AnalyticsAggregateResult];
 
-/**
- * Which result field answers each metric, and the factor that turns its stored unit into the metric's.
- *
- * `sessions` is the group's session count rather than a measure, so it has no measure key. A ratio
- * metric names its denominator in `per`. A MAPPED TYPE over the metric enum: a metric the grammar
- * grows without an answer here is a compile error.
- */
+/** Which result field answers each metric and the factor to the metric's unit (a ratio names its denominator in `per`); a metric without an answer is a compile error. */
 export const ANALYTICS_METRIC_MEASURES: {
   readonly [M in AnalyticsMetric]: {
     readonly measure: AnalyticsMeasureKey | 'sessions';
@@ -370,48 +279,100 @@ export const ANALYTICS_METRIC_MEASURES: {
   duration_active_seconds_per_turn: { measure: 'activeDurationMs', per: 'turns', scale: 1e-3 },
 };
 
-/** `numerator ÷ denominator × scale`, or null when either is unknown or there is nothing to divide by. */
-function ratio(numerator: number | null, denominator: number | null, scale: number): number | null {
-  return numerator === null || denominator === null || denominator === 0 ? null : (numerator / denominator) * scale;
-}
+const ratio = (numerator: number | null, denominator: number | null, scale: number): number | null =>
+  numerator === null || denominator === null || denominator === 0 ? null : (numerator / denominator) * scale;
 
-/** One aggregate row's value for a metric, in the metric's unit, or `null` when it is not known. */
+/** One aggregate row's value for a metric, in the metric's unit, or `null` when not known. */
 export function analyticsMetricValue(result: AnalyticsAggregateResult, metric: AnalyticsMetric): number | null {
   const { measure, per, scale } = ANALYTICS_METRIC_MEASURES[metric];
   if (measure === 'sessions') return result.sessions;
   if (per !== undefined) {
-    // Both sides must speak for the same sessions: a numerator covering fewer sessions than its
-    // denominator (an older machine that sent no active time) would divide part by whole.
+    // A numerator covering fewer sessions than its denominator (an older machine with no active time) would divide part by whole.
     if (result[measure].total !== result[per].total) return null;
     return ratio(result[measure].value, result[per].value, scale);
   }
-  // A measure a machine did not send (one older than the today-price figure) is unknown, never zero.
+  // A measure a machine did not send is unknown, never zero.
   const value = (result[measure] as AnalyticsMeasure | undefined)?.value ?? null;
   return value === null ? null : value * scale;
 }
 
-/** The raw-row field that answers each metric, in its stored unit; `sessions` is one per row. */
-const RAW_METRIC_FIELDS = {
-  tokens: 'tokens',
-  tokens_input: 'inputTokens',
-  tokens_output: 'outputTokens',
-  tokens_cache_read: 'cachedInputTokens',
-  tokens_cache_write: 'cacheWriteInputTokens',
-  tokens_reasoning: 'reasoningTokens',
-  cost_usd: 'equivalentApiCostUsdMicros',
-  cost_now_usd: 'equivalentApiCostCurrentUsdMicros',
-  turns: 'turns',
-  sessions: null,
-  duration_active_seconds: 'activeDurationMs',
-  duration_wall_seconds: 'durationMs',
-  duration_active_seconds_per_turn: 'activeDurationMs',
-} as const satisfies { readonly [M in AnalyticsMetric]: keyof AnalyticsRawSession | null };
-
-/** One session row's value for a metric, in the metric's unit, or `null` when it is not known. */
+/** One session row's value for a metric, in the metric's unit, or `null` when not known. */
 export function analyticsRawMetricValue(row: AnalyticsRawSession, metric: AnalyticsMetric): number | null {
-  const field = RAW_METRIC_FIELDS[metric];
-  if (field === null) return 1;
-  const value = row[field] ?? null;
-  if (ANALYTICS_RATIO_METRICS.has(metric)) return ratio(value, row.turns, ANALYTICS_METRIC_MEASURES[metric].scale);
-  return value === null ? null : value * ANALYTICS_METRIC_MEASURES[metric].scale;
+  const { measure, scale } = ANALYTICS_METRIC_MEASURES[metric];
+  if (measure === 'sessions') return 1;
+  const value = row[measure] ?? null;
+  if (ANALYTICS_RATIO_METRICS.has(metric)) return ratio(value, row.turns, scale);
+  return value === null ? null : value * scale;
+}
+
+// ── Schema-4 token convention ────────────────────────────────────────────────────────────────────
+
+type TokenFields = Pick<
+  AnalyticsRawSession,
+  'harness' | 'tokens' | 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'cacheWriteInputTokens'
+>;
+
+/** Immutable schema-4 evidence, not the harnesses the running daemon supports. */
+const SCHEMA_4_INPUT_CONVENTIONS = new Map<string, 'gross' | 'uncached'>([
+  ['codex', 'gross'],
+  ['copilot', 'gross'],
+  ['claude-code', 'uncached'],
+  ['opencode', 'uncached'],
+]);
+
+export const ANALYTICS_INCOMPLETE_RANKING =
+  'Ranking incomplete: older daemons used different token counts. Update those daemons before comparing the leading sessions.';
+
+/** Converting returned values cannot recover candidates an older daemon sorted or discarded under its old convention. */
+export function analyticsRankingIncomplete(response: AnalyticsResponse): boolean {
+  if (response.kind !== 'raw' || response.index.schemaVersion >= 5) return false;
+  const metric = response.parsed.metric;
+  return metric === 'tokens' || metric === 'tokens_input' || metric === 'cost_now_usd';
+}
+
+/** Schema 4 stored vendor input unchanged: Codex/Copilot gross (cache included), Claude/OpenCode uncached. */
+export function normalizeAnalyticsTokens(
+  row: TokenFields,
+  schemaVersion: number,
+): Pick<TokenFields, 'inputTokens' | 'tokens'> {
+  const { inputTokens, tokens, outputTokens, cachedInputTokens, cacheWriteInputTokens } = row;
+  if (schemaVersion >= 5 || (cachedInputTokens ?? 0) + (cacheWriteInputTokens ?? 0) === 0)
+    return { inputTokens, tokens };
+  const unknown = { inputTokens: null, tokens: null };
+  const convention = schemaVersion === 4 ? SCHEMA_4_INPUT_CONVENTIONS.get(row.harness ?? '') : undefined;
+  if (convention === undefined) return unknown;
+  const cache =
+    cachedInputTokens === null || cacheWriteInputTokens === null ? null : cachedInputTokens + cacheWriteInputTokens;
+  if (convention === 'gross') {
+    return {
+      inputTokens: inputTokens === null || cache === null ? null : Math.max(0, inputTokens - cache),
+      // A gross total already includes the cache, even when a separate count is missing.
+      tokens: tokens ?? (inputTokens === null || outputTokens === null ? null : inputTokens + outputTokens),
+    };
+  }
+  if (cache === null) return { inputTokens, tokens: null };
+  if (tokens !== null) return { inputTokens, tokens: tokens + cache };
+  return {
+    inputTokens,
+    tokens: inputTokens === null || outputTokens === null ? null : inputTokens + cache + outputTokens,
+  };
+}
+
+/** Normalize BEFORE an envelope loses its daemon version or joins another answer: legacy aggregates cannot convert input and total, so those become unknown; the version marker keeps repeated fleet merges idempotent. */
+export function normalizeAnalyticsResponse<Response extends AnalyticsResponse>(response: Response): Response {
+  const version = response.tokenSchemaVersion ?? response.index.schemaVersion;
+  if (version >= 5) return response;
+  const results =
+    response.kind === 'raw'
+      ? response.results.map(row => ({
+          ...row,
+          ...normalizeAnalyticsTokens(row, version),
+          equivalentApiCostCurrentUsdMicros: null,
+        }))
+      : response.results.map(row => {
+          if (response.aggregation === 'count') return row;
+          const unknown = { value: null, known: 0, total: row.sessions };
+          return { ...row, inputTokens: unknown, tokens: unknown, equivalentApiCostCurrentUsdMicros: unknown };
+        });
+  return { ...response, tokenSchemaVersion: 5, results } as Response;
 }

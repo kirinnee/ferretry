@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import * as pricingApi from '../../../contract/analytics-pricing-api.ts';
+import * as pricingApi from '../../../contract/pricing.ts';
 import {
   ANALYTICS_PRICING_RATE_APPLICABILITY,
   AnalyticsPricingFingerprintSchema,
@@ -18,7 +18,13 @@ import {
   ModelCatalogAnalyticsPricingRateSchema,
 } from '../../../contract/index.ts';
 import { INSTANT } from './fixtures.ts';
-import { assertCoversEverySchema, assertRejects, assertRoundTrips, type SchemaCase } from './schema-cases.ts';
+import {
+  assertCoversEverySchema,
+  assertRejects,
+  assertRoundTrips,
+  pricingHalf,
+  type SchemaCase,
+} from './schema-cases.ts';
 
 const FEED_URL = 'https://prices.example.test/openai.json';
 const BASE = 'catalog-fingerprint-before';
@@ -134,28 +140,23 @@ const cases: readonly SchemaCase[] = [
 
 describe('analytics pricing API contract', () => {
   it('should round-trip every pricing DTO and cover all of them', () => {
-    // Act + Assert
     assertRoundTrips(cases);
-    assertCoversEverySchema(pricingApi, cases);
+    assertCoversEverySchema(pricingHalf(pricingApi, true), cases);
   });
 
   it('should require the catalog prices, and refuse a typed row posing as one', () => {
-    // Act
     const read = AnalyticsPricingViewSchema.safeParse((({ modelCatalogRates: _rates, ...rest }) => rest)(view));
     const posing = AnalyticsPricingViewSchema.safeParse({ ...view, modelCatalogRates: [rate] });
     const submitted = ManualAnalyticsPricingRateSchema.safeParse(catalogRate);
 
-    // Assert
     should(read.success).be.false();
     should(posing.success).be.false();
     should(submitted.success).be.false();
   });
 
   it('should make a manual edit say what it meant rather than replacing the table', () => {
-    // Act
     const actual = AnalyticsPricingPatchSchema.parse(patch);
 
-    // Assert
     should(actual.operations[0]?.op).equal('upsert');
     should(actual.operations[1]).deepEqual({ op: 'remove', pricingKey: 'operator:model-z:2026-01' });
   });
@@ -164,7 +165,6 @@ describe('analytics pricing API contract', () => {
     // A patch is the typed path. Accepting `provider_sync` here would let a caller claim its numbers
     // came from a feed — and name an arbitrary allowed https `sourceUrl` while doing it — which is
     // the one claim only the daemon that performed the fetch is in a position to make.
-    // Act
     const submitted = ManualAnalyticsPricingRateSchema.safeParse(syncedRate);
     const patched = AnalyticsPricingPatchSchema.safeParse({
       expectedCatalogFingerprint: BASE,
@@ -183,7 +183,6 @@ describe('analytics pricing API contract', () => {
   it('should refuse a patch that edits one price twice or edits nothing', () => {
     // Two operations for one key have no defined order, so the surviving value would depend on the
     // array rather than on what the person asked for.
-    // Act + Assert
     assertRejects([
       {
         name: 'same key twice',
@@ -206,7 +205,6 @@ describe('analytics pricing API contract', () => {
   });
 
   it('should refuse a preview request that supplies an address instead of naming a configured feed', () => {
-    // Act + Assert
     assertRejects([
       {
         name: 'submitted url',
@@ -222,7 +220,6 @@ describe('analytics pricing API contract', () => {
   });
 
   it('should refuse every change whose named key disagrees with an embedded rate', () => {
-    // Act
     const updatedAfter = AnalyticsPricingSyncChangeSchema.safeParse({
       kind: 'updated',
       pricingKey: rate.pricingKey,
@@ -246,12 +243,10 @@ describe('analytics pricing API contract', () => {
       before: { ...rate, pricingKey: 'operator:model-other:2026-07' },
     });
 
-    // Assert
     for (const actual of [updatedAfter, updatedBefore, added, unchanged]) should(actual.success).be.false();
   });
 
   it('should apply only the rows a person reviewed, out of the preview they were shown', () => {
-    // Act
     const actual = AnalyticsPricingSyncApplySchema.parse(apply);
     const noSelection = AnalyticsPricingSyncApplySchema.safeParse({ ...apply, selectedPricingKeys: [] });
     const repeated = AnalyticsPricingSyncApplySchema.safeParse({
@@ -264,7 +259,6 @@ describe('analytics pricing API contract', () => {
       selectedPricingKeys: [rate.pricingKey],
     });
 
-    // Assert
     should(actual.selectedPricingKeys).deepEqual([rate.pricingKey]);
     // An empty list is a payload that lost its selection, not an instruction to apply everything.
     should(noSelection.success).be.false();

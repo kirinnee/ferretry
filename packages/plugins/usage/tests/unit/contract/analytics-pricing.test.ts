@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import * as pricing from '../../../contract/analytics-pricing.ts';
+import * as pricing from '../../../contract/pricing.ts';
 import {
   ANALYTICS_PRICING_RATE_APPLICABILITY,
   ANALYTICS_PRICING_RATE_SLOTS,
@@ -27,7 +27,13 @@ import {
   ConfiguredAnalyticsPricingSourcesSchema,
 } from '../../../contract/index.ts';
 import { INSTANT } from './fixtures.ts';
-import { assertCoversEverySchema, assertRejects, assertRoundTrips, type SchemaCase } from './schema-cases.ts';
+import {
+  assertCoversEverySchema,
+  assertRejects,
+  assertRoundTrips,
+  pricingHalf,
+  type SchemaCase,
+} from './schema-cases.ts';
 
 const LATER = '2026-08-30T12:00:00Z';
 const FEED_URL = 'https://prices.example.test/openai.json';
@@ -133,19 +139,15 @@ const cases: readonly SchemaCase[] = [
 
 describe('analytics pricing contract', () => {
   it('should round-trip every pricing schema and cover all of them', () => {
-    // Act + Assert
     assertRoundTrips(cases);
-    assertCoversEverySchema(pricing, cases);
+    assertCoversEverySchema(pricingHalf(pricing, false), cases);
   });
 
   it('should denominate every slot exactly once, and never bill an image or a tool call in tokens', () => {
-    // Arrange
     const expected = Object.keys(rates).sort();
 
-    // Act
     const actual = [...ANALYTICS_PRICING_RATE_SLOTS].sort();
 
-    // Assert
     should(actual).deepEqual(expected);
     should(analyticsPricingRateUnit('reasoning')).equal('million_tokens');
     should(analyticsPricingRateUnit('image')).equal('image');
@@ -176,7 +178,6 @@ describe('analytics pricing contract', () => {
       'reasoning',
     ];
 
-    // Act
     const applied = ANALYTICS_PRICING_RATE_SLOTS.filter(
       slot => analyticsPricingRateApplicability(slot) === 'applied_when_evidenced',
     );
@@ -184,13 +185,11 @@ describe('analytics pricing contract', () => {
       slot => analyticsPricingRateApplicability(slot) === 'stored_not_applied',
     );
 
-    // Assert
     should(applied.sort()).deepEqual(expectedApplied);
     should(stored.sort()).deepEqual(['image', 'tool']);
   });
 
   it('should keep the applicability record total so a slot left unsaid is refused, not read as not applied', () => {
-    // Act
     const complete = AnalyticsPricingRateApplicabilityRecordSchema.safeParse(ANALYTICS_PRICING_RATE_APPLICABILITY);
     const missingSlot = AnalyticsPricingRateApplicabilityRecordSchema.safeParse({
       ...ANALYTICS_PRICING_RATE_APPLICABILITY,
@@ -209,7 +208,6 @@ describe('analytics pricing contract', () => {
   });
 
   it('should keep an unsupplied price visible as a null instead of a zero', () => {
-    // Act
     const actual = AnalyticsPricingRatesSchema.safeParse({ ...rates, image: undefined });
 
     // Assert: a total record has no silent absence — the key is stated or the document is refused.
@@ -218,7 +216,6 @@ describe('analytics pricing contract', () => {
   });
 
   it('should refuse an address that could carry a credential or reach a plaintext host', () => {
-    // Act + Assert
     assertRejects([
       { name: 'insecure', schema: AnalyticsPricingSourceUrlSchema, value: 'http://prices.example.test/a.json' },
       { name: 'credentials', schema: AnalyticsPricingSourceUrlSchema, value: 'https://user:key@example.test/a.json' },
@@ -228,7 +225,6 @@ describe('analytics pricing contract', () => {
   });
 
   it('should keep manual and provider-synced provenance mechanically apart', () => {
-    // Act
     const synced = AnalyticsPricingRateSchema.parse(syncedRate);
     const manual = AnalyticsPricingRateSchema.parse(manualRate);
     const mismatched = AnalyticsPricingRateSchema.safeParse({
@@ -237,7 +233,6 @@ describe('analytics pricing contract', () => {
     });
     const manualButSynced = AnalyticsPricingRateSchema.safeParse({ ...manualRate, lastSyncedAt: INSTANT });
 
-    // Assert
     should(synced.source.kind).equal('provider_sync');
     should(synced.lastSyncedAt).equal(LATER);
     should(manual.lastSyncedAt).be.null();
@@ -246,13 +241,11 @@ describe('analytics pricing contract', () => {
   });
 
   it('should record a model catalog price as its own provenance, never synced and never an operator row', () => {
-    // Act
     const read = AnalyticsPricingRateSchema.parse(catalogRate);
     const synced = AnalyticsPricingRateSchema.safeParse({ ...catalogRate, lastSyncedAt: INSTANT });
     const unnamed = AnalyticsPricingSourceSchema.safeParse({ kind: 'model_catalog', sourceUrl: FEED_URL });
     const inOperatorCatalog = AnalyticsPricingCatalogSchema.safeParse([manualRate, catalogRate]);
 
-    // Assert
     should(read.source).deepEqual(catalogRate.source);
     should(read.provider).equal('deepseek');
     should(synced.success).be.false();
@@ -263,7 +256,6 @@ describe('analytics pricing contract', () => {
   });
 
   it('should name every maker the fleet catalogs price, so none is filed under another', () => {
-    // Act + Assert
     should(AnalyticsPricingProviderSchema.options).deepEqual([
       'openai',
       'anthropic',
@@ -279,7 +271,6 @@ describe('analytics pricing contract', () => {
     // Checking only that a manual rate has no sync instant leaves the useful half of the claim
     // optional: `provider_sync` with a null `lastSyncedAt` reads as freshly fetched and carries no
     // evidence anybody can check it against.
-    // Act
     const undated = AnalyticsPricingRateSchema.safeParse({ ...syncedRate, lastSyncedAt: null });
     const looselyDated = AnalyticsPricingRateSchema.safeParse({ ...syncedRate, lastSyncedAt: '2026-08-30' });
 
@@ -292,11 +283,9 @@ describe('analytics pricing contract', () => {
   });
 
   it('should refuse an effective window that ends before it begins', () => {
-    // Act
     const backwards = AnalyticsPricingRateSchema.safeParse({ ...manualRate, validFrom: LATER, validThrough: INSTANT });
     const openEnded = AnalyticsPricingRateSchema.parse(manualRate);
 
-    // Assert
     should(backwards.success).be.false();
     should(openEnded.validThrough).be.null();
   });
@@ -305,22 +294,18 @@ describe('analytics pricing contract', () => {
     ['a five-minute split', { cacheWrite: 1, cacheWrite5m: 2, cacheWrite1h: null }],
     ['an hour split', { cacheWrite: 1, cacheWrite5m: null, cacheWrite1h: 3 }],
   ])('should refuse two answers for one cache write (%s)', (_name, patch) => {
-    // Act
     const actual = AnalyticsPricingRateSchema.safeParse({ ...manualRate, rates: { ...rates, ...patch } });
 
-    // Assert
     should(actual.success).be.false();
   });
 
   it('should refuse a rate in the per-million object spelling: one spelling, format 1', () => {
-    // Act + Assert
     assertRejects([{ name: 'per-million object', schema: AnalyticsPricingRateSchema, value: perMillionRate }]);
   });
 
   it('should refuse damaged or ambiguous evidence before anything can be priced with it', () => {
     // A catalog cannot name two prices for the same effective model instant, and an alias must never
     // resolve to two models: either would make a plausible amount depend on incidental catalog order.
-    // Act + Assert
     assertRejects([
       {
         name: 'duplicate pricing key',
@@ -344,10 +329,8 @@ describe('analytics pricing contract', () => {
   });
 
   it('should accept one model priced over several windows, aliases and all', () => {
-    // Arrange
     const later = { ...manualRate, pricingKey: 'operator:model-a:2026-08', validFrom: LATER };
 
-    // Act
     const actual = AnalyticsPricingCatalogSchema.parse([manualRate, later]);
 
     // Assert: the same alias owned by the same model twice is agreement, not a conflict.
@@ -356,14 +339,12 @@ describe('analytics pricing contract', () => {
   });
 
   it('should name a configured feed by identifier and refuse a repeated one', () => {
-    // Act
     const parsed = ConfiguredAnalyticsPricingSourcesSchema.parse([
       { id: 'openai-public', provider: 'openai', url: FEED_URL },
     ]);
     const repeated = ConfiguredAnalyticsPricingSourcesSchema.safeParse([configuredSource, configuredSource]);
     const punctuated = ConfiguredAnalyticsPricingSourceSchema.safeParse({ ...configuredSource, id: '-leading' });
 
-    // Assert
     should(parsed[0]?.enabled).be.true();
     should(repeated.success).be.false();
     should(punctuated.success).be.false();
@@ -374,7 +355,6 @@ describe('analytics pricing contract', () => {
     // `fetchedAt` only on a successful apply: a preview never writes it, and a source that has never
     // been applied reads as `null`. It is the shared strict instant, so a date-only value — which the
     // on-disk catalog canonicalizes — is refused here, where nothing ever came from that legacy document.
-    // Act
     const omitted = ConfiguredAnalyticsPricingSourceSchema.parse(configuredSource);
     const applied = ConfiguredAnalyticsPricingSourceSchema.parse({ ...configuredSource, lastSyncedAt: LATER });
     const malformed = ConfiguredAnalyticsPricingSourceSchema.safeParse({
@@ -392,7 +372,6 @@ describe('analytics pricing contract', () => {
 
   it('should refuse a feed that describes its own provenance', () => {
     // A feed states prices; the daemon stamps where they came from and when it fetched them.
-    // Act + Assert
     assertRejects([
       {
         name: 'claimed provider',

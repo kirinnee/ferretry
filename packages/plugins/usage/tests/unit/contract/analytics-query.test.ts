@@ -13,10 +13,8 @@ import {
 
 describe('analytics query language', () => {
   it('should default to a daily fleet aggregate', () => {
-    // Act
     const actual = parseAnalyticsQuery();
 
-    // Assert
     should(actual).deepEqual({
       source: DEFAULT_ANALYTICS_QUERY,
       canonical: DEFAULT_ANALYTICS_QUERY,
@@ -27,12 +25,10 @@ describe('analytics query language', () => {
   });
 
   it('should force an exact session scope and replace caller-supplied ids', () => {
-    // Act
     const defaultScope = scopeAnalyticsQuery(undefined, 'session-1');
     const replaced = scopeAnalyticsQuery('avg by (model) {status=completed, id=some-other-session}', 'session/odd ?');
     const globId = parseAnalyticsQuery(scopeAnalyticsQuery('{id=~fleet-*}', 'one'));
 
-    // Assert
     should(defaultScope).equal(`${DEFAULT_SESSION_ANALYTICS_QUERY} {id=session-1}`);
     should(replaced).equal('avg by (model) {status=completed, id=="session/odd ?"}');
     should(globId.matchers).deepEqual([{ label: 'id', op: '=', value: 'one', wildcard: false }]);
@@ -43,7 +39,6 @@ describe('analytics query language', () => {
     const spaced = '  session-1  ';
     const control = 'line\nnext\tvalue';
 
-    // Act
     const spacedRound = parseAnalyticsQuery(scopeAnalyticsQuery(undefined, spaced));
     const controlRound = parseAnalyticsQuery(scopeAnalyticsQuery(undefined, control));
     const controlCanonical = scopeAnalyticsQuery(undefined, control);
@@ -55,7 +50,6 @@ describe('analytics query language', () => {
   });
 
   it('should reject all-whitespace session ids regardless of whitespace kind', () => {
-    // Arrange
     const whitespaces = ['   ', '\t\t', '\n \t', ' \r\n '];
 
     // Act / Assert
@@ -80,7 +74,6 @@ describe('analytics query language', () => {
     const nul = parseAnalyticsQuery('{id="a\\u0000b"}').matchers[0];
     const surrogate = parseAnalyticsQuery('{id="\\uD835\\uDD4F"}').matchers[0];
 
-    // Assert
     should(carriage).deepEqual({ label: 'id', op: '=', value: 'a\rb', wildcard: false });
     should(backspace).deepEqual({ label: 'id', op: '=', value: 'a\bb', wildcard: false });
     should(formFeed).deepEqual({ label: 'id', op: '=', value: 'a\fb', wildcard: false });
@@ -100,12 +93,10 @@ describe('analytics query language', () => {
   });
 
   it('should parse aggregation, grouping, aliases, and quoted matcher values', () => {
-    // Act
     const actual = parseAnalyticsQuery(
       `avg by (model, harness) {label="ui-r28-*", status=completed, agent=~claude-*, cwd='/tmp/a,b'}`,
     );
 
-    // Assert
     should(actual.aggregation).equal('avg');
     should(actual.groupBy).deepEqual(['model', 'harness']);
     should(actual.matchers).deepEqual([
@@ -123,21 +114,17 @@ describe('analytics query language', () => {
     // The grammar derives its label set from `AnalyticsLabelSchema`. A respelled copy would prove no
     // wrong member and still leave a new one unqueryable, with "unknown analytics label" as the only
     // symptom — so `pricing_model` working here is the derivation being exercised, not a spelling.
-    // Act
     const actual = parseAnalyticsQuery('sum by (pricing_model) {pricing_model=~claude-*}');
 
-    // Assert
     should(actual.groupBy).deepEqual(['pricing_model']);
     should(actual.matchers).deepEqual([{ label: 'pricing_model', op: '=~', value: 'claude-*', wildcard: true }]);
   });
 
   it('should decode quoted escapes and omit empty matcher segments', () => {
-    // Act
     const actual = parseAnalyticsQuery(
       `{label="line\\nnext\\tvalue\\"", mode='single\\nnext\\tvalue\\q',, status=completed,}`,
     );
 
-    // Assert
     should(actual.matchers.map(matcher => matcher.value)).deepEqual([
       'line\nnext\tvalue"',
       'single\nnext\tvalueq',
@@ -146,23 +133,18 @@ describe('analytics query language', () => {
   });
 
   it('should preserve exact wildcard characters through canonical round trips', () => {
-    // Arrange
     const source = '{label==literal-*?}';
 
-    // Act
     const parsed = parseAnalyticsQuery(source);
     const reparsed = parseAnalyticsQuery(parsed.canonical);
 
-    // Assert
     should(parsed.matchers[0]).deepEqual({ label: 'label', op: '=', value: 'literal-*?', wildcard: false });
     should(reparsed).deepEqual(parsed);
   });
 
   it('should convert globs into escaped SQL LIKE patterns', () => {
-    // Act
     const actual = matcherLikePattern('a%_\\*?');
 
-    // Assert
     should(actual).equal('a\\%\\_\\\\%_');
   });
 
@@ -180,7 +162,6 @@ describe('analytics query language', () => {
     { source: '{label="unterminated}', message: 'unterminated quoted filter value' },
     { source: '{label="bad\\x"}', message: 'malformed double-quoted filter value' },
   ])('should reject $message failures', ({ source, message }) => {
-    // Act
     let actual: unknown;
     try {
       parseAnalyticsQuery(source);
@@ -188,16 +169,13 @@ describe('analytics query language', () => {
       actual = error;
     }
 
-    // Assert
     should(actual).be.instanceof(AnalyticsQueryError);
     should((actual as Error).message).containEql(message);
   });
 
   it('should reject empty scopes and overlong queries', () => {
-    // Arrange
     const tooLong = 'x'.repeat(MAX_ANALYTICS_QUERY_CHARS + 1);
 
-    // Act
     let emptyScope: unknown;
     let overlong: unknown;
     try {
@@ -211,7 +189,6 @@ describe('analytics query language', () => {
       overlong = error;
     }
 
-    // Assert
     should((emptyScope as Error).message).containEql('exact session id');
     should((overlong as Error).message).containEql(`${MAX_ANALYTICS_QUERY_CHARS} characters`);
   });

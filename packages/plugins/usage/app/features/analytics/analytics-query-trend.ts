@@ -1,26 +1,12 @@
-/**
- * TREND: the same question asked over time instead of as one number.
- *
- * `sum(cost_usd) by (model) {harness=claude} [7d]` is a SINGLE result: one figure per model. Its TREND is
- * the same measure, filters and range with a time bucket added to the grouping — `… by (model, day)` —
- * so the page can draw the figure day by day. Nothing here parses or spells a query itself: the protocol
- * grammar reads it and writes it back (see `analytics-query-text.ts`), and this file only decides what
- * to add and when to refuse.
- *
- * The editor keeps what the reader typed. The trend query is what is SENT, so switching back to a single
- * result is just asking the text again.
- */
-
+/** A trend is the same question with a time bucket added to the grouping (`… by (model, day)`); the protocol grammar reads and writes the query, this file only decides what to add and when to refuse. */
 import type { AnalyticsAggregation, AnalyticsLabel, AnalyticsMetric } from '../../../contract/index.ts';
 import { ANALYTICS_RATIO_METRICS, AnalyticsQueryError, formatAnalyticsQuery } from '../../../contract/index.ts';
 
 import { readAnalyticsQuery } from './analytics-query-text.ts';
 
-/** One answer, or the same answer over time. */
 export const QUERY_VIEWS = ['single', 'trend'] as const;
 export type QueryView = (typeof QUERY_VIEWS)[number];
 
-/** The time bucket a trend counts in. */
 const TREND_BUCKETS = ['day', 'week'] as const;
 export type TrendBucket = (typeof TREND_BUCKETS)[number];
 
@@ -30,10 +16,7 @@ const TREND_DEFAULT_RANGE: Readonly<Record<TrendBucket, string>> = { day: '30d',
 /** The longest a query may group by (protocol `MAX_ANALYTICS_GROUP_LABELS`); a trend needs one for time. */
 const MAX_GROUP_LABELS = 4;
 
-/**
- * Whether the figures ADD across groups, so a stack of them is the total. avg/min/max are not stackable,
- * and neither is a RATIO metric even under sum: the sum of per-turn times is a ratio of sums, not a sum.
- */
+/** Whether figures ADD across groups, so a stack of them is the total: not avg/min/max, and not a ratio metric even under sum. */
 export const isAdditive = (aggregation: AnalyticsAggregation | undefined, metric?: AnalyticsMetric): boolean =>
   (aggregation === 'sum' || aggregation === 'count') && !(metric !== undefined && ANALYTICS_RATIO_METRICS.has(metric));
 
@@ -53,12 +36,7 @@ export type TrendPlan =
     }
   | { readonly ok: false; readonly reason: string };
 
-/**
- * The query to send for a trend of `text`, or why there is no trend of it.
- *
- * Text the grammar cannot read is sent as it is: the daemon's own refusal is the clearest account of what
- * is wrong with it, and a trend that hid it would explain nothing.
- */
+/** The query to send for a trend of `text`, or why there is none. Text the grammar cannot read is sent as it is: the daemon's refusal explains it best. */
 export const trendPlan = (text: string, bucket: TrendBucket): TrendPlan => {
   const read = readAnalyticsQuery(text);
   if (!read.ok) return { ok: true, query: text, bucket, fixed: false, addedRange: undefined };

@@ -1,22 +1,5 @@
-/**
- * ONE QUESTION TO EVERY MACHINE. Analytics live on each daemon, so a fleet-wide figure is read from
- * every paired machine through its own pairing and merged in the browser.
- *
- * A machine that does not answer is not a zero: every read settles on its own, its outcome is reported
- * beside the figures ("2 of 3 machines answered — Mac mini: timed out"), and nothing it would have
- * contributed is assumed. Outcomes arrive one at a time, so a page can show the machines that answered
- * while a slow one — waiting for its unlock, say — is still out.
- *
- * AND EVERY MACHINE IS BOUNDED ON ITS OWN. A machine that never answers — asleep behind a relay that
- * still holds the socket, parked behind an unlock nobody will give — used to keep the merged answer, and
- * so the whole Query page, on "querying" forever. Past {@link MACHINE_READ_DEADLINE_MS} its read is a
- * failure like any other ("did not answer within 20s") and the machines that answered are shown.
- *
- * Nothing here knows a transport: the caller hands in the function that reads one machine.
- */
-
+/** One question to every paired machine, merged in the browser. A machine that does not answer is never a zero. */
 import { AnalyticsMergeError, type AnalyticsResponse, mergeAnalyticsResponses } from '../../../contract/index.ts';
-
 import {
   type DeadlineSchedule,
   MACHINE_READ_DEADLINE_MS,
@@ -36,6 +19,7 @@ export interface AnalyticsMachine {
 export type MachineOutcome<T> =
   | { readonly machine: AnalyticsMachine; readonly status: 'answered'; readonly value: T }
   | { readonly machine: AnalyticsMachine; readonly status: 'failed'; readonly error: string };
+export type MachineFailure = Extract<MachineOutcome<unknown>, { readonly status: 'failed' }>;
 
 /** How long each machine may take, and the timer that says so; injected only by tests. */
 export interface MachineDeadline {
@@ -43,11 +27,7 @@ export interface MachineDeadline {
   readonly schedule?: DeadlineSchedule;
 }
 
-/**
- * Reads every machine at once. `onOutcome` hears each machine as it settles; the promise resolves with
- * every outcome, in the machines' order, once the last one has — and the last one settles by its
- * deadline at the latest, so no machine can hold the others' answer hostage.
- */
+/** Reads every machine at once, each bounded by its own deadline so a silent one cannot hold the rest hostage. */
 export const readEveryMachine = async <T>(
   machines: readonly AnalyticsMachine[],
   read: (connection: DaemonConnection) => Promise<T>,
@@ -65,27 +45,17 @@ export const readEveryMachine = async <T>(
     }),
   );
 
-/** "2 of 3 machines" — or nothing at all when there is only one machine to ask. */
+/** "2 of 3 machines", or nothing when there is only one to ask. */
 export const machinesSummary = (outcomes: readonly MachineOutcome<unknown>[], expected: number): string | null => {
   if (expected <= 1) return null;
   const answered = outcomes.filter(outcome => outcome.status === 'answered').length;
   return answered === expected ? `all ${expected} machines` : `${answered} of ${expected} machines`;
 };
 
-/** A machine that did not answer, or answered in a form the others' answers cannot be merged with. */
-export type MachineFailure = Extract<MachineOutcome<unknown>, { readonly status: 'failed' }>;
-
-/** A reason as a sentence: machines' reasons are read one after another, so each must end. */
+/** A reason as a sentence: reasons are read one after another, so each must end. */
 export const asSentence = (reason: string): string => (/[.!?…]$/u.test(reason) ? reason : `${reason}.`);
 
-/**
- * A query NO machine answered, with EVERY machine's own reason.
- *
- * Keeping only the first machine's reason is how the owner was shown a bare "the daemon failed to
- * handle this request" from an older machine while the current one had said exactly what was wrong
- * ("more than 100 groups; add a matcher"). With one machine the message is its reason alone; with more,
- * each reason is prefixed with the machine that gave it, and `failed` lets a page list them.
- */
+/** No machine answered; every machine's own reason is kept, because the first one's alone can hide the real fault. */
 export class AnalyticsFleetError extends Error {
   readonly failed: readonly MachineFailure[];
 
@@ -104,12 +74,11 @@ export class AnalyticsFleetError extends Error {
 export interface FleetAnswer {
   readonly response: AnalyticsResponse;
   readonly failed: readonly MachineFailure[];
-  /** The machine a session row of the response came from, by session id. */
   readonly daemonOf: (sessionId: string) => DaemonId | undefined;
 }
 
 /** What decides whether two answers merge: their kind, aggregation, metric and grouping. */
-const answerShape = (response: AnalyticsResponse): string =>
+const shapeOf = (response: AnalyticsResponse): string =>
   JSON.stringify([
     response.kind,
     response.kind === 'aggregate' ? response.aggregation : null,
@@ -117,50 +86,24 @@ const answerShape = (response: AnalyticsResponse): string =>
     response.parsed.groupBy,
   ]);
 
-/**
- * The answers in the order they merge: the MOST COMMON shape first (the earliest machine breaking a
- * tie), the rest after it. Seeding from whichever machine happens to come first would let one machine on
- * an older build turn every other machine into "cannot be merged".
- */
-const mergeOrder = <T extends { readonly value: AnalyticsResponse }>(answers: readonly T[]): readonly T[] => {
-  const counts = new Map<string, number>();
-  for (const answer of answers) counts.set(answerShape(answer.value), (counts.get(answerShape(answer.value)) ?? 0) + 1);
-  const common = answers.reduce<string | undefined>((best, answer) => {
-    const shape = answerShape(answer.value);
-    return best === undefined || counts.get(shape)! > counts.get(best)! ? shape : best;
-  }, undefined);
-  return [
-    ...answers.filter(answer => answerShape(answer.value) === common),
-    ...answers.filter(answer => answerShape(answer.value) !== common),
-  ];
-};
-
-/**
- * Asks EVERY machine one query and merges the answers with the protocol's `mergeAnalyticsResponses`.
- *
- * The answers merge ONE AT A TIME, from the most common shape (`mergeOrder`), so an answer that cannot
- * be merged with the rest (a machine on an older build answering a different shape) becomes that
- * machine's failure rather than discarding every machine's answer. Each machine's own `machine` value is kept as it answered: it is the value a
- * `{machine=…}` matcher is compared with on that machine, so what is shown can be typed back.
- * Fails only when no machine answered, with every machine's reason ({@link AnalyticsFleetError}).
- */
+/** Merges one machine at a time, most common shape first, so one older build cannot make every other answer unmergeable. */
 export const askEveryMachine = async (
   machines: readonly AnalyticsMachine[],
   request: AnalyticsRequest,
   query: string | undefined,
   deadline: MachineDeadline = {},
 ): Promise<FleetAnswer> => {
-  const outcomes = await readEveryMachine(
-    machines,
-    async connection => await request(connection, query),
-    () => {},
-    deadline,
-  );
+  const outcomes = await readEveryMachine(machines, connection => request(connection, query), undefined, deadline);
   const failed: MachineFailure[] = outcomes.flatMap(outcome => (outcome.status === 'failed' ? [outcome] : []));
+  const answered = outcomes.flatMap(outcome => (outcome.status === 'answered' ? [outcome] : []));
+  const shapes = answered.map(outcome => shapeOf(outcome.value));
+  const count = (shape: string): number => shapes.filter(other => other === shape).length;
+  const common = shapes.reduce((best, shape) => (count(shape) > count(best) ? shape : best), shapes[0] ?? '');
   const origin = new Map<string, DaemonId>();
   let merged: AnalyticsResponse | undefined;
-  const answered = outcomes.flatMap(outcome => (outcome.status === 'answered' ? [outcome] : []));
-  for (const outcome of mergeOrder(answered)) {
+  for (const outcome of [...answered].sort(
+    (a, b) => Number(shapeOf(a.value) !== common) - Number(shapeOf(b.value) !== common),
+  )) {
     try {
       merged = mergeAnalyticsResponses(merged === undefined ? [outcome.value] : [merged, outcome.value]);
     } catch (reason) {

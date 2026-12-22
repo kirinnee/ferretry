@@ -1,11 +1,11 @@
 /**
- * The stack sampler over JavaScriptCore (`daemon/adapters/performance/jsc-stack-sampler.ts`): the runtime's own sampling
+ * The stack sampler over JavaScriptCore (`daemon/adapters/performance/process.ts`): the runtime's own sampling
  * profiler on this very thread, with no stand-in for `bun:jsc` in the first test. JavaScriptCore cannot stop a profiler, so
  * the sampler this file starts stays on for the rest of the process; it only samples while JavaScript runs and the process
  * ends with the run.
  */
 import { describe, expect, it } from 'bun:test';
-import { JscStackSampler, jscSamples } from '../../../daemon/adapters/performance/jsc-stack-sampler.ts';
+import { jscSamples, startStackSampler } from '../../../daemon/adapters/performance/process.ts';
 
 /** Busy JavaScript for a while, so the profiler has a stack to take. */
 function spin(milliseconds: number): number {
@@ -17,7 +17,7 @@ function spin(milliseconds: number): number {
 
 describe('JscStackSampler on the real runtime', () => {
   it('starts from the runtime’s own bun:jsc, reports stacks it sampled, and forgets them once drained or discarded', async () => {
-    const sampler = await JscStackSampler.start();
+    const sampler = await startStackSampler();
     expect(sampler).toBeDefined();
     spin(150);
 
@@ -40,7 +40,7 @@ describe('JscStackSampler over a stand-in runtime', () => {
   it('starts the profiler once, drains the report as samples and discards by taking it unread', async () => {
     let started = 0;
     let taken = 0;
-    const sampler = await JscStackSampler.start(async () => ({
+    const sampler = await startStackSampler(async () => ({
       startSamplingProfiler: () => {
         started += 1;
       },
@@ -61,14 +61,14 @@ describe('JscStackSampler over a stand-in runtime', () => {
   });
 
   it('is no sampler where the runtime has no profiler, or its module cannot be loaded', async () => {
-    expect(await JscStackSampler.start(async () => ({}))).toBeUndefined();
+    expect(await startStackSampler(async () => ({}))).toBeUndefined();
     expect(
-      await JscStackSampler.start(async () => {
+      await startStackSampler(async () => {
         throw new Error('no bun:jsc');
       }),
     ).toBeUndefined();
     expect(
-      await JscStackSampler.start(async () => ({
+      await startStackSampler(async () => ({
         startSamplingProfiler: () => {
           throw new Error('the profiler refused to start');
         },

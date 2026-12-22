@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { commandLabel, pathShape } from '../../../contract/performance-redaction.ts';
+import { commandLabel, pathShape } from '../../../contract/performance.ts';
 
 const roots = { home: '/home/kirin' };
 const STORE_HASH = 'abcdefghijklmnopqrstuvwxyz012345';
@@ -18,13 +18,10 @@ describe('pathShape', () => {
     ['/home/kirin/work/secret-project/9f8e7d6c5b4a3f2e1d0c/rollout-2026-10-21.jsonl', '~/…/rollout-<date>.jsonl'],
     ['/home/kirin/work/mvir1r5g-90731a4e', '~/…/<session>'],
   ])('should write a path under home from ~ keeping only the file name (%s -> %s)', (input, expected) => {
-    // Arrange
     const subject = pathShape;
 
-    // Act
     const actual = subject(input, roots);
 
-    // Assert
     should(actual).equal(expected);
   });
 
@@ -43,13 +40,10 @@ describe('pathShape', () => {
     ['/home/kirin/.ferretry/people@example.com', '~/.ferretry/<id>'],
     ['/home/kirin/.ferretry/MyProject', '~/.ferretry/<name>'],
   ])('should keep a dot-directory layout and replace identifiers by kind (%s -> %s)', (input, expected) => {
-    // Arrange
     const subject = pathShape;
 
-    // Act
     const actual = subject(input, roots);
 
-    // Assert
     should(actual).equal(expected);
   });
 
@@ -62,13 +56,10 @@ describe('pathShape', () => {
     [`/nix/store/${STORE_HASH}-tmux-3.5/bin/tmux`, '/nix/store/<hash>-tmux-3.5/bin/tmux'],
     ['/nix/store', '/nix/store/'],
   ])('should keep the shaped layout of a system path outside home (%s -> %s)', (input, expected) => {
-    // Arrange
     const subject = pathShape;
 
-    // Act
     const actual = subject(input, roots);
 
-    // Assert
     should(actual).equal(expected);
   });
 
@@ -83,13 +74,10 @@ describe('pathShape', () => {
   ])(
     'should keep only the first segment and the file name of a non-system path outside home (%s -> %s)',
     (input, expected) => {
-      // Arrange
       const subject = pathShape;
 
-      // Act
       const actual = subject(input, roots);
 
-      // Assert
       should(actual).equal(expected);
     },
   );
@@ -103,14 +91,11 @@ describe('pathShape', () => {
   ])(
     'should write a path under a state home outside home from <fy-home> keeping its layout (%s -> %s)',
     (input, expected) => {
-      // Arrange
       const subject = pathShape;
       const stateRoots = { home: '/home/kirin', stateHome: '/data/fy/' };
 
-      // Act
       const actual = subject(input, stateRoots);
 
-      // Assert
       should(actual).equal(expected);
     },
   );
@@ -120,14 +105,11 @@ describe('pathShape', () => {
     ['/data/other/file', '/data/…/file'],
     ['/data/fyx/file', '/data/…/file'],
   ])('should ignore a state home that is under home or does not contain the path (%s -> %s)', (input, expected) => {
-    // Arrange
     const subject = pathShape;
     const stateRoots = { home: '/home/kirin', stateHome: '/home/kirin/.ferretry' };
 
-    // Act
     const actual = subject(input, stateRoots);
 
-    // Assert
     should(actual).equal(expected);
   });
 
@@ -135,13 +117,10 @@ describe('pathShape', () => {
     ['foo', '<relative>/foo'],
     ['foo/bar/baz42', '<relative>/baz<n>'],
   ])('should write a relative path by its last segment only (%s -> %s)', (input, expected) => {
-    // Arrange
     const subject = pathShape;
 
-    // Act
     const actual = subject(input, roots);
 
-    // Assert
     should(actual).equal(expected);
   });
 
@@ -149,13 +128,10 @@ describe('pathShape', () => {
     ['/home/kirin/file', '/home/…/file'],
     ['/etc/hosts', '/etc/hosts'],
   ])('should treat nothing as home when no home is given (%s -> %s)', (input, expected) => {
-    // Arrange
     const subject = pathShape;
 
-    // Act
     const actual = subject(input, { home: '' });
 
-    // Assert
     should(actual).equal(expected);
   });
 });
@@ -172,13 +148,10 @@ describe('commandLabel', () => {
     [[''], '<unknown>'],
     [[], '<unknown>'],
   ] as [string[], string][])('should keep only the program and subcommand (%j -> %s)', (input, expected) => {
-    // Arrange
     const subject = commandLabel;
 
-    // Act
     const actual = subject(input);
 
-    // Assert
     should(actual).equal(expected);
   });
 });

@@ -1,116 +1,28 @@
 /**
- * THE ANALYTICS OVERVIEW, as pure data: what a period cost, how many tokens, turns and hours it took,
- * where they went and which sessions took them — across every machine that answered.
- *
- * Every figure is computed in the browser from per-session rows the daemons already serve, because a
- * daemon's aggregates answer a different question. A `sum` over a group whose sessions are not all
- * priced comes back as `null` — correct for a ledger, and exactly why an old headline read "Cost
- * unknown" while $600 of it was known. Summing the KNOWN values and counting the unknown ones beside
- * the total keeps a partial number a number, with its gap said out loud as a count.
- *
- * Three rules the whole module keeps:
- *
- * - A DAY WITH NO SESSIONS IS A KNOWN ZERO. The window is enumerated first and rows are poured into it,
- *   so an empty day exists as a bucket with zero sessions rather than as a gap a chart flags.
- * - UNKNOWN IS NEVER ZERO. A row whose cost (or tokens, or duration) is `null` adds nothing to that
- *   figure and one to its unknown count, so the reader always sees how much of the period it covers.
- * - A SESSION IS A MACHINE'S SESSION. Rows are keyed by the machine they came from as well as their id,
- *   so two machines can never merge two sessions, and every session links back to its own machine.
+ * The overview, folded in the browser from per-session rows across every machine that answered, because a daemon's `sum`
+ * over a group with an unpriced session comes back unknown. Unknown is never zero: a row without a figure adds nothing
+ * to it and one to its unknown count; an empty day is a known zero; a session is a machine's session (rows key on both).
  */
-
-import type { AnalyticsRawSession } from '../../../contract/index.ts';
 import { analyticsAxisTicks } from '@ferretry/app/ui';
+import type { AnalyticsRawSession, AnalyticsResponse } from '../../../contract/index.ts';
+import { normalizeAnalyticsResponse } from '../../../contract/index.ts';
 
-/** The windows a reader can pick, in days ending today (UTC). */
 export const ANALYTICS_RANGES = [7, 14, 30] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
 export const DEFAULT_ANALYTICS_RANGE: AnalyticsRange = 14;
-
-/** How the period is bucketed on the chart. */
 export const ANALYTICS_BUCKETINGS = ['day', 'week'] as const;
 export type AnalyticsBucketing = (typeof ANALYTICS_BUCKETINGS)[number];
-
-/** What the chart and the splits measure. */
 export const OVERVIEW_METRICS = ['cost', 'tokens', 'turns', 'active'] as const;
 export type OverviewMetric = (typeof OVERVIEW_METRICS)[number];
-
-/** What the top-sessions list ranks by. */
 export const TOP_SESSION_ORDERS = ['tokens', 'duration', 'cost'] as const;
 export type TopSessionOrder = (typeof TOP_SESSION_ORDERS)[number];
-
-/** The groupings the overview splits a period by. */
 export const OVERVIEW_SPLITS = ['model', 'runtime', 'machine', 'project', 'purpose'] as const;
 export type OverviewSplit = (typeof OVERVIEW_SPLITS)[number];
 
-const DAY_MS = 86_400_000;
-
-/** The UTC calendar day of an instant, in the daemon's `day` label spelling. */
-export const utcDay = (instant: Date): string => instant.toISOString().slice(0, 10);
-
-/**
- * The calendar day an instant falls on in `timeZone` (an IANA name), or UTC's when none is given — the
- * same spelling as the daemon's `day` label, which the daemon counts in the same zone.
- */
-const zonedDay = (instant: Date, timeZone?: string): string => {
-  if (timeZone === undefined) return utcDay(instant);
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
-      .formatToParts(instant)
-      .map(part => [part.type, part.value]),
-  );
-  return `${parts['year']}-${parts['month']}-${parts['day']}`;
-};
-
-/** Every day in the window, oldest first, ending with the day `now` falls on in `timeZone` (UTC by default). */
-export const analyticsRangeDays = (range: number, now: Date, timeZone?: string): readonly string[] => {
-  // Calendar arithmetic is done on the DATE (as a UTC midnight): the reader's day has no length of its own.
-  const today = Date.parse(`${zonedDay(now, timeZone)}T00:00:00Z`);
-  return Array.from({ length: range }, (_, index) => utcDay(new Date(today - (range - 1 - index) * DAY_MS)));
-};
-
-/** The Monday that starts the ISO week a UTC day falls in, as a day. */
-export const weekStart = (day: string): string => {
-  const instant = new Date(`${day}T00:00:00Z`);
-  const offset = (instant.getUTCDay() + 6) % 7;
-  return utcDay(new Date(instant.getTime() - offset * DAY_MS));
-};
-
-/**
- * One glob per calendar month the window touches. A glob on the `day` label narrows a read to one
- * month, which is what keeps a long history out of every request.
- */
-export const analyticsMonthGlobs = (days: readonly string[]): readonly string[] => [
-  ...new Set(days.map(day => `${day.slice(0, 7)}-*`)),
-];
-
-/** A day that was read only in part because it held too many rows for one read. */
-export interface AnalyticsPartialDay {
-  readonly day: string;
-  /** Which machine's read was partial. */
-  readonly daemonId?: string;
-  /** How many sessions the daemon counted that day, listed or not. */
-  readonly sessions: number;
-  /** How many of them it could not price. */
-  readonly unpriced: number;
-}
-
-/** The machine a row came from: its pairing id, and the name the app shows for it. */
-export interface OverviewMachine {
-  readonly daemonId: string;
-  readonly name: string;
-}
-
-/** Token counts by kind. The four kinds add up to the session's total. */
-export interface TokenKinds {
-  /** Input that was neither read from nor written to the cache. */
-  readonly input: number;
-  readonly output: number;
-  readonly cacheRead: number;
-  readonly cacheWrite: number;
-}
-
+/** The four kinds add up to a session's total; `input` is what was neither read from nor written to the cache. */
 export const TOKEN_KINDS = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
 export type TokenKind = (typeof TOKEN_KINDS)[number];
+export type TokenKinds = Readonly<Record<TokenKind, number>>;
 export const TOKEN_KIND_LABELS: Readonly<Record<TokenKind, string>> = {
   input: 'Input',
   output: 'Output',
@@ -118,7 +30,38 @@ export const TOKEN_KIND_LABELS: Readonly<Record<TokenKind, string>> = {
   cacheWrite: 'Cache write',
 };
 
-/** One session, as the overview reads it. */
+// ── Days.
+const DAY_MS = 86_400_000;
+export const utcDay = (instant: Date): string => instant.toISOString().slice(0, 10);
+
+/** Every day in the window, oldest first, ending with the day `now` falls on in `timeZone` (UTC when none). */
+export const analyticsRangeDays = (range: number, now: Date, timeZone?: string): readonly string[] => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', { timeZone: timeZone ?? 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .formatToParts(now)
+      .map(part => [part.type, part.value]),
+  );
+  const today = Date.parse(`${parts.year}-${parts.month}-${parts.day}T00:00:00Z`);
+  return Array.from({ length: range }, (_, index) => utcDay(new Date(today - (range - 1 - index) * DAY_MS)));
+};
+
+/** The Monday that starts the ISO week a day falls in. */
+export const weekStart = (day: string): string => {
+  const instant = new Date(`${day}T00:00:00Z`);
+  return utcDay(new Date(instant.getTime() - ((instant.getUTCDay() + 6) % 7) * DAY_MS));
+};
+
+/** A glob on the `day` label per calendar month the window touches: it keeps a long history out of every request. */
+export const analyticsMonthGlobs = (days: readonly string[]): readonly string[] => [
+  ...new Set(days.map(day => `${day.slice(0, 7)}-*`)),
+];
+
+// ── Rows.
+export interface OverviewMachine {
+  readonly daemonId: string;
+  readonly name: string;
+}
+
 export interface OverviewRow {
   readonly id: string;
   readonly daemonId: string;
@@ -127,7 +70,6 @@ export interface OverviewRow {
   readonly runtime: string | null;
   readonly model: string | null;
   readonly project: string | null;
-  /** What the ferret was started for (comms, review, planning, implementation, other); null when it named none. */
   readonly purpose: string | null;
   readonly parent: string | null;
   readonly tree: string;
@@ -140,51 +82,53 @@ export interface OverviewRow {
 }
 
 /** The last path segment of a working directory: the project a person would name. */
-export const projectName = (cwd: string | null): string | null => {
-  if (cwd === null) return null;
-  const segments = cwd.split(/[\\/]/u).filter(segment => segment !== '');
-  return segments.at(-1) ?? null;
-};
+export const projectName = (cwd: string | null): string | null =>
+  cwd
+    ?.split(/[\\/]/u)
+    .filter(segment => segment !== '')
+    .at(-1) ?? null;
 
-const tokenKinds = (row: AnalyticsRawSession): TokenKinds | null => {
-  const { inputTokens, outputTokens, cachedInputTokens, cacheWriteInputTokens } = row;
-  if (inputTokens === null || outputTokens === null || cachedInputTokens === null || cacheWriteInputTokens === null)
-    return null;
+/** A daemon row as the overview's, tagged with the machine as the app names it (two hosts may share a hostname). */
+export const overviewRow = (row: AnalyticsRawSession, machine: OverviewMachine): OverviewRow => {
+  const {
+    inputTokens: input,
+    outputTokens: output,
+    cachedInputTokens: cacheRead,
+    cacheWriteInputTokens: cacheWrite,
+  } = row;
   return {
-    input: inputTokens,
-    output: outputTokens,
-    cacheRead: cachedInputTokens,
-    cacheWrite: cacheWriteInputTokens,
+    id: row.id,
+    daemonId: machine.daemonId,
+    machine: machine.name,
+    label: row.label,
+    runtime: row.agent,
+    model: row.model,
+    project: projectName(row.cwd),
+    purpose: row.purpose ?? null,
+    parent: row.parent,
+    tree: row.tree ?? row.id,
+    day: row.day,
+    costMicros: row.equivalentApiCostUsdMicros,
+    tokens:
+      input === null || output === null || cacheRead === null || cacheWrite === null
+        ? null
+        : { input, output, cacheRead, cacheWrite },
+    turns: row.turns,
+    activeMs: row.activeDurationMs,
+    wallMs: row.durationMs,
   };
 };
 
-/**
- * Reads one daemon row as the overview's row, tagged with the machine it came from.
- *
- * The machine is named as the app names it everywhere else — the sessions bar's distinct name — rather
- * than by the daemon's own `machine` stamp: two machines with one hostname would otherwise merge into
- * one row of "By machine", and an older daemon stamps nothing at all.
- */
-export const overviewRow = (row: AnalyticsRawSession, machine: OverviewMachine): OverviewRow => ({
-  id: row.id,
-  daemonId: machine.daemonId,
-  machine: machine.name,
-  label: row.label,
-  runtime: row.agent,
-  model: row.model,
-  project: projectName(row.cwd),
-  purpose: row.purpose ?? null,
-  parent: row.parent,
-  tree: row.tree ?? row.id,
-  day: row.day,
-  costMicros: row.equivalentApiCostUsdMicros,
-  tokens: tokenKinds(row),
-  turns: row.turns,
-  activeMs: row.activeDurationMs,
-  wallMs: row.durationMs,
-});
+// ── Totals: every figure with the count of sessions it leaves out.
+interface Sum {
+  readonly value: number;
+  readonly unknown: number;
+}
+const sum = (rows: readonly OverviewRow[], pick: (row: OverviewRow) => number | null): Sum => {
+  const known = rows.map(pick).filter((value): value is number => value !== null);
+  return { value: known.reduce((total, value) => total + value, 0), unknown: rows.length - known.length };
+};
 
-/** Every figure for a set of sessions, each with the count of sessions it could not include. */
 export interface OverviewTotals {
   readonly sessions: number;
   readonly costMicros: number;
@@ -201,108 +145,54 @@ export interface OverviewTotals {
   readonly wallUnknown: number;
 }
 
-/** Groups in first-seen order. (`Map.groupBy` is missing from Safari before 17.4.) */
-const groupBy = <T, K>(items: Iterable<T>, key: (item: T) => K): Map<K, T[]> => {
-  const groups = new Map<K, T[]>();
-  for (const item of items) {
-    const group = groups.get(key(item));
-    if (group === undefined) groups.set(key(item), [item]);
-    else group.push(item);
-  }
-  return groups;
-};
-
-const ZERO_TOKENS: TokenKinds = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-
 export const tokenTotal = (tokens: TokenKinds): number =>
   tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
 
 export const overviewTotals = (rows: readonly OverviewRow[]): OverviewTotals => {
-  let costMicros = 0;
-  let unpriced = 0;
-  let tokens = ZERO_TOKENS;
-  let tokensUnknown = 0;
-  let turns = 0;
-  let turnsUnknown = 0;
-  let activeMs = 0;
-  let activeUnknown = 0;
-  let activeTurns = 0;
-  let wallMs = 0;
-  let wallUnknown = 0;
-  for (const row of rows) {
-    if (row.costMicros === null) unpriced += 1;
-    else costMicros += row.costMicros;
-    if (row.tokens === null) tokensUnknown += 1;
-    else
-      tokens = {
-        input: tokens.input + row.tokens.input,
-        output: tokens.output + row.tokens.output,
-        cacheRead: tokens.cacheRead + row.tokens.cacheRead,
-        cacheWrite: tokens.cacheWrite + row.tokens.cacheWrite,
-      };
-    if (row.turns === null) turnsUnknown += 1;
-    else turns += row.turns;
-    if (row.activeMs === null) activeUnknown += 1;
-    else {
-      activeMs += row.activeMs;
-      activeTurns += row.turns ?? 0;
-    }
-    if (row.wallMs === null) wallUnknown += 1;
-    else wallMs += row.wallMs;
-  }
+  const cost = sum(rows, row => row.costMicros);
+  const turns = sum(rows, row => row.turns);
+  const active = sum(rows, row => row.activeMs);
+  const wall = sum(rows, row => row.wallMs);
   return {
     sessions: rows.length,
-    costMicros,
-    unpriced,
-    tokens,
-    tokensUnknown,
-    turns,
-    turnsUnknown,
-    activeMs,
-    activeUnknown,
-    activeTurns,
-    wallMs,
-    wallUnknown,
+    costMicros: cost.value,
+    unpriced: cost.unknown,
+    tokens: Object.fromEntries(
+      TOKEN_KINDS.map(kind => [kind, rows.reduce((total, row) => total + (row.tokens?.[kind] ?? 0), 0)]),
+    ) as TokenKinds,
+    tokensUnknown: rows.filter(row => row.tokens === null).length,
+    turns: turns.value,
+    turnsUnknown: turns.unknown,
+    activeMs: active.value,
+    activeUnknown: active.unknown,
+    activeTurns: rows.reduce((total, row) => total + (row.activeMs === null ? 0 : (row.turns ?? 0)), 0),
+    wallMs: wall.value,
+    wallUnknown: wall.unknown,
   };
 };
 
-/** One figure of a set of sessions, in display units, and how many sessions it leaves out. */
-export interface MetricReading {
-  readonly value: number;
-  readonly unknown: number;
-}
+/** The chosen metric of a set of totals in display units (dollars, tokens, turns, seconds) and how many it leaves out. */
+export const metricReading = (totals: OverviewTotals, metric: OverviewMetric): Sum =>
+  ({
+    cost: { value: totals.costMicros / 1_000_000, unknown: totals.unpriced },
+    tokens: { value: tokenTotal(totals.tokens), unknown: totals.tokensUnknown },
+    turns: { value: totals.turns, unknown: totals.turnsUnknown },
+    active: { value: totals.activeMs / 1000, unknown: totals.activeUnknown },
+  })[metric];
 
-/** The chosen metric of a set of totals: dollars, tokens, turns or seconds. */
-export const metricReading = (totals: OverviewTotals, metric: OverviewMetric): MetricReading => {
-  switch (metric) {
-    case 'cost':
-      return { value: totals.costMicros / 1_000_000, unknown: totals.unpriced };
-    case 'tokens':
-      return { value: tokenTotal(totals.tokens), unknown: totals.tokensUnknown };
-    case 'turns':
-      return { value: totals.turns, unknown: totals.turnsUnknown };
-    case 'active':
-      return { value: totals.activeMs / 1000, unknown: totals.activeUnknown };
-  }
-};
-
+/** A day or a week; `countedSessions` is the daemon's own count where a read was partial. */
 export interface OverviewBucket {
-  /** The day, or the Monday that starts the week. */
   readonly key: string;
   readonly totals: OverviewTotals;
   /** Some machine could list this bucket only in part, so its figures are a lower bound. */
   readonly partial: boolean;
-  /** The daemon's own session count where a read was partial, which the listed rows fall short of. */
   readonly countedSessions: number;
 }
-
-/** A group of a split: one model, runtime, machine, project or purpose. */
 export interface OverviewGroup {
   readonly key: string;
   readonly totals: OverviewTotals;
 }
-
-/** One session tree on one machine: the session somebody started, and every child it spawned. */
+/** One session tree on one machine: the session somebody started and every child it spawned. */
 export interface OverviewTopSession {
   readonly id: string;
   readonly daemonId: string;
@@ -314,45 +204,50 @@ export interface OverviewTopSession {
   readonly children: number;
   readonly totals: OverviewTotals;
 }
-
+/** A day that was read only in part because it held too many rows for one read. */
+export interface AnalyticsPartialDay {
+  readonly day: string;
+  readonly daemonId?: string;
+  /** How many sessions the daemon counted that day, listed or not. */
+  readonly sessions: number;
+  readonly unpriced: number;
+}
 export interface AnalyticsOverview {
   readonly days: readonly OverviewBucket[];
   readonly totals: OverviewTotals;
-  /** Days some machine listed in part. */
   readonly partialDays: number;
   readonly rows: readonly OverviewRow[];
   readonly topSessions: readonly OverviewTopSession[];
 }
 
-/**
- * Folds the window's rows into the overview. Rows outside `days` are ignored, so a month-wide read can
- * be passed as it came back; a `partial` day's session count is the daemon's, because its count for
- * that day is the authority the list is not.
- */
+/** Groups in first-seen order. (`Map.groupBy` is missing from Safari before 17.4.) */
+const groupBy = <T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> => {
+  const groups = new Map<string, T[]>();
+  for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+  return groups;
+};
+
+/** Rows outside `days` are ignored, so a month-wide read can be passed as it came back. */
 export const analyticsOverview = (
   days: readonly string[],
   rows: readonly OverviewRow[],
   partial: readonly AnalyticsPartialDay[] = [],
 ): AnalyticsOverview => {
   const window = new Set(days);
-  const unique = new Map<string, OverviewRow>();
-  for (const row of rows) if (row.day !== null && window.has(row.day)) unique.set(`${row.daemonId}\n${row.id}`, row);
-  const inWindow = [...unique.values()];
-  const byDay = groupBy(inWindow, row => row.day!);
-
+  const inWindow = [
+    ...new Map(
+      rows.filter(row => row.day !== null && window.has(row.day)).map(row => [`${row.daemonId}\n${row.id}`, row]),
+    ).values(),
+  ];
+  const byDay = groupBy(inWindow, row => row.day as string);
   const buckets = days.map((day): OverviewBucket => {
     const listed = byDay.get(day) ?? [];
     const counted = partial.filter(entry => entry.day === day);
-    // Each partial machine's own count stands in for the rows it could not list.
-    const short = counted.reduce(
-      (sum, entry) =>
-        sum +
-        Math.max(
-          0,
-          entry.sessions - listed.filter(row => entry.daemonId === undefined || row.daemonId === entry.daemonId).length,
-        ),
-      0,
-    );
+    // A partial day's session count is the daemon's own, which the list falls short of.
+    const short = counted.reduce((total, entry) => {
+      const here = listed.filter(row => entry.daemonId === undefined || row.daemonId === entry.daemonId);
+      return total + Math.max(0, entry.sessions - here.length);
+    }, 0);
     return {
       key: day,
       totals: overviewTotals(listed),
@@ -360,45 +255,50 @@ export const analyticsOverview = (
       countedSessions: listed.length + short,
     };
   });
-
+  const topSessions = [...groupBy(inWindow, row => `${row.daemonId}\n${row.tree}`).values()].map(members => {
+    const tree = (members[0] as OverviewRow).tree;
+    const root = members.find(member => member.id === tree) ?? (members[0] as OverviewRow);
+    return {
+      id: tree,
+      daemonId: root.daemonId,
+      machine: root.machine,
+      label: root.label,
+      runtime: root.runtime,
+      project: root.project,
+      model: root.model,
+      children: members.filter(member => member.id !== tree).length,
+      totals: overviewTotals(members),
+    };
+  });
   return {
     days: buckets,
     totals: overviewTotals(inWindow),
     partialDays: buckets.filter(bucket => bucket.partial).length,
     rows: inWindow,
-    topSessions: overviewTopSessions(inWindow),
+    topSessions,
   };
 };
 
-/** Days folded into ISO weeks (Monday first), oldest first; a week the window cuts keeps only its days. */
+/** Days folded into ISO weeks (Monday first); a week the window cuts keeps only its days. */
 export const overviewWeeks = (
   days: readonly OverviewBucket[],
   rows: readonly OverviewRow[],
 ): readonly OverviewBucket[] => {
-  const weeks = groupBy(days, bucket => weekStart(bucket.key));
-  const rowsByWeek = groupBy(rows, row => weekStart(row.day!));
-  return [...weeks.entries()].map(([key, members]) => ({
+  const rowsByWeek = groupBy(rows, row => weekStart(row.day as string));
+  return [...groupBy(days, bucket => weekStart(bucket.key))].map(([key, members]) => ({
     key,
     totals: overviewTotals(rowsByWeek.get(key) ?? []),
     partial: members.some(member => member.partial),
-    countedSessions: members.reduce((sum, member) => sum + member.countedSessions, 0),
+    countedSessions: members.reduce((total, member) => total + member.countedSessions, 0),
   }));
 };
 
-const SPLIT_KEY: Readonly<Record<OverviewSplit, (row: OverviewRow) => string | null>> = {
-  model: row => row.model,
-  runtime: row => row.runtime,
-  machine: row => row.machine,
-  project: row => row.project,
-  purpose: row => row.purpose,
-};
-
-const UNKNOWN_GROUP: Readonly<Record<OverviewSplit, string>> = {
-  model: 'unknown model',
-  runtime: 'unknown runtime',
-  machine: 'unknown machine',
-  project: 'no project',
-  purpose: 'Unlabelled',
+const SPLITS: Readonly<Record<OverviewSplit, readonly [(row: OverviewRow) => string | null, string]>> = {
+  model: [row => row.model, 'unknown model'],
+  runtime: [row => row.runtime, 'unknown runtime'],
+  machine: [row => row.machine, 'unknown machine'],
+  project: [row => row.project, 'no project'],
+  purpose: [row => row.purpose, 'Unlabelled'],
 };
 
 /** The rows grouped by one label, largest first by `metric`; a fully unknown group sorts last. */
@@ -406,50 +306,27 @@ export const overviewGroups = (
   rows: readonly OverviewRow[],
   split: OverviewSplit,
   metric: OverviewMetric,
-): readonly OverviewGroup[] =>
-  [...groupBy(rows, row => SPLIT_KEY[split](row) ?? UNKNOWN_GROUP[split]).entries()]
-    .map(([key, members]) => ({ key, totals: overviewTotals(members) }))
+): readonly OverviewGroup[] => {
+  const [key, unknown] = SPLITS[split];
+  return [...groupBy(rows, row => key(row) ?? unknown)]
+    .map(([name, members]) => ({ key: name, totals: overviewTotals(members) }))
     .sort((left, right) => {
       const a = metricReading(left.totals, metric);
       const b = metricReading(right.totals, metric);
       return b.value - a.value || a.unknown - b.unknown || left.key.localeCompare(right.key);
     });
-
-/** Rows grouped into session trees per machine. */
-const overviewTopSessions = (rows: readonly OverviewRow[]): readonly OverviewTopSession[] =>
-  [...groupBy(rows, row => `${row.daemonId}\n${row.tree}`).values()].map(members => {
-    const first = members[0]!;
-    const root = members.find(member => member.id === first.tree) ?? first;
-    return {
-      id: first.tree,
-      daemonId: root.daemonId,
-      machine: root.machine,
-      label: root.label,
-      runtime: root.runtime,
-      project: root.project,
-      model: root.model,
-      children: members.filter(member => member.id !== first.tree).length,
-      totals: overviewTotals(members),
-    };
-  });
-
-/**
- * The value a top session is ranked and shown by, or `null` when none of its sessions has one — such a
- * session is listed after every known one, never as a zero.
- */
-export const topSessionValue = (session: OverviewTopSession, order: TopSessionOrder): number | null => {
-  const { totals } = session;
-  switch (order) {
-    case 'tokens':
-      return totals.tokensUnknown === totals.sessions ? null : tokenTotal(totals.tokens);
-    case 'duration':
-      return totals.activeUnknown === totals.sessions ? null : totals.activeMs / 1000;
-    case 'cost':
-      return totals.unpriced === totals.sessions ? null : totals.costMicros / 1_000_000;
-  }
 };
 
-/** Session trees by `order`, largest first, unknown last. */
+/** What a top session is ranked and shown by, or `null` when none of its sessions has one: unknown, never zero. */
+export const topSessionValue = ({ totals }: OverviewTopSession, order: TopSessionOrder): number | null => {
+  const { unknown, value } = {
+    tokens: { unknown: totals.tokensUnknown, value: tokenTotal(totals.tokens) },
+    duration: { unknown: totals.activeUnknown, value: totals.activeMs / 1000 },
+    cost: { unknown: totals.unpriced, value: totals.costMicros / 1_000_000 },
+  }[order];
+  return unknown === totals.sessions ? null : value;
+};
+
 export const rankTopSessions = (
   sessions: readonly OverviewTopSession[],
   order: TopSessionOrder,
@@ -461,12 +338,29 @@ export const rankTopSessions = (
     return b - a || left.id.localeCompare(right.id);
   });
 
-const USD = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+// ── The session pane's split: priced cost per model, most expensive first (unpriced rows are counted by the caller).
+export interface AnalyticsModelShare {
+  readonly model: string;
+  readonly costMicros: number;
+  readonly sessions: number;
+}
+
+export const analyticsModelShares = (rows: readonly AnalyticsRawSession[]): readonly AnalyticsModelShare[] => {
+  const shares = new Map<string, AnalyticsModelShare>();
+  for (const row of rows) {
+    const cost = row.equivalentApiCostUsdMicros;
+    if (cost === null) continue;
+    const model = row.model ?? 'unknown model';
+    const share = shares.get(model) ?? { model, costMicros: 0, sessions: 0 };
+    shares.set(model, { model, costMicros: share.costMicros + cost, sessions: share.sessions + 1 });
+  }
+  return [...shares.values()].sort(
+    (left, right) => right.costMicros - left.costMicros || left.model.localeCompare(right.model),
+  );
+};
+
+// ── Spelling.
+const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const USD_WHOLE = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const COMPACT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const COUNT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -474,42 +368,29 @@ const COUNT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 /** Dollars to the cent; a positive amount below a cent says so instead of rounding to $0.00. */
 export const formatUsd = (micros: number): string =>
   micros > 0 && micros < 5_000 ? '<$0.01' : USD.format(micros / 1_000_000);
-
-/** Dollars (not micros) to the cent, for a chart value. */
 export const formatDollars = (dollars: number): string => formatUsd(Math.round(dollars * 1_000_000));
-
-/** An axis label: whole dollars when the step allows it. */
 export const formatAxisUsd = (dollars: number): string =>
   Number.isInteger(dollars) ? USD_WHOLE.format(dollars) : USD.format(dollars);
-
-/** 144M, 10.8M, 950K — the size of a token count rather than its digits. */
+/** 144M, 10.8M, 950K: the size of a token count rather than its digits. */
 export const formatTokens = (tokens: number): string => COMPACT.format(tokens);
-
-/** 1,284 — a count, grouped. */
 export const formatCount = (count: number): string => COUNT.format(count);
 
-/**
- * A duration in seconds the way a person says it: `42s`, `7m 05s`, `3h 12m`, `2d 4h`. Two units at
- * most, the second padded so a column of durations lines up.
- */
+/** `42s`, `7m 05s`, `3h 12m`, `2d 4h`: two units at most, the second padded so a column lines up. */
 export const formatDuration = (seconds: number): string => {
   const whole = Math.round(Math.max(0, seconds));
-  if (whole < 60) return `${whole}s`;
   const pad = (value: number): string => String(value).padStart(2, '0');
+  if (whole < 60) return `${whole}s`;
   if (whole < 3600) return `${Math.floor(whole / 60)}m ${pad(whole % 60)}s`;
   if (whole < 86_400) return `${Math.floor(whole / 3600)}h ${pad(Math.floor((whole % 3600) / 60))}m`;
   return `${Math.floor(whole / 86_400)}d ${Math.floor((whole % 86_400) / 3600)}h`;
 };
 
 /** An axis label for seconds: whole hours, minutes or seconds, whichever the tick is a whole number of. */
-export const formatAxisDuration = (seconds: number): string =>
-  seconds === 0
-    ? '0'
-    : seconds % 3600 === 0
-      ? `${seconds / 3600}h`
-      : seconds % 60 === 0
-        ? `${seconds / 60}m`
-        : `${seconds}s`;
+export const formatAxisDuration = (seconds: number): string => {
+  if (seconds === 0) return '0';
+  if (seconds % 3600 === 0) return `${seconds / 3600}h`;
+  return seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`;
+};
 
 /** Round axis ticks for seconds: steps of whole minutes or hours, so `formatAxisDuration` stays whole. */
 export const durationAxisTicks = (maxSeconds: number): readonly number[] => {
@@ -518,48 +399,70 @@ export const durationAxisTicks = (maxSeconds: number): readonly number[] => {
 };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
-
-/** `2026-10-13` as "13 Oct", the way the axis and the readout name a day. */
+/** `2026-10-13` as "13 Oct". */
 export const formatDay = (day: string): string => {
   const [, month, date] = day.split('-');
   return `${Number(date)} ${MONTHS[Number(month) - 1] ?? month}`;
 };
-
-/** A week by the Monday it starts on: "wk 12 Oct". */
 export const formatWeek = (monday: string): string => `wk ${formatDay(monday)}`;
 
-/** A metric value in its own units. */
-export const formatMetric = (metric: OverviewMetric, value: number): string => {
-  switch (metric) {
-    case 'cost':
-      return formatDollars(value);
-    case 'tokens':
-      return formatTokens(value);
-    case 'turns':
-      return formatCount(value);
-    case 'active':
-      return formatDuration(value);
-  }
-};
+export const formatMetric = (metric: OverviewMetric, value: number): string =>
+  ({ cost: formatDollars, tokens: formatTokens, turns: formatCount, active: formatDuration })[metric](value);
 
-/** Kept for the session pane: priced cost per model, most expensive first. */
-export interface AnalyticsModelShare {
-  readonly model: string;
-  readonly costMicros: number;
-  readonly sessions: number;
+// ── Reading a window from a machine: a month at a time, a day at a time when a month came back cut short.
+export type AnalyticsQueryRead = (query: string) => Promise<AnalyticsResponse>;
+export interface AnalyticsWindowRead {
+  readonly rows: readonly AnalyticsRawSession[];
+  readonly partial: readonly AnalyticsPartialDay[];
+}
+export interface MachineWindowRead {
+  readonly rows: readonly OverviewRow[];
+  readonly partial: readonly AnalyticsPartialDay[];
 }
 
-/** Priced cost per model, most expensive first. Unpriced rows are counted by the caller, not here. */
-export const analyticsModelShares = (rows: readonly AnalyticsRawSession[]): readonly AnalyticsModelShare[] => {
-  const shares = new Map<string, { costMicros: number; sessions: number }>();
-  for (const row of rows) {
-    const cost = row.equivalentApiCostUsdMicros;
-    if (cost === null) continue;
-    const model = row.model ?? 'unknown model';
-    const share = shares.get(model) ?? { costMicros: 0, sessions: 0 };
-    shares.set(model, { costMicros: share.costMicros + cost, sessions: share.sessions + 1 });
-  }
-  return [...shares.entries()]
-    .map(([model, share]) => ({ model, ...share }))
-    .sort((left, right) => right.costMicros - left.costMicros || left.model.localeCompare(right.model));
+export const analyticsDayQuery = (value: string): string => `{day=${JSON.stringify(value)}}`;
+
+const readRaw = async (read: AnalyticsQueryRead, query: string) => {
+  const response = await read(query);
+  if (response.kind !== 'raw') throw new Error(`expected session rows for ${query}`);
+  return normalizeAnalyticsResponse(response);
+};
+
+/** A day that came back cut short is counted by a second, aggregate query, so its true size is said. */
+const readDay = async (read: AnalyticsQueryRead, day: string): Promise<AnalyticsWindowRead> => {
+  const listed = await readRaw(read, analyticsDayQuery(day));
+  if (!listed.truncated) return { rows: listed.results, partial: [] };
+  const counted = await read(`sum by (day) ${analyticsDayQuery(day)}`);
+  const total = counted.kind === 'aggregate' ? counted.results[0] : undefined;
+  const cost = total?.equivalentApiCostUsdMicros;
+  const unpriced = cost === undefined ? 0 : cost.total - cost.known;
+  return { rows: listed.results, partial: [{ day, sessions: total?.sessions ?? listed.results.length, unpriced }] };
+};
+
+export const readAnalyticsWindow = async (
+  read: AnalyticsQueryRead,
+  days: readonly string[],
+): Promise<AnalyticsWindowRead> => {
+  const parts = await Promise.all(
+    analyticsMonthGlobs(days).map(async (glob): Promise<readonly AnalyticsWindowRead[]> => {
+      const month = await readRaw(read, analyticsDayQuery(glob));
+      if (!month.truncated) return [{ rows: month.results, partial: [] }];
+      const prefix = glob.slice(0, -1);
+      return await Promise.all(days.filter(day => day.startsWith(prefix)).map(day => readDay(read, day)));
+    }),
+  );
+  const reads = parts.flat();
+  return { rows: reads.flatMap(part => part.rows), partial: reads.flatMap(part => part.partial) };
+};
+
+export const readMachineWindow = async (
+  read: AnalyticsQueryRead,
+  days: readonly string[],
+  machine: OverviewMachine,
+): Promise<MachineWindowRead> => {
+  const window = await readAnalyticsWindow(read, days);
+  return {
+    rows: window.rows.map(row => overviewRow(row, machine)),
+    partial: window.partial.map(day => ({ ...day, daemonId: machine.daemonId })),
+  };
 };

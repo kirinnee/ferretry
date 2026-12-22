@@ -7,7 +7,7 @@ import { describe, expect, it } from 'bun:test';
 import { viewerClock } from '@ferretry/app';
 import { ANALYTICS_PRICING_RATE_APPLICABILITY, type AnalyticsResponse } from '../../../contract/index.ts';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import { credentialUsageRows } from '../../../daemon/lib/usage/credential-usage.ts';
+import { usageAt } from '../../support/usage-host.ts';
 import type { ReactElement } from 'react';
 import app from '../../../app/index.ts';
 import { AnalyticsOverviewPage } from '../../../app/features/analytics/analytics-overview-page.tsx';
@@ -262,15 +262,15 @@ describe('usage parity · Model pricing and the session surface', () => {
     expect(manifest.ui.panels.find(entry => entry.id === 'quota')).toMatchObject({ slot: 'ferrets.list-row-mark' });
     expect(manifest.ui.panels.some(entry => entry.slot === 'top')).toBe(false);
     // The feed the daemon really produces: one row per LOGIN, keyed by the login id, never by a runtime's name.
-    const feedOf = () => ({
-      at: '2026-08-01T09:00:00.000Z',
-      stale: false,
-      accounts: credentialUsageRows([
-        sampleLogin('claude-auto-work', { usage: { fiveHour: { usedPercent: 42 }, weekly: {} } }),
-        sampleLogin('codex-tight', { usage: { fiveHour: { usedPercent: 95 }, weekly: {} } }),
-        sampleLogin('runtime-a', { usage: { fiveHour: { usedPercent: 91 }, weekly: {} } }),
-      ]),
-    });
+    const { host, logins } = await usageAt();
+    logins.setLogins([
+      sampleLogin('claude-auto-work', { usage: { fiveHour: { usedPercent: 42 }, weekly: {} } }),
+      sampleLogin('codex-tight', { usage: { fiveHour: { usedPercent: 95 }, weekly: {} } }),
+      sampleLogin('runtime-a', { usage: { fiveHour: { usedPercent: 91 }, weekly: {} } }),
+    ]);
+    const feed = (await host.request('GET', '/v1/usage')).json();
+    await host.stop();
+    const feedOf = () => feed;
     const { half } = halfOver({ 'GET /v1/usage': feedOf });
     const named = await mount(
       asElement(

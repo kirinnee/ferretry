@@ -1,13 +1,5 @@
-/**
- * WHAT ONE SESSION COST, and what it cost together with everything it spawned — as pure data.
- *
- * The session pane answers two numbers before anything else: this session, and this session with its
- * children. Children are found by walking `parent` links inside the session's tree, so a session in the
- * middle of a tree counts its own descendants and never its siblings or its parent.
- */
-
+/** What one session cost, and what it cost with everything it spawned, as pure data. */
 import type { AnalyticsRawSession } from '../../../contract/index.ts';
-
 import { type AnalyticsModelShare, analyticsModelShares } from './analytics-overview.ts';
 
 export interface SessionCost {
@@ -24,7 +16,7 @@ export interface SessionCost {
   readonly cacheReadPercent: number | null;
 }
 
-/** Every session below `id` in `rows`, found through `parent` links. */
+/** Every session below `id` in `rows`, found through `parent` links: never a sibling or the parent. */
 export const sessionDescendants = (
   rows: readonly AnalyticsRawSession[],
   id: string,
@@ -41,10 +33,7 @@ export const sessionDescendants = (
   return found;
 };
 
-/**
- * The tree query that both finds a session's children and is offered as "Open in Analytics": every
- * session in the tree the session belongs to. `==` keeps the id exact, which a tree matcher requires.
- */
+/** Every session in the tree the session belongs to; `==` keeps the id exact, which a tree matcher requires. */
 export const sessionTreeMatcher = (session: Pick<AnalyticsRawSession, 'id' | 'tree'>): string =>
   `{tree==${JSON.stringify(session.tree ?? session.id)}}`;
 
@@ -55,9 +44,8 @@ export const sessionCost = (
 ): SessionCost => {
   const descendants = sessionDescendants(tree, session.id);
   const members = [session, ...descendants];
-  const input = session.inputTokens;
-  const cached = session.cachedInputTokens;
-  // Input is uncached only, so the share of input read from cache is over every input part.
+  const { inputTokens: input, cachedInputTokens: cached } = session;
+  // Input is the uncached part only, so the cache share is over every input part.
   const allInput = input === null || cached === null ? null : input + cached + (session.cacheWriteInputTokens ?? 0);
   return {
     session,

@@ -1,9 +1,4 @@
-/**
- * Why a session has no cost, in words a person can act on. The daemon names the evidence gap; this
- * names it for the screen. An unknown reason is shown as itself, never hidden: a new daemon reason must
- * stay readable on an old page.
- */
-
+/** Why a session has no cost, in words a person can act on. An unknown reason shows as itself, so a new daemon reason stays readable on an old page. */
 export type AnalyticsCostGaps = Readonly<Record<string, number>>;
 
 const REASON_WORDS: Readonly<Record<string, string>> = {
@@ -19,7 +14,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   invalid_created_at: 'start time unreadable',
   incomplete_token_counts: 'token counts incomplete',
   invalid_token_counts: 'token counts invalid',
-  // Kept for rows an older daemon stored: a cache count over the input is no longer a refusal.
+  // Rows an older daemon stored.
   negative_uncached_input: 'token counts inconsistent',
   missing_anthropic_cache_write_split: 'cache-write split missing',
   inconsistent_anthropic_cache_write_split: 'cache-write split inconsistent',

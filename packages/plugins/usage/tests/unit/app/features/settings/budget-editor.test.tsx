@@ -62,7 +62,7 @@ const held = (etag: string, ...changes: string[]): unknown => ({
 });
 
 interface Options {
-  readonly standing?: readonly BudgetStanding[];
+  readonly standing?: readonly BudgetStanding[] | (() => unknown);
   readonly fileText?: string;
   readonly put?: unknown;
   readonly confirm?: unknown;
@@ -80,7 +80,8 @@ const open = async (options: Options = {}) => {
         sampleLogin('claude-work', { label: 'work' }),
       ],
     },
-    [STANDING]: { budgets: options.standing ?? DEFAULT_STANDING },
+    [STANDING]:
+      typeof options.standing === 'function' ? options.standing : { budgets: options.standing ?? DEFAULT_STANDING },
     [GET_FILE]: { path: USAGE_FILE, exists: true, text: options.fileText ?? USAGE_TEXT, etag: 'etag-usage-1' },
     [PUT]: options.put ?? applied('etag-usage-2'),
     [CONFIRM]: options.confirm ?? { path: USAGE_FILE, confirmed: true },
@@ -444,6 +445,29 @@ describe('BudgetEditor · saving', () => {
     expect(editorOf(c).querySelector('[data-budget-save="failed"]')?.textContent).toBe(
       'Nothing was saved. the studio daemon is offline',
     );
+    await view.unmount();
+  });
+
+  it('never shows the budget from before a save as the one in effect when it cannot be read again', async () => {
+    let down = false;
+    const { view, client } = await open({
+      standing: () => {
+        if (down) throw new DaemonCallError(503, 'busy', 'the daemon is restarting');
+        return { budgets: DEFAULT_STANDING };
+      },
+      put: () => {
+        down = true;
+        return applied('etag-usage-2');
+      },
+    });
+    const c = view.container;
+    await type(input(c, 'dailyHard'), '50');
+    await press(c, 'Save budget');
+    expect(writes(client.calls)).toHaveLength(1);
+    expect(c.querySelector('[data-budgets-failed]')?.textContent).toBe(
+      'Budgets could not load: the daemon is restarting',
+    );
+    expect(c.querySelector('[data-budget-editor]')).toBeNull();
     await view.unmount();
   });
 

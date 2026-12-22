@@ -595,12 +595,14 @@ describe('AnalyticsQueryPage', () => {
     it('says when a window was added, and why there is no trend when there is none, without calling it a failure', async () => {
       queryViewPreference.write('trend');
       const asked: string[] = [];
+      let pending = false;
+      const answerNow = asking(asked);
       const renderer = mount(
         <AnalyticsQueryPage
           connection={daemonA}
           client={noClient}
           requestAnalytics={fleet([])}
-          requestRun={asking(asked)}
+          requestRun={query => (pending ? new Promise(() => {}) : answerNow(query))}
           initialQuery="sum(tokens)"
         />,
       );
@@ -613,6 +615,13 @@ describe('AnalyticsQueryPage', () => {
       expect(asked).toHaveLength(1);
       expect(text(renderer)).toContain('A trend needs a total to follow');
       expect(text(renderer)).not.toContain('The query failed');
+
+      // The refusal was about the trend: it is gone as soon as another question runs.
+      pending = true;
+      run(() => queryViewPreference.write('single'));
+      await settle();
+      expect(text(renderer)).toContain('Running the query');
+      expect(text(renderer)).not.toContain('A trend needs a total to follow');
     });
 
     it('re-asks an empty query when the view changes: empty is a query that was run, not a page that never ran', async () => {

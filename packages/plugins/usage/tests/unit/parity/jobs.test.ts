@@ -1,6 +1,6 @@
 /**
  * Parity rows J-0010, J-0020, J-0028, J-0041, J-0081, J-0082, J-0086, J-0090, J-0108, J-0115, J-0124, J-0138, J-0163,
- * J-0181, J-0227, J-0263, J-0264, J-0268 (docs/design/rebuild-parity.md, usage).
+ * J-0227, J-0263, J-0264, J-0268 (docs/design/rebuild-parity.md, usage).
  */
 import { describe, expect, test } from 'bun:test';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
@@ -8,9 +8,6 @@ import { LoginChanged } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { milliseconds } from '@ferretry/std';
 import { InsightsChanged } from '../../../contract/index.ts';
-import { HttpAnalyticsPricingFeed } from '../../../daemon/adapters/analytics/pricing-feed-source.ts';
-import { WatchedUsageFeed } from '../../../daemon/lib/usage/provider-quota/watched-feed.ts';
-import type { UsageFeedPort } from '../../../daemon/lib/usage/types.ts';
 import { usageHost } from './host.ts';
 
 describe('the jobs the kernel arms', () => {
@@ -88,47 +85,36 @@ describe('the jobs the kernel arms', () => {
     await host.stop();
   });
 
-  test('J-0181 a pricing feed read that outlives its deadline is aborted and answered as a timeout', async () => {
-    let fire: (() => void) | undefined;
-    let deadlineMs: number | undefined;
-    let cleared = false;
-    const feed = new HttpAnalyticsPricingFeed({
-      fetcher: () => new Promise<Response>(() => {}),
-      scheduleTimeout: (onTimeout, timeoutMs) => {
-        fire = onTimeout;
-        deadlineMs = timeoutMs;
-        return () => {
-          cleared = true;
-        };
-      },
+  test('J-0268 one read of GET /v1/usage makes one watch of the provider quotas, at most one provider read a minute', async () => {
+    const { host, logins } = await usageHost();
+    logins.setLogins([
+      sampleLogin('work', {
+        store: 'environment',
+        environment: {
+          preset: { id: 'zai-glm', label: 'Fixture quota', docs: 'https://example.test/quota' },
+          variables: [
+            { name: 'ANTHROPIC_BASE_URL', kind: 'plain', value: 'https://api.z.ai/api/anthropic' },
+            { name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['FIXTURE_QUOTA_KEY'], set: true },
+          ],
+          quotaSource: 'zai-coding-plan',
+          missingSecrets: [],
+          test: { available: false, reason: 'fixture' },
+        },
+      }),
+    ]);
+    logins.answerSpend({
+      kind: 'completion',
+      payload: { data: { limits: [{ type: 'TOKENS_LIMIT', percentage: 5 }] } },
     });
 
-    const pending = feed.read({ url: 'https://prices.example.test/rates.json' } as never);
-    fire?.();
+    await host.request('GET', '/v1/usage');
+    await host.request('GET', '/v1/usage');
+    expect(logins.spends).toHaveLength(1);
 
-    expect(await pending).toEqual({ kind: 'timeout' });
-    expect(deadlineMs).toBeGreaterThan(0);
-    expect(cleared).toBe(true);
-  });
-
-  test('J-0268 reading the feed asks the provider-quota reader to watch, once per read', async () => {
-    let watches = 0;
-    const inner: UsageFeedPort = {
-      accounts: async () => [],
-      snapshotAt: () => 1,
-      hasSnapshot: () => true,
-    };
-    const feed = new WatchedUsageFeed(inner, () => ({
-      watch: async () => {
-        watches += 1;
-      },
-      peekAgent: () => undefined,
-    }));
-
-    await feed.accounts();
-    await feed.accounts();
-
-    expect(watches).toBe(2);
+    await host.clock.advance(60_000);
+    await host.request('GET', '/v1/usage');
+    expect(logins.spends).toHaveLength(2);
+    await host.stop();
   });
 
   test('J-0028 a login that comes or goes shows in the feed at once, not after the cache interval', async () => {

@@ -1,21 +1,8 @@
-/**
- * INSIGHTS › QUERY — ask the ledger any question in the insights query language.
- *
- * The page is one editor (text box plus helpers that rewrite the text), the answer as a chart and a
- * table, the reader's saved queries and a handful of examples. The text is the source of truth: the
- * link a query is run from carries it (`onQueryChange`, mirrored into `?q=` by the shell), a saved query
- * is that text under a name, and nothing is parsed here — the protocol grammar owns that.
- *
- * Everything below the frame is keyed by the daemon, so switching daemons mounts a fresh body and a late
- * answer from the previous one cannot reach the screen.
- */
-
-import type { AnalyticsResponse } from '../../../contract/index.ts';
+/** INSIGHTS › QUERY: ask the ledger any question. The text is the source of truth (`?q=` mirrors it); the protocol grammar parses it. */
+import { useRead, viewerClock } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
 import { Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-
-import { viewerClock } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
 import { browserClock, type DaemonConnection, daemonFerretPath, type UsageClient } from '../../shell.ts';
 import { INSIGHTS_COLUMN_CLASS } from '../../shell/insights-frame.tsx';
 import { Segmented } from '../../shell/segmented.tsx';
@@ -41,19 +28,13 @@ export interface AnalyticsQueryPageProps {
   readonly connection: DaemonConnection;
   /** This daemon's client; the default reads go through it. */
   readonly client: UsageClient;
-  /** Every connected machine; only said in the caption — fan-out belongs to `requestRun`. */
+  /** Every connected machine; only said in the caption (fan-out belongs to `requestRun`). */
   readonly connections?: readonly DaemonConnection[];
   /** Reads one answer, for value suggestions; injectable for deterministic render and screenshot harnesses. */
   readonly requestAnalytics?: AnalyticsRequest;
-  /**
-   * Runs the query the reader asked: one answer, the machines missing from it and where each session
-   * lives. Defaults to asking `requestAnalytics` on this machine alone.
-   */
+  /** Runs the query asked: one answer, the machines missing from it and where each session lives. Default: this machine alone. */
   readonly requestRun?: (query: string | undefined) => Promise<FleetAnswer>;
-  /**
-   * The zone the requests were made in. A change re-runs the answer on screen, so the days it shows are
-   * never the old zone's.
-   */
+  /** The zone the requests were made in; a change re-runs the answer on screen. */
   readonly timeZone?: string;
   /** The clock "ran at" reads. */
   readonly now?: () => Date;
@@ -65,33 +46,15 @@ export interface AnalyticsQueryPageProps {
   readonly savedStorage?: SavedQueriesStorage;
 }
 
-const newId = (): string => globalThis.crypto.randomUUID();
+const PANEL = 'kt-panel grid min-w-0 content-start p-3';
+const ROW_BUTTON = 'grid min-h-[44px] min-w-0 content-center text-left';
 
-export function AnalyticsQueryPage({
-  connection,
-  client,
-  connections,
-  requestAnalytics: injected,
-  requestRun: injectedRun,
-  timeZone,
-  now,
-  initialQuery,
-  onQueryChange,
-  savedStorage,
-}: AnalyticsQueryPageProps) {
+/** Keyed by the daemon, so switching daemons mounts a fresh body and a late answer from the old one never reaches the screen. */
+export function AnalyticsQueryPage(props: AnalyticsQueryPageProps) {
+  const { connection, client, timeZone, requestAnalytics: injected } = props;
   const requestAnalytics = useMemo<AnalyticsRequest>(
     () => injected ?? ((_daemon, query) => fetchAnalytics(client, query, timeZone)),
     [client, injected, timeZone],
-  );
-  const requestRun = useMemo(
-    () =>
-      injectedRun ??
-      (async (query: string | undefined): Promise<FleetAnswer> => ({
-        response: await requestAnalytics(connection, query),
-        failed: [],
-        daemonOf: () => connection.daemonId,
-      })),
-    [connection, injectedRun, requestAnalytics],
   );
   return (
     <main
@@ -99,223 +62,160 @@ export function AnalyticsQueryPage({
       aria-label="Insights query"
       data-daemon={connection.daemonId}
     >
-      <QueryBody
-        key={connection.daemonId}
-        connection={connection}
-        machines={connections?.length ?? 1}
-        requestAnalytics={requestAnalytics}
-        requestRun={requestRun}
-        timeZone={timeZone}
-        now={now ?? browserClock.now}
-        initialQuery={initialQuery ?? null}
-        onQueryChange={onQueryChange}
-        savedStorage={savedStorage}
-      />
+      <QueryBody key={connection.daemonId} {...props} requestAnalytics={requestAnalytics} />
     </main>
   );
 }
 
+/** What one run produced: the answer, or why there is no trend of the text (neither is a failed query). */
+type Outcome = {
+  readonly fleet?: FleetAnswer;
+  readonly refusal?: string;
+  readonly note?: string;
+  /** The query as the answer states it, which the editor then holds. */
+  readonly shown?: string;
+  readonly ranAt?: string;
+} | null;
+
 function QueryBody({
   connection,
-  machines,
+  connections,
   requestAnalytics,
   requestRun,
   timeZone,
-  now,
+  now = browserClock.now,
   initialQuery,
   onQueryChange,
   savedStorage,
-}: {
-  readonly connection: DaemonConnection;
-  readonly machines: number;
-  readonly requestAnalytics: AnalyticsRequest;
-  readonly requestRun: (query: string | undefined) => Promise<FleetAnswer>;
-  readonly timeZone: string | undefined;
-  readonly now: () => Date;
-  readonly initialQuery: string | null;
-  readonly onQueryChange: ((query: string) => void) | undefined;
-  readonly savedStorage: SavedQueriesStorage | undefined;
-}) {
+}: AnalyticsQueryPageProps & { readonly requestAnalytics: AnalyticsRequest }) {
   const [text, setText] = useState(initialQuery || ANALYTICS_QUERY_DEFAULT);
-  // The result, the machines missing from it and where its sessions live are ONE value, set together
-  // under the run's serial, so a banner can never describe a different run than the result it sits on.
-  const [answer, setAnswer] = useState<FleetAnswer | null>(null);
-  // The run's failure: one sentence, or — when several machines all refused — each machine's own reason.
-  const [error, setError] = useState<RunFailure | null>(null);
-  const [querying, setQuerying] = useState(false);
-  const [ranAt, setRanAt] = useState<string | null>(null);
-  // One result, or the same question day by day. Kept on this device; the bucket is per visit.
+  /** The query last submitted, in the spelling its answer gave: what a zone, view or bucket change asks again. */
+  const [asked, setAsked] = useState<string | null>(null);
+  const [runs, setRuns] = useState(0);
   const view = queryViewPreference.use();
   const [bucket, setBucket] = useState<TrendBucket>('day');
-  // Why there is no trend of the text, and the window a trend added; neither is a failed query.
-  const [trendNote, setTrendNote] = useState<string | null>(null);
-  const [trendRefusal, setTrendRefusal] = useState<string | null>(null);
-  const serial = useRef(0);
-  const lastResult = useRef<AnalyticsResponse | null>(null);
-  /**
-   * The text last SUBMITTED (not whatever is being typed), noted before its answer is awaited, so a zone
-   * change asks it again even while the first run is still pending. Null until something is run.
-   */
-  const submitted = useRef<string | null>(null);
-  // The same text as state, so the result controls follow the query a rerun asks, never the draft.
-  const [submittedText, setSubmittedText] = useState<string | null>(null);
-  const textRef = useRef(text);
-  textRef.current = text;
+  const held = useRef<Outcome>(null);
 
-  const run = useCallback(
-    async (source: string, automatic = false) => {
-      const mine = ++serial.current;
-      // What was submitted (not what is being typed) is what a zone, view or bucket change asks again.
-      submitted.current = source;
-      setSubmittedText(source);
-      setError(null);
-      const plan = view === 'trend' ? trendPlan(source, bucket) : null;
-      if (plan !== null && !plan.ok) {
-        setAnswer(null);
-        setTrendNote(null);
-        setTrendRefusal(plan.reason);
-        setQuerying(false);
-        return;
-      }
-      setTrendRefusal(null);
-      setTrendNote(
-        plan?.ok && plan.addedRange !== undefined
-          ? `No range was given, so this trend covers the last ${plan.addedRange}. Add a range such as [90d] to change it.`
-          : null,
-      );
-      setQuerying(true);
-      try {
-        const fleet = await requestRun((plan?.query ?? source).trim() || undefined);
-        if (mine !== serial.current) return;
-        const response = fleet.response;
-        lastResult.current = response;
-        // A trend asks a DERIVED query; the editor keeps the reader's own, in its canonical spelling.
-        const read = plan === null ? null : readAnalyticsQuery(source);
-        const shown = read?.ok ? read.parsed.canonical : plan === null ? response.query : source;
-        // A rerun the reader did not ask for (view, bucket, zone) never overwrites a draft they are still typing.
-        if (!automatic || textRef.current === source) setText(shown);
-        submitted.current = shown;
-        setSubmittedText(shown);
-        setAnswer(fleet);
-        setRanAt(viewerClock(now()));
-        onQueryChange?.(shown);
-      } catch (reason) {
-        if (mine === serial.current) {
-          setAnswer(null);
-          setError(runFailure(reason));
-        }
-      } finally {
-        if (mine === serial.current) setQuerying(false);
-      }
-    },
-    [bucket, now, onQueryChange, requestRun, view],
-  );
-
-  // A link's query runs once, when it arrives — not again each time `run` is rebuilt.
-  const runLatest = useRef(run);
-  runLatest.current = run;
-  useEffect(() => {
-    if (initialQuery) void runLatest.current(initialQuery);
-    return () => {
-      serial.current += 1;
+  const read = useRead(async (): Promise<Outcome> => {
+    if (asked === null) return null;
+    const plan = view === 'trend' ? trendPlan(asked, bucket) : null;
+    if (plan && !plan.ok) return { refusal: plan.reason };
+    const query = (plan?.query ?? asked).trim() || undefined;
+    const fleet = requestRun
+      ? await requestRun(query)
+      : { response: await requestAnalytics(connection, query), failed: [], daemonOf: () => connection.daemonId };
+    // A trend asks a DERIVED query; the editor keeps the reader's own, in its canonical spelling.
+    const parsed = plan && readAnalyticsQuery(asked);
+    return {
+      fleet,
+      shown: parsed?.ok ? parsed.parsed.canonical : plan ? asked : fleet.response.query,
+      ranAt: viewerClock(now()),
+      ...(plan?.ok && plan.addedRange !== undefined
+        ? {
+            note: `No range was given, so this trend covers the last ${plan.addedRange}. Add a range such as [90d] to change it.`,
+          }
+        : {}),
     };
-  }, [initialQuery]);
+  }, [runs, timeZone, view, bucket]);
+  const outcome = read.value;
+  const querying = asked !== null && outcome === undefined && read.error === undefined;
+  // The answer on screen stays while the next is asked for, and goes when a run fails.
+  if (outcome !== undefined) held.current = outcome;
+  if (read.error !== undefined) held.current = null;
+  const shown = outcome ?? (querying ? held.current : null);
 
-  // A new zone changes what every day in the answer means, and a new view or bucket changes the question
-  // itself, so the answer on screen is asked again. The first render is not a change, and a page that has
-  // run nothing has nothing to refresh.
-  const shown = `${timeZone ?? ''}|${view}|${bucket}`;
-  const shownRef = useRef(shown);
+  // A rerun the reader did not ask for never overwrites a draft they are still typing.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new answer applies
   useEffect(() => {
-    if (shownRef.current === shown) return;
-    shownRef.current = shown;
-    if (submitted.current !== null) void runLatest.current(submitted.current, true);
-  }, [shown]);
+    if (outcome?.shown === undefined) return;
+    if (text === asked) setText(outcome.shown);
+    setAsked(outcome.shown);
+    onQueryChange?.(outcome.shown);
+  }, [outcome]);
 
-  // The controls describe the submitted query (what reruns ask), not the draft being typed.
-  const trend = view === 'trend' ? trendPlan(submittedText ?? text, bucket) : null;
-
-  const runText = useCallback(
-    (source: string) => {
-      setText(source);
-      void run(source);
-    },
-    [run],
-  );
+  const submit = useCallback((source: string) => {
+    setAsked(source);
+    setRuns(count => count + 1);
+  }, []);
+  // A link's query runs when it arrives, not each time the page renders.
+  useEffect(() => {
+    if (initialQuery) submit(initialQuery);
+  }, [initialQuery, submit]);
+  const runText = (source: string) => {
+    setText(source);
+    submit(source);
+  };
 
   const loadValues = useCallback(
     async (label: string): Promise<readonly string[]> => {
-      const response = (lastResult.current?.parsed.groupBy as readonly string[] | undefined)?.includes(label)
-        ? lastResult.current
+      const previous = held.current?.fleet?.response;
+      const response = (previous?.parsed.groupBy as readonly string[] | undefined)?.includes(label)
+        ? previous
         : await requestAnalytics(connection, `count by (${label})`);
       if (response?.kind !== 'aggregate') return [];
+      const values = response.results.map(row => row.labels[label]);
       return [
-        ...new Set(
-          response.results
-            .map(row => row.labels[label])
-            .filter((value): value is string => typeof value === 'string' && value.length > 0),
-        ),
+        ...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0)),
       ].sort();
     },
     [connection, requestAnalytics],
   );
 
+  // The controls describe the submitted query, never the draft being typed.
+  const trend = view === 'trend' ? trendPlan(asked ?? text, bucket) : null;
+  const fleet = shown?.fleet;
+  const machines = connections?.length ?? 1;
   return (
     <div className={`${INSIGHTS_COLUMN_CLASS} grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 pb-8 pt-3`}>
       <p className="m-0 text-meta text-muted">
         Ask any question of the session ledger · {machines > 1 ? `across ${machines} machines` : 'this machine'}
       </p>
-
       <AnalyticsQueryEditor
         value={text}
         onValueChange={setText}
-        onRun={() => void run(text)}
+        onRun={() => submit(text)}
         querying={querying}
         loadValues={loadValues}
       />
-
       <ResultView
         view={view}
-        onView={queryViewPreference.write}
         // The plan is the source of truth for the bucket: a time label the query already names wins.
         bucket={trend?.ok ? trend.bucket : bucket}
         fixed={trend?.ok === true && trend.fixed}
         onBucket={setBucket}
       />
-
       <div aria-live="polite" aria-busy={querying} className="grid min-w-0 gap-4" data-analytics-query-result="">
         {querying && (
           <p role="status" className="m-0 py-3 text-cell text-muted">
             Running the query…
           </p>
         )}
-        {error && <RunFailureNotice failure={error} />}
-        {trendRefusal && (
+        {read.error !== undefined && <RunFailureNotice error={read.error} />}
+        {!querying && shown?.refusal && (
           <p role="status" className="m-0 text-cell text-muted" data-analytics-trend-refusal="">
-            {trendRefusal}
+            {shown.refusal}
           </p>
         )}
-        {!querying && !error && !answer && !trendRefusal && (
+        {!querying && read.error === undefined && !shown?.fleet && !shown?.refusal && (
           <p className="m-0 text-cell text-muted">Run a query, or start from an example below.</p>
         )}
-        {answer && (
+        {fleet && (
           <>
-            {trendNote && (
+            {shown?.note && (
               <p className="m-0 text-meta text-muted" data-analytics-trend-note="">
-                {trendNote}
+                {shown.note}
               </p>
             )}
-            <MissingMachines failed={answer.failed} />
+            <MissingMachines failed={fleet.failed} />
             <AnalyticsResponseView
-              response={answer.response}
+              response={fleet.response}
               chart
-              sessionHref={row => daemonFerretPath(answer.daemonOf(row.id) ?? connection.daemonId, row.id)}
+              sessionHref={row => daemonFerretPath(fleet.daemonOf(row.id) ?? connection.daemonId, row.id)}
             />
-            {ranAt && <p className="m-0 text-2xs text-faint">Ran at {ranAt}</p>}
+            {shown?.ranAt && <p className="m-0 text-2xs text-faint">Ran at {shown.ranAt}</p>}
           </>
         )}
       </div>
-
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-stretch gap-4 sm:grid-cols-2">
         <SavedQueries text={text} onRun={runText} storage={savedStorage} />
         <Examples onRun={runText} />
@@ -324,34 +224,20 @@ function QueryBody({
   );
 }
 
-/** Why a run has no result: one reason, or every machine's when more than one was asked and none answered. */
-type RunFailure =
-  | { readonly kind: 'one'; readonly message: string }
-  | { readonly kind: 'every'; readonly failed: readonly MachineFailure[] };
-
-const runFailure = (reason: unknown): RunFailure =>
-  reason instanceof AnalyticsFleetError && reason.failed.length > 1
-    ? { kind: 'every', failed: reason.failed }
-    : { kind: 'one', message: analyticsErrorMessage(reason) };
-
-/**
- * A run no machine answered, said so a person can act on it: with several machines, EACH ONE NAMED with
- * its own reason. Showing only the first machine's reason hid a readable refusal behind another
- * machine's bare 500 (B149).
- */
-function RunFailureNotice({ failure }: { readonly failure: RunFailure }) {
+/** With several machines, EACH ONE NAMED with its own reason: the first machine's alone hid a readable refusal behind another's bare 500. */
+function RunFailureNotice({ error }: { readonly error: unknown }) {
   const box = 'm-0 rounded-panel border border-err-border bg-err-bg px-panel py-2 text-cell text-err';
-  if (failure.kind === 'one')
+  if (!(error instanceof AnalyticsFleetError && error.failed.length > 1))
     return (
       <p role="alert" className={box}>
-        The query failed: {failure.message}
+        The query failed: {analyticsErrorMessage(error)}
       </p>
     );
   return (
     <div role="alert" className={`${box} grid gap-xs`} data-analytics-run-failed="">
       <p className="m-0">The query failed on every machine:</p>
       <ul className="m-0 grid list-disc gap-xs pl-5">
-        {failure.failed.map(outcome => (
+        {error.failed.map(outcome => (
           <li key={outcome.machine.connection.daemonId} className="break-words">
             {outcome.machine.name}: {asSentence(outcome.error)}
           </li>
@@ -364,25 +250,22 @@ function RunFailureNotice({ failure }: { readonly failure: RunFailure }) {
 const VIEW_OPTIONS = [
   { id: 'single', label: 'Single', title: 'One result for the whole query' },
   { id: 'trend', label: 'Trend', title: 'The same result over time' },
-] as const satisfies readonly { readonly id: QueryView; readonly label: string; readonly title: string }[];
+] as const;
 
 const BUCKET_OPTIONS = [
   { id: 'day', label: 'Daily' },
   { id: 'week', label: 'Weekly' },
-] as const satisfies readonly { readonly id: TrendBucket; readonly label: string }[];
+] as const;
 
-/** Single result or trend; a trend also says how finely it is cut. Choosing re-asks the answer on screen. */
+/** Single result or trend; a trend also says how finely it is cut. `fixed`: the query itself groups by the bucket. */
 function ResultView({
   view,
-  onView,
   bucket,
   fixed,
   onBucket,
 }: {
   readonly view: QueryView;
-  readonly onView: (view: QueryView) => void;
   readonly bucket: TrendBucket;
-  /** The query itself groups by this bucket, so the other choice is not on offer. */
   readonly fixed: boolean;
   readonly onBucket: (bucket: TrendBucket) => void;
 }) {
@@ -394,7 +277,7 @@ function ResultView({
           name="analytics-result-view"
           options={VIEW_OPTIONS}
           value={view}
-          onChoose={onView}
+          onChoose={queryViewPreference.write}
         />
       </div>
       {view === 'trend' && (
@@ -403,12 +286,11 @@ function ResultView({
             <Segmented<TrendBucket>
               label="Trend bucket"
               name="analytics-trend-bucket"
-              options={BUCKET_OPTIONS.map(option => ({
-                ...option,
-                ...(fixed && option.id !== bucket
-                  ? { disabled: true, title: `The query groups by ${bucket} itself` }
-                  : {}),
-              }))}
+              options={BUCKET_OPTIONS.map(option =>
+                fixed && option.id !== bucket
+                  ? { ...option, disabled: true, title: `The query groups by ${bucket} itself` }
+                  : option,
+              )}
               value={bucket}
               onChoose={onBucket}
             />
@@ -424,7 +306,7 @@ function ResultView({
   );
 }
 
-/** The machines a result leaves out, named under it — never a silent zero for them. */
+/** The machines a result leaves out, named under it: never a silent zero for them. */
 function MissingMachines({ failed }: { readonly failed: readonly MachineFailure[] }) {
   if (failed.length === 0) return null;
   return (
@@ -453,18 +335,12 @@ function SavedQueries({
   const [name, setName] = useState('');
   const [kept, setKept] = useState(true);
   const valid = readAnalyticsQuery(text).ok && text.trim() !== '' && name.trim() !== '';
-
   const commit = (next: readonly SavedAnalyticsQuery[]) => {
     setSaved(next);
     setKept(persistSavedQueries(store, next));
   };
-
   return (
-    <section
-      aria-labelledby={`${nameId}-title`}
-      className="kt-panel grid min-w-0 content-start gap-3 p-3"
-      data-analytics-saved=""
-    >
+    <section aria-labelledby={`${nameId}-title`} className={`${PANEL} gap-3`} data-analytics-saved="">
       <h3 id={`${nameId}-title`} className="m-0 text-cell font-semibold text-fg">
         Saved queries
       </h3>
@@ -473,7 +349,7 @@ function SavedQueries({
         onSubmit={event => {
           event.preventDefault();
           if (!valid) return;
-          commit(addSavedQuery(saved, name, text, newId));
+          commit(addSavedQuery(saved, name, text, () => globalThis.crypto.randomUUID()));
           setName('');
         }}
       >
@@ -506,7 +382,7 @@ function SavedQueries({
               <button
                 type="button"
                 onClick={() => onRun(item.query)}
-                className="grid min-h-[44px] min-w-0 flex-1 content-center text-left"
+                className={`${ROW_BUTTON} flex-1`}
                 title={item.query}
               >
                 <span className="truncate text-cell font-medium text-fg">{item.name}</span>
@@ -532,11 +408,7 @@ function SavedQueries({
 function Examples({ onRun }: { readonly onRun: (query: string) => void }) {
   const titleId = useId();
   return (
-    <section
-      aria-labelledby={titleId}
-      className="kt-panel grid min-w-0 content-start gap-2 p-3"
-      data-analytics-examples=""
-    >
+    <section aria-labelledby={titleId} className={`${PANEL} gap-2`} data-analytics-examples="">
       <h3 id={titleId} className="m-0 text-cell font-semibold text-fg">
         Examples
       </h3>
@@ -547,7 +419,7 @@ function Examples({ onRun }: { readonly onRun: (query: string) => void }) {
               type="button"
               onClick={() => onRun(example.query)}
               title={example.hint}
-              className="grid min-h-[44px] w-full min-w-0 content-center text-left"
+              className={`${ROW_BUTTON} w-full`}
             >
               <span className="truncate text-cell font-medium text-fg">{example.title}</span>
               <span className="mono truncate text-2xs text-muted">{example.query}</span>

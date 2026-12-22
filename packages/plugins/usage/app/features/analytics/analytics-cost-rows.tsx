@@ -1,16 +1,8 @@
-/**
- * The pieces every cost surface shares: a split rendered as label, bar and amount, and the chip that
- * names what a dollar figure does not cover.
- *
- * NO TABLE. A row is a label, a proportional bar and an amount, and the amount never shrinks, so it is
- * the one thing still on screen at a 320px side pane — the failure the old ledger had at 440px, where
- * the cost column was the eighth of eight and sat off screen.
- */
-
+/** What every cost surface shares: a split drawn as label, bar and amount (never a table, so the amount stays on screen at 320px), and the chip naming what a dollar figure leaves out. */
 import { Badge } from '@ferretry/app/ui';
 import { type AnalyticsModelShare, formatUsd } from './analytics-overview.ts';
 
-/** "14 unpriced" — the part of a period a dollar figure does not include. Nothing when there is none. */
+/** "14 unpriced": the part of a period a dollar figure does not include. Nothing when there is none. */
 export function UnpricedChip({ count, className }: { readonly count: number; readonly className?: string }) {
   if (count === 0) return null;
   return (
@@ -25,6 +17,29 @@ export function UnpricedChip({ count, className }: { readonly count: number; rea
   );
 }
 
+const DASHED = 'h-2 rounded-full border border-dashed border-warn-border';
+
+function Bar({ percent }: { readonly percent: number }) {
+  return (
+    <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-surface-2">
+      <span className="block h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
+    </span>
+  );
+}
+
+/** Rows past `limit` fold into one "other N" row, whose figures are `sum` of the tail's. */
+const fold = <Row extends object>(
+  rows: readonly Row[],
+  limit: number | undefined,
+  name: keyof Row,
+  sum: readonly (keyof Row)[],
+): readonly Row[] => {
+  if (limit === undefined || rows.length <= limit) return rows;
+  const tail = rows.slice(limit - 1);
+  const other = Object.fromEntries(sum.map(key => [key, tail.reduce((total, row) => total + Number(row[key]), 0)]));
+  return [...rows.slice(0, limit - 1), { ...other, [name]: `other ${tail.length}` } as Row];
+};
+
 export interface CostSplitProps {
   readonly shares: readonly AnalyticsModelShare[];
   /** Sessions the amounts leave out; drawn as a last row with a count instead of a bar. */
@@ -36,49 +51,26 @@ export interface CostSplitProps {
 
 /** Cost per model, most expensive first, each bar scaled to the largest. */
 export function CostSplit({ shares, unpriced = 0, limit, label }: CostSplitProps) {
-  const shown = limit !== undefined && shares.length > limit ? shares.slice(0, limit - 1) : shares;
-  const folded = shares.slice(shown.length);
-  const rows =
-    folded.length > 0
-      ? [
-          ...shown,
-          {
-            model: `other ${folded.length}`,
-            costMicros: folded.reduce((sum, share) => sum + share.costMicros, 0),
-            sessions: folded.reduce((sum, share) => sum + share.sessions, 0),
-          },
-        ]
-      : shown;
-  const largest = Math.max(1, ...rows.map(row => row.costMicros));
+  const rows = fold(shares, limit, 'model', ['costMicros', 'sessions']);
   if (rows.length === 0 && unpriced === 0)
     return <p className="m-0 text-cell text-muted">Nothing was priced in this period.</p>;
+  const largest = Math.max(1, ...rows.map(row => row.costMicros));
+  const track = 'grid grid-cols-[minmax(0,9rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell';
   return (
     <ul aria-label={label} className="m-0 grid list-none gap-sm p-0">
       {rows.map(row => (
-        <li
-          key={row.model}
-          className="grid grid-cols-[minmax(0,9rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell"
-          data-cost-row={row.model}
-        >
+        <li key={row.model} className={track} data-cost-row={row.model}>
           <span className="mono truncate text-fg-soft" title={row.model}>
             {row.model}
           </span>
-          <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-surface-2">
-            <span
-              className="block h-full rounded-full bg-accent"
-              style={{ width: `${Math.max(2, (100 * row.costMicros) / largest)}%` }}
-            />
-          </span>
+          <Bar percent={Math.max(2, (100 * row.costMicros) / largest)} />
           <span className="mono text-right tabular-nums text-fg">{formatUsd(row.costMicros)}</span>
         </li>
       ))}
       {unpriced > 0 && (
-        <li
-          className="grid grid-cols-[minmax(0,9rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell"
-          data-cost-row="unpriced"
-        >
+        <li className={track} data-cost-row="unpriced">
           <span className="truncate text-warn">unpriced</span>
-          <span aria-hidden="true" className="h-2 rounded-full border border-dashed border-warn-border" />
+          <span aria-hidden="true" className={DASHED} />
           <span className="mono text-right tabular-nums text-muted">
             {`${unpriced} ${unpriced === 1 ? 'session' : 'sess.'}`}
           </span>
@@ -107,35 +99,15 @@ export interface MetricSplitProps {
   readonly limit?: number;
 }
 
-const SPLIT_ROW_CLASS = 'grid grid-cols-[minmax(0,10rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell';
-
-const foldRows = (rows: readonly MetricSplitRow[], limit: number | undefined): readonly MetricSplitRow[] => {
-  if (limit === undefined || rows.length <= limit) return rows;
-  const shown = rows.slice(0, limit - 1);
-  const folded = rows.slice(limit - 1);
-  return [
-    ...shown,
-    {
-      key: `other ${folded.length}`,
-      value: folded.reduce((sum, row) => sum + row.value, 0),
-      unknown: folded.reduce((sum, row) => sum + row.unknown, 0),
-      sessions: folded.reduce((sum, row) => sum + row.sessions, 0),
-    },
-  ];
-};
-
 /**
- * Any metric split by a label, largest first, each bar scaled to the largest — label · bar · amount.
- *
- * A GAP IS SAID ONCE, WHERE IT IS. A group none of whose sessions has a figure shows the word for that
- * ("unpriced") and a dashed bar instead of a $0.00; a group only some of whose sessions have one shows
- * its known amount as a lower bound ("≥ $12.40"), the count in the hover. A fully known row shows
- * nothing extra, so the page does not repeat "0 unpriced" down every row.
+ * Any metric split by a label, largest first. A gap is said once, where it is: a group none of whose sessions has a
+ * figure shows the word and a dashed bar instead of $0.00; a group only some of whose sessions have one shows its known
+ * amount as a lower bound ("≥ $12.40"), the count in the hover; a fully known row says nothing extra.
  */
 export function MetricSplit({ label, rows, format, unknownWord, limit }: MetricSplitProps) {
-  const shown = foldRows(rows, limit);
-  const largest = Math.max(0, ...shown.map(row => row.value));
+  const shown = fold(rows, limit, 'key', ['value', 'unknown', 'sessions']);
   if (shown.length === 0) return <p className="m-0 text-cell text-muted">No sessions in this period.</p>;
+  const largest = Math.max(0, ...shown.map(row => row.value));
   return (
     <ul aria-label={label} className="m-0 grid list-none gap-sm p-0">
       {shown.map(row => {
@@ -145,19 +117,19 @@ export function MetricSplit({ label, rows, format, unknownWord, limit }: MetricS
             ? undefined
             : `${row.unknown} of ${row.sessions} session${row.sessions === 1 ? '' : 's'} ${unknownWord}${none ? '' : ', so this is a lower bound'}`;
         return (
-          <li key={row.key} className={SPLIT_ROW_CLASS} data-split-row={row.key} title={note}>
+          <li
+            key={row.key}
+            className="grid grid-cols-[minmax(0,10rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell"
+            data-split-row={row.key}
+            title={note}
+          >
             <span className="mono truncate text-fg-soft" title={row.key}>
               {row.key}
             </span>
             {none ? (
-              <span aria-hidden="true" className="h-2 rounded-full border border-dashed border-warn-border" />
+              <span aria-hidden="true" className={DASHED} />
             ) : (
-              <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-surface-2">
-                <span
-                  className="block h-full rounded-full bg-accent"
-                  style={{ width: `${largest > 0 ? Math.max(2, (100 * row.value) / largest) : 2}%` }}
-                />
-              </span>
+              <Bar percent={largest > 0 ? Math.max(2, (100 * row.value) / largest) : 2} />
             )}
             <span
               className={`mono whitespace-nowrap text-right tabular-nums ${none ? 'text-warn' : 'text-fg'}`}

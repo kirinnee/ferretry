@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { normalizeAnalyticsResponse, normalizeAnalyticsTokens } from '../../../contract/analytics-token-schema.ts';
+import { normalizeAnalyticsResponse, normalizeAnalyticsTokens } from '../../../contract/analytics.ts';
 import { dayAggregate, rawResponse, rawRow } from '../app/support/analytics-rows.ts';
 
 const counts = {

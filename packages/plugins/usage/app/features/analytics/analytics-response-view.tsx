@@ -1,10 +1,4 @@
-/**
- * The single response renderer shared by the analytics destinations.
- *
- * It deliberately derives every displayed value from the response supplied by
- * the daemon that the host selected at runtime. In particular, unknown pricing
- * stays unknown instead of being silently represented as a zero-cost result.
- */
+/** The one response renderer of the analytics screens: every figure comes from the selected daemon's response, and unknown pricing stays unknown, never zero. */
 import {
   ANALYTICS_TOO_MANY_GROUPS_CODE,
   type AnalyticsMetric,
@@ -16,7 +10,7 @@ import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 
 import { DaemonCallError } from '../../shell.ts';
-import { ANALYTICS_INCOMPLETE_RANKING, analyticsRankingIncomplete } from '../../../contract/analytics-token-schema.ts';
+import { ANALYTICS_INCOMPLETE_RANKING, analyticsRankingIncomplete } from '../../../contract/index.ts';
 import { AnalyticsQueryChart } from './analytics-query-chart.tsx';
 import {
   ANALYTICS_METRIC_LABELS,
@@ -25,11 +19,7 @@ import {
   formatUsdMicros,
 } from './analytics-result-table.tsx';
 
-/**
- * What one machine's refusal means, in words a person can act on.
- *
- * A too-wide query is a typed refusal and says what to narrow; an index still catching up says so.
- */
+/** What one machine's refusal means, in words a person can act on. */
 export const analyticsErrorMessage = (error: unknown): string => {
   if (error instanceof DaemonCallError && error.status === 503)
     return 'Insights index is unavailable while the daemon catches up (503).';
@@ -51,11 +41,6 @@ const rawValue = (row: AnalyticsRawSession, metric: AnalyticsMetric | undefined)
   return formatMetricMeasure(metric, { value, known: value === null ? 0 : 1, total: 1 });
 };
 
-/**
- * Renders exactly one daemon response. Hosts own query execution and must pass
- * a response from their current DaemonConnection, preventing cross-daemon
- * caches or requests from entering this presentation layer.
- */
 export function AnalyticsResponseView({
   response,
   chart = false,

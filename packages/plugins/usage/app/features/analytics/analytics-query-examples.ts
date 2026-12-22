@@ -1,7 +1,4 @@
-/**
- * The curated example queries on the Query page, one click each. Every query here is parsed by the
- * protocol grammar in the unit test, so an example can never drift out of what the daemon accepts.
- */
+/** One-click examples; the unit test parses each with the protocol grammar. */
 
 export interface AnalyticsQueryExample {
   readonly id: string;

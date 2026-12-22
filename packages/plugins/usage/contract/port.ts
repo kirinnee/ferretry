@@ -1,37 +1,24 @@
 import { definePort } from '@ferretry/kernel/contract';
-import type { ProviderQuotaReading } from '@ferretry/plugin-logins/contract';
 import type { AnalyticsResponse } from './analytics.ts';
+import type { BudgetsView, LoginPause } from './budget.ts';
+import type { LoginId, ProviderQuotaReading } from './common.ts';
+import type { SessionSpend } from './context.ts';
+import type { PerformanceProfileView } from './performance.ts';
 import type {
   AnalyticsPricingPatch,
   AnalyticsPricingSyncApply,
   AnalyticsPricingSyncPreview,
   AnalyticsPricingSyncPreviewRequest,
   AnalyticsPricingView,
-} from './analytics-pricing-api.ts';
-import type { LoginId } from './ids.ts';
-import type { LoginPause } from './pause.ts';
-import type { UsageFeedView } from './feed.ts';
-import type { SessionSpend } from './context.ts';
-import type { SpentToday, SpentTodayRequest } from './spend.ts';
-import type { PerformanceProfileView } from './performance.ts';
-import type { BudgetsView } from './wire.ts';
-import type { UsageLoginReading, UsageReadingsRequest } from './readings.ts';
+} from './pricing.ts';
+import type { SpentToday, SpentTodayRequest, UsageFeedView, UsageLoginReading, UsageReadingsRequest } from './spend.ts';
 
-/** What the daemon-side reader of the feed knows about how the feed is being read (a watcher may cause a provider read). */
 export interface FeedRead {
   /** Somebody is looking (the app polling while a quota is on screen): environment logins' provider quotas may be read. */
   readonly watched: boolean;
 }
 
-/**
- * A limit a live ferret's pane proves a login has reached: the harness announced a usage or spend limit that the
- * provider's own reading cannot see. One row per login (or, for a ferret whose record names no login, per runtime): where
- * several ferrets prove one, the unbounded one outranks a timed one and the latest reset wins. Derived from live
- * sessions each time it is read, so it ends when the last limited ferret is released, stops, or the reset time passes.
- *
- * `notice` is the harness's own sentence (read from a masked screen); `retryAt` is epoch milliseconds and absent when
- * the harness gave no time, which means the limit holds for as long as its ferrets are limited.
- */
+/** A limit a live ferret's pane proves (the provider's reading cannot see it), one row per login or runtime: the unbounded one outranks a timed one, the latest reset wins; derived each read, so it ends with the last limited ferret. `notice` is the harness's own sentence; `retryAt` is epoch ms. */
 export interface PaneLimitView {
   readonly login?: string;
   readonly runtime?: string;
@@ -40,50 +27,33 @@ export interface PaneLimitView {
   readonly retryAt?: number;
 }
 
-/**
- * What Packs, Warden, Logins' views and the app read from Usage (§2.3). Reads only, apart from the owner's rate
- * catalog. Nothing returns a token: a provider is asked inside Usage and only the reading comes out.
- */
+/** What Packs, Warden, Logins' views and the app read from Usage (§2.3). Reads only, apart from the owner's rate catalog; nothing returns a token. */
 export interface UsageApi {
-  /** The zone of the owner device last in use, from Usage's runtime state (never usage.yaml); the host zone on a fresh install until one reports; `undefined` while the stored file is damaged and no device has reported this run (reminders stay quiet). */
+  /** The zone of the owner device last in use (never usage.yaml); the host zone until one reports; `undefined` while the stored file is damaged and none has reported this run (reminders stay quiet). */
   reminderTimeZone(): Promise<string | undefined>;
-  /** Percent of the 5-hour/weekly quota left for a login (the tighter of the two), or `undefined` when unknown. */
+  /** Percent of the 5-hour/weekly quota left (the tighter of the two), or `undefined` when unknown. */
   headroomPercent(login: string): Promise<number | undefined>;
-  /** The account-health feed: one cached reading per daemon, shared by every reader. */
+  /** One cached reading per daemon, shared by every reader. */
   feed(read: FeedRead): Promise<UsageFeedView>;
-  /** The pauses in force now (synchronous, memory-only: `start.decide` and Packs call it on every start/recommend). */
+  /** Synchronous and memory-only: `start.decide` and Packs call it on every start/recommend. */
   pauses(): readonly LoginPause[];
   pauseOf(login: LoginId): LoginPause | undefined;
-  /** The limits live panes prove, by login (see {@link PaneLimitView}); none when Ferrets cannot say. */
   paneLimits(): Promise<readonly PaneLimitView[]>;
-  /**
-   * What one finished session cost in dollars, priced from its own transcript, or `undefined` when it has no priced row
-   * yet (analytics reads a transcript some time after it ends). A keyed read of that session only.
-   */
+  /** What one finished session cost in dollars from its own transcript, or `undefined` before analytics has priced it. A keyed read of that session only. */
   sessionCostUsd(session: string): Promise<number | undefined>;
-  /** Every budgeted login's standing. */
   budgets(): Promise<BudgetsView>;
-  /** The last provider quota reading for a login, when it has one. */
   quota(login: LoginId): Promise<ProviderQuotaReading | undefined>;
-  /** Shared steady-read job: busy logins every 15 seconds, idle hourly; native readings retain their provenance. */
+  /** Shared steady-read job: busy logins every 15 seconds, idle hourly; native readings keep their provenance. */
   readings(request: UsageReadingsRequest): Promise<readonly UsageLoginReading[]>;
-  /** One insight query over the index; `session` scopes it to a ferret; `timeZone` is the zone days are read in. */
+  /** `session` scopes the query to a ferret; `timeZone` is the zone days are read in. */
   insights(request: {
     readonly query?: string;
     readonly session?: string;
     readonly timeZone?: string;
   }): Promise<AnalyticsResponse>;
-  /**
-   * What was spent today in these folders (or on the whole machine): whole micros, or `unknown` and why, never a guessed
-   * zero. Folders match by whole path segments inside Usage; a caller never writes a query. See `contract/spend.ts`.
-   */
+  /** Whole micros, or `unknown` and why, never a guessed zero. Folders match by whole path segments inside Usage; a caller writes no query. */
   spentToday(request: SpentTodayRequest): Promise<SpentToday>;
-  /**
-   * What each of these sessions has spent so far (the Context view's own figures, same fold), for a list that must not wait:
-   * it answers AT ONCE from cached folds, one entry per session asked, and never reads a transcript itself. What is missing
-   * or has grown is read afterwards by one bounded background reader (ferrets still running first), so the next call has it.
-   * The caller has already checked who may see those sessions.
-   */
+  /** What each session has spent so far (the Context view's figures), answered AT ONCE from cached folds, never reading a transcript; what is missing is read afterwards by one bounded reader. The caller has checked who may see them. */
   sessionSpend(sessions: readonly string[]): Promise<ReadonlyMap<string, SessionSpend>>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;

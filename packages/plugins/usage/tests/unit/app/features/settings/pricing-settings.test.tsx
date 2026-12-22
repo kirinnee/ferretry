@@ -9,7 +9,7 @@ import {
 import { useMemo } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 
-import type { AnalyticsPricingClient } from '../../../../../app/features/settings/pricing-api.ts';
+import type { AnalyticsPricingClient } from '../../../../../app/features/settings/pricing-settings.tsx';
 import { PricingSettings } from '../../../../../app/features/settings/pricing-settings.tsx';
 import { type DaemonConnection, daemonConnection, FyHttpError } from '../../support/shell.ts';
 import { SelectBox } from '@ferretry/app/ui';
@@ -370,6 +370,28 @@ describe('PricingSettings', () => {
     expect(marked(renderer, 'data-pricing-stale')).toHaveLength(1);
     expect(marked(renderer, 'data-pricing-row', 'openai:gpt-5:2026-08')).toHaveLength(1);
     expect(text(renderer)).toContain('refresh timed out');
+  });
+
+  it('says why a refresh asked for by a moved catalog failed, not that the catalog moved', async () => {
+    const moved = new FyHttpError('catalog moved', 409, 'pricing_stale_catalog');
+    const renderer = await renderPricing(pricingApi(pricingView(), moved, new Error('the machine is restarting')));
+    press(renderer, 'data-pricing-remove', manualRate().pricingKey);
+    run(() => buttonNamed(renderer, 'Confirm removal').props.onClick());
+    await settle();
+    const movedWords = 'Refresh it and confirm the current row';
+    expect(text(renderer).split(movedWords)).toHaveLength(3);
+    press(renderer, 'data-pricing-refresh');
+    await settle();
+    expect(marked(renderer, 'data-pricing-stale')).toHaveLength(1);
+    expect(text(renderer)).toContain('The last refresh failed: the machine is restarting');
+    // Once, beside the row whose removal it refused; no longer over the catalog.
+    expect(text(renderer).split(movedWords)).toHaveLength(2);
+  });
+
+  it('counts an empty catalog and names its fingerprint', async () => {
+    const renderer = await renderPricing(pricingApi(pricingView({ catalog: [] })));
+    expect(text(renderer)).toContain('"0"," configured rate","s"');
+    expect(text(renderer)).toContain('catalog-current');
   });
 
   it('uses the shared schema for field errors and preserves authored input after a failed save', async () => {

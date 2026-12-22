@@ -1,10 +1,4 @@
-/**
- * Which way the Query page shows an answer — one result, or a trend over time — kept on this device.
- *
- * How the reader likes to read a page, not daemon data, so it is a device preference like the Insights time
- * zone: it survives a reload, follows the reader across daemons and falls back to a single result whenever
- * the stored value is anything else.
- */
+/** Single result or trend: a device preference, kept in this browser. */
 import { devicePreference, localKey } from '@ferretry/app';
 import { QUERY_VIEWS, type QueryView } from './analytics-query-trend.ts';
 

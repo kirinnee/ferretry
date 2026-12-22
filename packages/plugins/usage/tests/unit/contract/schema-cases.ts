@@ -33,3 +33,11 @@ export const assertCoversEverySchema = (
     .sort();
   should(missing).deepEqual([]);
 };
+
+/** Pricing is one module; the catalog test and the API test each cover their half, split by these names. */
+const PRICING_API_NAMES = /Fingerprint|PreviewId|ModelCatalog|View|Manual|Patch|Sync/u;
+export const pricingHalf = (
+  module: Readonly<Record<string, unknown>>,
+  api: boolean,
+): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(Object.entries(module).filter(([name]) => PRICING_API_NAMES.test(name) === api));

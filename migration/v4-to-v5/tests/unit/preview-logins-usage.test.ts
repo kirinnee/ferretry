@@ -5,17 +5,17 @@
  * 5.0 enforces a spend budget only from `config/usage.yaml` (`budgets.<login>`); a cap left in a login file is inert.
  * So these tests prepare a home (the preview AND the real converter), read it back through the real kernel config
  * service (the version IN EFFECT: a raise v4 still holds is held there), hand that to the actual Logins and Usage daemon
- * halves on `testHost`, supply a synthetic meter reading, and observe the original `start.decide` hook (the hook is only
+ * halves on `testHost`, let a synthetic ferret spend, and observe the original `start.decide` hook (the hook is only
  * wrapped to be observed, never replaced). Every number and marker is synthetic; no real credential is read.
  */
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LOGINS_CONFIG } from '@ferretry/plugin-logins/contract';
-import { USAGE_CONFIG } from '@ferretry/plugin-usage/contract';
+import { PRICING_STATE, USAGE_CONFIG } from '@ferretry/plugin-usage/contract';
 import { FakeGate } from '../../../../packages/core/gate/contract/testing/index.ts';
-import { FakeFerrets } from '../../../../packages/core/ferrets/contract/testing/index.ts';
+import { FakeFerrets, ferretId } from '../../../../packages/core/ferrets/contract/testing/index.ts';
 import { createConfigFiles } from '../../../../packages/core/kernel/host/config/service.ts';
 import { createNodeHostFs } from '../../../../packages/core/kernel/host/state/host-fs.ts';
 import { fixedClock, testHost } from '../../../../packages/core/kernel/testing/index.ts';
@@ -23,7 +23,6 @@ import { FakeVault } from '../../../../packages/core/vault/contract/testing/inde
 import { fakeConversation } from '../../../../packages/plugins/conversation/contract/testing/index.ts';
 import logins from '../../../../packages/plugins/logins/daemon/index.ts';
 import usage from '../../../../packages/plugins/usage/daemon/index.ts';
-import { SpendMeter } from '../../../../packages/plugins/usage/daemon/lib/budget/meter.ts';
 import { convert } from '../../src/convert.ts';
 import { acceptedConfigStep } from '../../src/steps/accepted-config.ts';
 import { settingsStep } from '../../src/steps/settings.ts';
@@ -113,39 +112,66 @@ async function boot(target: string) {
 }
 type Booted = Awaited<ReturnType<typeof boot>>;
 
-/** Whether the REAL Usage `start.decide` lets a start on login `work` through at `spentUsd`, under the config in effect. */
-async function decideAt(booted: Booted, spentUsd: number): Promise<{ allow: boolean; reason?: string }> {
-  const spent = spyOn(SpendMeter.prototype, 'spent').mockReturnValue({
-    usdMicros: spentUsd * 1_000_000,
-    unpriced: 0,
-    partial: false,
-  });
-  const refresh = spyOn(SpendMeter.prototype, 'refresh').mockResolvedValue(undefined);
-  let h: Awaited<ReturnType<typeof testHost>> | undefined;
+/** One dollar for a million tokens in, so a synthetic ferret can spend an exact amount. */
+const DOLLAR_A_MILLION = {
+  pricingKey: 'synthetic',
+  modelId: 'synthetic',
+  aliases: [],
+  provider: 'openai',
+  currency: 'USD',
+  rates: {
+    input: 1_000_000,
+    output: 1_000_000,
+    cachedInput: 1_000_000,
+    cacheWrite: null,
+    cacheWrite5m: null,
+    cacheWrite1h: null,
+    reasoning: null,
+    image: null,
+    tool: null,
+  },
+  source: { kind: 'manual' },
+  verifiedAt: '2026-11-01T00:00:00.000Z',
+  validFrom: '2026-01-01T00:00:00.000Z',
+  validThrough: null,
+  lastSyncedAt: null,
+};
+
+/**
+ * Whether the REAL Usage `start.decide` lets a start on login `work` through at 2026-11-09T20:00Z, once a ferret on it
+ * spent `spentUsd` at `spentAt`, under the config in effect.
+ */
+async function decideAt(
+  booted: Booted,
+  spentUsd: number,
+  spentAt = '2026-11-09T19:00:00.000Z',
+): Promise<{ allow: boolean; reason?: string }> {
+  let decide: ((input: unknown) => { allow: boolean; reason?: string }) | undefined;
+  const observed = {
+    ...usage,
+    build(ctx: never) {
+      const half = (usage as { build: (c: never) => { hooks?: Record<string, unknown> } }).build(ctx);
+      decide = half.hooks?.['start.decide'] as typeof decide;
+      return half;
+    },
+  };
+  const ferrets = new FakeFerrets();
+  ferrets.add({ id: ferretId('spender'), login: 'work' as never, state: 'working' });
+  ferrets.setTurnUsage(ferretId('spender'), [
+    { turn: 1, at: spentAt as never, model: 'synthetic', inputTokens: spentUsd * 1_000_000, outputTokens: 0 },
+  ]);
+  const usageFile = booted.usageFile();
+  const h = await testHost({
+    plugins: [logins, observed as never],
+    fakes: { ferrets, conversation: fakeConversation(), vault: new FakeVault(), gate: new FakeGate() },
+    clock: fixedClock('2026-11-09T20:00:00Z'),
+    config: {
+      logins: { work: booted.work() },
+      ...(usageFile === undefined ? {} : { [USAGE_CONFIG.file]: usageFile }),
+    },
+  } as never);
   try {
-    let decide: ((input: unknown) => { allow: boolean; reason?: string }) | undefined;
-    const observed = {
-      ...usage,
-      build(ctx: never) {
-        const half = (usage as { build: (c: never) => { hooks?: Record<string, unknown> } }).build(ctx);
-        decide = half.hooks?.['start.decide'] as typeof decide;
-        return half;
-      },
-    };
-    const usageFile = booted.usageFile();
-    h = await testHost({
-      plugins: [logins, observed as never],
-      fakes: {
-        ferrets: new FakeFerrets(),
-        conversation: fakeConversation(),
-        vault: new FakeVault(),
-        gate: new FakeGate(),
-      },
-      config: {
-        logins: { work: booted.work() },
-        ...(usageFile === undefined ? {} : { [USAGE_CONFIG.file]: usageFile }),
-      },
-    } as never);
+    h.state('usage').plant(PRICING_STATE, JSON.stringify({ format: 1, catalog: [DOLLAR_A_MILLION], sources: [] }));
     await h.runJob('usage-budget');
     if (decide === undefined) throw new Error('Usage built no start.decide hook');
     return decide({
@@ -158,9 +184,7 @@ async function decideAt(booted: Booted, spentUsd: number): Promise<{ allow: bool
       login: 'work',
     });
   } finally {
-    await h?.stop();
-    spent.mockRestore();
-    refresh.mockRestore();
+    await h.stop();
   }
 }
 
@@ -281,53 +305,7 @@ describe('(c) every period and level v4 had carries', () => {
  * 04:00Z, under the usage config IN EFFECT. UTC's day and week include that spend; America/Los_Angeles' (begin 08:00Z)
  * exclude it, so the zone alone decides the answer.
  */
-async function decideByWindow(booted: Booted): Promise<{ allow: boolean; reason?: string }> {
-  const at = Date.parse('2026-11-09T04:00:00Z');
-  const spent = spyOn(SpendMeter.prototype, 'spent').mockImplementation(((
-    _agents: unknown,
-    start: number,
-    end: number,
-  ) => ({
-    usdMicros: at >= start && at < end ? 15_000_000 : 0,
-    unpriced: 0,
-    partial: false,
-  })) as never);
-  const refresh = spyOn(SpendMeter.prototype, 'refresh').mockResolvedValue(undefined);
-  let h: Awaited<ReturnType<typeof testHost>> | undefined;
-  try {
-    let decide: ((input: unknown) => { allow: boolean; reason?: string }) | undefined;
-    const observed = {
-      ...usage,
-      build(ctx: never) {
-        const half = (usage as { build: (c: never) => { hooks?: Record<string, unknown> } }).build(ctx);
-        decide = half.hooks?.['start.decide'] as typeof decide;
-        return half;
-      },
-    };
-    const usageFile = booted.usageFile();
-    h = await testHost({
-      plugins: [logins, observed as never],
-      fakes: {
-        ferrets: new FakeFerrets(),
-        conversation: fakeConversation(),
-        vault: new FakeVault(),
-        gate: new FakeGate(),
-      },
-      clock: fixedClock('2026-11-09T20:00:00Z'),
-      config: {
-        logins: { work: booted.work() },
-        ...(usageFile === undefined ? {} : { [USAGE_CONFIG.file]: usageFile }),
-      },
-    } as never);
-    await h.runJob('usage-budget');
-    if (decide === undefined) throw new Error('Usage built no start.decide hook');
-    return decide({ login: 'work' });
-  } finally {
-    await h?.stop();
-    spent.mockRestore();
-    refresh.mockRestore();
-  }
-}
+const decideByWindow = async (booted: Booted) => await decideAt(booted, 15, '2026-11-09T04:00:00.000Z');
 
 describe('(d) an unaccepted v4 time-zone change is held: starts are judged in the ACCEPTED zone until the owner accepts', () => {
   /** v4's accepted machine.yaml says `accepted`; the file now says `current`; the owner has not accepted the change. */

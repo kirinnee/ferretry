@@ -7,8 +7,8 @@
  */
 
 import type { PerformanceProfileView, PerformanceReport } from '../../../../contract/index.ts';
-import type { PerformanceClient } from '../../../../app/features/settings/performance-api.ts';
-import { PerformanceRecorder } from '../../../../app/lib/performance/recorder.ts';
+import type { PerformanceClient } from '../../../../app/features/settings/performance-settings.tsx';
+import { PerformanceRecorder } from '../../../../app/lib/performance.ts';
 
 const wall = (totalMs: number, p50Ms: number, p95Ms: number, maxMs: number) => ({ totalMs, p50Ms, p95Ms, maxMs });
 
