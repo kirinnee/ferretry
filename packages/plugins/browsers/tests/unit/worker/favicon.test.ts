@@ -830,15 +830,31 @@ describe('reading through DevTools', () => {
     };
     const allowed = await run({ status: { csp: [{ effectiveDirectives: "img-src 'self' data:" }] } });
     expect(allowed.calls.slice(-3, -1)).toEqual(['Network.getSecurityIsolationStatus', 'Runtime.callFunctionOn']);
-    for (const refused of [
-      { status: { csp: [{ effectiveDirectives: "img-src 'self'" }] } },
-      {},
-      new Error('the page did not answer in time'),
-    ]) {
+    for (const refused of [{ status: { csp: [{ effectiveDirectives: "img-src 'self'" }] } }, {}]) {
       const none = await run(refused);
       expect(none.calls).not.toContain('Runtime.callFunctionOn');
       expect(none.reading).toEqual({ faviconWhy: 'unsupported' });
     }
+    // A failed call is no draw either: the look fails (the cache turns that into "unavailable") and nothing was asked of the page.
+    const failed: string[] = [];
+    await expect(
+      readFaviconVia(
+        {
+          send: async method => {
+            failed.push(method);
+            if (method === 'Page.getFrameTree') return tree('L1');
+            if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 };
+            if (method === 'Network.getSecurityIsolationStatus') throw new Error('the page did not answer in time');
+            return { result: { value: { links: ['https://site.test/a.svg'] } } };
+          },
+        },
+        wait,
+        seen,
+        'L1',
+        '156.0.8078.47',
+      ),
+    ).rejects.toThrow('did not answer');
+    expect(failed).not.toContain('Runtime.callFunctionOn');
     // No csp from a Chrome too old to say: no draw; from one that says, a draw.
     expect((await run({ status: {} }, '120.0.1.1')).calls).not.toContain('Runtime.callFunctionOn');
     expect((await run({ status: {} })).calls).toContain('Runtime.callFunctionOn');

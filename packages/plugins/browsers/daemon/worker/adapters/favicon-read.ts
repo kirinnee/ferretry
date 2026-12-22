@@ -85,19 +85,18 @@ async function mainFrameOf(
   return typeof frame?.id === 'string' && frame.loaderId === loaderId ? frame.id : undefined;
 }
 
-/** Chrome's own answer about the policies of this frame's document, asked right before a draw; a failed or unreadable answer is a no. */
+/**
+ * Chrome's own answer about the policies of this frame's document, asked right before a draw; an unreadable answer is a no. A call that
+ * FAILS (or times out) is no draw too: it throws, the look ends as "unavailable" (`FaviconCache`), and the SVG is never drawn.
+ */
 async function drawAllowed(
   cdp: DevToolsPort,
   wait: <T>(ms: number, work: Promise<T>) => Promise<T>,
   frameId: string,
   chromeVersion: string | undefined,
 ): Promise<boolean> {
-  try {
-    return drawAllowedByStatus(
-      await wait(FRAME_WAIT_MS, cdp.send('Network.getSecurityIsolationStatus', { frameId })),
-      chromeVersion,
-    );
-  } catch {
-    return false;
-  }
+  return drawAllowedByStatus(
+    await wait(FRAME_WAIT_MS, cdp.send('Network.getSecurityIsolationStatus', { frameId })),
+    chromeVersion,
+  );
 }
