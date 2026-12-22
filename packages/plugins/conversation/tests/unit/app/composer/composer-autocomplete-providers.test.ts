@@ -557,7 +557,7 @@ describe('composer reference families', () => {
 
   it('builds one provider per trigger, refusing crossed scopes at the boundary', () => {
     const providers = createComposerAutocompleteProviders(optionsOf({}));
-    expect(providers.map(provider => provider.trigger)).toEqual(['/', '$', '@', ':', '^', '&', '%', '+']);
+    expect(providers.map(provider => provider.trigger)).toEqual(['/', '$', '@', ':', '^', '&', '+', '%']);
     expect(() => createComposerAutocompleteProviders({ daemon: daemonB, scope: scopeA })).toThrow(
       'composer scope must belong to the requested daemon',
     );
