@@ -82,3 +82,10 @@ describe('condition 4: the peer runs the bound helper program', () => {
     expect(judgePeer(with_({ helper: undefined }))).toBe('unreadable');
   });
 });
+
+describe('condition 5: no loader injection in the peer’s environment', () => {
+  test('a peer whose environment carries a loader variable is refused', () => {
+    expect(judgePeer(with_({ peerFirst: { ...peerFacts, loader: true } }))).toBe('loader');
+    expect(judgePeer(with_({ peerAgain: { ...peerFacts, loader: true } }))).toBe('loader');
+  });
+});
