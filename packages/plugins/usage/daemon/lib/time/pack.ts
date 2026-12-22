@@ -48,8 +48,14 @@ const CELL_BYTES = 600;
 
 /** Finished lanes, memory only, least recently asked for first out. The key is every fact that changes when the ferret runs again. */
 export class LaneCache {
-  readonly #entries = new Map<string, { key: string; lane: Lane; bytes: number }>();
+  readonly #entries = new Map<string, { key: string; lane: Lane; bytes: number; serial: number }>();
   #bytes = 0;
+  #serials = 0;
+
+  /** Which kept lane answers for a ferret (0: none): a lane kept before a ferret's sign-ins moved still answers until it is dropped, so a tag names it. */
+  serial(ferret: string): number {
+    return this.#entries.get(ferret)?.serial ?? 0;
+  }
 
   get(ferret: string, key: string): Lane | undefined {
     const entry = this.#entries.get(ferret);
@@ -69,7 +75,8 @@ export class LaneCache {
       this.#bytes -= entry.bytes;
       this.#entries.delete(other);
     }
-    this.#entries.set(ferret, { key, lane, bytes });
+    this.#serials += 1;
+    this.#entries.set(ferret, { key, lane, bytes, serial: this.#serials });
     this.#bytes += bytes;
   }
 
@@ -228,6 +235,7 @@ export class TimePackAnalyzer {
         member.stateAt,
         member.finishedAt,
         depth.get(member.id),
+        this.#cache.serial(member.id),
         stamps[at],
       ]),
       ratesStamp(await deps.rates()),
