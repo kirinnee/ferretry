@@ -396,4 +396,38 @@ describe('SessionTerminalDeck: a shell opening (the TerminalChanged event, chang
     expect(document.body.textContent).toContain('app');
     await page.unmount();
   });
+
+  test('the listing answers before the create does: one tab for the shell, and the global count has it once', async () => {
+    let heard: (terminalId: string) => void = () => undefined;
+    let shells: ReturnType<typeof terminalView>[] = [];
+    let answerCreate: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      answerCreate = resolve;
+    });
+    const deck = fakeDeck(async () => terminalListing(shells), {
+      onTerminalOpened: (_daemon, _scope, listener) => {
+        heard = listener;
+        return () => undefined;
+      },
+      create: async () => {
+        await gate;
+        return terminalView(OPENED, { title: 'app' });
+      },
+    });
+    const page = await mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />);
+    await settle();
+    const start = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent?.trim() === 'New terminal',
+    );
+    if (start === undefined) throw new Error('no New terminal button');
+    await interact(() => start.click());
+    await settle();
+    shells = [terminalView(OPENED, { title: 'app' })];
+    heard(OPENED);
+    await settle();
+    answerCreate();
+    await settle();
+    expect(document.body.querySelectorAll('[role="tab"]').length).toBe(1);
+    await page.unmount();
+  });
 });

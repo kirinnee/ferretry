@@ -823,15 +823,19 @@ export function SessionTerminalDeck({
     setError(null);
     try {
       const terminal = await dependencies.create(connection, scope);
-      setList(current =>
-        current === null
-          ? current
-          : {
-              ...current,
-              terminals: [...current.terminals, terminal],
-              limits: { ...current.limits, runningGlobal: current.limits.runningGlobal + 1 },
-            },
-      );
+      setList(current => {
+        if (current === null) return current;
+        // The daemon's `opened` event may have had the listing in before this create answered: the shell is then replaced, not
+        // appended a second time, and the global count already has it.
+        const known = current.terminals.some(item => item.id === terminal.id);
+        return {
+          ...current,
+          terminals: known
+            ? current.terminals.map(item => (item.id === terminal.id ? terminal : item))
+            : [...current.terminals, terminal],
+          limits: known ? current.limits : { ...current.limits, runningGlobal: current.limits.runningGlobal + 1 },
+        };
+      });
       setActiveId(terminal.id);
     } catch (caught) {
       setError(failure(caught));
