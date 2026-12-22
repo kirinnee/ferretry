@@ -93,6 +93,18 @@ describe('McpOAuthService', () => {
       should(await w.service.signInNeeds(new Set(['linear']))).eql([]);
     });
 
+    it('names an unbound server only when asked, and marks it unproven', async () => {
+      const w = world({ expiresIn: 10 });
+      should(await w.service.signInNeeds(new Set(), () => false)).eql([]);
+      const unbound = await w.service.signInNeeds(new Set(), component => component === 'linear');
+      should(unbound).have.length(1);
+      should(unbound[0]?.unproven).be.true();
+      const bound = await w.service.signInNeeds(new Set(['linear']), () => true);
+      should(bound[0]?.unproven).be.undefined();
+      await signIn(w);
+      should(await w.service.signInNeeds(new Set(), () => true)).eql([]);
+    });
+
     it('a successful sign-in advances the generation even after sign-out removes its connection', async () => {
       const w = world();
       const initial = await w.service.signInNeeds(new Set(['linear']));

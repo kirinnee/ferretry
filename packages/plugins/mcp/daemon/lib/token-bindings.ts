@@ -18,13 +18,25 @@ export function tokenBindingsOf(parts: readonly LaunchPart[]): ReadonlyMap<strin
   return bindings;
 }
 
+/**
+ * What a running launch keeps for its whole life: the ferret, its harness and its folder. The runtime is left out on purpose:
+ * a runtime rename rewrites it on RUNNING ferrets with no relaunch, and a move to another runtime is a relaunch that saves its
+ * own newer row.
+ */
 export const tokenBindingSubject = (subject: McpLaunchSubject): string =>
-  credentialDigest(JSON.stringify([subject.ferret, subject.harness, subject.runtime, subject.folder]));
+  credentialDigest(JSON.stringify([subject.ferret, subject.harness, subject.folder]));
+
+/** A save that failed: launches other than the one that was running then may not use rows saved before it. */
+interface FailedSave {
+  readonly previous: string | undefined;
+  /** Rows saved after the failure: the only ones that may answer for a launch that followed it. */
+  readonly after: ReadonlySet<string>;
+}
 
 /** The current authoritative launch selects preparation evidence. Reading never writes or replays a grant commit. */
 export class TokenLaunchBindings {
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly failedAt = new Map<string, number>();
+  private readonly failed = new Map<string, FailedSave>();
   constructor(
     private readonly state: {
       read(): Promise<McpTokenBindingsFile>;
@@ -38,17 +50,28 @@ export class TokenLaunchBindings {
       try {
         const file = await this.state.read();
         if (Object.keys(row.bindings).length === 0 && !file.evidence.some(saved => saved.ferret === row.ferret)) return;
-        const evidence = file.evidence.filter(saved => {
+        // Saved order, never the clock: keep the row that answers for the running launch and every row saved after it.
+        const evidence = file.evidence.filter((saved, index) => {
           const current = running.find(launch => launch.id === saved.ferret);
           if (current === undefined) return false;
           const answer = this.answer(file.evidence, current);
           return answer === undefined
             ? current.launchedAt === undefined || saved.at > current.launchedAt
-            : saved === answer || saved.at >= answer.at;
+            : index >= file.evidence.indexOf(answer);
         });
-        await this.state.write({ format: 2, evidence: [...evidence, row] });
+        const next = [...evidence, row];
+        await this.state.write({ format: 2, evidence: next });
+        const failed = this.failed.get(row.ferret);
+        if (failed !== undefined)
+          this.failed.set(row.ferret, {
+            previous: failed.previous,
+            after: new Set(
+              [...failed.after, row.attempt].filter(attempt => next.some(saved => saved.attempt === attempt)),
+            ),
+          });
       } catch (error) {
-        this.failedAt.set(row.ferret, row.at);
+        const failed = this.failed.get(row.ferret);
+        this.failed.set(row.ferret, { previous: row.previous, after: failed?.after ?? new Set() });
         throw error;
       }
     });
@@ -59,9 +82,13 @@ export class TokenLaunchBindings {
   async committed(current: WrapperLaunch | undefined): Promise<ReadonlyMap<string, SecretName>> {
     if (current === undefined) return new Map();
     const row = this.answer((await this.state.read()).evidence, current);
-    const failed = this.failedAt.get(current.id);
-    // A failed save fences only launches that began after that preparation; the still-running launch keeps its own row.
-    if (row === undefined || (failed !== undefined && row.at <= failed && (current.launchedAt ?? 0) >= failed))
+    const failed = this.failed.get(current.id);
+    // A failed save fences only the launches that followed it; the launch that was running keeps its own row, and a row
+    // saved after the failure answers for what came later. Order and launch identity decide this, never the clock.
+    if (
+      row === undefined ||
+      (failed !== undefined && current.launchId !== failed.previous && !failed.after.has(row.attempt))
+    )
       return new Map();
     return new Map(Object.entries(row.bindings));
   }
@@ -72,6 +99,7 @@ export class TokenLaunchBindings {
   ): McpTokenBindingEvidence | undefined {
     const { subject, launchId, launchedAt } = current;
     if (subject === undefined || launchId === undefined || launchedAt === undefined) return undefined;
+    // The LAST SAVED match (saves are serialized per ferret); `previous` keeps an unfinished newer preparation from winning.
     return rows
       .filter(
         row =>
@@ -81,9 +109,6 @@ export class TokenLaunchBindings {
           launchedAt - row.at <= MCP_WRAPPER_ATTEMPT_MAX_MS &&
           row.previous !== launchId,
       )
-      .reduce<McpTokenBindingEvidence | undefined>(
-        (newest, row) => (newest === undefined || row.at >= newest.at ? row : newest),
-        undefined,
-      );
+      .pop();
   }
 }

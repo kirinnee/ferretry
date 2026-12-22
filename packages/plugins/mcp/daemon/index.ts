@@ -225,6 +225,7 @@ export default implementDaemon(manifest, {
         ferrets,
         catalog: () => catalog,
         oauth: () => oauth,
+        log: kernel.log,
       }),
       nameOf: component => parseMcpProjectSubject(component)?.name ?? component,
     });

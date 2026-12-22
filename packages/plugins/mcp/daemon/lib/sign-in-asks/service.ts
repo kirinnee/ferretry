@@ -8,6 +8,8 @@ export interface SignInNeed {
   readonly server: string;
   readonly generation: string;
   readonly reason: 'refused' | 'no-token';
+  /** Kept open only: its binding could not be proven this pass. It is never raised, and keeping it withdraws nothing. */
+  readonly unproven?: true;
 }
 
 export interface SignInAskRow {
@@ -97,7 +99,7 @@ export class SignInAsks {
       if (await this.ports.close(row.id, 'This sign-in request is no longer needed.')) delete open[row.key];
     }
     for (const [key, need] of desired) {
-      if (suppressed.has(key)) continue;
+      if (suppressed.has(key) || need.unproven === true) continue;
       const known = await this.ports.recover(key);
       if (known === undefined) continue;
       if (known?.suppressed === true) {

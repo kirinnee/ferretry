@@ -1111,7 +1111,10 @@ export class McpOAuthService {
   }
 
   /** The current needs of servers a profile binds. A recoverable missing access token is never a sign-in request. */
-  async signInNeeds(bound: ReadonlySet<string>): Promise<readonly SignInNeed[]> {
+  async signInNeeds(
+    bound: ReadonlySet<string>,
+    unproven?: (component: string) => boolean,
+  ): Promise<readonly SignInNeed[]> {
     const [servers, document, stored, internal] = await Promise.all([
       this.deps.servers.list(),
       this.deps.state.read(),
@@ -1120,7 +1123,9 @@ export class McpOAuthService {
     ]);
     const held = new Set([...stored, ...internal].map(secret => secret.name));
     return servers.flatMap(server => {
-      if (!bound.has(server.component) || server.auth !== 'oauth' || server.url === undefined) return [];
+      const proven = bound.has(server.component);
+      if (!(proven || unproven?.(server.component) === true) || server.auth !== 'oauth' || server.url === undefined)
+        return [];
       const names = mcpOAuthSecretNames(server.component, server.url);
       const saved = document.connections[server.component];
       const record =
@@ -1138,6 +1143,7 @@ export class McpOAuthService {
             record?.generation ?? record?.signedInAt ?? document.generations?.[server.component] ?? 'unsigned',
           ]),
           reason: refused ? ('refused' as const) : ('no-token' as const),
+          ...(proven ? {} : { unproven: true as const }),
         },
       ];
     });

@@ -116,3 +116,49 @@ test('serialized preparations preserve the running row and newest evidence wins 
   expect([...(await w.service.committed(launch()))]).toEqual(Object.entries(bindings));
   expect([...(await w.restart().committed(launch('two', 13)))]).toEqual([]);
 });
+
+test('a runtime change on a running launch never revokes its helper; ferret, harness and folder still bind it', async () => {
+  const w = world();
+  const other = { ...subject, runtime: 'renamed' } as McpLaunchSubject;
+  expect(tokenBindingSubject(other)).toBe(tokenBindingSubject({ ...subject, runtime: 'work' } as McpLaunchSubject));
+  await w.service.prepared(row(), []);
+  expect([...(await w.service.committed({ ...launch(), subject: other }))]).toEqual(Object.entries(bindings));
+  for (const changed of [{ ferret: 'f2' }, { harness: 'codex' }, { folder: '/elsewhere' }])
+    expect(tokenBindingSubject({ ...subject, ...changed } as McpLaunchSubject)).not.toBe(tokenBindingSubject(subject));
+});
+
+test('the last SAVED matching row answers, not the newest clock value, and pruning follows the same order', async () => {
+  const w = world();
+  await w.service.prepared(row('a', 10), []); // launch one (gateway off): carries a token
+  // The clock steps back; launch two (gateway on) is prepared at 7 and carries none.
+  await w.service.prepared({ ...row('b', 7, 'one'), bindings: {} }, [launch('one', 11)]);
+  expect([...(await w.service.committed(launch('one', 11)))]).toEqual(Object.entries(bindings));
+  expect([...(await w.service.committed(launch('two', 12)))]).toEqual([]);
+  expect([...(await w.restart().committed(launch('two', 12)))]).toEqual([]);
+  await w.service.prepared({ ...row('c', 13, 'two'), bindings: {} }, [launch('two', 12)]);
+  expect(w.file().evidence.map(saved => saved.attempt)).toEqual(['b', 'c']);
+});
+
+test('an unfinished newer preparation never answers for the launch it was prepared beside, even with a stepped-back clock', async () => {
+  const w = world();
+  await w.service.prepared(row('a', 10), []);
+  await w.service.prepared({ ...row('b', 5, 'one'), bindings: {} }, [launch('one', 11)]); // saved later, clock earlier
+  expect([...(await w.service.committed(launch('one', 11)))]).toEqual(Object.entries(bindings));
+});
+
+test('a failed save fences older evidence from the launches that follow it, whatever the clock says', async () => {
+  const w = world();
+  await w.service.prepared(row('a', 10), []);
+  w.fail(true);
+  await expect(w.service.prepared({ ...row('b', 5, 'one'), bindings: {} }, [launch('one', 11)])).rejects.toThrow(
+    'disk',
+  );
+  expect([...(await w.service.committed(launch('one', 11)))]).toEqual(Object.entries(bindings));
+  expect([...(await w.service.committed(launch('two', 12)))]).toEqual([]);
+  w.fail(false);
+  await w.service.prepared(row('c', 6, 'two'), [launch('two', 12)]);
+  expect([...(await w.service.committed(launch('two', 12)))]).toEqual([]); // c is for the launch AFTER two
+  expect([...(await w.service.committed(launch('three', 14)))]).toEqual(Object.entries(bindings));
+  await w.service.prepared({ ...row('d', 6, 'three'), bindings: {} }, [launch('three', 14)]);
+  expect([...(await w.service.committed(launch('four', 15)))]).toEqual([]);
+});

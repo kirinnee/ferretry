@@ -392,3 +392,30 @@ test('a lost raise acknowledgement followed by an owner dismissal recovers the s
   expect(w.open()).toHaveLength(0);
   expect(w.store.asks.size).toBe(1);
 });
+
+test('a snoozed need stays silent after unbind, bind and a restart, and does not advance the counter', async () => {
+  const w = world();
+  await w.boot().retry();
+  await w.store.view('host').snooze('A1' as never, { until: '2099-01-01T00:00:00Z' as never }, { requestId: 'owner' });
+  w.desired([]);
+  await w.boot().retry();
+  w.desired([need]);
+  await w.boot().retry();
+  await w.boot().retry();
+  expect(w.open()).toHaveLength(0);
+  expect(w.store.asks.size).toBe(1);
+  expect(Object.values(w.file().sequences ?? {})).toEqual([]);
+});
+
+test('an unproven need keeps its open ask without a withdrawal or a counter bump, and is never raised', async () => {
+  const w = world();
+  await w.boot().retry();
+  w.desired([{ ...need, unproven: true }]);
+  await w.boot().retry();
+  expect(w.open().map(row => String(row.full.id))).toEqual(['A1']);
+  expect(Object.values(w.file().sequences ?? {})).toEqual([]);
+  w.desired([{ ...need, generation: 'g2', unproven: true }]); // another generation: positive evidence, the old one goes
+  await w.boot().retry();
+  expect(w.open()).toHaveLength(0); // and the new, unproven one is not raised
+  expect(w.store.asks.size).toBe(1);
+});
