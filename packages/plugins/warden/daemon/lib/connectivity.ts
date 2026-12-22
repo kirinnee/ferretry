@@ -7,18 +7,18 @@
  * the last test if it is under {@link TEST_FRESH_MS} old, else ONE test shared by everyone asking at once, bounded at
  * {@link VERDICT_BOUND_MS}; whatever is still in the air when the answer is known is aborted.
  *
- * `offlineNow` is the ONLY thing an act asks, right before it acts. The outage ledger is HISTORY (the daily line's words
- * and the silence floor): it never allows or blocks an act. A test belongs to a GENERATION: once the test has been
- * answered, bounded or the feature disarmed, its generation is over and nothing it still holds can write.
+ * `offlineNow` is the ONLY thing an act asks, right before it acts, and the IN-MEMORY verdict is the only thing the
+ * liveness monitor and the nudges read (the verdict, and the end of the last outage the verdict itself saw). The outage
+ * ledger is a HISTORY LOG written for the daily line: it is never read to decide anything, so a ledger write that is late,
+ * stalled or lost changes no decision. A test belongs to a GENERATION: once the test has been answered, bounded or the
+ * feature disarmed, its generation is over and nothing it still holds can write.
  */
 import type { Outage } from '../../contract/outages.ts';
 import {
   beginOutage,
   endOutage,
   type Online,
-  openOutage,
   type Reach,
-  silenceFloorOf,
   TEST_FRESH_MS,
   VERDICT_BOUND_MS,
   verdictOf,
@@ -51,12 +51,30 @@ export class Connectivity {
   private running: Promise<Online> | undefined;
   private abortRunning: (() => void) | undefined;
   private generation = 0;
+  /** The verdict itself saw the network go down, and has not yet seen it come back: the test keeps being run again. */
+  private down = false;
+  /** When the verdict last saw the network come back after an outage (epoch ms). Memory only, never the ledger. */
+  private endedAt: number | undefined;
+  /** The latest outage the verdict saw, as ONE value: its start and, once it ended, its end (the same instant as `endedAt`). */
+  private cut: { readonly since: number; readonly until?: number } | undefined;
 
   constructor(private readonly ports: ConnectivityPorts) {}
 
   /** What an act asks right before it acts: is the internet DEFINITELY down? Anything else, unknown included, is no. */
   async offlineNow(): Promise<boolean> {
     return (await this.check()) === 'offline';
+  }
+
+  /**
+   * Whether both hosts were SEEN refused, by the last test, and that test is still fresh: a synchronous read of the shared in-memory
+   * verdict. No probe, no write, no waiting. An age under zero (the clock went back) is no age: unknown, so `false`. It never says
+   * "online"; `false` only means "not known to be down", and an act that must not run when down asks this right before it acts.
+   */
+  offlineKnown(): boolean {
+    const fresh = this.fresh;
+    if (fresh === undefined || fresh.state !== 'offline') return false;
+    const age = this.ports.nowMs() - fresh.at;
+    return age >= 0 && age < TEST_FRESH_MS;
   }
 
   /** The verdict from a test at most 30 s old, else one test. */
@@ -71,14 +89,27 @@ export class Connectivity {
     return await this.test();
   }
 
-  /** Whether the ledger holds an open outage (history only). A store that cannot be read has none. */
-  async hasOpenOutage(): Promise<boolean> {
-    return openOutage(await this.ports.store.read().catch(() => [])) !== undefined;
+  /** Whether the verdict saw an outage begin and has not yet seen it end (memory, never the ledger): it is what the 30 s re-test follows. */
+  inOutage(): boolean {
+    return this.down;
   }
 
-  /** When the last outage ended, or nothing. */
-  async silenceFloor(): Promise<number | undefined> {
-    return silenceFloorOf(await this.ports.store.read().catch(() => []));
+  /**
+   * The latest outage the verdict saw, start and end TOGETHER: `since` is when the verdict first said offline, `until` the very
+   * instant `silenceFloor()` answers (set at the same moment, before any ledger write). The last CLOSED cut stays readable until a
+   * new one begins; a disarm clears it. Synchronous, memory only: no probe, no ledger read, so a start of one cut is never read
+   * beside the end of another.
+   */
+  recentCut(): { readonly since: number; readonly until?: number } | undefined {
+    return this.cut;
+  }
+
+  /**
+   * When the verdict last saw an outage END, or nothing (memory, never the ledger): a ferret's silence starts no earlier. Set
+   * the instant the online verdict is known, before any ledger write, so no caller can read a floor from before the outage.
+   */
+  silenceFloor(): Promise<number | undefined> {
+    return Promise.resolve(this.endedAt);
   }
 
   /** The feature is disarming: the test in the air is aborted and its generation is over, so it can never write. */
@@ -87,6 +118,9 @@ export class Connectivity {
     this.abortRunning?.();
     this.running = undefined;
     this.fresh = undefined;
+    this.down = false;
+    this.endedAt = undefined;
+    this.cut = undefined;
   }
 
   private test(): Promise<Online> {
@@ -143,33 +177,54 @@ export class Connectivity {
 
   /** The cache, only while this test's generation is alive. */
   private remember(state: Online, live: () => boolean): void {
-    if (live()) this.fresh = { at: this.ports.nowMs(), state };
+    if (!live()) return;
+    const at = this.ports.nowMs();
+    this.fresh = { at, state };
+    if (state === 'offline') {
+      if (!this.down) this.cut = { since: at };
+      this.down = true;
+    } else if (state === 'online' && this.down) {
+      this.down = false;
+      this.endedAt = at;
+      this.cut = { since: this.cut?.since ?? at, until: at };
+    }
   }
 
   /**
-   * The history, only while this test's generation is alive; the write re-checks inside the store's own chain. NOTHING awaits it: a
-   * stalled store holds no caller and no single flight. After {@link VERDICT_BOUND_MS} the write is given up (a late run of its
-   * transform changes nothing) and said so.
+   * The history, only while this test's generation is alive. NOTHING awaits it and nothing reads it back for a decision: a
+   * stalled store holds no caller and no single flight. The write has two phases: QUEUED (the store has not yet run `change`)
+   * and COMMITTING (it has, so the bytes are going to disk and nothing can recall them). At the bound a queued write is given up
+   * (a late run of `change` is dropped by the token) and said so ONCE; a committing one cannot be recalled, so it is not
+   * claimed lost: its own end says what it did, once.
    */
   private async ledger(state: Online, live: () => boolean): Promise<void> {
     if (!live() || state === 'unknown') return;
+    type Phase = 'queued' | 'committing' | 'given';
+    let phase = 'queued' as Phase;
+    const at = (wanted: Phase): boolean => phase === wanted;
     let changed = false;
-    let given = false;
     const cancel = this.ports.after(VERDICT_BOUND_MS, () => {
-      given = true;
+      if (!at('queued')) return;
+      phase = 'given';
       this.ports.journal('warden.outage_not_stored', { state });
     });
     try {
       await this.ports.store.update(outages => {
-        if (given || !live()) return outages;
+        // The token is checked HERE, inside the store's own chain, right before the commit.
+        if (at('given') || !live()) {
+          phase = 'given';
+          return outages;
+        }
+        phase = 'committing';
         const next =
           state === 'offline' ? beginOutage(outages, this.ports.nowMs()) : endOutage(outages, this.ports.nowMs());
         changed = next !== outages;
         return next;
       });
-      if (changed) this.ports.journal(state === 'offline' ? 'warden.outage_began' : 'warden.outage_ended', {});
+      if (changed && at('committing'))
+        this.ports.journal(state === 'offline' ? 'warden.outage_began' : 'warden.outage_ended', {});
     } catch {
-      if (!given) this.ports.journal('warden.outage_not_stored', { state });
+      if (!at('given')) this.ports.journal('warden.outage_not_stored', { state });
     } finally {
       cancel();
     }
@@ -181,6 +236,10 @@ export class Connectivity {
  * definitely down it skips the act and changes nothing. A ferret's silence is counted from no earlier than the end of the last outage.
  */
 export interface OutageGate {
+  /** The latest outage the verdict saw, start and end read together (`Connectivity.recentCut`). Synchronous, memory only. */
+  recentCut(): { readonly since: number; readonly until?: number } | undefined;
+  /** The same verdict read WITHOUT a test: both hosts were seen refused by a test under 30 s old. Synchronous; never probes or writes. */
+  offlineKnown(): boolean;
   /** Both hosts definitely failing, by a test at most 30 s old. Anything else (one reply, a timeout, unclear, an unreadable store) is no. */
   offlineNow(): Promise<boolean>;
   /** When the last outage ended (epoch ms), or nothing. */
