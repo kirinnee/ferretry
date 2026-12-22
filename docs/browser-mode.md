@@ -166,6 +166,23 @@ always used, so every existing sign-in stays), its own lease, DevTools port, wor
 display and its own proxy (with its own sign-in relay when it has credentials). Identities run in parallel and share nothing:
 one stopping, crashing or going idle (15 minutes, per identity) closes only its own pages.
 
+### What ends a browser
+
+A running Chrome never outlives what started it, and never ends under a person:
+
+- **The daemon dies, even by `kill -9`.** Chrome, the private display, the VNC and the worker are started _tied_ to the daemon
+  (`SpawnOptions.tied`, the kernel's own small watcher beside each): within a few seconds of the daemon no longer being their
+  parent they get SIGTERM and, after 8 s, SIGKILL. The watcher names its child by pid **and** start time, so a reused pid is
+  never signalled, and it leaves as soon as the child has gone. Linux and macOS.
+- **A ferret ends.** When a ferret is removed or archived its pages close at once; when it is stopped they close a minute
+  later if it is still stopped (a restart, a revive and a live move bring the same ferret back and close nothing). The last
+  page closing ends the Chrome. An idle or sleeping ferret keeps its browser.
+- **Never under a person.** A page a person took over, and a page a screen is watching right now, stays until they have left it,
+  and then closes. The daemon cannot see more than an attached screen, so someone using only the toolbar with no screen on the
+  page is not seen.
+- **Signed-in state stays.** Only the _running_ Chrome ends; `state/browsers/data/<key>` is never touched, so the next ferret that
+  opens the identity is signed in as before.
+
 ```yaml
 engine: chromium # the engine every identity runs; chromium is the only value
 maxRunning: 4 # how many identities may run at once (1-16, default 4); one more is refused, naming the running ones
