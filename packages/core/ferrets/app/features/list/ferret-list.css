@@ -163,7 +163,7 @@
   grid-template-columns: 12px minmax(0, 1fr);
   align-items: center;
   column-gap: var(--gap-sm);
-  /* ONE line by default: the status dot, the title and its marks. The block padding is one small step, never a second line's worth;
+  /* ONE line by default (a helper nested under its starter, and an unreachable machine, add a small second line): the status dot, the title and its marks. The block padding is one small step, never a second line's worth;
      the inline padding still grows with the radius so the corner is a real curve (ROUND-SAFE GEOMETRY, tokens/base-style.css). */
   padding: var(--gap-xs) max(var(--gap-sm), calc(var(--radius-control-max) * 0.5));
   min-height: max(var(--control-h-sm-desktop), var(--target-min));

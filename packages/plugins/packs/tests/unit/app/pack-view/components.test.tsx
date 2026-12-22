@@ -403,7 +403,7 @@ describe('the canvas', () => {
     expect((view.container.querySelector('[data-pack-node="f-tobi"] .fy-pk-ctx') as HTMLElement).style.width).toBe(
       '84%',
     );
-    expect(view.container.querySelector('[data-pack-node="f-mara"]')?.hasAttribute('data-root')).toBe(true);
+    expect(view.container.querySelector('[data-pack-node="f-mara"]')?.hasAttribute('data-here')).toBe(true);
   });
   it('shows what a ferret last reported while it is hovered or focused, and opens its chat on a click', async () => {
     const opened: string[] = [];

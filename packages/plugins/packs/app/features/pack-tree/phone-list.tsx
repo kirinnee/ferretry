@@ -4,7 +4,7 @@
  * it waits on you, Reply. A ferret that needs you shows its question under its name. Long packs are paged.
  */
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
-import { heldBack, toneOf, totalsOf } from '../../lib/pack-model.ts';
+import { figuresOf, heldBack, toneOf, totalsOf } from '../../lib/pack-model.ts';
 import { Button } from '../../ui.ts';
 import { CostNote, costLegend } from './pack-ledger.tsx';
 import { Cost, ModelName, PrChip, StateDot, StateWord, TaskRef } from './pack-parts.tsx';
@@ -32,6 +32,7 @@ function ListRow({
 }) {
   const { handlers, consumed } = useLongPress(() => onReport(member.id));
   const needs = toneOf(member) === 'needs';
+  const figures = figuresOf(member);
   return (
     <li
       className="fy-pk-prow"
@@ -62,16 +63,23 @@ function ListRow({
             <Cost member={member} />
           </span>
         </span>
-        {startedBy === undefined ? null : (
-          <span className="fy-pk-by-line" data-pack-started-by="">
-            started by {startedBy}
-            {here === true ? ' · you are here' : ''}
+        {startedBy === undefined && here !== true ? null : (
+          <span className="fy-pk-by-line">
+            {startedBy === undefined ? null : <span data-pack-started-by="">started by {startedBy}</span>}
+            {here === true ? (
+              <span className="fy-pk-here-chip" data-pack-here="">
+                You are here
+              </span>
+            ) : null}
           </span>
         )}
         <span className="fy-pk-prow-m">
           <StateWord member={member} />
           <TaskRef member={member} />
           <PrChip member={member} none />
+        </span>
+        <span className="fy-pk-prow-f" data-pack-figures="" title={figures.cached ?? figures.why}>
+          {figures.turns} · {figures.tokens} · {figures.context}
         </span>
       </button>
       {needs && member.last !== undefined ? (
@@ -124,7 +132,7 @@ export function PhoneList({
         {members.slice(0, shown).map(member => (
           <ListRow
             depth={above.length + (depths.get(member.id) ?? 0)}
-            here={member.id === members[0]?.id && above.length > 0}
+            here={member.id === members[0]?.id}
             key={member.id}
             member={member}
             onOpen={onOpen}

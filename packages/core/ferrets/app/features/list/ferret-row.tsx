@@ -182,7 +182,7 @@ function FerretRowView({
               </span>
             </span>
           )}
-          {/* A machine that cannot be reached is the one thing a row says on a second line: it is rare, and it is why the row's
+          {/* A machine that cannot be reached, and a helper's "helper of <starter>", are the two things a row says on a second line: the first is rare and is why the row's
               ferret does nothing. */}
           {unreachable === undefined ? null : (
             <span className="fy-sbar__detail" data-sbar-detail="">

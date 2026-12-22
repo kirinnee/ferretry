@@ -184,6 +184,11 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                   </span>
                 ) : null}
               </span>
+              {above.length === 0 ? null : (
+                <span className="fy-pk-floor" data-pack-above-note="">
+                  {above.length === 1 ? '1 ferret above is' : `${above.length} ferrets above are`} not counted
+                </span>
+              )}
               <span className="fy-pk-counts" data-pack-counts="">
                 {totals.needsYou > 0 ? (
                   <span className="fy-pk-needs">
@@ -228,8 +233,9 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
             ) : null}
             {table.rows.length === 0 ? (
               <p className="fy-pk-empty" data-pack-empty="">
-                {table.root.name} has no sub-ferrets yet. When it starts one, the tree appears here and fills in as they
-                work.
+                {above.length === 0
+                  ? `${table.root.name} has no sub-ferrets yet. When it starts one, the tree appears here and fills in as they work.`
+                  : `${table.root.name} has no sub-ferrets yet. When it starts one, it appears to its right and fills in as they work.`}
               </p>
             ) : null}
             <div className="fy-pk-cols">
