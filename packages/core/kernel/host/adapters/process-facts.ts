@@ -12,7 +12,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import type { FileIdentity, ProcessFacts } from '../lib/helper-attest.ts';
 
 /** One `ps` run: its exit code and standard output. */
-export interface PsOutput {
+interface PsOutput {
   readonly code: number;
   readonly stdout: string;
 }

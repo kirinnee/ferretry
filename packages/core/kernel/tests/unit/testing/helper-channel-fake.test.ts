@@ -24,7 +24,7 @@ test('the fake plays the real request and delivery rules over the plugin’s own
   channel.parent({ pid: 42 });
   const only = fake.channels[0]!;
   expect(only.parent).toBe(42);
-  expect(channel.path).toBe('/tmp/x/h.sock');
+  expect(String(channel.path)).toBe('/tmp/x/h.sock');
   expect(await only.ask('list')).toBeUndefined();
   expect(await only.ask('get https://evil.example/')).toBeUndefined();
   expect(new TextDecoder().decode(await only.ask(`get ${SERVER}`))).toBe('secret');

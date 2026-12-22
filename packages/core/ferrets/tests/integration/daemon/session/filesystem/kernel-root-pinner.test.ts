@@ -146,6 +146,7 @@ describe('the diff scratch over the kernel’s scratch folder', () => {
       writeFile: async (rel, data, mode) =>
         void log.push(`file ${rel} ${String(mode?.toString(8))} ${String(data.length)}`),
       symlink: async (rel, target) => void log.push(`link ${rel} -> ${target}`),
+      readFile: async () => new Uint8Array(),
       close: async () => {
         closed = true;
       },
