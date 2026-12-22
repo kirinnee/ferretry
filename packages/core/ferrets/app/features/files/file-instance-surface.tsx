@@ -27,7 +27,7 @@ import { callFailure } from '../../lib/client.ts';
 import { useFerret } from '../../lib/ferret-read.ts';
 import type { DraftRegistry } from './file-drafts.ts';
 import { editOffer, GRANT_WORDS, updatedWords } from './file-edit-model.ts';
-import { type DiscardAsk, EditActions, EditBody, EditButton, useDraft } from './file-edit-panel.tsx';
+import { type DiscardAsk, EditActions, EditBody, EditButton, FollowNotes, useDraft } from './file-edit-panel.tsx';
 import { fsApi } from './files-api.ts';
 import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
@@ -298,7 +298,9 @@ export const useFileInstanceSurface = ({
   // Directly above the content it is about, and OUTSIDE the scroller: the reading position is part of what a reload
   // preserves.
   const notice =
-    draft !== undefined ? null : (
+    draft !== undefined ? (
+      <FollowNotes registry={drafts} path={tab.path} state={draft} />
+    ) : (
       <>
         <FileDraftOffer registry={drafts} path={tab.path} discardAsk={discardAsk} />
         {editHeld && (

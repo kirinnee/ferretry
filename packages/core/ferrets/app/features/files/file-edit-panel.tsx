@@ -297,6 +297,44 @@ export const EditActions = ({ registry, path, state, discardAsk }: EditActionsPr
   );
 };
 
+/**
+ * What a change from disk did to this draft, said above the editor and OUTSIDE its scroller (a person typing far down the file must
+ * still see it): one line that it was merged in (or the text updated), or that it sits on the same lines, with the choice.
+ */
+export const FollowNotes = ({
+  registry,
+  path,
+  state,
+}: {
+  readonly registry: DraftRegistry;
+  readonly path: string;
+  readonly state: EditState;
+}) => {
+  const words = followedWords(state);
+  return (
+    <>
+      {state.incoming !== undefined && (
+        <Note tone="warn" role="status">
+          <span data-follow-overlap="">{OVERLAP_WORDS}</span>
+          <button
+            type="button"
+            className="kt-btn kt-btn--sm"
+            data-follow-choose=""
+            onClick={() => registry.seeOverlap(path)}
+          >
+            Choose which to keep
+          </button>
+        </Note>
+      )}
+      {words !== null && (
+        <Note role="status">
+          <span data-follow-followed={state.followed?.kind}>{words}</span>
+        </Note>
+      )}
+    </>
+  );
+};
+
 /** What the editing area draws: the text, the conflict, or the deleted-file notice with the text still editable. */
 export const EditBody = ({
   registry,
@@ -316,18 +354,6 @@ export const EditBody = ({
     state.phase === 'refused' || state.phase === 'offline' ? (
       <Note tone="warn" role="status">
         {state.note}
-      </Note>
-    ) : state.incoming !== undefined ? (
-      <Note tone="warn" role="status">
-        <span data-follow-overlap="">{OVERLAP_WORDS}</span>
-        <button
-          type="button"
-          className="kt-btn kt-btn--sm"
-          data-follow-choose=""
-          onClick={() => registry.seeOverlap(path)}
-        >
-          Choose which to keep
-        </button>
       </Note>
     ) : state.phase === 'gone' ? (
       <Note tone="err" role="alert">
@@ -359,11 +385,6 @@ export const EditBody = ({
     <>
       <UnkeptNote registry={registry} path={path} />
       {note}
-      {followedWords(state) !== null && (
-        <Note role="status">
-          <span data-follow-followed={state.followed?.kind}>{followedWords(state)}</span>
-        </Note>
-      )}
       <ChunkBoundary fallback={<PlainEditor registry={registry} path={path} />}>
         <Suspense fallback={<Loading what="the editor" kind="page" />}>
           <div className="kt-fs-code scroll-thin" data-edit-frame="">
