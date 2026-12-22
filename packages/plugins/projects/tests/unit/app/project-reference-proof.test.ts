@@ -237,6 +237,36 @@ describe('the project proof (conversation.reference-proof.project)', () => {
       expect(heard).toBe(1);
     });
 
+    test('a listener that leaves hears nothing more, and the last one leaving lets go of the store', async () => {
+      const { proof, store, set } = setup([row(ID_A, 'Ferretry', 'ferretry')]);
+      proof.watch({});
+      await settle();
+      let first = 0;
+      let second = 0;
+      const stopFirst = proof.subscribe(() => {
+        first += 1;
+      });
+      const stopSecond = proof.subscribe(() => {
+        second += 1;
+      });
+      stopFirst();
+      set([row(ID_A, 'Ferretry 2', 'ferretry-2', { aliases: ['ferretry'] })]);
+      await store.refresh();
+      expect([first, second]).toEqual([0, 1]);
+      stopSecond();
+      set([row(ID_A, 'Ferretry 3', 'ferretry-3', { aliases: ['ferretry-2', 'ferretry'] })]);
+      await store.refresh();
+      expect([first, second]).toEqual([0, 1]);
+      // Subscribing again hears of changes from here on (it starts from what is true now).
+      let third = 0;
+      proof.subscribe(() => {
+        third += 1;
+      });
+      set([row(ID_A, 'Ferretry 4', 'ferretry-4', { aliases: ['ferretry-3', 'ferretry-2'] })]);
+      await store.refresh();
+      expect(third).toBe(1);
+    });
+
     test('the first read (nothing, then the list) is one notice, not one per store tick', async () => {
       const made = setup([row(ID_A, 'Ferretry', 'ferretry')]);
       let told = 0;
