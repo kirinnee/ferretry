@@ -1316,7 +1316,10 @@ export class FerretsService
               if (waiting === undefined || waiting.state !== 'starting' || waiting.handle !== undefined)
                 return failed('refused', 'it was stopped while it waited, so it did not start');
               recordedOk();
-              return await launchHere(waiting);
+              // Its start begins NOW: a helper that waited past the slow-start limit is not a slow start the moment it leaves the line.
+              const beginning = { ...waiting, stateAt: this.ports.now() };
+              await this.write(beginning, waiting.state, 'started');
+              return await launchHere(beginning);
             }
             try {
               // The cause is on disk before the ferret's record: a start with no cause is an unwanted one.

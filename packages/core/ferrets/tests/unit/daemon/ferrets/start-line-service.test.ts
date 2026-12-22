@@ -147,6 +147,18 @@ describe('its turn comes', () => {
     expect(decides()).toBe(1);
   });
 
+  test('released after a long wait, its start begins at the release: the wait is not a slow start', async () => {
+    const { f, machine } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    const queuedAt = f.registry.get(ferretId('kid1'))?.stateAt;
+    const later = new Date(Date.parse(T0) + 6 * 60_000).toISOString() as typeof T0;
+    f.ports.now = () => later;
+    machine.now = OPEN;
+    expect((await f.service.releaseQueued(ferretId('kid1')))?.result.ok).toBe(true);
+    expect(queuedAt).toBe(T0);
+    expect(f.registry.get(ferretId('kid1'))?.stateAt).toBe(later);
+  });
+
   test('a start that cannot go on at its turn is settled stopped, with nothing left in the line', async () => {
     const { f, line, files, machine } = lineFixture();
     await f.service.start(ASK, AGENT_ORIGIN);

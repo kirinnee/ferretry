@@ -15,7 +15,7 @@ const AT = '2026-12-01T00:00:00.000Z';
 let daemon: StartedDaemon;
 let token: string;
 
-const record = (home: string, folder: string, id: string, over: Record<string, unknown>) =>
+const record = (folder: string, id: string, over: Record<string, unknown>) =>
   FerretRecordSchema.parse({
     format: 1,
     id,
@@ -41,19 +41,16 @@ beforeAll(async () => {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await writeFile(join(dir, file), JSON.stringify(document), { mode: 0o600 });
       };
-      await write(
-        'lead-decided',
-        record(home, folder, 'lead-decided', { state: 'stopped', cause: { kind: 'stopped' } }),
-      );
+      await write('lead-decided', record(folder, 'lead-decided', { state: 'stopped', cause: { kind: 'stopped' } }));
       await write(
         'lead-crashed',
-        record(home, folder, 'lead-crashed', { state: 'stopped', cause: { kind: 'terminal_gone' } }),
+        record(folder, 'lead-crashed', { state: 'stopped', cause: { kind: 'terminal_gone' } }),
       );
       for (const [id, lead] of [
         ['kid-orphan', 'lead-decided'],
         ['kid-kept', 'lead-crashed'],
       ] as const) {
-        await write(id, record(home, folder, id, { role: 'helper', parent: lead, state: 'starting' }));
+        await write(id, record(folder, id, { role: 'helper', parent: lead, state: 'starting' }));
         await write(
           id,
           QueuedStartSchema.parse({
@@ -81,7 +78,12 @@ async function stateOf(id: string): Promise<string> {
     stderr: 'pipe',
     timeout: 30_000,
   });
-  const [out] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(code, err).toBe(0);
   return (JSON.parse(out) as { state: string }).state;
 }
 

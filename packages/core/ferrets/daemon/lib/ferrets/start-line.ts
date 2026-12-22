@@ -164,6 +164,7 @@ export class StartLine {
       }
       if (queued !== undefined) found.push({ ferret, queued });
     }
+    found.sort((a, b) => a.queued.since.localeCompare(b.queued.since) || a.ferret.localeCompare(b.ferret));
     const took: FerretId[] = [];
     // A start that queued while the files were being read is already in: it is never added twice.
     for (const { ferret, queued } of found) {

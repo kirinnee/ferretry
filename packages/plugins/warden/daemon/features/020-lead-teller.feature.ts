@@ -5,6 +5,7 @@ import { stillFailingOnBase } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { loginSignedIn } from '../lib/login-signed-in.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
+import { startsOnItsOwn } from '../lib/start-check.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
 import { type WardenContext, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -54,7 +55,7 @@ function register({
     stillTrue: async still => {
       if (!isFerretLeadStill(still)) return await baseStill(still);
       const found = await ferrets.get(still.ferret as FerretId).catch(() => undefined);
-      return found?.state === 'starting' && found.stateAt === still.stateAt;
+      return found !== undefined && startsOnItsOwn(found) && found.stateAt === still.stateAt;
     },
     // Signed in again, from Logins' own facts (`login-signed-in.ts`); unknown is undefined and leaves a notice standing.
     loginSignedIn: async agent => loginSignedIn(await late.facts.facts(), agent),
