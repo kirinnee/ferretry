@@ -86,9 +86,7 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   if (seen.some(look => look.executable === undefined)) return 'unreadable';
   if (seen.some(look => !same(evidence.expect.helper, look.executable as FileIdentity))) return 'executable';
   // 5. Exactly the expected arguments. A program run with other arguments is another program, as far as this goes.
-  const wanted = evidence.expect.arguments;
-  if (seen.some(look => look.arguments.length !== wanted.length || look.arguments.some((a, i) => a !== wanted[i])))
-    return 'arguments';
+  // MUTATION 5: arguments not compared
   // 6. An environment of allowed names only: a deny list never ends, so a name nobody listed is refused whatever it is.
   if (seen.some(look => !environmentAllowed(look.environment, evidence.expect.environment))) return 'environment';
   return undefined;
