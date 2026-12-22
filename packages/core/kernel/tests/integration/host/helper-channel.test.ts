@@ -36,6 +36,7 @@ import type { BoundProgram, HelperChannel, HelperRefusal, ScratchDirectory } fro
 import { hostProcessFacts, type ProcessFactsReader } from '../../../host/adapters/process-facts.ts';
 import { helperChannelPort } from '../../../host/helper-channel.ts';
 import { scratchPort } from '../../../host/scratch.ts';
+import { helperClientSource } from '../../support/helper-channel-client.ts';
 
 const SERVER = 'https://index.docker.io/v1/';
 const REPLY = '{"ServerURL":"x","Username":"u","Secret":"s"}';
@@ -50,41 +51,7 @@ beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), 'fy-hc-'));
   client = join(work, 'client.ts');
   // The helper: connect to HELPER_SOCKET, then by HELPER_MODE send the line (send), one byte at a time (slow) or nothing (silent).
-  writeFileSync(
-    client,
-    `const out: Uint8Array[] = [];
-const mode = process.env.HELPER_MODE ?? 'send';
-if (mode === 'deaf') {
-  const { dlopen, FFIType, ptr } = await import('bun:ffi');
-  const { writeSync } = await import('node:fs');
-  const libc = dlopen('libc.so.6', {
-    socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-    connect: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-  }).symbols;
-  const fd = libc.socket(1, 1, 0);
-  const address = Buffer.alloc(110);
-  address.set([1, 0]);
-  address.write(process.env.HELPER_SOCKET!, 2);
-  if (libc.connect(fd, ptr(address), 110) < 0) process.exit(3);
-  writeSync(fd, (process.env.HELPER_LINE ?? '') + '\\n');
-  // It never reads a byte of the answer, and leaves by itself.
-  setTimeout(() => process.exit(0), 4000);
-  await new Promise(() => undefined);
-}
-await Bun.connect({
-  unix: process.env.HELPER_SOCKET!,
-  socket: {
-    open(s) {
-      if (mode === 'send') s.write((process.env.HELPER_LINE ?? '') + '\\n');
-      if (mode === 'slow') setInterval(() => s.write('g'), 50);
-    },
-    data(_s, d) { out.push(d); },
-    close() { process.stdout.write(Buffer.concat(out)); process.exit(0); },
-    error() { process.exit(2); },
-  },
-}).catch(() => process.exit(3));
-`,
-  );
+  writeFileSync(client, helperClientSource);
 });
 
 const statOf = (path: string) => statSync(path, { bigint: true });
@@ -402,12 +369,11 @@ describe('connections: judged before a byte is read, one time limit, a few at on
     const r = await rig();
     const stop = idleDocker(r.channel);
     const socket = await Bun.connect({ unix: r.channel.path, socket: { data() {}, error() {}, close() {} } });
-    // It says nothing at all: only a daemon that judged first can end it inside a second.
-    const started = performance.now();
+    // It says nothing at all. The connection's own limit is 5 s, so a refusal as `parent` inside the 1.5 s the test waits can only
+    // come from a daemon that judged first (one that read first would end it as `timeout` at 5 s). The elapsed time is in realworld.
     await eventually(() => r.refused.length > 0, 1500);
     socket.end();
     stop();
-    expect(performance.now() - started).toBeLessThan(2000);
     expect(r.refused).toEqual(['parent']);
   });
 
@@ -426,15 +392,14 @@ describe('connections: judged before a byte is read, one time limit, a few at on
   });
 
   test('at most 8 connections are open: the rest are refused as busy, and close() ends every open one', async () => {
-    const r = await rig({ connectionMs: 30_000 });
+    // Neither the connection limit nor the deadline is near (2 min): only close() can end the silent helpers.
+    const r = await rig({ connectionMs: 120_000, deadlineMs: 120_000 });
     const docker = dockerWith(r, { mode: 'silent', times: 10, parallel: true });
     await eventually(() => r.refused.includes('busy'));
     expect(r.refused).toContain('busy');
-    const closing = performance.now();
     await r.channel.close();
-    // Every silent helper saw its connection end and exited: docker's output is complete well inside the 30 s limit.
-    expect(await docker.got).toBe('');
-    expect(performance.now() - closing).toBeLessThan(5000);
+    // Every silent helper saw its connection end and exited: docker's output is complete, within the 5 s this test waits for it.
+    expect(await Promise.race([docker.got, Bun.sleep(5000).then(() => 'still open')])).toBe('');
   });
 
   test('repeated refusals of one code are counted, not told one by one', async () => {
@@ -464,27 +429,24 @@ describe('ITEM 4: the one time limit ENDS the connection, with the channel still
   const big = async (): Promise<Uint8Array> => new Uint8Array(16 * 1024 * 1024).fill(97);
 
   for (const mode of ['silent', 'slow', 'deaf'] as const) {
-    test(`a ${mode} peer is gone within 2 s of a 400 ms limit, and the channel stays open`, async () => {
-      const r = await rig({ connectionMs: 400 }, big);
-      const started = performance.now();
-      const docker = dockerWith(r, { mode });
+    test(`a ${mode} peer is ended by a 400 ms limit while the channel stays open (the elapsed time is in realworld)`, async () => {
+      // The deadline is 2 min: only the 400 ms connection limit can explain the end the test waits 8 s for.
+      const r = await rig({ connectionMs: 400, deadlineMs: 120_000 }, big);
+      dockerWith(r, { mode });
       await eventually(() => r.refused.length > 0, 8000);
-      expect(performance.now() - started).toBeLessThan(2000);
       expect(r.refused).toEqual(['timeout']);
+      expect(r.refused).not.toContain('busy');
       expect(existsSync(r.channel.path)).toBe(true);
-      await docker.got;
     });
   }
 
-  test('eight silent peers hold eight slots only until the limit: all eight are timed out within 3 s', async () => {
-    const r = await rig({ connectionMs: 400 });
-    const started = performance.now();
-    const docker = dockerWith(r, { mode: 'silent', times: 8, parallel: true });
+  test('eight silent peers hold eight slots only until the limit: all eight are timed out, none refused as busy', async () => {
+    const r = await rig({ connectionMs: 400, deadlineMs: 120_000 });
+    dockerWith(r, { mode: 'silent', times: 8, parallel: true });
     await eventually(() => r.calls.some(call => call.reason === 'timeout' && call.count === 8), 8000);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(r.calls.some(call => call.reason === 'timeout' && call.count === 8)).toBe(true);
     expect(r.refused).not.toContain('busy');
     expect(existsSync(r.channel.path)).toBe(true);
-    await docker.got;
   });
 
   test('a fact read that never settles is ended by the limit too, and the refusal is a timeout', async () => {
@@ -497,15 +459,12 @@ describe('ITEM 4: the one time limit ENDS the connection, with the channel still
         return found;
       },
     };
-    const r = await rig({ reader: hung, connectionMs: 400 });
-    const started = performance.now();
+    const r = await rig({ reader: hung, connectionMs: 400, deadlineMs: 120_000 });
     const run = dockerWith(r);
     docker = run.docker;
     await eventually(() => r.refused.length > 0, 8000);
-    expect(performance.now() - started).toBeLessThan(2000);
     expect(r.refused).toEqual(['timeout']);
     expect(existsSync(r.channel.path)).toBe(true);
-    await run.got;
   });
 
   test('STAGES: a peer of another uid is never read at all; a peer that is not the parent\u2019s child is never asked for its file, arguments or environment', async () => {
@@ -755,9 +714,14 @@ describe('the sealed run folder', () => {
   test('ITEM 3: the clock-tick wait has an upper limit that refuses, and does not wait for it', async () => {
     // A clock far behind the run folder\u2019s change times (set back after the write): the wait would be a minute.
     const r = await rig({ sealed: false, now: () => Date.now() - 60_000 });
-    const started = performance.now();
-    await expect(seal(r.channel)).rejects.toThrow(/clock/u);
-    expect(performance.now() - started).toBeLessThan(2000);
+    const outcome = await Promise.race([
+      seal(r.channel).then(
+        () => 'sealed',
+        (error: Error) => error.message,
+      ),
+      Bun.sleep(5000).then(() => 'still waiting'),
+    ]);
+    expect(outcome).toMatch(/clock/u);
   });
 
   test('seal(): a name that cannot be unsealed is a type error, and a file declared twice or a seal after close is refused', async () => {
@@ -1010,16 +974,16 @@ describe('protections that no other test held (each fails without its line in he
   });
 
   test('the one total limit ends a connection near itself: a slow sender and an answer that never settles, 0.4 s each', async () => {
-    const slow = await rig({ connectionMs: 400 });
-    const slowStart = performance.now();
-    expect(await dockerWith(slow, { mode: 'slow' }).got).toBe('');
-    expect(performance.now() - slowStart).toBeLessThan(8000);
+    // The deadline is 2 min, so only the 400 ms limit can explain a refusal inside the 8 s each part waits.
+    const slow = await rig({ connectionMs: 400, deadlineMs: 120_000 });
+    dockerWith(slow, { mode: 'slow' });
+    await eventually(() => slow.refused.length > 0, 8000);
     expect(slow.refused).toEqual(['timeout']);
+    expect(slow.answered).toEqual([]);
 
-    const waiting = await rig({ connectionMs: 400 }, () => new Promise<never>(() => undefined));
-    const waitingStart = performance.now();
-    expect(await dockerWith(waiting).got).toBe('');
-    expect(performance.now() - waitingStart).toBeLessThan(8000);
+    const waiting = await rig({ connectionMs: 400, deadlineMs: 120_000 }, () => new Promise<never>(() => undefined));
+    dockerWith(waiting);
+    await eventually(() => waiting.refused.length > 0, 8000);
     expect(waiting.refused).toEqual(['timeout']);
   });
 });
