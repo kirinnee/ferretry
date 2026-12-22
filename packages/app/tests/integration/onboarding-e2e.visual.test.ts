@@ -18,7 +18,7 @@
  * The GAPS the run found are one plain test each below (they were `it.failing` until the product was fixed). Also asserted: the
  * choice-row select animation really runs on Bring your setup over (and both reduced-motion switches stop it).
  *
- *   FY_ONBOARDING_E2E_VARIANTS   comma list of `<width>-<light|dark>` (default `1280-light,390-dark`)
+ *   FY_ONBOARDING_E2E_VARIANTS   comma list of `<width>-<light|dark>` (default `390-dark`)
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -42,8 +42,7 @@ const gapRoot = async (tab: Page): Promise<string> =>
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
 const VARIANTS = (
-  process.env.FY_ONBOARDING_E2E_VARIANTS ??
-  (fullGrid() ? '1280-light,390-dark,1280-dark,390-light' : '1280-light,390-dark')
+  process.env.FY_ONBOARDING_E2E_VARIANTS ?? (fullGrid() ? '390-dark,390-light,1280-light,1280-dark' : '390-dark')
 )
   .split(',')
   .map(name => {
