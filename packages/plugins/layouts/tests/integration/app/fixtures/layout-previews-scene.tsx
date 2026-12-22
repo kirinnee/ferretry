@@ -102,7 +102,7 @@ if (root !== null)
         </p>
       </header>
       <LiveDeviceSettings
-        client={script.client}
+        connection={script.connection}
         navCatalog={catalog}
         live={params.get('live') === '1'}
         initial={params.get('scope') === 'device' ? { density: 'compact' } : {}}

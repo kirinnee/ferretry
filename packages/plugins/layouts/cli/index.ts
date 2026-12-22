@@ -1,5 +1,5 @@
-import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
-import type { CurrentLayout, LayoutList, LayoutSummary, ThemeList } from '../contract/index.ts';
+import { endpointsClient, implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { LayoutsEndpoints } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { currentLines, layoutLines, listLines, themeLines } from './lib/render.ts';
 
@@ -18,6 +18,7 @@ const wantsJson = (invocation: VerbInvocation): boolean => invocation.options.js
  */
 export default implementCli(manifest, {
   build: ({ client, io }) => {
+    const layouts = endpointsClient(LayoutsEndpoints, client);
     const usage = (line: string): number => {
       io.err(`usage: ${line}`);
       return USAGE;
@@ -35,13 +36,13 @@ export default implementCli(manifest, {
     return {
       verbs: {
         'layout show': async invocation => {
-          const current = await client.call<CurrentLayout>('GET /v1/layouts/current');
+          const current = await layouts.current();
           print(current, currentLines(current), invocation);
           return OK;
         },
 
         'layout list': async invocation => {
-          const list = await client.call<LayoutList>('GET /v1/layouts');
+          const list = await layouts.list();
           print(list, listLines(list), invocation);
           return OK;
         },
@@ -51,9 +52,7 @@ export default implementCli(manifest, {
           if (path === undefined || rest.length === 0)
             return usage('fy layout set <path> <value>   e.g. fy layout set nav.side right');
           if (!forEveryDevice(invocation)) return USAGE;
-          const answer = await client.call<{ current: CurrentLayout['layout'] }>('PATCH /v1/layouts/current', {
-            body: { changes: [{ path, value: rest.join(',') }] },
-          });
+          const answer = await layouts.set({ body: { changes: [{ path, value: rest.join(',') }] } });
           print(answer, layoutLines(answer.current), invocation);
           return OK;
         },
@@ -62,16 +61,14 @@ export default implementCli(manifest, {
           const [layout] = invocation.args;
           if (layout === undefined) return usage('fy layout use <name>');
           if (!forEveryDevice(invocation)) return USAGE;
-          const answer = await client.call<{ current: CurrentLayout['layout'] }>('PUT /v1/layouts/current', {
-            body: { layout },
-          });
+          const answer = await layouts.choose({ body: { layout } });
           print(answer, [`now using the ${answer.current.id} layout`], invocation);
           return OK;
         },
 
         'layout reset': async invocation => {
           if (!forEveryDevice(invocation)) return USAGE;
-          const answer = await client.call<{ current: CurrentLayout['layout'] }>('POST /v1/layouts/reset');
+          const answer = await layouts.reset();
           print(answer, ['your changes are dropped; using the built-in default layout'], invocation);
           return OK;
         },
@@ -79,13 +76,13 @@ export default implementCli(manifest, {
         'layout save': async invocation => {
           const [id] = invocation.args;
           if (id === undefined) return usage('fy layout save <name>');
-          const saved = await client.call<LayoutSummary>('POST /v1/layouts', { body: { id } });
+          const saved = await layouts.save({ body: { id } });
           print(saved, [`saved the layout in use as ${saved.id}`], invocation);
           return OK;
         },
 
         'theme list': async invocation => {
-          const list = await client.call<ThemeList>('GET /v1/layouts/themes');
+          const list = await layouts.themes();
           print(list, themeLines(list), invocation);
           return OK;
         },
@@ -94,7 +91,7 @@ export default implementCli(manifest, {
           const [theme] = invocation.args;
           if (theme === undefined) return usage('fy theme use <name>');
           if (!forEveryDevice(invocation)) return USAGE;
-          const answer = await client.call<{ current: { id: string } }>('PUT /v1/layouts/theme', { body: { theme } });
+          const answer = await layouts.chooseTheme({ body: { theme } });
           print(answer, [`now using the ${answer.current.id} theme`], invocation);
           return OK;
         },

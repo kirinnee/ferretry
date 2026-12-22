@@ -15,5 +15,5 @@ export const registerLayoutScopeBody = (): void => {
   const registry = scope.__FY_SCENE_SETTINGS_BODIES__ ?? new Map<string, () => ReactNode>();
   scope.__FY_SCENE_SETTINGS_BODIES__ = registry;
   const script = scriptedLayouts();
-  registry.set('layouts/layout', () => <LiveDeviceSettings client={script.client} />);
+  registry.set('layouts/layout', () => <LiveDeviceSettings connection={script.connection} />);
 };

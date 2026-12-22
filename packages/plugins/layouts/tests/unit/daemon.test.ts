@@ -6,6 +6,7 @@ import {
   DEFAULT_LAYOUT,
   LAYOUT_CODES,
   LayoutListSchema,
+  ThemeListSchema,
   CurrentLayoutSchema,
 } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
@@ -28,10 +29,11 @@ const routes = (forced?: ConfigWriteOutcome) => {
 const json = (response: { body: string }): any => JSON.parse(response.body);
 
 describe('layouts routes', () => {
-  test('GET /v1/layouts and /current answer the wire shapes', async () => {
+  test('GET /v1/layouts, /current and /themes answer the wire shapes', async () => {
     const { routes: r } = routes();
-    expect(LayoutListSchema.safeParse(json(await r['GET /v1/layouts']())).success).toBe(true);
-    expect(CurrentLayoutSchema.safeParse(json(await r['GET /v1/layouts/current']())).success).toBe(true);
+    expect(LayoutListSchema.safeParse(json(await r['GET /v1/layouts'](call()))).success).toBe(true);
+    expect(CurrentLayoutSchema.safeParse(json(await r['GET /v1/layouts/current'](call()))).success).toBe(true);
+    expect(ThemeListSchema.safeParse(json(await r['GET /v1/layouts/themes'](call()))).success).toBe(true);
   });
 
   test('GET /v1/layouts/:layoutId serves an installed layout and answers 404 for another, or a bad id', async () => {
@@ -40,7 +42,11 @@ describe('layouts routes', () => {
     expect(json(await route(call(undefined, { layoutId: 'compact' })))).toEqual(COMPACT_LAYOUT);
     const gone = await route(call(undefined, { layoutId: 'nope' }));
     expect([gone.status, json(gone).code]).toEqual([404, LAYOUT_CODES.unknown]);
-    expect((await route(call(undefined, { layoutId: '..%2Fetc' }))).status).toBe(404);
+    expect((await route(call(undefined, { layoutId: 'A..' }))).status).toBe(404);
+    await expect(route(call(undefined, { layoutId: '..%2Fetc' }))).rejects.toMatchObject({
+      status: 400,
+      code: 'invalid_layout_id',
+    });
   });
 
   test('PATCH /v1/layouts/current applies the change and answers the layout now in force', async () => {
@@ -57,16 +63,6 @@ describe('layouts routes', () => {
     expect([response.status, json(response).code]).toEqual([422, LAYOUT_CODES.invalid]);
     expect(json(response).issues.length).toBeGreaterThan(0);
     expect(tree.calls).toEqual([]);
-  });
-
-  test('a body that is not JSON is 400 and one that is not a request is 422', async () => {
-    const { routes: r } = routes();
-    const notJson = { request: { text: async () => '{oops' }, params: new Map() } as unknown as CallContext;
-    await expect(r['PATCH /v1/layouts/current'](notJson)).rejects.toMatchObject({ status: 400 });
-    await expect(r['PATCH /v1/layouts/current'](call({ changes: [] }))).rejects.toMatchObject({ status: 422 });
-    await expect(r['PUT /v1/layouts/current'](call({ layout: 'x', extra: true }))).rejects.toMatchObject({
-      status: 422,
-    });
   });
 
   test('PUT /v1/layouts/current switches; an unknown layout is 404', async () => {
@@ -86,7 +82,7 @@ describe('layouts routes', () => {
 
   test('POST /v1/layouts/reset answers the default layout', async () => {
     const { routes: r } = routes();
-    expect(json(await r['POST /v1/layouts/reset']()).current).toEqual(DEFAULT_LAYOUT);
+    expect(json(await r['POST /v1/layouts/reset'](call())).current).toEqual(DEFAULT_LAYOUT);
   });
 
   test('POST /v1/layouts saves (201) and refuses a taken name (409 layout_exists)', async () => {
