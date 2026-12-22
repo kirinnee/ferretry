@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  ARCHIVED_READS_PER_PASS,
   ANALYTICS_BACKSTOP_MS,
   ANALYTICS_CATCH_UP_MS,
   ANALYTICS_ENDED_SETTLE_MS,
@@ -996,8 +997,108 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     await service.ingest();
 
     should([...store.saved.keys()]).deepEqual(['old']);
-    // The second pass does not read what the store holds again; an unreadable one is asked about each time.
-    should(asked).deepEqual(['old', 'unreadable', 'unreadable']);
+    // The second pass does not read what the store holds again, and an unreadable one waits out the refusal retry.
+    should(asked).deepEqual(['old', 'unreadable']);
+  });
+
+  const archiveParts = (
+    candidates: AnalyticsIngestionParts['candidates'],
+    store: MemoryStore,
+    nudge: (delayMs: number) => void = () => undefined,
+  ) =>
+    new AnalyticsIngestionService({
+      candidates,
+      folds: { foldFor: async (_id, aliasGroups) => foldAnalyticsTurns(await finished(), aliasGroups) },
+      store,
+      pricing: async () => RATES,
+      clock: { now: () => '2026-08-03T00:00:00.000Z' },
+      concurrency: 2,
+      rebuildRequired: false,
+      trigger: { nudge },
+    });
+
+  it('should delete nothing while the archive is not known, and a purged session once it is', async () => {
+    const test = harness([candidate({ id: 's1' })], finished);
+    await test.service.ingest();
+    let archived: readonly string[] | undefined;
+    const service = archiveParts({ listCandidates: async () => [], archived: () => archived }, test.store);
+
+    await service.ingest();
+    should([...test.store.saved.keys()]).deepEqual(['s1']);
+
+    archived = [];
+    await service.ingest();
+    should([...test.store.saved.keys()]).deepEqual([]);
+  });
+
+  it('should not lose a session archived while the live list was being read', async () => {
+    const test = harness([candidate({ id: 's1' })], finished);
+    await test.service.ingest();
+    let archivedNow = false;
+    const service = archiveParts(
+      {
+        listCandidates: async () => {
+          archivedNow = true;
+          return [];
+        },
+        archived: () => (archivedNow ? ['s1'] : []),
+      },
+      test.store,
+    );
+
+    await service.ingest();
+
+    should([...test.store.saved.keys()]).deepEqual(['s1']);
+  });
+
+  it('should ingest a session both listed and archived once, without reading it on demand', async () => {
+    const store = new MemoryStore();
+    const asked: string[] = [];
+    const service = archiveParts(
+      {
+        listCandidates: async () => [candidate({ id: 's1' })],
+        archived: () => ['s1'],
+        candidate: async id => {
+          asked.push(id);
+          return candidate({ id });
+        },
+      },
+      store,
+    );
+
+    await service.ingest();
+
+    should([...store.saved.keys()]).deepEqual(['s1']);
+    should(asked).deepEqual([]);
+  });
+
+  it('should bring back a few dozen archived sessions a pass, newest first, and ask for the next pass', async () => {
+    const ids = Array.from({ length: 100 }, (_, index) => `a${String(index).padStart(3, '0')}`);
+    const asked: string[] = [];
+    const nudges: number[] = [];
+    const store = new MemoryStore();
+    const service = archiveParts(
+      {
+        listCandidates: async () => [],
+        archived: () => ids,
+        candidate: async id => {
+          asked.push(id);
+          return candidate({ id });
+        },
+      },
+      store,
+      delay => nudges.push(delay),
+    );
+
+    const first = await service.ingest();
+    should(asked).deepEqual(ids.slice(0, ARCHIVED_READS_PER_PASS));
+    should(first.postponed).equal(100 - ARCHIVED_READS_PER_PASS);
+    should(nudges).deepEqual([ANALYTICS_CATCH_UP_MS]);
+
+    await service.ingest();
+    await service.ingest();
+    should(asked).deepEqual(ids);
+    should([...store.saved.keys()].sort()).deepEqual(ids);
   });
 
   it('should read no archived session when the source cannot read one on demand', async () => {

@@ -127,4 +127,11 @@ export interface InsightsApi {
    * their state now (see {@link FerretPaneLimit}). A reader that wants them by login aggregates them (Usage owns that).
    */
   paneLimits?(): Promise<readonly FerretPaneLimit[]>;
+  /**
+   * Additive (Usage reads it): the ids of the ferrets the archive took out of the live list and a purge has not removed
+   * (docs/session-archive.md), the one archived last first, from the lineage index IN MEMORY: no disk walk, one sort of the ids.
+   * `undefined` when the index is not known yet (still loading, or it could not be read): that is never an empty archive, so a
+   * reader must decide nothing about a session it cannot find in the live list. A Ferrets that keeps none reads as no archive.
+   */
+  archivedFerrets?(): readonly FerretId[] | undefined;
 }

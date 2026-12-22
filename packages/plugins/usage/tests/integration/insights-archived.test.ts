@@ -101,23 +101,45 @@ const archiveOlderThan = async (h: TestHost, hours: number): Promise<void> => {
   await settle(h);
 };
 
-const rows = async (h: TestHost, id: string): Promise<boolean> => {
+/** How many rows Insights holds for this ferret, after one more ingestion pass. */
+const rows = async (h: TestHost, id: string): Promise<number> => {
   await h.runJob('usage-ingest');
   const answer = await h.request('GET', '/v1/usage/insights', { query: { q: 'count by (status)', session: id } });
-  return JSON.stringify(answer.json()).includes('stopped');
+  return answer.json<{ results: { sessions: number }[] }>().results[0]?.sessions ?? 0;
+};
+
+/** The ferret ends, and 73 hours later the retention runner archives it. */
+const archivedLater = async (h: TestHost, name: string, ingestFirst: boolean): Promise<FerretId> => {
+  const id = await endedFerret(h, name);
+  if (ingestFirst) expect(await rows(h, id)).toBe(1);
+  await h.clock.advance(73 * HOUR_MS);
+  await archiveOlderThan(h, 72);
+  expect((await h.request('GET', '/v1/archived-sessions')).json<{ count: number }>().count).toBe(1);
+  return id;
 };
 
 describe('Insights keep an archived ferret', () => {
   test('the row ingested when it ended is still there after the 72 h archive and a sweep', async () => {
     const h = await world();
-    const id = await endedFerret(h, 'aniya');
-    expect(await rows(h, id)).toBe(true);
+    const id = await archivedLater(h, 'aniya', true);
+    expect(await rows(h, id)).toBe(1);
+    await h.stop();
+  });
 
-    await h.clock.advance(73 * HOUR_MS);
-    await archiveOlderThan(h, 72);
-    expect((await h.request('GET', '/v1/archived-sessions')).json<{ count: number }>().count).toBe(1);
+  test('a row that was never kept, or was swept before, comes back once, however many passes run', async () => {
+    const h = await world();
+    const id = await archivedLater(h, 'aniya', false);
+    expect(await rows(h, id)).toBe(1);
+    expect(await rows(h, id)).toBe(1);
+    await h.stop();
+  });
 
-    expect(await rows(h, id)).toBe(true);
+  test('a purged ferret’s row goes with its folder', async () => {
+    const h = await world();
+    const id = await archivedLater(h, 'aniya', true);
+    expect(await h.retention.remove('ferret', id)).toEqual({ done: true });
+    await settle(h);
+    expect(await rows(h, id)).toBe(0);
     await h.stop();
   });
 });

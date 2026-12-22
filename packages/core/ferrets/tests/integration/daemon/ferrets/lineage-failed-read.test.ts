@@ -10,7 +10,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { Harnesses, Runners } from '../../../../contract/index.ts';
+import { FerretsPort, Harnesses, Runners } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 import { waitFor } from '../support/wait-for.ts';
@@ -49,6 +49,20 @@ const runnerPlugin = implementDaemon(
   { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
 );
 
+/** A plugin that needs the Ferrets port, as Usage does: the way a test reads what the port says to a consumer. */
+const consumer = implementDaemon(
+  definePlugin({
+    id: 'usage',
+    title: 'Usage (probe)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    needs: { ferrets: FerretsPort },
+  }),
+  { build: () => ({}) },
+);
+
 /** The test host keeps its worker databases under `tmpdir()`: pointing it at a folder of our own names the file. */
 let sandbox: string;
 let previousTmp: string | undefined;
@@ -73,7 +87,7 @@ const databasePath = (): string => {
 const boot = async (): Promise<TestHost> =>
   await testHost({
     everyDirectory: true,
-    plugins: [ferrets, harnessPlugin, runnerPlugin],
+    plugins: [ferrets, harnessPlugin, runnerPlugin, consumer],
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
@@ -154,6 +168,9 @@ describe('a boot whose lineage database cannot be read', () => {
     // declared residual), and the retention passes ask the database nothing.
     expect(said('the lineage index could not be read, so no ferret is archived or deleted')).toBe(1);
     expect(await listed()).toEqual([archived, live, purging].sort());
+    // Insights asks who is archived: an index nobody could read is "not known", never "nobody", so it deletes nothing.
+    const archivedFerrets = () => second.provided(FerretsPort, 'usage').archivedFerrets?.();
+    expect(archivedFerrets()).toBeUndefined();
     const FAR = instantFromEpochMs(Date.parse('2030-01-01T00:00:00.000Z'));
     expect(await second.retention.due('ferret', 'delete', FAR, 10)).toEqual([]);
     expect(await second.retention.due('ferret', 'archive', FAR, 10)).toEqual([]);
@@ -171,6 +188,8 @@ describe('a boot whose lineage database cannot be read', () => {
     await second.settle();
     // Reconciled once: the archived and the half-purged ferret left memory; the live one stayed. The database is untouched.
     expect(await listed()).toEqual([live]);
+    // Read now: the archived ferret is named (the half-purged one is not), and the database is untouched.
+    expect(archivedFerrets()).toEqual([archived]);
     expect(snapshot()).toEqual(before);
     // The purge pass now runs: it finds the half-done purge by its tombstone FIRST (then the archived ferret, which is merely
     // old enough), and finishes the half-done one.

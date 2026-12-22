@@ -158,6 +158,14 @@ export default implementDaemon(manifest, {
       candidates: {
         listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
         evidence: async ferret => await needs.ferrets.ingestEvidence?.(ferret as FerretId),
+        // The ferrets the archive took out of the live list (their rows stay: docs/session-archive.md). A Ferrets that names none
+        // has no archive; one that names `undefined` has not read it yet, and Insights then deletes nothing.
+        archived: () => (needs.ferrets.archivedFerrets === undefined ? [] : needs.ferrets.archivedFerrets()),
+        // Read by id from the ferret's own documents (a read never brings it back); a purged ferret has none.
+        candidate: async ferret => {
+          const summary = await needs.ferrets.get(ferret as FerretId).catch(() => undefined);
+          return summary === undefined ? undefined : candidateFrom(summary);
+        },
       },
       folds: {
         foldFor: async (ferret, aliasGroups) =>

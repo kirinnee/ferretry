@@ -125,8 +125,16 @@ Three facts were derived from the live list, and would have changed silently whe
 - **Callsigns.** A name is held for five days after its session ends. The lineage index keeps the configuration times that
   hold is measured from, so an archived session keeps its name for the same five days and `fy send <name>` never meets
   a second session of that name.
-- **Analytics.** Ingestion forgets a stored row whose session is not in its candidate list. Archived sessions are named to
-  it, so the rows ingested when they ended stay; one that was never ingested (the store was rebuilt) is read on demand.
+- **Analytics.** Ingestion forgets a stored row whose session is neither in the live list nor archived. Ferrets names the
+  archived ones to Usage (`archivedFerrets()` on the insights port: ids only, newest archived first, from the lineage index in
+  memory, no disk walk), so the rows ingested when they ended stay. A row goes only when the ferret is gone: purged, or never
+  known. While the lineage index is still loading, or could not be read, the list is `undefined` ("not known", never "nobody")
+  and a pass deletes nothing. Each pass reads the live list FIRST and the archived list after, so a ferret archived between the
+  two is in at least one. A session that is archived and has no row (the store was rebuilt, or an older daemon swept it) is read
+  on demand from its own documents and its transcript, newest first, **48 a pass** (`ARCHIVED_READS_PER_PASS`; one pass a minute
+  while any are owed, so 10,000 archived ferrets take about 3.5 hours); a read that gives nothing waits 15 minutes. Rows are keyed
+  by session id, so a session brought back is never counted twice. A **revive** is not a deletion of history: while it runs it is
+  no ended session, so its row is dropped as before, and the next pass writes it again when it ends for real.
 - **Session credentials** do not resolve for an archived session, because an archived ferret is a STOPPED one and a
   stopped ferret's token authenticates nobody (`bearers:ferret`). The archive itself cuts nothing: the token directory
   is not touched, and a resume issues the ferret a fresh credential.
