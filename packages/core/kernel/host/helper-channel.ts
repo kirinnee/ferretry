@@ -273,7 +273,6 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         const given = await Promise.race([asked, connection.stopped]);
         if (given === 'expired' || given === 'closed') {
           // The answer settles later, and what it holds is wiped, never written.
-          void asked?.then(late => late?.fill(0)).catch(() => undefined);
           return undefined;
         }
         if (given === undefined) return undefined;
