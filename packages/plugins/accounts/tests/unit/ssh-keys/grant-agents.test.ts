@@ -97,6 +97,63 @@ const get = (w: ReturnType<typeof world>, grant = lease) =>
   w.agents.forGrant(grant, server, 'ssh-ed25519 public', async () => 'private');
 
 describe('one destination-constrained agent per live SSH grant', () => {
+  test.each(['rejected', 'stalled', 'thrown'] as const)(
+    'a confirmed exit with %s socket removal remains in the bounded names-and-pid audit',
+    async mode => {
+      const exit = Promise.withResolvers<number>();
+      const removal = Promise.withResolvers<void>();
+      const w = world({
+        spawn: {
+          start: () =>
+            ({
+              pid: 88,
+              exited: exit.promise,
+              kill: () => exit.resolve(0),
+              stdout: new ReadableStream({ start: c => c.close() }),
+              stderr: new ReadableStream({ start: c => c.close() }),
+            }) as never,
+        },
+        createFolder: async () => ({
+          path: '/run/remaining-socket',
+          publish: async () => undefined,
+          destroy: async () => undefined,
+          disconnect: () => {
+            if (mode === 'thrown') throw new Error('socket removal unavailable');
+            if (mode === 'rejected') return Promise.reject(new Error('socket removal unavailable'));
+            return removal.promise;
+          },
+        }),
+      });
+      await get(w);
+      const stopping = w.agents.prepareAccountEnd('DEPLOY').catch(() => undefined);
+      try {
+        // Cleanup has completed: exit alone must not drop a still-unconfirmed socket from the ledger.
+        await new Promise<void>(resolve => setImmediate(resolve));
+        w.agents.auditUnconfirmed('OTHER');
+        expect(w.audits.filter(event => (event as { kind: string }).kind === 'unconfirmed')).toEqual([]);
+        w.agents.auditUnconfirmed('DEPLOY');
+        expect(w.audits).toContainEqual({
+          kind: 'unconfirmed',
+          ferret: 'ferret-a',
+          account: 'DEPLOY',
+          server: 'ss_00000001',
+          pid: 88,
+          exitConfirmed: true,
+          socketRemovalConfirmed: false,
+        });
+      } finally {
+        removal.resolve();
+        await stopping;
+        await w.agents.stopAll();
+      }
+      if (mode === 'stalled') {
+        w.audits.length = 0;
+        w.agents.auditUnconfirmed('DEPLOY');
+        expect(w.audits).toEqual([]);
+      }
+    },
+  );
+
   test('config retirement sends TERM then bounded KILL, unlinks the socket, and confirms actual exit', async () => {
     const exit = Promise.withResolvers<number>();
     const signals: string[] = [];

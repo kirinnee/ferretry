@@ -178,12 +178,14 @@ test.each(['unchanged', 'rejected', 'failed'] as const)(
   },
 );
 
-test.each(['timeout', 'failed'] as const)(
+test.each(['timeout', 'failed', 'socket-timeout', 'socket-failed'] as const)(
   'a %s stop publishes Never within the bound, reports unconfirmed exit, and refuses grants throughout',
   async mode => {
     const w = await world();
     const entered = Promise.withResolvers<void>();
     const exit = Promise.withResolvers<number>();
+    const removal = Promise.withResolvers<void>();
+    const socketFailure = mode.startsWith('socket-');
     const rows: unknown[] = [];
     const old = new GrantAgents({
       spawn: {
@@ -191,7 +193,9 @@ test.each(['timeout', 'failed'] as const)(
           ({
             pid: 77,
             exited: exit.promise,
-            kill: () => undefined,
+            kill: () => {
+              if (socketFailure) exit.resolve(0);
+            },
             stdout: new ReadableStream({ start: c => c.close() }),
             stderr: new ReadableStream({ start: c => c.close() }),
           }) as never,
@@ -203,7 +207,10 @@ test.each(['timeout', 'failed'] as const)(
         path: '/run/old-grant',
         publish: async () => undefined,
         destroy: async () => undefined,
-        disconnect: async () => undefined,
+        disconnect: async () => {
+          if (mode === 'socket-failed') throw new Error('sensitive subprocess output');
+          if (mode === 'socket-timeout') await removal.promise;
+        },
       }),
       audit: async event => void rows.push(event),
     });
@@ -221,6 +228,7 @@ test.each(['timeout', 'failed'] as const)(
     );
     undo.push(async () => {
       exit.resolve(0);
+      removal.resolve();
       await old.stopAll();
     });
     const prepare = GrantAgents.prototype.prepareAccountEnd;
@@ -242,7 +250,7 @@ test.each(['timeout', 'failed'] as const)(
     const reload = w.files.reload();
     await entered.promise;
     expect(await w.grants.need(need)).toMatchObject({ kind: 'unavailable' });
-    if (mode === 'timeout') {
+    if (mode.endsWith('timeout')) {
       await w.clock.advance(1_999);
       expect(w.effective()).toMatchObject({ switches: { DEPLOY: 'ask-first' } });
       await w.clock.advance(1);
@@ -256,9 +264,12 @@ test.each(['timeout', 'failed'] as const)(
       server: need.server,
       ferret: 'old-ferret',
       pid: 77,
+      exitConfirmed: socketFailure,
+      socketRemovalConfirmed: !socketFailure,
     });
     expect(JSON.stringify(rows)).not.toContain('sensitive subprocess output');
     expect(await w.grants.need(need)).toMatchObject({ kind: 'unavailable' });
     exit.resolve(0);
+    removal.resolve();
   },
 );
