@@ -95,6 +95,8 @@ export const wardenStatus = (overrides: Partial<WardenStatusView> = {}): OwnerWa
     actions: [],
     blessings: [],
     history: [],
+    // The owner's daemon reads its own open notices (an empty list is a read of none).
+    notices: [],
     ...overrides,
   };
 };

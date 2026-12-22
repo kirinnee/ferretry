@@ -295,13 +295,25 @@ minutes without a `held`, and a current rendezvous sends `held` unasked on every
 asks at all. It changes no frame. It exists so an operator can **require** it: a Worker whose
 `REQUIRE_DAEMON_CAPS` names it refuses a daemon route that did not announce it, with `4434`, **before**
 anything is reserved or woken — no control request, no Durable Object — so a refused daemon that redials
-costs one stateless Worker request and keeps nothing awake. The setting is **off by default**, takes
+costs one stateless Worker request and keeps nothing awake. The setting is **off by default** (the hosted
+deployment's `wrangler.hosted.json` sets it to `hibernate-v1`, owner decision 2026-12-11), takes
 spaces or commas, and counts only names this version knows (an unknown name would otherwise refuse every
 daemon). Clients never announce features and are never refused for it. A daemon refused `4434` does not
 retry on the ordinary schedule — redialling cannot change what its build announces — but asks again once
 an hour, in case the operator turned the requirement off, and says "This Ferretry is too old for the hosted
 relay: update it" in `fy daemon status` and its Connection panel until it connects. A new daemon on a
 Worker that has never heard of the feature just ignores it.
+
+**What the hosted relay refuses.** The hosted relay already runs with this setting (v4's `ad62488` was published from
+`main` on 2026-12-13); this configuration keeps it on when 5.0 is deployed, which would otherwise turn the gate off. A daemon
+built before **4.297.0** (the first v4 release that announces `hibernate-v1`; 4.296.4 and earlier do not) is refused `4434`
+by the hosted relay before anything is reserved or woken. Every 5.0 build announces it (`RELAY_FEATURES` in the session wire
+constants, dialled by the Connections daemon carrier). The refused daemon keeps working on its **direct and tunnel carriers**:
+only the hosted-relay carrier is closed to it, and clients (browsers) are never refused. What a refused daemon shows depends
+on its build: 4.296.4 and earlier redial on their ordinary backoff and say only "rendezvous connection ended (… 4434 this
+relay requires a newer Ferretry: update the daemon)" in their log; from 4.297.0 on, a refused daemon says "This Ferretry is too
+old for the hosted relay: update it" in `fy daemon status` and the machine's Connection panel and asks again once an hour.
+The Worker enforces the setting whenever the hosted relay is deployed (`relay-hosted.yaml` publishes from `main` only).
 
 **`claim-probe`**:
 

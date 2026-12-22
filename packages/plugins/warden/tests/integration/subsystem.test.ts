@@ -26,7 +26,13 @@ function warden(options: { readonly config?: unknown; readonly written?: ConfigW
   const config = wardenConfig(options.config);
   const written = options.written;
   const port =
-    written === undefined ? config : Object.assign(config, { write: async () => written, remove: async () => written });
+    written === undefined
+      ? config
+      : Object.assign(config, {
+          write: async () => written,
+          writeAsOwner: async () => written,
+          remove: async () => written,
+        });
   const fake = fakeKernel({ config: port, start: '2026-11-07T12:00:00.000Z' });
   const ferrets = new FakeFerrets();
   const conversation = fakeConversation();
