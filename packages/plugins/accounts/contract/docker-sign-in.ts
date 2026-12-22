@@ -30,7 +30,7 @@ export function dockerSignInDifferences(
   before: Pick<AccountsConfig, 'dockerSignIn'>,
   after: Pick<AccountsConfig, 'dockerSignIn'> | undefined,
 ): readonly string[] {
-  return before.dockerSignIn !== true && after?.dockerSignIn === true ? ['turns docker sign-in on'] : [];
+  return before.dockerSignIn !== true && after?.dockerSignIn === true ? [DOCKER_SIGN_IN_WORDS.allowing] : [];
 }
 
 /** The words on the screen and in the refusals: short, one idea each. */
@@ -48,6 +48,11 @@ export const DOCKER_SIGN_IN_WORDS = {
   /** Added to a run's error text when the kernel refused the helper because docker added settings of its own. */
   refusedAddsSettings:
     "Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Install your system's docker client package (on Ubuntu: docker.io) and put it first on Ferretry’s path, or sign in with docker's own login in a terminal on this machine.",
+  /** What the owner reads where a turn-on is held for them, so the limit is in front of them whoever wrote the line (a ferret, a hand edit, the screen). */
+  allowing:
+    'turns docker sign-in on (another program running as your user could catch the login while docker signs in)',
+  /** Beside the switch: the time a run has (`MAX_REGISTRY_RUN_MS`). */
+  stopsAfter: 'A push or pull is stopped after 4 minutes.',
   /** The screen's label for the docker that would run, and what it says when none can. */
   usedLabel: 'Docker used',
   noDocker: 'No docker was found in a trusted place on this machine.',

@@ -4159,7 +4159,7 @@ client (`docker-credential-<client>`, a link in `bin/` whose text is the channel
 `FY_HELPER_SOCKET`, the path of a `0600` socket in that folder. When Docker needs a credential it runs the helper, which
 connects to that socket; the daemon gives the credential to **that peer only**, over [the kernel's helper
 channel](#the-helper-channel-a-one-shot-socket-the-kernel-checks-the-peer-of) (peer uid, a direct child of the exact
-Docker the daemon started, running the bound client, no loader variable, `get` for the approved registry, at most four
+Docker the daemon started, running the bound client, an environment of only the names it was given, `get` for the approved registry, at most four
 deliveries). Docker's output is masked for the token even though it is in no variable. The `config.json` is not written by the caller: the kernel makes it a sealed memory file and the
 folder's `docker-config/config.json` a link to it, so it cannot change after the seal (one more name in the folder, or a
 changed one, fails the seal and the run).
@@ -4170,7 +4170,7 @@ with a credential error. A connection the channel refused (a sibling process, a 
 nothing and is recorded by reason code only.
 
 **Audit.** One `agent.tool` record per run, as for npm, plus `deliveries` (a count) and, when any connection was refused, the
-`helperRefusals`: every distinct reason code with how often it happened (`code:count`; `uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `loader`, `request`, `server`, `deliveries`, `closed`, `arguments`, `environment`, `folder`, `busy`, `timeout`, `unserved`), each with its count, comma-joined in first-seen order, Never a token, a username or an environment.
+`helperRefusals`: every distinct reason code with the last count the kernel told (`code:count`: the kernel tells the first refusal and then each power of two, 1, 2, 4, 8 …, so the real number is at least that; `uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `request`, `server`, `deliveries`, `closed`, `arguments`, `environment`, `folder`, `busy`, `timeout`, `unserved`), each with its count, comma-joined in first-seen order, Never a token, a username or an environment.
 
 **Declared gaps.**
 
@@ -4184,6 +4184,7 @@ nothing and is recorded by reason code only.
   declared: the looks are points in time, a docker that adds an environment name or writes a name into a sealed folder fails
   closed, and the daemon must stay dumpable so docker can open `/proc/<pid>/fd/<n>`.
 - **Which docker runs, and a docker that adds settings of its own.** The program is found by the lookup of plain `docker` on the daemon's own search path (never a path in the command, never a state-home folder), the first one wins, and it is bound by identity. One addition, decided by **location alone** (the wrapper is never read, guessed or run): when that docker resolves to exactly `/nix/store/<one package folder>/bin/docker` and the same folder holds `libexec/docker/docker` as a regular file with no link on its way, **that plain client** is bound (root-owned file and folders, identity re-checked) and started instead, because the Nix wrapper adds `DOCKER_CLI_PLUGIN_DIRS` and a `PATH` entry. A plain client that is there but cannot be bound is **refused, with no fallback to the wrapper**; a missing client, a link, another folder or a look-alike outside `/nix/store` leaves today's lookup as it was. Any other docker that still adds a name is refused by the channel with `environment` and gets no login; the run's error text then ends with: 'Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Install your system's docker client package (on Ubuntu: docker.io) and put it first on Ferretry’s path, or sign in with docker's own login in a terminal on this machine.' The environment check is never loosened, and the screen beside the switch shows which docker would be used, by path. The trust is the Nix store's own: any package folder of that shape with such a file is taken, as any `/nix/store` docker is today.
+- **A run is stopped after 4 minutes (240 seconds).** `fy account run` has one cap of 240 seconds, as `fy tool run` has, under the daemon's loopback listener's 255 s idle limit (a longer request would be cut with its output lost): docker's default is that cap, npm keeps 120 seconds, a larger `timeoutMs` is refused by the schema, and the CLI waits 10 seconds longer than the run it asked for. When a run is stopped for its time, docker is killed, its channel and run folder are closed once it is seen to have ended (the runner waits at most 2 seconds for that and logs a code if it passes), and the CLI says in words that the run was stopped after N minutes and that the push or pull may be incomplete. If 240 seconds is too short for a real image, the answer is a later design (a run that outlives its request), not a longer request. The screen beside the switch says: 'A push or pull is stopped after 4 minutes.'
 - **Revocation after delivery.** Same as npm: a token already given cannot be taken back; rotate it.
 - **`docker` itself pinned, not trusted.** We pin its file identity; we do not audit what a given docker version does.
 - **Engine address.** This build runs Docker against `unix:///var/run/docker.sock` only. A rootless Engine, or another
@@ -4193,4 +4194,4 @@ nothing and is recorded by reason code only.
   run's `agent.tool` record as reason codes and in the kernel log by plugin and code; a Gate audit kind of its own
   (`helper.refused`) is not built.
 - **Proof.** The installed-docker fixture (real `docker` CLI, real product helper, real channel) runs where `docker` is
-  installed, and its Engine half only where an Engine answers; macOS runs the same files in the `kernel-darwin` step.
+  installed, and its Engine half only where an Engine answers; this is **Linux only**: nothing of this is run on macOS (the channel refuses there, and the `kernel-darwin` step runs none of these files).

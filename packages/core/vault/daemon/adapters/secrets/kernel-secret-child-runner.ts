@@ -38,7 +38,35 @@ export class KernelSecretChildRunner implements SecretChildRunner {
      * redaction can know yet, so nothing of the daemon's own environment may reach it.
      */
     private readonly sealed: boolean = false,
+    /**
+     * A boundary run (docker's helper channel) ends the caller's channel and folder right after the runner returns. After a
+     * SIGKILL it therefore waits for the child to be gone, for at most `endWaitMs`, and tells `log` a code if the limit
+     * passed first. Other runs do not wait.
+     */
+    private readonly ending: {
+      readonly endWaitMs?: number;
+      readonly log?: (code: 'child_end_not_seen') => void;
+    } = {},
   ) {}
+
+  /** A boundary run's wait for a killed child to be gone (bounded), so what the caller holds is held until it has ended. */
+  async #gone(child: ReturnType<SpawnPort['start']>, boundaryRun: boolean): Promise<void> {
+    if (!boundaryRun) return;
+    const limit = Promise.withResolvers<'limit'>();
+    const cancel = this.clock.after(milliseconds(this.ending.endWaitMs ?? 2_000), () => limit.resolve('limit'));
+    try {
+      const first = await Promise.race([
+        child.exited.then(
+          () => 'gone' as const,
+          () => 'gone' as const,
+        ),
+        limit.promise,
+      ]);
+      if (first === 'limit') this.ending.log?.('child_end_not_seen');
+    } finally {
+      cancel();
+    }
+  }
 
   async run(spec: SecretChildSpec): Promise<SecretChildOutcome> {
     const [program, ...rest] = spec.command;
@@ -76,6 +104,7 @@ export class KernelSecretChildRunner implements SecretChildRunner {
         spec.boundary?.started?.({ pid: child.pid });
       } catch {
         child.kill('SIGKILL');
+        await this.#gone(child, spec.boundary !== undefined);
         return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
       }
     } catch {
@@ -97,8 +126,10 @@ export class KernelSecretChildRunner implements SecretChildRunner {
         readCapped(child.stderr, spec.maxOutputBytes, abandoned.promise),
       ]);
       // A killed child has no exit status worth reporting: naming one would claim the program chose to end that way.
-      if (timedOut || exited === ABANDONED)
+      if (timedOut || exited === ABANDONED) {
+        await this.#gone(child, spec.boundary !== undefined);
         return { outcome: 'timeout', ...ran, stdout: stdout.text, stderr: stderr.text, truncated: true };
+      }
       return {
         outcome: 'exited',
         ...ran,

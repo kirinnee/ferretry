@@ -64,7 +64,7 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
       <h4 className="m-0 text-cell font-medium text-fg">{DOCKER_SIGN_IN_WORDS.title}</h4>
       <button
         aria-checked={on}
-        aria-describedby="docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings docker-sign-in-program"
+        aria-describedby="docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings docker-sign-in-program docker-sign-in-time"
         className={`flex min-h-[44px] w-full items-center gap-3 border-0 bg-transparent p-0 text-left text-cell text-fg ${locked ? 'cursor-not-allowed opacity-60' : ''}`}
         data-accounts-docker-sign-in-switch=""
         disabled={locked}
@@ -94,6 +94,9 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
           : view.program.found
             ? `${DOCKER_SIGN_IN_WORDS.usedLabel}: ${view.program.path}`
             : `${DOCKER_SIGN_IN_WORDS.usedLabel}: none. ${view.program.why}`}
+      </p>
+      <p className="m-0 text-meta text-muted" data-accounts-docker-sign-in-time="" id="docker-sign-in-time">
+        {DOCKER_SIGN_IN_WORDS.stopsAfter}
       </p>
       <p className="m-0 text-meta text-muted" data-accounts-docker-sign-in-settings="" id="docker-sign-in-settings">
         {DOCKER_SIGN_IN_WORDS.addsSettings}

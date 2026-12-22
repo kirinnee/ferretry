@@ -4,6 +4,7 @@ import type { BoundProgram, HelperChannel, HelperChannelSpec, HelperRefusal } fr
 import { type AccountId, type AccountList, type SignInSummary, placeKeys } from '../../../../contract/routes/index.ts';
 import {
   DEFAULT_REGISTRY,
+  DEFAULT_REGISTRY_RUN_MS,
   type RegistryRunRequest,
   type RegistryRunResult,
   type RegistryTool,
@@ -170,7 +171,7 @@ export class RegistryRunService {
           cwd: folder.path,
           secrets: [],
           env,
-          timeoutMs: request.timeoutMs ?? 120_000,
+          timeoutMs: request.timeoutMs ?? DEFAULT_REGISTRY_RUN_MS.npm,
         },
         boundary,
       );
@@ -230,6 +231,7 @@ export class RegistryRunService {
     let deliveries = 0;
     let succeeded = false;
     let channel: HelperChannel | undefined;
+    let ended = false;
     try {
       for (const directory of ['home', 'bin', 'docker-config']) await folder.makeDirectory(directory, 0o700);
       const config = dockerConfigText(registry, docker.client);
@@ -253,7 +255,7 @@ export class RegistryRunService {
         DOCKER_HOST: docker.engine,
         FY_HELPER_SOCKET: socketPath,
       };
-      const timeoutMs = request.timeoutMs ?? 120_000;
+      const timeoutMs = request.timeoutMs ?? DEFAULT_REGISTRY_RUN_MS.docker;
       const opened = await docker.channel(folder, {
         helper,
         server: dockerServerKey(registry),
@@ -269,7 +271,13 @@ export class RegistryRunService {
         return refused('The helper channel is not where this run expects it, so nothing ran.');
       opened.serve(async () => {
         // The approval is read again right before each delivery; a revoke or a ferret stop is "not found" to docker.
-        if (docker.enabled() !== 'on' || lease.registry !== registry || !(await lease.check()) || !lease.holds())
+        if (
+          ended ||
+          docker.enabled() !== 'on' ||
+          lease.registry !== registry ||
+          !(await lease.check()) ||
+          !lease.holds()
+        )
           return undefined;
         deliveries += 1;
         return new TextEncoder().encode(dockerCredential(registry, username, token));
@@ -328,6 +336,8 @@ export class RegistryRunService {
     } catch {
       return refused('The registry use could not be completed. No credential or internal error is returned.');
     } finally {
+      // From here no delivery is made, whatever asks (a run that timed out, or is over).
+      ended = true;
       // A close that rejects (the socket file could not be removed, after every descriptor was closed) never hides or replaces
       // docker's own result and never skips the folder below: it is written to the log by code.
       await channel?.close().catch(() => docker.log?.('channel_close_failed'));
