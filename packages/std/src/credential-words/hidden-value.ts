@@ -125,24 +125,25 @@ const longWord = (piece: string): boolean =>
   (piece.match(/[aeiouy]/giu)?.length ?? 0) * 5 >= piece.length &&
   !/[^aeiouy]{5}/iu.test(piece);
 
+/** The pieces of a run between `-` and `_`. */
+const piecesOf = (run: string): readonly string[] => run.split(/[-_]/u).filter(piece => piece !== '');
+
 /**
- * Whether a run is words joined by `-`, `_` or `/` (a flag, a package, a path of words): every piece is a word of four or
- * more letters, a number of up to four digits, a known short word, or a short piece with a vowel when the run holds a long
- * word too. Random groups (`igm-gof-trv`, `qz7-xk4-bv9`) have no long word and no known short word.
+ * Whether one piece reads as a word: four or more letters that read as one, a number of up to four digits, a known short
+ * word, or a short piece with a vowel when the text around it holds a long word too (`anyLong`). Random groups
+ * (`igm-gof-trv`, `qz7-xk4-bv9`) have no long word and no known short word.
  */
+const wordPiece = (piece: string, anyLong: boolean): boolean =>
+  longWord(piece) ||
+  /^[0-9]{1,4}$/u.test(piece) ||
+  SHORT_WORDS.has(piece.toLowerCase()) ||
+  (anyLong && /^[A-Za-z]{1,3}[0-9]?$/u.test(piece) && /[aeiouy]/iu.test(piece));
+
+/** Whether a run is words joined by `-` or `_` (a flag, a package name): every piece reads as a word. */
 const wordsRun = (run: string): boolean => {
-  const pieces = run.split(/[-_/]/u).filter(piece => piece !== '');
+  const pieces = piecesOf(run);
   const anyLong = pieces.some(longWord);
-  return (
-    pieces.length >= 1 &&
-    pieces.every(
-      piece =>
-        longWord(piece) ||
-        /^[0-9]{1,4}$/u.test(piece) ||
-        SHORT_WORDS.has(piece.toLowerCase()) ||
-        (anyLong && /^[A-Za-z]{1,3}[0-9]?$/u.test(piece) && /[aeiouy]/iu.test(piece)),
-    )
-  );
+  return pieces.length >= 1 && pieces.every(piece => wordPiece(piece, anyLong));
 };
 
 /** Whether `run` is one the surface's reading leaves readable ({@link PublicIds}). */
@@ -150,12 +151,15 @@ const readable = (run: string, publicIds: PublicIds): boolean => {
   if (publicIds === 'hide') return false;
   if (publicIds === 'show') return HEX_ID.test(run);
   if (publicIds === 'settings') return /^--?[a-z]/u.test(run) && wordsRun(run);
-  // Piece by piece, so a path or a url of readable pieces stays readable; a store path's hash is not a piece.
-  return run
+  // Piece by piece between `/`, so a path or a url of readable pieces stays readable; a store path's hash is not a piece.
+  const segments = run
     .replace(STORE_HASH, '$1nix/store/')
     .split('/')
-    .filter(piece => piece !== '')
-    .every(piece => HEX_ID.test(piece) || UUID.test(piece) || wordsRun(piece));
+    .filter(segment => segment !== '')
+    .filter(segment => !HEX_ID.test(segment) && !UUID.test(segment));
+  const pieces = segments.flatMap(segment => piecesOf(segment));
+  const anyLong = pieces.some(longWord);
+  return pieces.every(piece => wordPiece(piece, anyLong));
 };
 
 /**

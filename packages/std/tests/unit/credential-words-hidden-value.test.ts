@@ -74,7 +74,7 @@ describe('a credential word glued in any part of a name', () => {
 });
 
 describe('a run assigned to a credential name is never left readable', () => {
-  const PASSPHRASE = 'correct-horse-battery-staple-correct-horse';
+  const PASSPHRASE = 'correct-horse-battery-staple-today-again';
   const texts = [`use password: ${PASSPHRASE}`, `x; password = "${PASSPHRASE}"`, `then apiKey => ${PASSPHRASE}`];
   for (const reading of ['settings', 'words', 'show'] as const) {
     it(`under the ${reading} reading, in a value and in a list item`, () => {

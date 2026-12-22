@@ -131,7 +131,7 @@ describe('what an MCP server really names stays readable in its arguments, comma
 });
 
 describe('a run assigned to a credential name stays hidden in the settings entries and the Resolved view', () => {
-  const PASSPHRASE = 'correct-horse-battery-staple-correct-horse';
+  const PASSPHRASE = 'correct-horse-battery-staple-today-again';
   const bodies: readonly Record<string, unknown>[] = [
     { note: `use password: ${PASSPHRASE}` },
     { note: `x; password = "${PASSPHRASE}"` },
