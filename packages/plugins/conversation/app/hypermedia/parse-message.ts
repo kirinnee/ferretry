@@ -55,10 +55,12 @@ export function readMessage(
   arriving = false,
   /** Durian's parser: only a test hands another (a stub that is slow, or that expands), so the time budget and the size budget can be proved. */
   parser: typeof parse = parse,
+  /** The text is a FILE's: the pre-parse limits do not apply to it (the worker's time budget and the author's cap decide), the chat keeps them. */
+  file = false,
 ): ReadMessage | null {
   if (exceedsMessageCap(source)) return null;
   // THE PRE-PARSE LIMITS come first, before anything reads the text but the limit check itself (`exceedsPreParseLimits`).
-  if (exceedsPreParseLimits(source)) return null;
+  if (!file && exceedsPreParseLimits(source)) return null;
   configureDurian();
   const settled = settleFences(source, arriving);
   // A chart (unbounded formulas), a code walk and a `:::tabs` or `:::accordion` container are held as code before Durian can read them

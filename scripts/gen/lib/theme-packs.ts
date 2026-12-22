@@ -9,7 +9,7 @@
  *   packages/app/public/generated/theme-ids.js   `window.fyThemeIds = { style, palette }`: the style and palette ids as a classic script, the list
  *                                                `public/pre-paint.js` (which cannot import) reads before first paint
  *   packages/app/src/generated/theme-packs.css   the `@import` of every `style.css`, the `@font-face` of every font, every
- *                                                palette's data as selector blocks, and the default palette's dark block as
+ *                                                palette's data as selector blocks, and the baseline palette's dark block as
  *                                                the unqualified dark baseline
  *
  * Every pack is parsed with the app's own schema (`pack-contract.ts`). A pack that does not parse, a folder that is not its
@@ -134,6 +134,11 @@ function checkIds(
   if (kind !== 'font' && packs.length > 0 && defaults.length !== 1)
     problems.push(
       `${THEME_PACKS_DIR}/${kind}: exactly one ${kind} pack must be \`default: true\`, found ${defaults.length}${defaults.length > 1 ? ` (${defaults.map(entry => entry.rel).join(', ')})` : ''}`,
+    );
+  const baselines = packs.filter(entry => (entry.pack as { readonly baseline?: true }).baseline === true);
+  if (kind === 'palette' && packs.length > 0 && baselines.length !== 1)
+    problems.push(
+      `${THEME_PACKS_DIR}/palette: exactly one palette pack must be \`baseline: true\`, found ${baselines.length}${baselines.length > 1 ? ` (${baselines.map(entry => entry.rel).join(', ')})` : ''}`,
     );
 }
 
@@ -284,17 +289,17 @@ export function themePackFiles(root: string): ReadonlyMap<string, string> {
     ),
   ];
 
-  const defaultPalette = sorted.palette.find(entry => entry.pack.default === true)?.pack;
+  const baselinePalette = sorted.palette.find(entry => entry.pack.baseline === true)?.pack;
   const imports = sorted.style.map(entry => `@import '${importPath(cssOut, join(entry.abs, '..', 'style.css'))}';`);
   const blocks = [
     ...sorted.font.flatMap(entry => fontCss(entry.pack, entry.rel.slice(0, entry.rel.lastIndexOf('/')), cssOut, root)),
-    // An id with no pack matches no palette selector; this dark baseline keeps the default palette's dark look in dark mode.
-    ...(defaultPalette === undefined
+    // An id with no pack matches no palette selector; this dark baseline keeps the baseline palette's dark look in dark mode.
+    ...(baselinePalette === undefined
       ? []
       : [
           block(
             ":root[data-mode='dark'],\n[data-swatch][data-mode='dark']",
-            declarations(defaultPalette.dark, defaultPalette.mesh?.dark ?? []),
+            declarations(baselinePalette.dark, baselinePalette.mesh?.dark ?? []),
           ),
         ]),
     ...sorted.palette.flatMap(entry => paletteCss(entry.pack)),

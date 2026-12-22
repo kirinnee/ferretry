@@ -20,3 +20,13 @@ export function installFailureSentence(label: string, outcome: Failed, pinned: b
   // A pinned plan's text describes Ferretry's own download (it names npm and is not runnable): no "run:" clause for it.
   return pinned ? said : `${said} To do it yourself, run: ${outcome.manualCommand}`;
 }
+
+/** An install that left tools not installed: the whole text (for a caller that shows one line) and each tool's own sentence (for its card). */
+export class InstallFailure extends Error {
+  override readonly name = 'InstallFailure';
+  readonly byHarness: Readonly<Record<string, string>>;
+  constructor(failed: readonly { readonly harness: string; readonly sentence: string }[]) {
+    super(failed.map(one => one.sentence).join('\n'));
+    this.byHarness = Object.fromEntries(failed.map(one => [one.harness, one.sentence]));
+  }
+}

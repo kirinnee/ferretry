@@ -37,7 +37,10 @@ import {
   type ProfileFile,
   type ModelSetFile,
   type ToolInstallOutcome,
+  type ToolInstallRequest,
+  type ToolInstallResult,
 } from '../../contract/index.ts';
+import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import type { RuntimesAssembly } from '../index.ts';
 import { builtinProfileName } from './account/builtin-autonomous.ts';
 import { slugName } from './account/document.ts';
@@ -908,7 +911,7 @@ export class GenericRuntimes {
         },
         installTools: async (request, governance) => {
           const generic = request.harnesses.filter(key => supportedKindOfKey(key) === undefined);
-          if (generic.length === 0) return await base.setup.installTools(request, governance);
+          if (generic.length === 0) return await this.installWithSteps(base, request, governance);
           const registrations = generic.map(key => this.require(key));
           const plans = await Promise.all(
             registrations.map(async item =>
@@ -932,72 +935,111 @@ export class GenericRuntimes {
               return refused('The install command changed; check the tool again');
           }
           const outcomes: ToolInstallOutcome[] = [];
-          // The page reads these steps while this runs: waiting, installing, checking, then how it ended.
-          this.#progress.begin(
-            plans.flatMap(plan => (plan.installed ? [] : [{ harness: plan.item.key, how: installHow(plan.choice) }])),
-          );
+          // `running` stays true over BOTH halves (this one, then Claude Code/Codex): one begin here, one end after the second half.
+          let began = false;
           try {
-            for (const plan of plans) {
-              const { item } = plan;
-              if (plan.installed) {
-                outcomes.push({ harness: item.key, outcome: 'already-installed' });
-                continue;
-              }
-              const { choice } = plan;
-              this.#progress.stage(item.key, 'installing');
-              let done: InstallRun = { ok: false };
-              try {
-                done = await choice.run();
-              } catch {
-                /* The fixed refusal below never quotes package-manager output. */
-              }
-              if (done.ok) this.#progress.stage(item.key, 'checking');
-              const found = done.ok && (await this.detect(item)).found;
-              // The installer's own sentence says why (a download that did not match, a program that does not run here); a
-              // manager's raw output is never quoted, so a manager run says only that it did not leave a tool to find.
-              // An installer whose own sentence already says it could not install (Codex's does) is not wrapped a second time.
-              const reason =
-                done.reason === undefined
-                  ? `${item.label} could not be installed`
-                  : /could not be installed/i.test(done.reason)
-                    ? done.reason
-                    : `${item.label} could not be installed: ${done.reason}`;
-              // Installed but not found is a different ending from a failed install, and the footer must say so.
-              const notFound = done.ok && !found;
-              const notFoundSentence = `${item.label} was installed, but this machine still cannot find it.`;
-              this.#progress.stage(
-                item.key,
-                found ? 'done' : 'failed',
-                found ? undefined : notFound ? notFoundSentence : reason,
+            // The ONE install lock (the one Claude Code and Codex take): refused while any install runs, held until this half ends or throws.
+            await base.setup.exclusively(async () => {
+              // The page reads these steps while this runs: waiting, installing, checking, then how it ended.
+              this.#progress.begin(
+                plans.flatMap(plan =>
+                  plan.installed ? [] : [{ harness: plan.item.key, how: installHow(plan.choice) }],
+                ),
               );
+              began = true;
+              for (const plan of plans) {
+                const { item } = plan;
+                if (plan.installed) {
+                  outcomes.push({ harness: item.key, outcome: 'already-installed' });
+                  continue;
+                }
+                const { choice } = plan;
+                this.#progress.stage(item.key, 'installing');
+                let done: InstallRun = { ok: false };
+                try {
+                  done = await choice.run();
+                } catch {
+                  /* The fixed refusal below never quotes package-manager output. */
+                }
+                if (done.ok) this.#progress.stage(item.key, 'checking');
+                const found = done.ok && (await this.detect(item)).found;
+                // The installer's own sentence says why (a download that did not match, a program that does not run here); a
+                // manager's raw output is never quoted, so a manager run says only that it did not leave a tool to find.
+                // An installer whose own sentence already says it could not install (Codex's does) is not wrapped a second time.
+                const reason =
+                  done.reason === undefined
+                    ? `${item.label} could not be installed`
+                    : /could not be installed/i.test(done.reason)
+                      ? done.reason
+                      : `${item.label} could not be installed: ${done.reason}`;
+                // Installed but not found is a different ending from a failed install, and the footer must say so.
+                const notFound = done.ok && !found;
+                const notFoundSentence = `${item.label} was installed, but this machine still cannot find it.`;
+                this.#progress.stage(
+                  item.key,
+                  found ? 'done' : 'failed',
+                  found ? undefined : notFound ? notFoundSentence : reason,
+                );
+                outcomes.push(
+                  found
+                    ? { harness: item.key, outcome: 'installed', command: choice.command, output: [] }
+                    : {
+                        harness: item.key,
+                        outcome: 'failed',
+                        cause: notFound ? 'not-found-after-install' : 'failed',
+                        reason: notFound
+                          ? `${notFoundSentence} Press Retry; if it still cannot find it, put the tool's folder on this machine's PATH.`
+                          : reason,
+                        manualCommand: choice.command,
+                        output: [],
+                      },
+                );
+              }
+            });
+            const accountHarnesses = request.harnesses.filter(key => supportedKindOfKey(key) !== undefined);
+            if (accountHarnesses.length > 0)
               outcomes.push(
-                found
-                  ? { harness: item.key, outcome: 'installed', command: choice.command, output: [] }
-                  : {
-                      harness: item.key,
-                      outcome: 'failed',
-                      cause: notFound ? 'not-found-after-install' : 'failed',
-                      reason: notFound
-                        ? `${notFoundSentence} Press Retry; if it still cannot find it, put the tool's folder on this machine's PATH.`
-                        : reason,
-                      manualCommand: choice.command,
-                      output: [],
-                    },
+                ...(await this.installWithSteps(base, { ...request, harnesses: accountHarnesses }, governance))
+                  .outcomes,
               );
-            }
+            return { outcomes };
           } finally {
-            this.#progress.end();
+            if (began) this.#progress.end();
           }
-          const accountHarnesses = request.harnesses.filter(key => supportedKindOfKey(key) !== undefined);
-          if (accountHarnesses.length > 0)
-            outcomes.push(
-              ...(await base.setup.installTools({ ...request, harnesses: accountHarnesses }, governance)).outcomes,
-            );
-          return { outcomes };
         },
       }),
     };
   }
+  /**
+   * Claude Code and Codex: the installer's own steps feed the same progress the page reads for every other tool (waiting with the
+   * command it will run, installing, then how it ended). Nothing is touched when the install is refused before it starts.
+   */
+  private async installWithSteps(
+    base: RuntimesAssembly,
+    request: ToolInstallRequest,
+    governance: CallerGovernance | undefined,
+  ): Promise<ToolInstallResult> {
+    let began = false;
+    try {
+      return await base.setup.installTools(request, governance, step => {
+        if (step.stage === 'waiting') {
+          if (!began) this.#progress.begin([]);
+          began = true;
+          this.#progress.stage(
+            step.harness,
+            'waiting',
+            undefined,
+            installHow({ command: step.command, ...(step.pinned ? { pinned: true as const } : {}) }),
+          );
+        } else if (step.stage === 'running') this.#progress.stage(step.harness, 'installing');
+        else if (step.outcome.outcome === 'failed') this.#progress.stage(step.harness, 'failed', step.outcome.reason);
+        else this.#progress.stage(step.harness, 'done');
+      });
+    } finally {
+      if (began) this.#progress.end();
+    }
+  }
+
   private async installChoice(
     item: Registered,
   ): Promise<

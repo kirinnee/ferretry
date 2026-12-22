@@ -309,6 +309,7 @@ function world(
         state.refreshes += 1;
       },
       install: async () => await state.install(),
+      exclusive: async work => await work(),
     },
     secrets: {
       names: async () => await state.secretNames(),

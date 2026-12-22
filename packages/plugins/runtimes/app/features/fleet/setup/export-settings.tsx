@@ -119,7 +119,7 @@ export function ExportSettings({
             A zip of <span className="font-mono">{machineName}</span>’s YAML configuration files — Warden, Learning,
             Voice, logins, profiles, components and runtimes — without secrets. A file only ever names a secret as{' '}
             <span className="font-mono">{secretReference('NAME')}</span>, never its value. Device settings are not
-            included.
+            included. Each file is saved with its text exactly as it is in the file.
           </p>
         </div>
         <div>

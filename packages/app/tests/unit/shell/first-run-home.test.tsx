@@ -93,6 +93,16 @@ describe('S14 first run', () => {
     await view.unmount();
   });
 
+  test('a device that never chose a look opens on Paint with Watercolour, and the page reads', async () => {
+    go('/app/');
+    const view = await mount(setup({ paired: false, withAccess: true }));
+    await settle();
+    const root = document.documentElement.dataset;
+    expect([root.style, root.palette]).toEqual(['paint', 'watercolour']);
+    expect(view.container.querySelector('[data-testid="pair-page"]')?.textContent).toBe('Connect');
+    await view.unmount();
+  });
+
   test('S14 a paired device never goes to /pair', async () => {
     go('/app/');
     const view = await mount(setup({ paired: true, withAccess: true }));
