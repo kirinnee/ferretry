@@ -13,7 +13,7 @@ function chrome(answers: { readonly holds?: boolean; readonly placed?: object; r
     send: async (method: string, params: { functionDeclaration?: string } = {}) => {
       const act = params.functionDeclaration;
       sent.push(
-        act === undefined ? method : act.includes('cancel()') ? 'lift' : act.includes('.every(') ? 'holds' : 'place',
+        act === undefined ? method : act.includes('.animate(') ? 'place' : act.includes('.every(') ? 'holds' : 'lift',
       );
       if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 };
