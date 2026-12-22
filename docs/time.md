@@ -70,19 +70,25 @@ A folded span lost its tool and command, so the spans on the wire cannot be adde
 Both are drawn by the app from what this document already sends; neither adds a route. Only fixed words, numbers and the masked names Time
 already sends reach the screen: no command line, no path, no message text.
 
-- **Flame chart** (Timeline section, Duration). **In order** (the default): turn, then kind of work, then command or tool, from the spans on the
-  wire. **Added up**: kind, then command word or tool, then name, from `breakdown`, equal stacks merged, widest first; a Pack adds the ferret on top.
+- **Flame chart** (Timeline section, Duration). **Added up is the first view** and a device remembers its choice (`time-preferences.ts`);
+  **In order** is one tap away: it is turn, then kind of work, then command or tool, from the spans on the
+  wire. Added up: kind, then command word or tool, then name, from `breakdown`, equal stacks merged, widest first; a Pack adds the ferret on top.
   Added up covers the whole time, not the part zoomed to, and the page says so. A command left running beside the ferret is a list ("not in the
   totals"), not a bar on the axis.
+- **Levels** are named once above the chart ("Top to bottom: Turn, Kind of work, Command"; "Left to right" on a phone). A turn is no kind of work, so it is
+  a light outline with its number ("28", never half a word); a folded piece takes the colour of its longest kind and a dashed edge. A name is
+  drawn once: no file name as a program under Edit or Read (the bar stops at the tool), and nothing is repeated under a parent that says it
+  already (`sleep` under Sleep, "Waiting for CI" under Waiting for CI).
 - **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline, the flame chart and the
-  Sankey all read it. Idle and "nothing recorded" start left out. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
+  Sankey all read it. They sit behind one button ("Filter, 2 left out"), closed at first. Idle and "nothing recorded" start left out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
   whole width; a cut wide enough to matter (at least 1% of the time kept, the largest twelve) leaves a thin mark, and one line under the chart
   says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart, the other 300 too short to mark)").
 - **Thin neighbours** (under 3 px) are folded into one frame with a count, never dropped. A tap or Enter zooms (the zoom is the Time window, so the
   finer read and the jump from Calls and Longest waits keep working), the crumbs and Escape go back, search lights the matches and says their share.
 - **Sankey** (its own section, closed to start): ferrets, kind of work, command word or tool, program. Widths are time, from `breakdown`; at most 12
   nodes a column, the rest one "N more" that opens. Over a Pack the widths add up to _ferret time_, longer than the clock, and the page says so. On
-  a phone it runs top to bottom, or as a list (the list is also what a screen reader reads). The layout is our own (four fixed columns need none of
+  a phone the LIST comes first (an indented tree, one bar a row, each row under its own ferret and kind) and the diagram, top to bottom, is one tap
+  away; the list is also what a screen reader reads. Over one ferret it says what Added up says: its worth is the Pack. The layout is our own (four fixed columns need none of
   a general graph layout), so there is no new dependency.
 - **Asking.** `breakdown` is requested only while Added up is chosen or a Sankey section is open (`useFoldDrawn`), never while the page is hidden.
 

@@ -419,6 +419,9 @@ function addedLevels(
       middle.waitingMs = what.rows.filter(row => row.waiting).reduce((sum, row) => sum + row.ms, 0);
       middle.count = what.rows.reduce((sum, row) => sum + row.count, 0);
       middle.to = whatAt + what.ms;
+      // what ran says what its kind already says ("Waiting for CI" under Waiting for CI): drawn once, its names go straight under the kind
+      const once = what.key !== 'other' && what.name.toLowerCase() === KIND_WORD[kind].toLowerCase();
+      const holder = once ? top : middle;
       let nameAt = whatAt;
       const merged = new Map<string, { ms: number; waiting: number; count: number }>();
       for (const row of what.rows) {
@@ -433,15 +436,15 @@ function addedLevels(
       for (const [target, held] of [...merged.entries()].sort(
         (a, b) => b[1].ms - a[1].ms || a[0].localeCompare(b[0]),
       )) {
-        const leaf = draftOf(`${middle.id}/n:${target}`, middle, 'name', target, kind, nameAt);
+        const leaf = draftOf(`${middle.id}/n:${target}`, holder, 'name', target, kind, nameAt);
         leaf.ms = held.ms;
         leaf.waitingMs = held.waiting;
         leaf.count = held.count;
         leaf.to = nameAt + held.ms;
-        middle.children.push(leaf);
+        holder.children.push(leaf);
         nameAt += held.ms;
       }
-      top.children.push(middle);
+      if (!once) top.children.push(middle);
       whatAt += what.ms;
     }
     out.push(top);
