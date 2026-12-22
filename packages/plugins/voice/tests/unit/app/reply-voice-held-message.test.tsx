@@ -33,6 +33,7 @@ describe('the message after a held move to ElevenLabs', () => {
     const client = {
       request: async (path: string, _schema: unknown, init?: { method?: string }) => {
         if (init?.method === 'PUT') return { outcome: 'pending', pending: { changes } };
+        if (path === '/v1/config/status') return { pending: [] };
         if (path === ELEVENLABS_PATH)
           return { usage: { day: '2026-12-21', usedChars: 0, dailyChars: 20_000 }, keySet: false, model: 'm' };
         return { text: '', etag: 'e1' };

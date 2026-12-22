@@ -3,7 +3,7 @@ import { ReplyVoiceSourceRow, useReplyVoiceSource } from '../../../app/features/
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
 import { daemonConnection } from '../../../app/shell-voice.ts';
-import { ELEVENLABS_COST_SENTENCE, ELEVENLABS_PATH, type ReplyProvider } from '../../../contract/index.ts';
+import { ELEVENLABS_COST_SENTENCE, ELEVENLABS_HELD_CHANGE, ELEVENLABS_PATH } from '../../../contract/index.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /** A change to ElevenLabs the machine HOLDS must read as waiting, never as chosen, and must be asked before anything is saved. */
@@ -18,7 +18,7 @@ const FILE_ELEVEN = 'replyVoice:\n  provider: elevenlabs\n';
 const FILE_KOKORO = 'replyVoice:\n  provider: kokoro\n';
 
 /** A machine: the file as it is on disk (and whether a change waits), what is in effect, and every write it was sent. */
-function machine(start: { text: string; state?: string; inEffect: ReplyProvider }) {
+function machine(start: { text: string; held?: readonly string[] }) {
   const file = { ...start };
   const puts: string[] = [];
   const client = {
@@ -31,18 +31,22 @@ function machine(start: { text: string; state?: string; inEffect: ReplyProvider 
         const text = (JSON.parse(String(init.body)) as { text: string }).text;
         puts.push(text);
         file.text = text;
-        // The machine puts a move to ElevenLabs on hold, and anything else into effect.
-        file.state = text.includes('elevenlabs') ? 'pending' : undefined;
-        file.inEffect = text.includes('elevenlabs') ? file.inEffect : 'kokoro';
-        return schema.parse({ outcome: file.state === 'pending' ? 'pending' : 'applied', pending: { changes: ['x'] } });
+        // The machine holds a move to ElevenLabs, and puts anything else into effect.
+        file.held = text.includes('elevenlabs') ? [ELEVENLABS_HELD_CHANGE] : undefined;
+        return schema.parse({
+          outcome: file.held === undefined ? 'applied' : 'pending',
+          pending: { changes: file.held ?? [] },
+        });
       }
-      if (path.startsWith('/v1/config/file')) {
-        return schema.parse({ text: file.text, etag: 'e', ...(file.state === undefined ? {} : { state: file.state }) });
+      if (path === '/v1/config/status') {
+        return schema.parse({
+          pending: file.held === undefined ? [] : [{ path: 'voice.yaml', etag: 'e', changes: file.held }],
+        });
       }
+      if (path.startsWith('/v1/config/file')) return schema.parse({ text: file.text, etag: 'e' });
       if (path === ELEVENLABS_PATH) {
         return schema.parse({
           usage: { day: '2026-12-22', usedChars: 0, dailyChars: 20_000 },
-          provider: file.inEffect,
           keySet: false,
           model: 'm',
         });
@@ -79,7 +83,7 @@ const source = (): string | null | undefined => q('[data-voice-reply-source]')?.
 
 describe('ElevenLabs waiting for the owner', () => {
   test('the file names ElevenLabs but the machine holds it: the row says the free voice is reading, shows the cost and asks, and saves nothing', async () => {
-    const { client, puts } = machine({ text: FILE_ELEVEN, state: 'pending', inEffect: 'kokoro' });
+    const { client, puts } = machine({ text: FILE_ELEVEN, held: [ELEVENLABS_HELD_CHANGE] });
     await mountRow(client as never);
     expect(source()).toBe('kokoro');
     expect(q('[data-voice-eleven-picker]')).toBeNull();
@@ -91,7 +95,7 @@ describe('ElevenLabs waiting for the owner', () => {
   });
 
   test('"Not now" puts the provider back to what is in effect, and nothing waits for it any more', async () => {
-    const { client, puts } = machine({ text: FILE_ELEVEN, state: 'pending', inEffect: 'kokoro' });
+    const { client, puts } = machine({ text: FILE_ELEVEN, held: [ELEVENLABS_HELD_CHANGE] });
     await mountRow(client as never);
     await interact(() => (q('[data-voice-eleven-no]') as HTMLButtonElement).click());
     await interact(() => Promise.resolve());
@@ -103,7 +107,7 @@ describe('ElevenLabs waiting for the owner', () => {
   });
 
   test('a yes saves ElevenLabs and says it is saved but not in effect; the question is not asked a second time', async () => {
-    const { client, puts } = machine({ text: FILE_ELEVEN, state: 'pending', inEffect: 'kokoro' });
+    const { client, puts } = machine({ text: FILE_ELEVEN, held: [ELEVENLABS_HELD_CHANGE] });
     await mountRow(client as never);
     await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
     await interact(() => Promise.resolve());
@@ -115,18 +119,21 @@ describe('ElevenLabs waiting for the owner', () => {
   });
 
   test('ElevenLabs already in effect with another change waiting (a higher limit): no question, the row says ElevenLabs', async () => {
-    const { client } = machine({ text: FILE_ELEVEN, state: 'pending', inEffect: 'elevenlabs' });
+    const { client } = machine({
+      text: FILE_ELEVEN,
+      held: ['the most ElevenLabs may speak in a day rises to 50,000 characters'],
+    });
     await mountRow(client as never);
     expect(source()).toBe('elevenlabs');
     expect(q('[data-voice-eleven-ask]')).toBeNull();
   });
 
-  test('an unknown or missing state counts as today: no question, the file says what is chosen', async () => {
-    const { client } = machine({ text: FILE_ELEVEN, inEffect: 'elevenlabs' });
+  test('nothing held, or something else held: no question, the file says what is chosen', async () => {
+    const { client } = machine({ text: FILE_ELEVEN });
     await mountRow(client as never);
     expect(source()).toBe('elevenlabs');
     expect(q('[data-voice-eleven-ask]')).toBeNull();
-    const other = machine({ text: FILE_KOKORO, state: 'something-new', inEffect: 'kokoro' });
+    const other = machine({ text: FILE_KOKORO, held: ['something new'] });
     await mounted?.unmount();
     await mountRow(other.client as never);
     expect(source()).toBe('kokoro');

@@ -383,12 +383,22 @@ import { parseFerretryNotice, parseHandoffPointer, parsePeerEnvelope } from '../
 /** The header a configuration write names the digest it was edited from in (the plugin client carries it as `etag`). */
 const CONFIG_IF_MATCH_HEADER = 'if-match';
 
-/** `state`: `pending` when a change to the file waits for the owner; missing or unknown counts as no change waiting. */
-const ConfigFileReadSchema = z.looseObject({ text: z.string(), etag: z.string(), state: z.string().optional() });
+const ConfigFileReadSchema = z.looseObject({ text: z.string(), etag: z.string() });
 const ConfigFileWriteSchema = z.looseObject({
   outcome: z.enum(['applied', 'pending']),
   pending: z.looseObject({ changes: z.array(z.string()) }).optional(),
 });
+const ConfigStatusSchema = z.looseObject({
+  pending: z.array(z.looseObject({ path: z.string(), changes: z.array(z.string()) })).default([]),
+});
+
+/** `GET /v1/config/status`: the sentences of every change a file holds for the owner, by file name (never a value). */
+export async function readHeldChanges(
+  client: Pick<IFyApiClient, 'request'>,
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const status = await client.request('/v1/config/status', ConfigStatusSchema, { quiet: true });
+  return new Map(status.pending.map(entry => [entry.path, entry.changes]));
+}
 export type ConfigFileRead = z.infer<typeof ConfigFileReadSchema>;
 export type ConfigFileWrite = z.infer<typeof ConfigFileWriteSchema>;
 

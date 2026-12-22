@@ -25,6 +25,7 @@ import {
   type ElevenLabsVoice,
   type ElevenLabsVoices,
   ElevenLabsVoicesSchema,
+  ELEVENLABS_HELD_CHANGE,
   type ReplyProvider,
 } from '../../../contract/index.ts';
 import {
@@ -38,6 +39,7 @@ import {
   changeRefusalSentence,
   type DaemonConnection,
   readConfigFile,
+  readHeldChanges,
   Segmented,
   SelectBox,
   SettingRow,
@@ -74,7 +76,8 @@ export interface ReplyVoiceSourceState {
 /** What the machine's `voice.yaml` and ElevenLabs status say, and the three acts a person has here. */
 export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoiceSourceState {
   const [fileChoice, setFileChoice] = useState<ReplyVoiceChoice>(DEFAULT_REPLY_VOICE_CHOICE);
-  const [fileHeld, setFileHeld] = useState(false);
+  // A move to ElevenLabs the machine is holding for the owner (`GET /v1/config/status` lists voice.yaml with the cost sentence).
+  const [heldToEleven, setHeldToEleven] = useState(false);
   const [status, setStatus] = useState<ElevenLabsStatus | null>(null);
   const [voices, setVoices] = useState<ElevenLabsVoices | null>(null);
   const [busy, setBusy] = useState<'saving' | 'loading' | null>(null);
@@ -85,11 +88,10 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     if (client === null) return undefined;
     let current = true;
     void readConfigFile(client, VOICE_FILE)
-      .then(file => {
-        if (!current) return;
-        setFileChoice(readReplyVoice(file.text) ?? DEFAULT_REPLY_VOICE_CHOICE);
-        setFileHeld(file.state === 'pending');
-      })
+      .then(file => current && setFileChoice(readReplyVoice(file.text) ?? DEFAULT_REPLY_VOICE_CHOICE))
+      .catch(() => undefined);
+    void readHeldChanges(client)
+      .then(held => current && setHeldToEleven(held.get(VOICE_FILE)?.includes(ELEVENLABS_HELD_CHANGE) === true))
       .catch(() => undefined);
     void client
       .request(ELEVENLABS_PATH, ElevenLabsStatusSchema, { quiet: true })
@@ -116,7 +118,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
         // What the machine says now, not what was sent: other changes may still wait, and a move to ElevenLabs may be one.
         const again = await readConfigFile(client, VOICE_FILE);
         setFileChoice(readReplyVoice(again.text) ?? DEFAULT_REPLY_VOICE_CHOICE);
-        setFileHeld(again.state === 'pending');
+        setHeldToEleven((await readHeldChanges(client)).get(VOICE_FILE)?.includes(ELEVENLABS_HELD_CHANGE) === true);
         const saved: Saved =
           written.outcome === 'pending'
             ? {
@@ -152,11 +154,10 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
 
   // The file names ElevenLabs, the machine holds it, and nothing in effect says so: it waits, and the person has not yet seen the
   // cost HERE (a yes in this view leaves its own "saved, but not in effect" message, which is not asked again).
-  const heldToEleven =
-    fileHeld && fileChoice.provider === 'elevenlabs' && status !== null && status.provider !== 'elevenlabs';
   const waiting = heldToEleven && pending === null;
-  // While it only waits, the row says what IS reading: it must never look as if ElevenLabs were on.
-  const choice = heldToEleven && status !== null ? { ...fileChoice, provider: status.provider } : fileChoice;
+  // While it only waits, the row says what IS reading: a held move is only listed when ElevenLabs was NOT in effect, so it is the
+  // free voice. It must never look as if ElevenLabs were on.
+  const choice = heldToEleven ? { ...fileChoice, provider: 'kokoro' as const } : fileChoice;
   return { choice, waiting, status, voices, busy, error, pending, save, loadVoices };
 }
 
@@ -236,7 +237,6 @@ export function ReplyVoiceSourceRow({
   const [pickedAsk, setAsking] = useState(false);
   // A change to ElevenLabs that the machine holds asks the same question, before anything else is saved.
   const asking = pickedAsk || waiting;
-  const inEffect: ReplyProvider = status?.provider ?? choice.provider;
   const source: SourceId = onPhone ? 'phone' : choice.provider;
   const eleven = !onPhone && choice.provider === 'elevenlabs';
   const choose = (next: SourceId): void => {
@@ -274,7 +274,7 @@ export function ReplyVoiceSourceRow({
     setAsking(false);
     if (waiting) {
       group.current?.focus();
-      void state.save({ provider: inEffect });
+      void state.save({ provider: 'kokoro' });
     }
   };
   const askId = useId();
