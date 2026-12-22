@@ -25,4 +25,24 @@ describe('Settings › Lessons › Global lessons', () => {
     expect(daemon.state.global.text).toBe('## Lessons\n\n- Use direnv.\n');
     await view.unmount();
   });
+
+  it.each([
+    ['keeps what the owner typed when the document cannot be read either', true, 'My unsaved rule.'],
+    ['shows the document as it is now when it can', false, '- Someone else’s rule.'],
+  ])('a refused save %s', async (_, unreachable, left) => {
+    const daemon = fakeLessonsDaemon();
+    daemon.state.global = { text: '- Use bun.', etag: 'etag-a' };
+    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
+    const section = must(view.container.querySelector('[data-global-lessons]'), 'Global lessons section');
+    const editor = must(section.querySelector<HTMLTextAreaElement>('textarea'), 'editor');
+    await waitFor(() => editor.value === '- Use bun.', 'the document to load');
+    await typeInto(editor, 'My unsaved rule.');
+    daemon.state.global = { text: '- Someone else’s rule.', etag: 'etag-b' };
+    if (unreachable)
+      daemon.once('GET /v1/lessons/global', { refuse: { status: 503, code: 'offline', message: 'Offline' } });
+    await click(byText(section, 'button', 'Save'));
+    await waitForText(section, 'the Global lessons document changed');
+    expect(editor.value).toBe(left);
+    await view.unmount();
+  });
 });

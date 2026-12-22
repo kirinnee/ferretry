@@ -1,9 +1,9 @@
-import { PERSON_ORIGIN } from '../../../../contract/index.ts';
+import { PERSON_ORIGIN, type RunnerHandle } from '../../../../contract/index.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle, RootName, RootsPort } from '@ferretry/kernel/contract';
-import { diskPaths, diskRoot, diskSessionsRoot } from '@ferretry/kernel/testing';
+import { diskRoot, diskSessionsRoot } from '@ferretry/kernel/testing';
 import { FileSessionEffectLedger } from '../../../../daemon/adapters/session/effects/file-session-effect-ledger.ts';
 import {
   FileSessionEnvironmentStore,
@@ -30,6 +30,8 @@ import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { createSessionEvent, encodeSessionEvent } from '../../../../daemon/lib/storage/journal.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
+import { liveSession } from '../../../support/daemon/live-session.ts';
+import { stopUnconfirmedIn } from '../../../../daemon/lib/ferrets/restart-guards.ts';
 
 const NOW = '2026-11-08T10:00:00.000Z';
 const FERRET = parseSessionId('mw7bp88g-50e00159');
@@ -74,7 +76,6 @@ async function files(
     storage,
     clock: { now: () => NOW },
     sleep: async () => undefined,
-    paths: diskPaths(),
     fleet: () => fleet,
     ...(seed === undefined ? {} : { seed }),
     log: { warn: message => void warnings.push(message) },
@@ -102,7 +103,6 @@ describe('GAP(composition) the environment store, task store and effect ledger a
       subject.environmentStore(id);
       subject.taskStore(id);
       subject.effectLedger(id);
-      subject.createLifecycle(id);
       await subject.environment.read(id).catch(() => undefined);
       await subject.port.prepare(ferretId(id));
     }
@@ -457,7 +457,6 @@ describe('unbuilt adapters: provenance', () => {
       storage,
       clock: { now: () => NOW },
       sleep: async () => undefined,
-      paths: diskPaths(),
       // The daemon's own wiring (daemon/index.ts): the registry's requested label and its parent link.
       fleet: () =>
         registry.list().map(ferret => {
@@ -890,4 +889,143 @@ describe('c58-28b a runtime rename re-points one ferret’s session config under
       executable: '/fleet/bin/work',
     });
   });
+});
+
+test.each([new Error('runner refused'), 'runner refused'])(
+  'a failed stop durably fences runtime input, preserves terminal evidence, and only a confirmed stop clears it (%s)',
+  async failure => {
+    const world = await liveSession();
+    try {
+      await world.start();
+      const id = parseSessionId(world.id);
+      await world.storage.updateState(id, current => ({
+        ...(current as Record<string, unknown>),
+        finishedAt: NOW,
+        exitCode: 137,
+      }));
+      const stop = world.runner.stop.bind(world.runner);
+      world.runner.stop = async () => {
+        throw failure;
+      };
+      await expect(world.service.stop(world.id, 'now', 'operator stop')).rejects.toBe(failure);
+      expect(world.registry.get(world.id)?.state).toBe('working');
+      expect(await world.storage.readState(id)).toMatchObject({
+        status: 'kill_failed',
+        reason: 'operator stop: runner refused',
+        finishedAt: NOW,
+        exitCode: 137,
+      });
+      world.runner.stop = stop;
+      await world.service.stop(world.id, 'now', 'confirmed stop');
+      expect(await world.storage.readState(id)).toMatchObject({
+        status: 'stopped',
+        reason: 'confirmed stop',
+        exitCode: 137,
+      });
+      expect(world.registry.get(world.id)?.state).toBe('stopped');
+    } finally {
+      await world.close();
+    }
+  },
+);
+
+test.each(['gone', 'dead'] as const)(
+  'a watcher that proves the pane %s settles the ferret but keeps a failed stop fenced until a stop runs again',
+  async observed => {
+    const world = await liveSession();
+    try {
+      await world.start();
+      const id = parseSessionId(world.id);
+      world.ports.stopUnconfirmed = async () => stopUnconfirmedIn(await world.storage.readState(id));
+      const handle = world.registry.get(world.id)?.handle as RunnerHandle | undefined;
+      if (handle === undefined) throw new Error('the started ferret has no handle');
+      const stop = world.runner.stop.bind(world.runner);
+      let stops = 0;
+      world.runner.stop = async () => {
+        stops += 1;
+        throw new Error('runner refused');
+      };
+      await expect(world.service.stop(world.id, 'now')).rejects.toThrow('runner refused');
+      const settle = async (confirmed: boolean) =>
+        observed === 'gone'
+          ? await world.service.settleGone(
+              world.id,
+              handle,
+              { from: 'watcher', reason: 'terminal gone' },
+              async () => confirmed && (await world.runner.gone(world.id)),
+            )
+          : await world.service.settleExited(
+              world.id,
+              handle,
+              { status: 1 },
+              'watcher',
+              async () => confirmed && (await world.runner.exited(world.id, handle)) !== undefined,
+            );
+      expect(await settle(false)).toBe(false);
+      expect(await world.storage.readState(id)).toMatchObject({ status: 'kill_failed' });
+
+      if (observed === 'gone') await stop(handle, 'now', world.id);
+      else world.runner.die(handle, { status: 1 });
+      expect(await settle(true)).toBe(true);
+      expect(world.registry.get(world.id)?.state).toBe('stopped');
+      // A vanished pane proves nothing about the processes it owned: the fence stays and a resume is still refused.
+      expect(await world.storage.readState(id)).toMatchObject({ status: 'kill_failed' });
+      expect(await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN })).toMatchObject({
+        ok: false,
+        error: { code: 'refused' },
+      });
+      expect(world.runner.starts).toBe(1);
+
+      // A stop of the stopped ferret runs the cleanup again, pane gone or not, and only that lifts the fence.
+      world.runner.stop = async (...args: Parameters<typeof stop>) => {
+        stops += 1;
+        return await stop(...args);
+      };
+      await world.service.stop(world.id, 'now');
+      expect(stops).toBe(2);
+      expect(await world.storage.readState(id)).toMatchObject({ status: 'stopped' });
+      expect(await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN })).toMatchObject({ ok: true });
+      expect(world.runner.starts).toBe(2);
+    } finally {
+      await world.close();
+    }
+  },
+);
+
+test('a stop whose confirmation cannot be written still settles the ferret', async () => {
+  const world = await liveSession();
+  try {
+    await world.start();
+    const port = world.files.port as {
+      recordStop?: (ferret: string, outcome: string, reason: string) => Promise<void>;
+    };
+    port.recordStop = async (_ferret, outcome) => {
+      if (outcome === 'confirmed') throw new Error('state unreadable');
+    };
+    await world.service.stop(world.id, 'now');
+    expect(world.registry.get(world.id)?.state).toBe('stopped');
+  } finally {
+    await world.close();
+  }
+});
+
+test('a fenced ferret with no pane to stop through keeps its fence and says why', async () => {
+  const world = await liveSession();
+  try {
+    await world.start();
+    const id = parseSessionId(world.id);
+    world.ports.stopUnconfirmed = async () => stopUnconfirmedIn(await world.storage.readState(id));
+    const handle = world.registry.get(world.id)?.handle as RunnerHandle | undefined;
+    if (handle === undefined) throw new Error('the started ferret has no handle');
+    // A fence from before the handle was kept with it, then a watcher that settled the pane it lost.
+    await world.storage.updateState(id, current => ({ ...(current as object), status: 'kill_failed', reason: 'old' }));
+    await world.runner.stop(handle, 'now', world.id);
+    expect(
+      await world.service.settleGone(world.id, handle, { from: 'watcher', reason: 'terminal gone' }, async () => true),
+    ).toBe(true);
+    await expect(world.service.stop(world.id, 'now')).rejects.toMatchObject({ status: 409, code: 'stop_unconfirmed' });
+    expect(await world.storage.readState(id)).toMatchObject({ status: 'kill_failed' });
+  } finally {
+    await world.close();
+  }
 });

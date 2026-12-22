@@ -1,14 +1,15 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { GUIDE_POLL, PackController } from '../../../cli/lib/controller.ts';
-import type { IPackGateway } from '../../../cli/lib/gateway.ts';
-import { CapturingPackIo, FakePackGateway, JOB, option, packView, recommendation, SUGGESTION, at } from './fixtures.ts';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { PacksEndpoints } from '../../../contract/endpoints.ts';
+import { CapturingPackIo, FakePackClient, JOB, option, packView, recommendation, SUGGESTION, at } from './fixtures.ts';
 
-function build(options: { gateway?: IPackGateway; files?: Record<string, string> } = {}) {
-  const gateway = (options.gateway ?? new FakePackGateway()) as FakePackGateway;
+function build(options: { gateway?: FakePackClient; files?: Record<string, string> } = {}) {
+  const gateway = (options.gateway ?? new FakePackClient()) as FakePackClient;
   const out = new CapturingPackIo();
   const controller = new PackController({
-    gateway,
+    api: endpointsClient(PacksEndpoints, gateway),
     out,
     readFile: async path => options.files?.[path] ?? '',
     binaryName: 'foo',
@@ -21,7 +22,7 @@ describe('PackController.showGuide', () => {
     // Arrange
     const undo = { savedAt: at('2026-10-22T10:00:00.000Z'), source: 'file' as const };
     const plain = build();
-    const undoable = build({ gateway: new FakePackGateway(recommendation(), packView({ undo })) });
+    const undoable = build({ gateway: new FakePackClient(recommendation(), packView({ undo })) });
 
     // Act
     await plain.controller.showGuide({});
@@ -71,7 +72,7 @@ describe('PackController.recommend', () => {
   it('should print the payload as JSON', async () => {
     // Arrange
     const { controller, out } = build({
-      gateway: new FakePackGateway(recommendation({ available: [option({ named: undefined })] })),
+      gateway: new FakePackClient(recommendation({ available: [option({ named: undefined })] })),
     });
 
     // Act
@@ -86,15 +87,15 @@ describe('PackController.recommend', () => {
 
 describe('PackController guide clean-up', () => {
   function generator(
-    setup: (gateway: FakePackGateway) => void = () => undefined,
+    setup: (gateway: FakePackClient) => void = () => undefined,
     options: { terminal?: boolean; files?: Record<string, string> } = {},
   ) {
-    const gateway = new FakePackGateway();
+    const gateway = new FakePackClient();
     setup(gateway);
     const out = new CapturingPackIo(options.terminal === true);
     const sleeps: number[] = [];
     const controller = new PackController({
-      gateway,
+      api: endpointsClient(PacksEndpoints, gateway),
       out,
       readFile: async path => options.files?.[path] ?? '',
       binaryName: 'foo',
@@ -363,7 +364,7 @@ describe('PackController guide clean-up', () => {
 describe('PackController guide clean-up with no sleep given', () => {
   it('should look at the run once, never in a loop, and say how to look again while it still works', async () => {
     // Arrange: the terminal gives the verb no sleep (CliContext has none on this base).
-    const gateway = new FakePackGateway();
+    const gateway = new FakePackClient();
     gateway.runs = [{ job: JOB }, { job: { ...JOB, status: 'suggested' }, suggestion: SUGGESTION }];
     const { controller, out } = build({ gateway });
 
@@ -378,7 +379,7 @@ describe('PackController guide clean-up with no sleep given', () => {
 
   it('should show a run that was already done at the one look', async () => {
     // Arrange
-    const gateway = new FakePackGateway();
+    const gateway = new FakePackClient();
     gateway.runs = [{ job: { ...JOB, status: 'suggested' }, suggestion: SUGGESTION }];
     const { controller, out } = build({ gateway });
 

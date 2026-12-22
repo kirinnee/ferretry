@@ -191,8 +191,7 @@ can take seconds. The daemon keeps that wait off its main thread, so it stays re
   as before. Measured on a 100 MB transcript without a memory cap, the longest the main thread
   was held went from 60–130 ms to under 40 ms. The guard is `io-pressure-transcript.test.ts`, which
   also runs with memory capped and prints each path's longest block on a `TRANSCRIPT-BUDGET` line.
-- **The conversation list and the history list page.** `GET /v1/links/conversations` and
-  `GET /v1/links/history` answer 50 rows when no `limit` is named and at most 200; the answer's `next` is the
+- **The conversation list.** `GET /v1/links/conversations` answers 50 rows when no `limit` is named and at most 200; the answer's `next` is the
   `cursor` of the page after it (a seek on the newest-first order, so a deep page costs what the first does), and
   `matched` is counted on the first page only. A search (`q`) is answered by a trigram full-text table over the
   index's own words, so it finds a substring without reading every row; a word of one or two letters is looked

@@ -11,7 +11,7 @@
     "../validate/contract-graph.ts",
     "../validate/chat-set-closed.ts",
     "../validate/core-closed.ts",
-    "../validate/descriptor-parity.ts",
+    "../validate/route-security.ts",
     "../validate/glossary.ts",
     "../validate/guarantees.ts",
     "../validate/host-files.ts",

@@ -21,10 +21,10 @@ import {
 import type { PacksClient } from '../../lib/client.ts';
 import type { ConfigFiles } from '../../lib/pack-config.ts';
 import type { PackConfigPatch } from '../../lib/pack/pack-files.ts';
-import { ChoiceCards, SettingGroup, SettingRow } from '@ferretry/app';
+import { ChoiceCards, SettingGroup, SettingRow, useAction } from '@ferretry/app';
 import { Button, cn, Loading } from '../../ui.ts';
 import { RoutingPromptCard } from './routing-prompt-card.tsx';
-import { type MachinePack, type PackSave, useMachinePack } from './use-machine-pack.ts';
+import { type MachinePack, useMachinePack } from './use-machine-pack.ts';
 
 const DECISIONS: readonly { readonly id: PackDecisionMode; readonly label: string; readonly hint: string }[] = [
   {
@@ -212,19 +212,16 @@ function NumbersForm({
 
 function PackPanel({ view, state }: { readonly view: PackView; readonly state: MachinePack }) {
   const { config } = view;
-  const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<PackSave | null>(null);
   /** The card the owner has picked but not applied: arrow keys move through the cards, so a pick alone saves nothing. */
   const [pick, setPick] = useState<PackDecisionMode | null>(null);
-  const commit = (patch: PackConfigPatch): void => {
-    setBusy(true);
-    setOutcome(null);
-    void state.saveConfig(patch).then(result => {
-      setOutcome(result);
-      setBusy(false);
-      if ('decision' in patch) setPick(null);
-    });
-  };
+  const save = useAction(async (patch: PackConfigPatch) => {
+    const result = await state.saveConfig(patch);
+    if ('decision' in patch) setPick(null);
+    return result;
+  });
+  const busy = save.busy;
+  const outcome = save.answer ?? null;
+  const commit = (patch: PackConfigPatch): void => void save.run(patch);
   const on = config.enabled;
   const chosen = pick ?? config.decision;
   return (

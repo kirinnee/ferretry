@@ -1,5 +1,11 @@
-import { implementCli, type CliContext, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
-import { FERRET_PULL_ROUTE, FerretPullSchema, type FerretPull } from '../contract/index.ts';
+import {
+  type CliContext,
+  endpointsClient,
+  implementCli,
+  type VerbHandler,
+  type VerbInvocation,
+} from '@ferretry/kernel/manifest';
+import { FerretPullEndpoints, type FerretPull } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { branchOfFolder } from './branch.ts';
 import { logCommand, statusLines } from './render.ts';
@@ -19,7 +25,8 @@ export function prVerbs(context: CliContext<typeof manifest>): {
   readonly 'pr status': VerbHandler;
   readonly 'pr logs': VerbHandler;
 } {
-  const { client, io } = context;
+  const { io } = context;
+  const pulls = endpointsClient(FerretPullEndpoints, context.client);
 
   /** The answer for THIS ferret's folder, or `undefined` after saying why not. */
   const read = async (): Promise<FerretPull | undefined> => {
@@ -34,12 +41,7 @@ export function prVerbs(context: CliContext<typeof manifest>): {
       return undefined;
     }
     const branch = await branchOfFolder(cwd, context);
-    return FerretPullSchema.parse(
-      await client.call<unknown>(FERRET_PULL_ROUTE, {
-        params: { ferret },
-        ...(branch === undefined ? {} : { query: { branch } }),
-      }),
-    );
+    return await pulls.forFerret({ params: { ferret }, ...(branch === undefined ? {} : { query: { branch } }) });
   };
 
   return {
