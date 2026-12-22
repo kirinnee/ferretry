@@ -248,6 +248,7 @@ function stand(
   let memory: Record<string, readonly string[]> = {};
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
+  const acts: { sessionId: string; detail: string }[] = [];
   const clear = new WardenDialogClear({
     rules: async () => rules,
     // Provenance is the rule object: a copy a person wrote by hand is not the built-in one, whatever its id.
@@ -264,12 +265,15 @@ function stand(
         memory = next;
       },
     },
+    acted: (sessionId, detail) => {
+      acts.push({ sessionId, detail });
+    },
     record: (type, data) => {
       events.push({ type, data });
     },
     ...extra,
   });
-  return { clear, events, nudges, memory: () => memory };
+  return { clear, events, nudges, acts, memory: () => memory };
 }
 
 const watched = (
@@ -289,7 +293,7 @@ describe('every known screen has a rule that leaves it', () => {
     it(`should press ${screen.keys.join(' ')} once on the ${screen.rule} screen, journal it, and tell nobody`, async () => {
       // Arrange
       const { state, ports } = fakePane(screen);
-      const { clear, events } = stand(ports);
+      const { clear, events, acts } = stand(ports);
 
       // Act
       const first = await clear.clear([watched(screen)]);
@@ -297,6 +301,13 @@ describe('every known screen has a rule that leaves it', () => {
 
       // Assert
       should(state.pressed).eql(screen.keys);
+      // ONE Activity row for the dismissal: two looks, one row, naming the kind and rule and never the pane.
+      should(acts).eql([
+        {
+          sessionId: 'f1',
+          detail: `Dismissed a ${screen.dialog.kind} screen the ferret was parked on (${screen.rule}).`,
+        },
+      ]);
       should(first.toTell).eql([]);
       should(first.cleared).equal(1);
       should(second.toTell).eql([]);
@@ -323,6 +334,38 @@ describe('every known screen has a rule that leaves it', () => {
   it('should have a screen under test for every built-in rule', () => {
     // Assert
     should(SCREENS.map(screen => screen.rule).sort()).eql(BUILT_IN.map(rule => rule.id).sort());
+  });
+});
+
+describe('the Activity row of a dismissal', () => {
+  const screen = SCREENS[0] as Screen;
+
+  it('should add no row when no key was sent (a refused key, a screen that moved on, no plan)', async () => {
+    // Arrange
+    const refused = stand(fakePane(screen, { refuse: true }).ports);
+    const moved = stand({ ...fakePane(screen).ports, frame: async () => ({ visible: '\n  ❯ \n', blocking: false }) });
+
+    // Act
+    await refused.clear.clear([watched(screen)]);
+    await moved.clear.clear([watched(screen)]);
+
+    // Assert
+    should(refused.acts).eql([]);
+    should(moved.acts).eql([]);
+  });
+
+  it('should add no second row when the keys went and the screen is still up on the next looks (no per-retry rows)', async () => {
+    // Arrange
+    const { ports } = fakePane(screen, { stuck: true });
+    const { clear, acts } = stand(ports);
+
+    // Act
+    await clear.clear([watched(screen)]);
+    await clear.clear([watched(screen)]);
+    await clear.clear([watched(screen)]);
+
+    // Assert
+    should(acts).have.length(1);
   });
 });
 

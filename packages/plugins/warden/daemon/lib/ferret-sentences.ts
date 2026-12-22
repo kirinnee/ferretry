@@ -62,6 +62,7 @@ const ACTION_DID: Readonly<Record<ActionKind, string>> = {
   refuse_command: 'declined a command prompt it did not judge safe',
   revive: 'started this ferret again',
   interrupt: 'interrupted this ferret',
+  dismiss_dialog: 'dismissed a screen this ferret was stuck on',
 };
 
 const ACTION_ASKS: Readonly<Record<ActionKind, string>> = {
@@ -76,6 +77,7 @@ const ACTION_ASKS: Readonly<Record<ActionKind, string>> = {
   refuse_command: 'decline a command prompt',
   revive: 'start this ferret again',
   interrupt: 'interrupt this ferret',
+  dismiss_dialog: 'dismiss a screen on this ferret',
 };
 
 const WHY_PRIVATE = 'The Warden’s reasons are the owner’s to read.';

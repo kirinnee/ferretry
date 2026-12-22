@@ -456,6 +456,7 @@ describe('triggerRows: who, flag and runtime', () => {
     const failover = only({ actions: [wardenAction({ action: 'failover' })] });
     const revive = only({ actions: [wardenAction({ action: 'revive' })] });
     const close = only({ actions: [wardenAction({ action: 'close_leftover' })] });
+    const dismissed = only({ actions: [wardenAction({ action: 'dismiss_dialog' })] });
     const bare = only({ actions: [wardenAction({ action: 'bless' })] });
 
     // Assert
@@ -465,6 +466,8 @@ describe('triggerRows: who, flag and runtime', () => {
     expect(failover.flag.label).toBe('usage limit');
     expect(revive.flag.label).toBe('ferret died');
     expect(close.flag.label).toBe('leftover browser');
+    expect(dismissed.flag.label).toBe('screen in the way');
+    expect(dismissed.result.label).toBe('Dismissed screen');
     expect(bare.flag.label).toBe('flagged');
     expect(only({ investigations: [wardenInvestigation({ startedAt: at(5) })] }).flag.label).toBe('flagged');
   });

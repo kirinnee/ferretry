@@ -69,6 +69,19 @@ function register({
     // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
+  // One Activity row per act of the dialog look: the event the app counts, and the row the owner reads.
+  const actRow = (
+    sessionId: string,
+    action: 'approve_command' | 'refuse_command' | 'dismiss_dialog',
+    outcome: 'done' | 'failed',
+    detail: string,
+    actor: 'auto' | 'jev' | 'owner',
+  ): void => {
+    acted(sessionId, action, outcome);
+    void late.service
+      .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor, detail })
+      .catch(error => kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }));
+  };
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
   const dialogClear = new WardenDialogClear({
     rules: dialogRules.rules,
@@ -78,6 +91,7 @@ function register({
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
+    acted: (sessionId, detail) => actRow(sessionId, 'dismiss_dialog', 'done', detail, 'auto'),
     record: (type, data) => kernel.log.info(type, data),
   });
   const pane = ferretClearPane(ferrets);
@@ -137,14 +151,7 @@ function register({
           later: async (input: CommandPromptInput) =>
             await decideCommand({ ask: async request => await decisions.decide(request) }, input),
         }),
-    acted: (sessionId, action, outcome, detail, by) => {
-      acted(sessionId, action, outcome);
-      void late.service
-        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: by ?? 'auto', detail })
-        .catch(error =>
-          kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }),
-        );
-    },
+    acted: (sessionId, action, outcome, detail, by) => actRow(sessionId, action, outcome, detail, by ?? 'auto'),
     record: (type, data) => kernel.log.info(type, data),
   });
   const dialogWatch = new WardenDialogWatch({

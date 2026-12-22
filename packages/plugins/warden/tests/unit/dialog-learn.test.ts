@@ -277,6 +277,7 @@ describe('the owner’s yes', () => {
       nudge: () => undefined,
       sleep: async () => undefined,
       memory: { read: async () => ({}), write: async () => undefined },
+      acted: () => undefined,
       record: () => undefined,
     });
     const next = await clear.clear([{ sessionId: 'f1', name: 'ada', mode: 'auto', dialog: screen, harness: 'claude' }]);

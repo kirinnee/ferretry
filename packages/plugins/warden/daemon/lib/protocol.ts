@@ -297,6 +297,7 @@ const WardenActionKindSchema = z.enum([
   'approve_command',
   'refuse_command',
   'interrupt',
+  'dismiss_dialog',
 ]);
 export type WardenActionKind = z.infer<typeof WardenActionKindSchema>;
 const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
@@ -345,6 +346,8 @@ export function wardenActionOutcome(action: Pick<WardenAction, 'action' | 'outco
       return 'stopped';
     case 'close_leftover':
       return undefined;
+    case 'dismiss_dialog':
+      return 'cleared';
     case 'approve_command':
     case 'refuse_command':
       return 'cleared';
@@ -408,6 +411,7 @@ export const WardenJevCheckSchema = z.object({
     'approve_command',
     'refuse_command',
     'interrupt',
+    'dismiss_dialog',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),

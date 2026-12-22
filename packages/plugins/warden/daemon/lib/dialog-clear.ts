@@ -101,6 +101,11 @@ export interface DialogClearPorts {
   screenState?(sessionId: string): Promise<ScreenState>;
   /** `[dialogId]` per ferret already keyed this episode. */
   readonly memory: MachineMembersStore;
+  /**
+   * Warden Activity: ONE row per confirmed dismissal (the key was written, never per retry, never when nothing was sent).
+   * The detail names the kind and rule only, never pane text.
+   */
+  acted(sessionId: string, detail: string): void;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
 
@@ -272,6 +277,7 @@ export class WardenDialogClear {
       kind: dialog.kind,
       rule: rule.id,
     });
+    this.ports.acted(sessionId, `Dismissed a ${dialog.kind} screen the ferret was parked on (${rule.id}).`);
     return 'sent';
   }
 }

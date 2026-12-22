@@ -124,6 +124,7 @@ const ACT_RESULT: Readonly<Record<WardenActionKind, { readonly key: ResultKey; r
   approve_command: { key: 'answered', label: 'Pressed Yes' },
   refuse_command: { key: 'answered', label: 'Declined prompt' },
   interrupt: { key: 'nudged', label: 'Interrupted' },
+  dismiss_dialog: { key: 'answered', label: 'Dismissed screen' },
 };
 
 /** What an investigation's verdict came to, when it kept no act of its own. */
@@ -143,6 +144,7 @@ const RULE_FLAGS: Partial<Record<WardenActionKind, WardenChip>> = {
   close_leftover: chip('leftover browser', 'pend'),
   approve_command: chip('command prompt', 'pend'),
   refuse_command: chip('command prompt', 'pend'),
+  dismiss_dialog: chip('screen in the way', 'pend'),
 };
 
 const UNKNOWN_FLAG = chip('flagged', 'pend');
