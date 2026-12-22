@@ -689,7 +689,7 @@ function faviconOf(page: Page): FaviconReading {
         await cdpOf(page),
         within,
         // Only a page that has an icon watcher (never a private page's) reaches this, so a private page reads no store.
-        withChromeStore(seen, chromeIcons),
+        seen,
         loaderId,
         page.context().browser()?.version(),
       ),
