@@ -5,9 +5,10 @@ import {
   MAX_REGISTRATIONS_PER_COMPONENT,
   MCP_OAUTH_FLOW_TTL_MS,
   McpOAuthRefusal,
+  McpOAuthService,
   type McpOAuthRefusalCode,
 } from '../../../daemon/lib/oauth/service.ts';
-import { leaks, PWA_REDIRECT, world } from './support.ts';
+import { leaks, PWA_REDIRECT, world, testCrypto } from './support.ts';
 
 const SERVER = 'http://127.0.0.1:4100/mcp';
 const NAMES = mcpOAuthSecretNames('linear', SERVER);
@@ -42,6 +43,147 @@ async function signIn(w: ReturnType<typeof world>) {
 
 describe('McpOAuthService', () => {
   describe('starting a sign-in', () => {
+    it('sign-in callbacks are only nonblocking triggers, with no durable notification outbox', async () => {
+      for (const fail of ['throw', 'reject', 'hang']) {
+        const trigger = () => {
+          if (fail === 'throw') throw new Error('down');
+          return fail === 'reject' ? Promise.reject(new Error('down')) : new Promise<void>(() => {});
+        };
+        const w = world({ expiresIn: 10 }, undefined, undefined, trigger, trigger);
+        await signIn(w);
+        w.provider.refreshError = 'invalid_grant';
+        w.clock.at += 20_000;
+        await w.service.refreshForLaunch([NAMES.access]);
+        should(w.state.document.connections.linear?.needsSignIn).be.true();
+      }
+    });
+
+    it('derives only bound current-generation needs, including missing access with no possible refresh', async () => {
+      const w = world({ expiresIn: 10 });
+      should(await w.service.signInNeeds(new Set())).eql([]);
+      w.servers.push({ component: 'public', url: 'https://public.example.test/mcp', auth: 'oauth', optional: true });
+      const initial = await w.service.signInNeeds(new Set(['linear', 'plain', 'local', 'public']));
+      should(initial).have.length(1);
+      should(initial[0]?.reason).equal('no-token');
+      await signIn(w);
+      const firstGeneration = w.state.document.connections.linear?.generation;
+      should(await w.service.signInNeeds(new Set(['linear']))).eql([]);
+      await w.secrets.remove(NAMES.access);
+      should(await w.service.signInNeeds(new Set(['linear']))).eql([]);
+      await w.internal.remove(NAMES.refresh);
+      should((await w.service.signInNeeds(new Set(['linear'])))[0]?.reason).equal('no-token');
+      await signIn(w);
+      should(w.state.document.connections.linear?.generation).not.equal(firstGeneration);
+      w.provider.refreshError = 'invalid_grant';
+      w.clock.at += 20_000;
+      await w.service.refreshForLaunch([NAMES.access]);
+      const refused = await w.service.signInNeeds(new Set(['linear']));
+      should(refused[0]?.reason).equal('refused');
+      const restarted = world();
+      restarted.state.document = w.state.document;
+      should(await restarted.service.signInNeeds(new Set(['linear']))).eql(refused);
+      const record = w.state.document.connections.linear!;
+      w.state.document = { ...w.state.document, connections: { linear: { ...record, generation: undefined } } };
+      should((await w.service.signInNeeds(new Set(['linear'])))[0]?.generation).containEql(record.signedInAt);
+      w.servers = [{ component: 'linear', auth: 'oauth', url: 'https://moved.example.test/mcp' }];
+      const moved = await w.service.signInNeeds(new Set(['linear']));
+      should(moved[0]?.reason).equal('no-token');
+      should(moved[0]?.generation).not.equal(refused[0]?.generation);
+      w.servers = [];
+      should(await w.service.signInNeeds(new Set(['linear']))).eql([]);
+    });
+
+    it('names an unbound server only when asked, and marks it unproven', async () => {
+      const w = world({ expiresIn: 10 });
+      should(await w.service.signInNeeds(new Set(), () => false)).eql([]);
+      const unbound = await w.service.signInNeeds(new Set(), component => component === 'linear');
+      should(unbound).have.length(1);
+      should(unbound[0]?.unproven).be.true();
+      const bound = await w.service.signInNeeds(new Set(['linear']), () => true);
+      should(bound[0]?.unproven).be.undefined();
+      await signIn(w);
+      should(await w.service.signInNeeds(new Set(), () => true)).eql([]);
+    });
+
+    it('a successful sign-in advances the generation even after sign-out removes its connection', async () => {
+      const w = world();
+      const initial = await w.service.signInNeeds(new Set(['linear']));
+      await signIn(w);
+      await w.service.signOut('linear');
+      const after = await w.service.signInNeeds(new Set(['linear']));
+      should(after[0]?.generation).not.equal(initial[0]?.generation);
+      const restarted = world();
+      restarted.state.document = w.state.document;
+      should(await restarted.service.signInNeeds(new Set(['linear']))).eql(after);
+    });
+
+    it('a transient recovery of a missing access secret is reported to the launch as retryable', async () => {
+      const w = world({ expiresIn: 10 });
+      await signIn(w);
+      await w.secrets.remove(NAMES.access);
+      w.http.failing.add(w.state.document.connections.linear?.tokenEndpoint ?? '');
+      should([...(await w.service.refreshForLaunch([NAMES.access]))]).eql([NAMES.access]);
+      should(w.state.document.connections.linear?.needsSignIn).be.undefined();
+      w.state.failure = new Error('state unreadable');
+      should([...(await w.service.refreshForLaunch([NAMES.access]))]).eql([NAMES.access]);
+    });
+    it('ignores a late refusal from the sign-in replaced at the same address and clock tick', async () => {
+      const told: string[] = [];
+      const w = world({ expiresIn: 10 }, undefined, undefined, component => {
+        told.push(component);
+      });
+      await signIn(w);
+      let release!: () => void;
+      let started!: () => void;
+      const blocked = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const entered = new Promise<void>(resolve => {
+        started = resolve;
+      });
+      const request = w.http.request.bind(w.http);
+      w.http.request = async input => {
+        if (input.body?.includes('grant_type=refresh_token')) {
+          started();
+          await blocked;
+          return { status: 400, text: '{"error":"invalid_grant"}', header: () => undefined };
+        }
+        return await request(input);
+      };
+      const renewal = w.service.renewAhead(NAMES.access);
+      await entered;
+      await signIn(w);
+      release();
+      await renewal;
+      should(told).eql([]);
+      should(w.state.document.connections.linear?.needsSignIn).not.be.true();
+    });
+
+    it('local refresh faults and a 5xx invalid_grant body never report provider refusal', async () => {
+      for (const fault of ['missing-refresh', 'endpoint', '5xx']) {
+        const told: string[] = [];
+        const w = world({ expiresIn: 10 }, undefined, undefined, component => {
+          told.push(component);
+        });
+        await signIn(w);
+        w.clock.at += 20_000;
+        if (fault === 'missing-refresh') await w.internal.remove(NAMES.refresh);
+        const record = w.state.document.connections.linear;
+        if (record === undefined) throw new Error('missing sign-in');
+        if (fault === 'endpoint')
+          w.state.document = {
+            ...w.state.document,
+            connections: {
+              linear: { ...record, tokenEndpoint: 'http://hostile.example/token' },
+            },
+          };
+        if (fault === '5xx')
+          w.http.request = async () => ({ status: 503, text: '{"error":"invalid_grant"}', header: () => undefined });
+        await w.service.refreshForLaunch([NAMES.access]);
+        should(told).eql([]);
+        should(w.state.document.connections.linear?.needsSignIn).not.be.true();
+      }
+    });
     it('should discover, register for the PWA address, and answer an S256 authorization URL', async () => {
       // Arrange
       const w = world();
@@ -546,6 +688,27 @@ describe('McpOAuthService', () => {
       should((await w.service.connections())[0]?.state).equal('needs-sign-in');
     });
 
+    it('should tell the sign-in request about a refusal once per refused renewal, and about nothing that is only transient', async () => {
+      // Arrange
+      const told: string[] = [];
+      const w = world({ expiresIn: 10 }, undefined, undefined, component => {
+        told.push(component);
+      });
+      await signIn(w);
+      w.provider.refreshError = 'temporarily_unavailable';
+      w.clock.at += 20_000;
+
+      // Act — a provider that is only down is not a refusal.
+      await w.service.refreshForLaunch([NAMES.access]);
+      const transient = [...told];
+      w.provider.refreshError = 'invalid_grant';
+      await w.service.refreshForLaunch([NAMES.access]);
+
+      // Assert
+      should(transient).eql([]);
+      should(told).eql(['linear']);
+    });
+
     it('should keep the old token when a refresh fails for any other reason', async () => {
       // Arrange
       const w = world({ expiresIn: 10 });
@@ -561,7 +724,7 @@ describe('McpOAuthService', () => {
       should(w.secrets.entries.get(NAMES.access)).equal(w.provider.issued[0]);
     });
 
-    it('should mark a sign-in whose refresh token is gone as needing a new one', async () => {
+    it('should record a missing local refresh secret without claiming the provider refused', async () => {
       // Arrange
       const w = world({ expiresIn: 10 });
       await signIn(w);
@@ -572,7 +735,8 @@ describe('McpOAuthService', () => {
       await w.service.refreshForLaunch([NAMES.access]);
 
       // Assert
-      should(w.state.document.connections.linear?.needsSignIn).be.true();
+      should(w.state.document.connections.linear?.needsSignIn).be.undefined();
+      should(w.state.document.connections.linear?.lastRenewError).equal('no refresh token');
     });
 
     it('should never throw, even over a state document it cannot read', async () => {
@@ -753,7 +917,7 @@ describe('McpOAuthService', () => {
 
       // Assert
       should((await w.service.connections())[0]).containEql({
-        state: 'needs-sign-in',
+        state: 'expired',
         lastRenewError: 'no refresh token',
       });
       await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
@@ -828,19 +992,25 @@ describe('McpOAuthService', () => {
   });
 
   describe('signing out', () => {
-    it('should revoke the refresh token and delete every secret and record', async () => {
+    it('should revoke the refresh token and delete every credential and connection, retaining only the generation', async () => {
       // Arrange
       const w = world({ confidential: true });
       await signIn(w);
 
       // Act
+      const generation = w.state.document.connections.linear?.generation;
       const answer = await w.service.signOut('linear');
 
       // Assert
       should(answer).deepEqual({ component: 'linear', removed: true, revoked: true });
       should(w.provider.revoked).deepEqual([w.provider.issued[2]]);
       should(w.secrets.entries.size).equal(0);
-      should(w.state.document).deepEqual({ format: 1, registrations: {}, connections: {} });
+      should(w.state.document).deepEqual({
+        format: 1,
+        registrations: {},
+        connections: {},
+        generations: { linear: generation },
+      });
     });
 
     it('should revoke the access token when there is no refresh token, and still delete when revocation fails', async () => {
@@ -1057,6 +1227,39 @@ describe('McpOAuthService — review hardening', () => {
     should(w.provider.registrations).have.length(1);
   });
 
+  it("a loopback redirect never reuses another issuer's held port, even when the first random draw collides", async () => {
+    const w = world();
+    const first = await w.service.start('linear', {});
+    const held = w.state.document.registrations.linear?.[0];
+    if (held === undefined) throw new Error('expected the provider registration');
+    w.state.document = {
+      ...w.state.document,
+      registrations: { foreign: [{ ...held, issuer: 'https://other.example.test' }] },
+    };
+    const offset = Number(new URL(first.redirectUri).port) - 49152;
+    let draws = 0;
+    const service = new McpOAuthService({
+      servers: { list: async () => w.servers },
+      http: w.http,
+      state: w.state,
+      secrets: w.secrets,
+      values: w.secrets,
+      internal: w.internal,
+      clock: w.clock,
+      crypto: {
+        ...testCrypto,
+        randomBytes: length => {
+          if (length !== 2) return testCrypto.randomBytes(length);
+          const n = (offset + draws++) % 16384;
+          return new Uint8Array([n >> 8, n & 255]);
+        },
+      },
+    });
+    const next = await service.start('linear', {});
+    should(next.redirectUri).not.equal(first.redirectUri);
+    should(draws).equal(2);
+  });
+
   it('L5: names the host the sign-in page is actually on', async () => {
     // Arrange — the metadata puts the authorization page on another host than the issuer.
     const w = world();
@@ -1100,7 +1303,7 @@ describe('McpOAuthService — review hardening', () => {
     const signedOut = await w.service.signOut('linear');
 
     // Assert
-    should(marked).be.true();
+    should(marked).be.undefined();
     should(signedOut.revoked).be.false();
     should(w.http.requests.length).equal(before);
   });

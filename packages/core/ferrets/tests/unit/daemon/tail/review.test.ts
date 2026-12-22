@@ -36,6 +36,7 @@ const rig = (...outputs: TranslatorOutput[]) => {
   const asked: TranslatorInput<string>[] = [];
   const entries: TailEntry[] = [];
   const attempts: TailEntry[] = [];
+  const pending = new Set<string>();
   const checkpoints: {
     cursors: string;
     sourceOffset: number;
@@ -48,12 +49,22 @@ const rig = (...outputs: TranslatorOutput[]) => {
     checkpointGate?: Promise<void>;
   } = {};
   const log = {
+    head: async () => ok({ epoch: 1, seq: entries.length }),
     append: async (entry: TailEntry) => {
       attempts.push(entry);
       await control.gate;
       if (control.failure !== undefined) return err(control.failure);
       const duplicate = entries.some(held => held.recordId === entry.recordId);
-      if (!duplicate) entries.push(entry);
+      if (!duplicate) {
+        entries.push(entry);
+        pending.add(entry.recordId);
+      }
+      if (duplicate && pending.has(entry.recordId))
+        return ok({
+          outcome: 'replayed' as const,
+          head: { epoch: 1, seq: entries.length },
+          sent: JSON.parse(entries.find(held => held.recordId === entry.recordId)!.body).sent,
+        });
       return ok({
         outcome: duplicate ? ('duplicate' as const) : ('appended' as const),
         head: { epoch: 1, seq: entries.length },
@@ -63,6 +74,7 @@ const rig = (...outputs: TranslatorOutput[]) => {
       await control.checkpointGate;
       if (control.checkpointFailure !== undefined) return err(control.checkpointFailure);
       checkpoints.push(saved);
+      for (const record of saved.records) pending.delete(record.recordId);
       for (const sighting of saved.records) {
         const index = entries.findIndex(entry => entry.recordId === sighting.recordId);
         if (index < 0) continue;
@@ -427,6 +439,7 @@ describe('checkpoint and cancellation boundaries', () => {
     const next = output({
       cursor: 'next',
       registers: [{ register: 'partial', value: null }],
+      records: [record('a')],
       proofs: [{ key: 'key', recordId: 'a', via: 'protocol-echo' }],
     });
     const subject = rig(next, next);
@@ -452,6 +465,7 @@ describe('checkpoint and cancellation boundaries', () => {
     const subject = rig(
       output({
         registers: [{ register: 'partial', value: null }],
+        records: [record('a')],
         proofs: [{ key: 'key', recordId: 'a', via: 'protocol-echo' }],
       }),
     );
