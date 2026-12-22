@@ -314,6 +314,25 @@ describe('which addresses the page names, and which picture is taken from what C
     const large = seenOf({ 'https://site.test/a.png': good({ tooLarge: true }) });
     expect(await pickIcon(['https://site.test/a.png'], large)).toEqual({ faviconWhy: 'too-large' });
   });
+
+  it('falls back to the implicit /favicon.ico only when Chrome fetched it, after every link, and never turns "none" into "unavailable"', async () => {
+    const implicit = 'https://site.test/favicon.ico';
+    const svg = new TextEncoder().encode('<svg/>');
+    const table = { 'https://site.test/a.svg': good({ bytes: svg }), [implicit]: good() };
+    expect((await pickIcon(['https://site.test/a.svg'], seenOf(table), implicit)).favicon).toStartWith(
+      'data:image/png;base64,',
+    );
+    expect((await pickIcon([], seenOf(table), implicit)).favicon).toStartWith('data:image/png;base64,');
+    expect(
+      await pickIcon(
+        ['https://site.test/a.svg'],
+        seenOf({ 'https://site.test/a.svg': good({ bytes: svg }) }),
+        implicit,
+      ),
+    ).toEqual({ faviconWhy: 'unsupported' });
+    expect(await pickIcon([], seenOf({}), implicit)).toEqual({ faviconWhy: 'none' });
+    expect(await pickIcon(['https://site.test/a.png'], seenOf({}), implicit)).toEqual({ faviconWhy: 'unavailable' });
+  });
 });
 
 describe('what the worker says of a page whose context holds a sensitive value', () => {
@@ -332,9 +351,9 @@ describe('what the worker says of a page whose context holds a sensitive value',
 });
 
 describe('the expression the worker runs inside the page', () => {
-  it('resolves each explicit icon link on the document’s base, and names no implicit address', () => {
+  it('resolves each explicit icon link on the document’s base, and names the implicit address on the document’s own address', () => {
     expect(FAVICON_LOCATE).toContain('document.baseURI');
-    expect(FAVICON_LOCATE).not.toContain('favicon.ico');
+    expect(FAVICON_LOCATE).toContain("clean('/favicon.ico', document.location.href)");
     expect(FAVICON_LOCATE).not.toContain('${');
   });
 

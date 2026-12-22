@@ -457,6 +457,7 @@ export const WardenActionKindSchema = z.enum([
   'approve_command',
   'refuse_command',
   'interrupt',
+  'dismiss_dialog',
 ]);
 export const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
 export const WardenActionSchema = z.looseObject({
@@ -584,6 +585,7 @@ export const WardenJevCheckSchema = z.object({
     'approve_command',
     'refuse_command',
     'interrupt',
+    'dismiss_dialog',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
@@ -629,6 +631,8 @@ export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
+  /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
+  mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),

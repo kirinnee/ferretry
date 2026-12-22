@@ -16,6 +16,7 @@ import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
+import { McpPort } from '@ferretry/plugin-mcp/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
@@ -47,6 +48,7 @@ export const uses = {
   browsers: BrowsersPort,
   runtimes: RuntimesPort,
   voice: VoicePort,
+  mcp: McpPort,
   gate: GatePort,
   tidy: TidyPort,
 };

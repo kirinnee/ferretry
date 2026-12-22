@@ -88,12 +88,14 @@ interface FieldProps {
   readonly client: LiveRuntimesClient;
   readonly store: AccountPickerStore;
   readonly slot: NewFerretAccountSlotProps | MoveAccountSlotProps;
+  /** The Move page's field. Said by the panel, never read from the props: New ferret names a harness too once a conversation is picked. */
+  readonly moving: boolean;
 }
 
-function AccountField({ client, store, slot }: FieldProps): ReactNode {
+function AccountField({ client, store, slot, moving }: FieldProps): ReactNode {
   const now = useNow();
-  const { rows, error } = useUsageRows(client);
-  const move = isMoveAccountSlotProps(slot) ? slot : null;
+  const { rows, at, error, settled: usageSettled } = useUsageRows(client);
+  const move = moving && isMoveAccountSlotProps(slot) ? slot : null;
   const preferred = 'preferred' in slot ? slot.preferred : undefined;
   // RuntimeSelect proposes the choice from an effect keyed on this callback. A page keeps the proposal in state and draws the
   // slot again with fresh props, so a callback rebuilt on every render made the effect re-propose on every render: each
@@ -140,8 +142,11 @@ function AccountField({ client, store, slot }: FieldProps): ReactNode {
       onValueChange={slot.onValueChange}
       store={store}
       usage={rows}
+      usageAt={at}
+      usageSettled={usageSettled}
       usageError={error}
       value={slot.value}
+      tiles={!moving}
       {...(preferred === undefined ? {} : { preferred })}
       {...(move === null ? {} : { harness: move.harness, offerHealthCheck: true })}
       {...(move === null && slot.harness !== undefined ? { harness: slot.harness } : {})}
@@ -152,17 +157,18 @@ function AccountField({ client, store, slot }: FieldProps): ReactNode {
 const panelOf = (
   client: LiveRuntimesClient,
   accepts: (props: unknown) => props is NewFerretAccountSlotProps | MoveAccountSlotProps,
+  moving: boolean,
 ): AppComponent<PanelProps> => {
   const store = pickerStore(client);
   return function AccountPanel(props: PanelProps) {
-    return accepts(props) ? <AccountField client={client} slot={props} store={store} /> : null;
+    return accepts(props) ? <AccountField client={client} moving={moving} slot={props} store={store} /> : null;
   };
 };
 
 /** The panel for the page that starts a ferret. */
 export const createNewFerretAccountPanel = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
-  panelOf(client, isNewFerretAccountSlotProps);
+  panelOf(client, isNewFerretAccountSlotProps, false);
 
 /** The panel for the page that moves a ferret to another runtime of its harness. */
 export const createMoveAccountPanel = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
-  panelOf(client, isMoveAccountSlotProps);
+  panelOf(client, isMoveAccountSlotProps, true);

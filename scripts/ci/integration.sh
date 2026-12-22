@@ -46,6 +46,8 @@ if [[ ${#groups[@]} -eq 0 ]]; then
     tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit 0
 fi
+# THE ONE CHROME (config/chrome-pin.json): the pinned build first on PATH for every test below, on a server as on GitHub.
+if pinned_chrome="$(bun scripts/ci/pin-chrome.ts)" && [[ -n ${pinned_chrome} ]]; then export PATH="${pinned_chrome}:${PATH}"; fi
 ./scripts/ci/warm-chrome.sh
 export FY_CI_CHROME_WARM=1
 rm -rf coverage/int/groups

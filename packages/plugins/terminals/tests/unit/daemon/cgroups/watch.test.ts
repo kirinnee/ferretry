@@ -158,6 +158,13 @@ describe('watching a ferret being killed for memory', () => {
     should(describeProcess({ argv: '/usr/bin/bun test --coverage', rssBytes: 1 })).equal('bun test');
     should(describeProcess({ argv: 'node --max-old-space-size=4096', rssBytes: 1 })).equal('node');
     should(describeProcess({ argv: '', rssBytes: 1 })).equal('a process');
+    should(describeProcess({ argv: 'curl https://u:hunter2@host/x', rssBytes: 1 })).equal('curl');
+    // a process that rewrote its title holds its whole command line in argv[0]
+    should(describeProcess({ argv: 'deploy --token abc', words: ['deploy --token abc', ''], rssBytes: 1 })).equal(
+      'deploy',
+    );
+    // a process that hid its name is never named after its first argument
+    should(describeProcess({ argv: 'test --token abc', words: ['', 'test'], rssBytes: 1 })).equal('a process');
   });
 });
 
@@ -270,7 +277,7 @@ describe('watching the ferrets together being slowed by the fleet’s own soft l
     // Assert
     should(present).deepEqual({
       fleet: { memoryMax: 55 * GIBIBYTE, memoryHigh: null },
-      scopes: [{ memoryMax: 14 * GIBIBYTE }],
+      scopes: [{ memoryMax: 14 * GIBIBYTE, sessionId: SESSION }],
     });
     should(gone).equal(undefined);
   });

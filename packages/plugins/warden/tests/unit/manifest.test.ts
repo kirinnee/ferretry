@@ -40,7 +40,7 @@ describe('warden manifest', () => {
       '/v1/warden/verdicts',
     ]);
   });
-  test('it takes ferret.changed, ferret.signal, ferret.stop_intent and turn.ended, needs ferrets, conversation and asks, may use Usage, Logins, Accounts, Board, Projects, Pulls, Terminals, Browsers, Runtimes, Voice and Gate (the app half reads its grants)', () => {
+  test('it takes ferret.changed, ferret.signal, ferret.stop_intent and turn.ended, needs ferrets, conversation and asks, may use Usage, Logins, Accounts, Board, Projects, Pulls, Terminals, Browsers, Runtimes, Voice, MCP and Gate (the app half reads its grants)', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'auto-resume.decide',
       'ferret.changed',
@@ -60,6 +60,7 @@ describe('warden manifest', () => {
       'browsers',
       'runtimes',
       'voice',
+      'mcp',
       'gate',
       'tidy',
     ]);
