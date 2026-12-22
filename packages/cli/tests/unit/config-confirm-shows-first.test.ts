@@ -48,10 +48,7 @@ class WaitingDaemon extends RecordingTransport {
         },
       };
     if (route === 'GET /v1/config/file') {
-      const path =
-        (request.query as Record<string, string> | undefined)?.path ??
-        new URL(request.path, 'http://x').searchParams.get('path') ??
-        '';
+      const path = new URL(request.path, 'http://x').searchParams.get('path') ?? '';
       const held = this.waiting[path];
       return {
         status: 200,
