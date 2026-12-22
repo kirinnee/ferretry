@@ -1,6 +1,7 @@
-import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import { ApiError } from '@ferretry/kernel/contract';
+import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import { GIT_ACCOUNT_CODES } from '@ferretry/plugin-git-accounts/contract';
-import { type CiJobLog, JOB_LOG_MAX_BYTES, PULLS_CODES } from '../../../contract/index.ts';
+import { type CiEndpoints, type CiJobLog, JOB_LOG_MAX_BYTES, PULLS_CODES } from '../../../contract/index.ts';
 import { failWith, onlyParameters, positiveInt, scopeOf, type CiRouteDeps } from './routes.ts';
 import { splitJobLog } from './log-parse.ts';
 
@@ -63,16 +64,16 @@ export class JobLogCache {
  * (its steps and times place the log's lines); then the log itself through the account seam, which keeps the token off
  * the blob host. A job that has finished is kept in memory; one still running is read again every time.
  */
-export const jobLogRoute =
-  (deps: CiRouteDeps, cache: JobLogCache): RouteHandler =>
-  async call => {
+export const jobLogHandler =
+  (deps: CiRouteDeps, cache: JobLogCache): EndpointHandler<typeof CiEndpoints.jobLog> =>
+  async ({ call, params }) => {
     onlyParameters(call.request, []);
     const generation = cache.generation;
-    const jobId = positiveInt(decodeParameter(call.params.get('jobId') ?? '') ?? '', 'the job id');
-    const scope = await scopeOf(deps, call.params);
+    const jobId = positiveInt(params.jobId, 'the job id');
+    const scope = await scopeOf(deps, params);
     const key = `${scope.project}|${scope.account}|${scope.repo.owner}/${scope.repo.name}|${jobId}`;
     const kept = cache.get(key);
-    if (kept !== undefined) return jsonResponse(kept);
+    if (kept !== undefined) return kept;
     const job = await deps.reader.job(scope, jobId);
     if (!job.ok) return failWith(job.error);
     let fetched: Awaited<ReturnType<CiRouteDeps['accounts']['jobLog']>>;
@@ -106,5 +107,5 @@ export const jobLogRoute =
       totalBytes: fetched.totalBytes,
     };
     if (job.value.status === 'completed') cache.put(key, log, generation);
-    return jsonResponse(log);
+    return log;
   };
