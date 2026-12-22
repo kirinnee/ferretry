@@ -281,3 +281,44 @@ describe('LoadingGroup: the parts of one panel that wait together', () => {
     expect(view.container.textContent).toBe('Nothing here yet.');
   });
 });
+
+describe('one wait, one wheel: a page loader above in the same column', () => {
+  test('a panel that waits under a page loader of its own column stays quiet, and wakes when the page loader goes', async () => {
+    let finishPage: () => void = () => {};
+    function Column() {
+      const [pageWaits, set] = useState(true);
+      finishPage = () => set(false);
+      return (
+        <main>
+          {pageWaits ? <Loading kind="page" label="Reading the page…" /> : null}
+          <section>
+            <Loading kind="panel" label="Reading the panel…" />
+          </section>
+        </main>
+      );
+    }
+    view = await mount(<Column />);
+    expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.querySelectorAll('[data-loading="queued"]').length).toBe(1);
+    // The page loader leaves: the panel is the wait now, drawn in its place.
+    await interact(() => finishPage());
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="queued"]').length).toBe(0);
+  });
+
+  test('a page loader in ANOTHER column never silences a panel', async () => {
+    view = await mount(
+      <>
+        <div className="fy-panel">
+          <Loading kind="panel" label="Reading the side panel…" />
+        </div>
+        <main>
+          <Loading kind="page" label="Reading the page…" />
+        </main>
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(1);
+  });
+});

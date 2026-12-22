@@ -26,9 +26,11 @@
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -119,10 +121,29 @@ export function Loading({ kind, label, className, compact = false, delayMs, mark
   return <PageLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
 }
 
+/** The frame a column of loaders belongs to: a shell panel, a slot, a tab panel or the page's main area. */
+const FRAME = '.fy-panel, [data-slot], [role="tabpanel"], main';
+
+/**
+ * Whether a page loader is already drawn ABOVE this loader in its own column: some ancestor, up to and including its frame (at most
+ * eight levels), holds one. A page loader in another column (another frame) does not count, so a side panel is never silenced by a
+ * page it is not part of.
+ */
+const pageAbove = (element: HTMLElement): boolean => {
+  let node = element.parentElement;
+  for (let depth = 0; node !== null && depth < 8; depth += 1) {
+    if (node.querySelector('[data-loading="page"]') !== null) return true;
+    if (node.matches(FRAME)) return false;
+    node = node.parentElement;
+  }
+  return false;
+};
+
 /**
  * The first read of one part: drawn where it stands. Inside a {@link LoadingGroup} it is drawn only as the lead part or once a part
- * has been shown (then small, so five parts are never five wheels); a part that waits its turn keeps only its words for a screen
- * reader. It counts for nothing outside its own part: it neither raises nor lowers the shell's bar.
+ * has been shown (then small, so five parts are never five wheels); a part that waits its turn, or whose page already shows a page
+ * loader above it in the same column, keeps only its words for a screen reader (one wait, one wheel). It counts for nothing outside
+ * its own column: it neither raises nor lowers the shell's bar, and a page loader elsewhere never silences it.
  */
 function PanelLoading({
   label,
@@ -134,9 +155,24 @@ function PanelLoading({
   const group = useContext(GroupContext);
   const id = useId();
   const turn = useGroupTurn(group, id);
-  if (turn === 'wait')
+  const here = useRef<HTMLElement | null>(null);
+  const mark = useCallback((node: HTMLElement | null): void => {
+    here.current = node;
+  }, []);
+  // A page loader coming or going anywhere re-renders this loader (the count is the signal); the effect below then looks at ITS column.
+  useSyncExternalStore(
+    subscribe,
+    () => pages,
+    () => 0,
+  );
+  const [covered, setCovered] = useState(false);
+  // After every render, never a dependency list: what it reads is the document around the loader, which no prop or state names.
+  useLayoutEffect(() => {
+    setCovered(here.current === null ? false : pageAbove(here.current));
+  });
+  if (turn === 'wait' || covered)
     return (
-      <span className="sr-only" data-loading="queued" {...marks}>
+      <span className="sr-only" data-loading="queued" ref={mark} {...marks}>
         {label ?? 'Loading…'}
       </span>
     );
@@ -147,6 +183,7 @@ function PanelLoading({
       aria-live="polite"
       className={`fy-loading fy-loading--panel${extra}`}
       data-loading="panel"
+      ref={mark}
       role="status"
       style={delayMs === undefined ? delayStyle : loadingGateStyle(delayMs)}
       {...marks}
