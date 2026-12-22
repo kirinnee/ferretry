@@ -22,9 +22,17 @@ import '../features/fleet/fleet-panel.css';
 type MachineRead =
   | { readonly kind: 'checking'; readonly last: MachineView | null }
   | { readonly kind: 'ready'; readonly machine: MachineView }
-  | { readonly kind: 'failed'; readonly sentence: string };
+  /** `last`: the view before a read that failed, kept so a read nobody asked for never takes the page (and its edits) away. */
+  | { readonly kind: 'failed'; readonly sentence: string; readonly last: MachineView | null };
 
-/** The machine's own view of itself, read now, on retry, and again when its runtimes or default move. */
+/** The last machine view a read state holds: what the page keeps drawing while a newer read runs or after it failed. */
+const lastOf = (read: MachineRead): MachineView | null => (read.kind === 'ready' ? read.machine : read.last);
+
+/**
+ * The machine's own view of itself, read now, on retry, and again when its runtimes or default move. Only the very
+ * first read may leave a page with no machine: a later read (a second one started while one runs, one that fails) keeps
+ * the last view, so what a person is editing is never unmounted by a read they did not ask for.
+ */
 export function useMachineView(client: LiveRuntimesClient) {
   const [read, setRead] = useState<MachineRead>({ kind: 'checking', last: null });
   const generation = useRef(0);
@@ -32,13 +40,14 @@ export function useMachineView(client: LiveRuntimesClient) {
     (press: ReadPress): void => {
       generation.current += 1;
       const mine = generation.current;
-      setRead(current => ({ kind: 'checking', last: current.kind === 'ready' ? current.machine : null }));
+      setRead(current => ({ kind: 'checking', last: lastOf(current) }));
       readMachine(client, press).then(
         machine => {
           if (mine === generation.current) setRead({ kind: 'ready', machine });
         },
         error => {
-          if (mine === generation.current) setRead({ kind: 'failed', sentence: changeRefusalSentence(error) });
+          if (mine === generation.current)
+            setRead(current => ({ kind: 'failed', sentence: changeRefusalSentence(error), last: lastOf(current) }));
         },
       );
     },
@@ -76,7 +85,7 @@ export const machineSettingsView = (
 ): AppComponent<SettingsProps & { readonly step?: StepHost }> =>
   function MachineSettings({ step }: { readonly step?: StepHost }) {
     const { read, reload, press } = useMachineView(client);
-    const machine = read.kind === 'ready' ? read.machine : read.kind === 'checking' ? read.last : null;
+    const machine = lastOf(read);
     // The name follows the machine's LIVE name (the paired record every rename and every plugin-list read updates), not the
     // name this view last read: a machine renamed while its setup is open must not keep reading "No runtimes on <old name>".
     const paired = usePairedDaemons();

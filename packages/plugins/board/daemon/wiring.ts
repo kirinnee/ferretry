@@ -430,6 +430,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       send: async (ferret, message) => {
         await messages.send(ferret, message, `board-alert-${kernel.ids.mint('alert')}`);
       },
+      remind: async (ferret, message, task) => {
+        await messages.remind(ferret, message, task, kernel.ids.mint('reminder'));
+      },
+      withdraw: async (ferret, task) => await messages.withdraw(ferret, task),
       withheld: async (ferret, message) => await messages.withheld(ferret, message),
     },
     surface: {
@@ -497,9 +501,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     stack,
     memory: sweepMemory,
     nudges: {
-      send: async (ferret, message) => {
-        await watch.alerts.send(ferret, message);
+      // A stale task's nudge is a reminder (one per task, replacing the one still waiting); a go-ahead is said once.
+      send: async (ferret, message, kind, task) => {
+        if (kind === 'stale') await watch.alerts.remind(ferret, message, task);
+        else await watch.alerts.send(ferret, message);
       },
+      withdraw: async (ferret, task) => await watch.alerts.withdraw(ferret, task),
     },
     clock,
     diagnostics,

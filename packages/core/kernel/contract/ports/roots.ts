@@ -9,6 +9,12 @@ export type RootName =
   | 'agent-homes'
   | 'harness-history'
   | 'worktrees'
+  /**
+   * Claude Code's scratch base (`/tmp/claude-<uid>`), narrowed to ONE shape: a conversation folder under a project slug
+   * (`<slug>/<uuid>`) or a session folder (`s/<12 digits>`), what is inside it, and the held name it is moved to. It looks and
+   * removes; every other call, and every other name (`briefs`, `heavy`, a lock, the base itself), is refused. Ferrets alone.
+   */
+  | 'scratch'
   | 'work'
   | 'imports'
   | 'downloads'

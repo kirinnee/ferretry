@@ -242,6 +242,7 @@ describe('K1 RootHandle.internal', () => {
       'harness-history': false,
       'harness-home': false,
       worktrees: false,
+      scratch: false,
       work: false,
       imports: false,
       'project-files': false,
@@ -253,11 +254,13 @@ describe('K1 RootHandle.internal', () => {
           ? 'logins'
           : name === 'sessions'
             ? 'ferrets'
-            : name === 'plugin-sources'
-              ? 'plugin-host'
-              : name === 'fleet' || name === 'harness-home'
-                ? 'runtimes'
-                : 'codex';
+            : name === 'scratch'
+              ? 'ferrets'
+              : name === 'plugin-sources'
+                ? 'plugin-host'
+                : name === 'fleet' || name === 'harness-home'
+                  ? 'runtimes'
+                  : 'codex';
       const handle = f.port(plugin, [name]).root(name, { subfolder: '/tmp/fixture' });
       expect({ name, internal: handle.internal }).toEqual({ name, internal: expected[name] });
     }

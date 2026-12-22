@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { callProblems, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
-import { readMachineTimeZone, withLoginBudget, withMachineTimeZone } from '../../../app/lib/usage-file.ts';
+import { readLoginBudget, readMachineTimeZone } from '../../../app/lib/usage-file.ts';
 import { boundFor, HOSTILE_TEXTS } from '../../support/hostile-usage-yaml.ts';
 
 /** A refusal that costs ~100 ms (the 128 KiB string aliased 18 000 times) is a p90 of 11 calls; every other shape a p99 of 101. */
@@ -19,16 +19,10 @@ describe('usage app: the budget editor answers a hostile usage.yaml promptly', (
       expect(callProblems(durations, boundFor(shape))).toEqual([]);
     });
 
-    test(`usage app withLoginBudget, ${shape}`, () => {
+    test(`usage app readLoginBudget, ${shape}`, () => {
       const hostile = text();
-      const { durations, last } = timeCallsSync(() => withLoginBudget(hostile, 'login-1', undefined), callsFor(shape));
+      const { durations, last } = timeCallsSync(() => readLoginBudget(hostile, 'login-1'), callsFor(shape));
       expect(last).toBeNull();
-      expect(callProblems(durations, boundFor(shape))).toEqual([]);
-    });
-
-    test(`usage app withMachineTimeZone, ${shape}`, () => {
-      const hostile = text();
-      const { durations } = timeCallsSync(() => withMachineTimeZone(hostile, 'UTC'), callsFor(shape));
       expect(callProblems(durations, boundFor(shape))).toEqual([]);
     });
   }

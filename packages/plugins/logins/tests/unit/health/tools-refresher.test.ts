@@ -729,6 +729,7 @@ describe('the order: after the agent logins, in the same pass', () => {
         return undefined;
       },
       liveFerrets: async () => 0,
+      find: async () => undefined,
       refresh: async () => 'advanced',
       store: { load: async () => ({}), save: async () => undefined },
       changed: () => undefined,
@@ -766,6 +767,7 @@ function healthWith(source: () => ToolRenewalSource | undefined) {
       return undefined;
     },
     liveFerrets: async () => 0,
+    find: async () => undefined,
     refresh: async () => 'advanced',
     store: { load: async () => ({}), save: async () => undefined },
     changed: () => undefined,
