@@ -15,13 +15,15 @@ const LOOKS = [
 ] as const;
 const PAGES = ['time', 'calls', 'pack', 'context', 'insights'] as const;
 const WIDTHS = [390, 1_280] as const;
+// A window as tall as the page, so a picture is the whole page and nothing below the first screen goes unpainted.
+const TALL = { 390: 3_200, 1_280: 2_600 } as const;
 
 for (const width of WIDTHS)
   for (const look of LOOKS)
     describe(`folding pages, ${String(width)} px, ${look.name}`, () => {
       for (const name of PAGES)
         it(`${name}: closed, then open, and it fits`, () =>
-          scene.open({ width, scheme: look.scheme }, async (page, run) => {
+          scene.open({ width, height: TALL[width], scheme: look.scheme }, async (page, run) => {
             await run.goto(`/?page=${name === 'calls' || name === 'pack' ? 'time' : name}&${look.query}`);
             if (name === 'calls' || name === 'pack') {
               await page.waitForSelector('[data-time-panel]');
@@ -44,11 +46,11 @@ for (const width of WIDTHS)
               expect(toggle.open).toBe('false');
               expect(toggle.height).toBeGreaterThanOrEqual(44);
             }
-            await run.shot(page, `${name}-${String(width)}-${look.name}-closed`, { fullPage: true });
+            await run.shot(page, `${name}-${String(width)}-${look.name}-closed`);
             await page.locator('[data-fold-open-all]').click();
             await settled(page);
             expect(await sideways()).toBe(0);
-            await run.shot(page, `${name}-${String(width)}-${look.name}-open`, { fullPage: true });
+            await run.shot(page, `${name}-${String(width)}-${look.name}-open`);
             expect(run.errors).toEqual([]);
           }));
     });

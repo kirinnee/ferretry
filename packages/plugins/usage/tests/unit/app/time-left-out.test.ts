@@ -76,6 +76,9 @@ describe('what is left out of the time', () => {
     expect(Object.keys(KIND_IN_SENTENCE).sort()).toEqual(
       ['build', 'ci', 'command', 'ferret', 'idle', 'model', 'none', 'sleep', 'you'].sort(),
     );
+    // Every kind is named inside a sentence, so each name starts in lower case ("CI" stays upper inside it).
+    for (const word of Object.values(KIND_IN_SENTENCE)) expect(word.charAt(0)).toBe(word.charAt(0).toLowerCase());
+    expect(KIND_IN_SENTENCE.ci).toBe('waiting for CI');
   });
 
   it('gives the rows and shares of what is counted only, which still add up to 100', () => {
