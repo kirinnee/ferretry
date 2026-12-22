@@ -5,6 +5,7 @@ import { copyFileSync, mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type BrowserContext } from 'playwright-core';
+import { chromeLaunchArguments } from '../../../daemon/worker/control/policy.ts';
 import { type IconSession, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
 
 setDefaultTimeout(120_000);
@@ -20,10 +21,10 @@ const server = Bun.serve({
     const { pathname } = new URL(request.url);
     if (pathname.startsWith('/i/')) {
       hits.push(pathname);
-      return new Response(PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'max-age=3600' } });
+      return new Response(PNG, { headers: { 'content-type': 'image/png', 'cache-control': pathname.includes('nostore') ? 'no-store' : 'max-age=3600' } });
     }
     if (pathname === '/favicon.ico') return new Response('no', { status: 404 });
-    return new Response(`<!doctype html><title>${pathname}</title><link rel="icon" href="/i/site.png">`, {
+    return new Response(`<!doctype html><title>${pathname}</title><link rel="icon" href="/i/${pathname.startsWith('/n') ? 'nostore' : 'cached'}.png">`, {
       headers: { 'content-type': 'text/html' },
     });
   },
@@ -31,12 +32,24 @@ const server = Bun.serve({
 const base = `http://127.0.0.1:${server.port}`;
 const profile = mkdtempSync(join(tmpdir(), 'icon-probe-'));
 const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
-const launch = async (): Promise<BrowserContext> =>
-  await chromium.launchPersistentContext(profile, {
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--no-first-run', '--disable-features=Translate,MediaRouter,BackForwardCache'],
-  });
+let chrome: ReturnType<typeof Bun.spawn> | undefined;
+let port = 9400;
+const launch = async (): Promise<BrowserContext> => {
+  port += 1;
+  const argv = chromeLaunchArguments(executablePath ?? 'google-chrome', profile, { kind: 'port', port }, { width: 1280, height: 800 }, 'linux', { headless: true });
+  chrome = Bun.spawn([...argv], { stdout: 'ignore', stderr: 'ignore' });
+  for (let i = 0; i < 100; i += 1) {
+    try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break; } catch {}
+    await new Promise(r => setTimeout(r, 200));
+  }
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  return browser.contexts()[0] as BrowserContext;
+};
+const stop = async (context: BrowserContext): Promise<void> => {
+  await context.browser()?.close().catch(() => undefined);
+  chrome?.kill('SIGTERM');
+  await chrome?.exited;
+};
 
 async function visit(context: BrowserContext, label: string, path: string, reload = false): Promise<void> {
   const before = hits.length;
@@ -48,7 +61,7 @@ async function visit(context: BrowserContext, label: string, path: string, reloa
   else await page.goto(`${base}${path}`);
   await new Promise(resolve => setTimeout(resolve, 3_000));
   const loader = seen.loaderId() ?? '';
-  const found = await seen.read(`${base}/i/site.png`, loader);
+  const found = await seen.read(`${base}/i/${path.startsWith('/n') ? 'nostore' : 'cached'}.png`, loader);
   console.log(
     `PROBE ${label}: server icon requests=${hits.length - before} workerSeesIcon=${found === undefined ? 'NO' : `yes tooLarge=${found.tooLarge}`}`,
   );
@@ -73,18 +86,20 @@ describe('icon profile probe', () => {
   it('runs', async () => {
     let context = await launch();
     console.log('PROBE chrome', context.browser()?.version());
-    await visit(context, '1 first visit A', '/a');
-    dump('after visit 1 (Chrome running)');
-    await visit(context, '2 second visit A, same run', '/a');
-    await visit(context, '3 reload of A', '/a', true);
-    await visit(context, '4 other page B same origin', '/b');
-    await context.close();
+    for (const [tag, x, y] of [['cached', '/a', '/b'], ['no-store', '/n1', '/n2']] as const) {
+      console.log('PROBE ---', tag);
+      await visit(context, `${tag} 1 first visit`, x);
+      await new Promise(r => setTimeout(r, 1000));
+      dump(`after first ${tag} visit (Chrome running)`);
+      await visit(context, `${tag} 2 second visit, same run`, x);
+      await visit(context, `${tag} 3 reload`, x, true);
+      await visit(context, `${tag} 4 other page same origin`, y);
+    }
+    await stop(context);
     dump('after close');
     context = await launch();
-    await visit(context, '5 visit A after restart', '/a');
-    await visit(context, '6 visit B after restart', '/b');
-    await visit(context, '7 new page C after restart', '/c');
+    for (const path of ['/a', '/b', '/c', '/n1', '/n2', '/n3']) await visit(context, `5 after restart ${path}`, path);
     dump('end');
-    await context.close();
+    await stop(context);
   });
 });
