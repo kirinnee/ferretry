@@ -282,31 +282,25 @@ async function readIn(
   const session = await on.newCDPSession(page);
   const icons = new SeenIcons(session as unknown as IconSession);
   await icons.attach();
-  try {
-    await page.goto(address);
-    const port = {
-      send: async (method: string, params: Readonly<Record<string, unknown>>) => {
-        asked.push(method);
-        return await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params);
-      },
-    };
-    const look = async (): Promise<FaviconReading> => {
-      const loaderId = icons.loaderId();
-      return loaderId === undefined
-        ? { faviconWhy: 'unavailable' }
-        : await readFaviconVia(port, bound, icons, loaderId);
-    };
-    const deadline = Date.now() + settleFor;
-    let found = await look();
-    while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 200));
-      found = await look();
-    }
-    return found;
-  } catch (error) {
-    await page.close();
-    throw error;
+  // The page stays open (the next `readIn` closes it): a test may want to see whether it comes back.
+  await page.goto(address);
+  const port = {
+    send: async (method: string, params: Readonly<Record<string, unknown>>) => {
+      asked.push(method);
+      return await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params);
+    },
+  };
+  const look = async (): Promise<FaviconReading> => {
+    const loaderId = icons.loaderId();
+    return loaderId === undefined ? { faviconWhy: 'unavailable' } : await readFaviconVia(port, bound, icons, loaderId);
+  };
+  const deadline = Date.now() + settleFor;
+  let found = await look();
+  while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    found = await look();
   }
+  return found;
 }
 
 const reading = async (path: string, base = origin): Promise<FaviconReading> =>
