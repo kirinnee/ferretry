@@ -148,6 +148,14 @@ describe('optionalGapsLine (the closing page)', () => {
     );
   });
 
+  it('names a tool the way a person reads it (its label), not its id', () => {
+    expect(
+      optionalGapsLine(
+        viewOf([row({ id: 'chrome', label: 'Google Chrome', state: 'missing', line: 'No browser pages.' })]),
+      ),
+    ).toContain('Optional tools not on this machine: Google Chrome.');
+  });
+
   it('says a tool it could not check was not checked, and never calls it fine', () => {
     expect(optionalGapsLine(viewOf([unknown]))).toBe(
       'Optional tools that could not be checked: chrome. To see how to get them, run fy onboard --check on this machine.',

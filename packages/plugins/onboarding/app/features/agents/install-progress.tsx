@@ -74,7 +74,7 @@ export function InstallProgressList({
               <p className="m-0 text-cell leading-base text-warn" role="alert" data-install-failed="">
                 {item.sentence ?? `${labelOf(item.harness)} could not be installed.`}
               </p>
-              <div>
+              <div className="flex min-w-0 flex-wrap gap-2">
                 <Button
                   variant="secondary"
                   disabled={busy}

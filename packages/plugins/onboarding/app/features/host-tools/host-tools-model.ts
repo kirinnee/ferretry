@@ -43,7 +43,7 @@ export function optionalGapsLine(view: HostToolsView): string | undefined {
   const names = (state: 'missing' | 'unknown'): string =>
     optional
       .filter(row => row.state === state)
-      .map(row => row.id)
+      .map(row => row.label)
       .join(', ');
   const missing = names('missing');
   const unknown = names('unknown');
