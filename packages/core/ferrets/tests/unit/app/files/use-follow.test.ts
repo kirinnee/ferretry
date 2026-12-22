@@ -117,4 +117,68 @@ describe('how often an open file is asked about', () => {
     await Promise.resolve();
     expect(clock.waiting).toEqual([]);
   });
+
+  it('plans the wait again from the 2 s step when the ferret STARTS working, and never asks twice at once', async () => {
+    const clock = manualTimers();
+    let working = false;
+    let asked = 0;
+    const stop = startFollowing({
+      ask: async () => {
+        asked += 1;
+      },
+      running: () => working,
+      atOnce: false,
+      timers: clock.timers,
+    });
+    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_QUIET_MS]);
+    working = true;
+    stop.replan();
+    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_RUNNING_MS]);
+    stop.replan();
+    expect(clock.waiting.length).toBe(1);
+    expect(await clock.fire()).toBe(FOLLOW_RUNNING_MS);
+    expect(asked).toBe(1);
+    stop();
+  });
+
+  it('keeps the back-off when it plans again, leaves a question on its way alone, and a ferret that stops changes nothing', async () => {
+    const clock = manualTimers();
+    let working = false;
+    let fail = true;
+    let release: () => void = () => undefined;
+    let hold = false;
+    const stop = startFollowing({
+      ask: async () => {
+        if (hold) await new Promise<void>(resolve => (release = resolve));
+        if (fail) throw new Error('offline');
+      },
+      running: () => working,
+      atOnce: true,
+      timers: clock.timers,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    // One failure: the quiet wait doubles (20 s); the ferret starts: 2 s doubled once = 4 s, not 2 s and not 20 s.
+    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_QUIET_MS * 2]);
+    working = true;
+    stop.replan();
+    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_RUNNING_MS * 2]);
+    // The ferret stops: nothing is planned again.
+    working = false;
+    stop.replan();
+    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_RUNNING_MS * 2]);
+    // A question on its way is not touched, and no second wait appears.
+    hold = true;
+    const waiting = clock.fire();
+    await Promise.resolve();
+    working = true;
+    stop.replan();
+    expect(clock.waiting).toEqual([]);
+    release();
+    fail = false;
+    await waiting;
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(clock.waiting.length).toBe(1);
+    stop();
+  });
 });
