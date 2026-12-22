@@ -142,13 +142,17 @@ describe('no outward call is made outside the gate', () => {
    * source that calls a gated port by name must name OfflineRefusedError, or be declared below with the reason it does not need to.
    */
   const GATED_CALL =
-    /\b(?:remedies|ports)\.(?:nudge|nudgeReceipt|closeLeftoverBrowsers|stop|stopIf|start|resume|interrupt|ask|move|spawn)\(|\.stopIf\(|\bsend\.call\(/u;
+    /\b(?:remedies|ports)\??\.(?:nudge|nudgeReceipt|closeLeftoverBrowsers|stop|stopIf|start|resume|interrupt|ask|move|spawn|restart|startStopped)\??\.?\(|\??\.stopIf\??\.?\(|\bsend\.call\(/u;
   const DECLARED_UNGATED: Readonly<Record<string, string>> = {
     'lib/dialog-clear.ts':
       'a dialog-clear nudge is a typed hint, not a gated act (declared gap: other Warden nudges are not gated)',
     'lib/command-prompt.ts': 'a refusal hint to the owner command, not a gated act (declared gap)',
     'lib/command-decide.ts': 'ports.ask is the decision API call, not an act on a ferret',
     'lib/inbox-fix.ts': 'its move goes through the auto-move service, which reads the refusal',
+    'features/065-fix-ladder.feature.ts':
+      'wires the ladder to the gated remedies; the ladder itself reads the refusal (lib/stuck-ladder.ts)',
+    'features/090-done-check.feature.ts':
+      'wires the done check to the gated remedies; the done check itself reads the refusal',
     'lib/revive-service.ts':
       'the resume outcome carries offline:true, which the revive reads (no charge, no refusal, no telling)',
   };
@@ -157,15 +161,19 @@ describe('no outward call is made outside the gate', () => {
       .filter(name => name.endsWith('.ts'))
       .map(name => `${dir}/${name}`);
   it('should have every daemon source that calls a gated port name OfflineRefusedError, or be declared', () => {
-    const calling = [...sourcesOf('lib'), ...sourcesOf('.').map(name => name.replace('./', ''))].filter(file =>
-      GATED_CALL.test(readFileSync(join(root, file), 'utf8')),
-    );
+    const calling = [
+      ...sourcesOf('lib'),
+      ...sourcesOf('features'),
+      ...sourcesOf('adapters'),
+      ...sourcesOf('.').map(name => name.replace('./', '')),
+    ].filter(file => GATED_CALL.test(readFileSync(join(root, file), 'utf8')));
     should(calling.length).be.greaterThan(8);
-    for (const file of calling)
-      if (DECLARED_UNGATED[file] === undefined)
-        should(/OfflineRefusedError/u.test(readFileSync(join(root, file), 'utf8'))).be.true(
-          `${file} calls a gated port and never names OfflineRefusedError: teach it the refusal, or declare why not`,
-        );
+    const offenders = calling.filter(
+      file =>
+        DECLARED_UNGATED[file] === undefined &&
+        !/OfflineRefusedError|\bgated\(|\boutward\(/u.test(readFileSync(join(root, file), 'utf8')),
+    );
+    should(offenders).eql([]);
     for (const file of Object.keys(DECLARED_UNGATED)) should(calling).containEql(file);
   });
 
