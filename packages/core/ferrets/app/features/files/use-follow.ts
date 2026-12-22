@@ -18,17 +18,39 @@ export const FOLLOW_RUNNING_MS = 2000;
 export const FOLLOW_QUIET_MS = 10_000;
 /** The longest the wait grows to after failures. */
 export const FOLLOW_BACKOFF_MAX_MS = 60_000;
+/** The one more question after a "not found": a ferret's rewrite can be seen as a missing file for an instant, so it is asked again at the next working turn. */
+export const FOLLOW_AGAIN_MS = FOLLOW_RUNNING_MS;
 
 /** The clock seam: a test hands its own, so nothing here waits for real time. */
 export interface FollowTimers {
   readonly set: (run: () => void, ms: number) => unknown;
   readonly clear: (handle: unknown) => void;
+  /** What time it is for these timers (a test turns its own clock); the real clock when absent. */
+  readonly now?: () => number;
 }
 
 const REAL_TIMERS: FollowTimers = {
   set: (run, ms) => setTimeout(run, ms),
   clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
+
+/** Waits `ms` on the follow clock, and ends at once when asking stops (the signal aborts). */
+export const followPause = (ms: number, signal: AbortSignal, timers: FollowTimers = REAL_TIMERS): Promise<void> =>
+  new Promise<void>(resolve => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const handle = timers.set(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    const stop = (): void => {
+      timers.clear(handle);
+      resolve();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+  });
 
 /** The wait before the next question, after `failures` failed ones in a row. */
 export const followDelayMs = (running: boolean, failures: number): number =>
@@ -60,12 +82,15 @@ export const startFollowing = ({ ask, running, atOnce, timers = REAL_TIMERS }: F
   const control = new AbortController();
   let handle: unknown;
   let failures = 0;
-  let planned: number | undefined;
+  const clock = timers.now ?? Date.now;
+  /** When the wait now begun is due (on the timers' own clock), so that planning again can compare with what is LEFT of it. */
+  let dueAt: number | undefined;
   const wait = (): void => {
-    planned = followDelayMs(running(), failures);
+    const planned = followDelayMs(running(), failures);
+    dueAt = clock() + planned;
     handle = timers.set(() => {
       handle = undefined;
-      planned = undefined;
+      dueAt = undefined;
       void tick();
     }, planned);
   };
@@ -87,8 +112,9 @@ export const startFollowing = ({ ask, running, atOnce, timers = REAL_TIMERS }: F
   };
   const replan = (): void => {
     if (control.signal.aborted || handle === undefined) return;
-    const now = followDelayMs(running(), failures);
-    if (planned === undefined || now >= planned) return;
+    const again = followDelayMs(running(), failures);
+    // Only when the new wait is shorter than what is left of the old one: a question already due soon is never made later.
+    if (dueAt === undefined || again >= dueAt - clock()) return;
     timers.clear(handle);
     wait();
   };

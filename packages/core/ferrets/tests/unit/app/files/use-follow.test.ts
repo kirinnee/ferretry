@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  FOLLOW_AGAIN_MS,
   FOLLOW_BACKOFF_MAX_MS,
   FOLLOW_QUIET_MS,
   FOLLOW_RUNNING_MS,
   type FollowTimers,
   followDelayMs,
+  followPause,
   startFollowing,
 } from '../../../../app/features/files/use-follow.ts';
 
@@ -180,5 +182,41 @@ describe('how often an open file is asked about', () => {
     for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
     expect(clock.waiting.length).toBe(1);
     stop();
+  });
+
+  it('planning again never makes a question later: it compares with what is LEFT of the wait', async () => {
+    // 9.9 s of the quiet 10 s wait have gone: a question is due in 100 ms. The ferret starts working (a 2 s wait): it must NOT move to 2 s.
+    for (const [gone, expected] of [
+      [9_900, FOLLOW_QUIET_MS],
+      // 7 s have gone, 3 s are left: 2 s is sooner, so it is planned again.
+      [7_000, FOLLOW_RUNNING_MS],
+    ] as const) {
+      let clockNow = 0;
+      const clock = manualTimers();
+      const timers: FollowTimers = { ...clock.timers, now: () => clockNow };
+      let working = false;
+      const stop = startFollowing({ ask: async () => undefined, running: () => working, atOnce: false, timers });
+      expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_QUIET_MS]);
+      clockNow = gone;
+      working = true;
+      stop.replan();
+      expect(clock.waiting.map(entry => entry.ms)).toEqual([expected]);
+      stop();
+    }
+  });
+
+  it('a pause waits on the clock, and ends at once when asking stops', async () => {
+    const clock = manualTimers();
+    const control = new AbortController();
+    let done = false;
+    const paused = followPause(FOLLOW_AGAIN_MS, control.signal, clock.timers).then(() => {
+      done = true;
+    });
+    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_AGAIN_MS]);
+    expect(done).toBe(false);
+    control.abort();
+    await paused;
+    expect(done).toBe(true);
+    expect(clock.waiting).toEqual([]);
   });
 });
