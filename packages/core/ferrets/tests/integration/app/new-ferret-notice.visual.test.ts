@@ -3,13 +3,15 @@
  * New ferret page at once. The one plain line is shown where the person pressed Create, "Open ferret" goes on to the
  * chat, and the Create form is gone so the start cannot be sent twice.
  *
- * Fake daemon, no network (`fixtures/new-ferret-notice-scene.tsx`). Set `FY_E266_SHOTS_DIR` to keep PNGs.
+ * Fake daemon, no network (`fixtures/new-ferret-notice-scene.tsx`). Set `FY_E266_SHOTS_DIR` to keep PNGs. Every scene runs in the
+ * default run; its width x scheme x rounding grid is sampled (phone-light and desktop-dark, the roundest look first) unless
+ * `FY_VISUAL_GRID=full`.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -58,24 +60,23 @@ afterAll(async () => {
 });
 
 // `studio` is the default rounding; `afterglow` is Neumorphism, the highest (pill controls, 24px panels).
-const VARIANTS = [
-  { name: '1440-light-default', width: 1_440, height: 900, phone: false, theme: 'studio-light', scheme: 'light' },
-  { name: '1440-dark-default', width: 1_440, height: 900, phone: false, theme: 'studio-dark', scheme: 'dark' },
+const GRID = [
   { name: '1440-light-round', width: 1_440, height: 900, phone: false, theme: 'afterglow-light', scheme: 'light' },
   { name: '1440-dark-round', width: 1_440, height: 900, phone: false, theme: 'afterglow-dark', scheme: 'dark' },
-  { name: '390-light-default', width: 390, height: 844, phone: true, theme: 'studio-light', scheme: 'light' },
-  { name: '390-dark-default', width: 390, height: 844, phone: true, theme: 'studio-dark', scheme: 'dark' },
   { name: '390-light-round', width: 390, height: 844, phone: true, theme: 'afterglow-light', scheme: 'light' },
   { name: '390-dark-round', width: 390, height: 844, phone: true, theme: 'afterglow-dark', scheme: 'dark' },
+  { name: '1440-light-default', width: 1_440, height: 900, phone: false, theme: 'studio-light', scheme: 'light' },
+  { name: '1440-dark-default', width: 1_440, height: 900, phone: false, theme: 'studio-dark', scheme: 'dark' },
+  { name: '390-light-default', width: 390, height: 844, phone: true, theme: 'studio-light', scheme: 'light' },
+  { name: '390-dark-default', width: 390, height: 844, phone: true, theme: 'studio-dark', scheme: 'dark' },
 ] as const;
+type Variant = (typeof GRID)[number];
+/** The roundest look first: the sample takes the first match; `theme` (the rounding) is the one key it may drop. */
+const VARIANTS = cells(GRID, { sample: ['theme'] });
 
 const NOTICE = '[data-new-ferret-notice]';
 
-const withTab = async (
-  variant: (typeof VARIANTS)[number],
-  run: (tab: Page) => Promise<void>,
-  scene?: string,
-): Promise<void> => {
+const withTab = async (variant: Variant, run: (tab: Page) => Promise<void>, scene?: string): Promise<void> => {
   const context = await browser.newContext({
     viewport: { width: variant.width, height: variant.height },
     colorScheme: variant.scheme,
@@ -92,7 +93,7 @@ const withTab = async (
   try {
     await tab.goto(`${origin}/?theme=${variant.theme}${scene === undefined ? '' : `&scene=${scene}`}`);
     await tab.waitForSelector(scene === undefined ? '#fy-new-ferret-prompt' : '[data-scene-ready]');
-    await tab.waitForTimeout(300);
+    await settled(tab);
     await run(tab);
   } finally {
     await context.close();
@@ -108,7 +109,7 @@ describe('New ferret when the start went on without Fast', () => {
         await tab.fill('#fy-new-ferret-prompt', 'Port the page');
         await tab.getByRole('button', { name: 'Create ferret' }).click();
         await tab.waitForSelector(NOTICE);
-        await tab.waitForTimeout(200);
+        await settled(tab);
 
         expect(await tab.textContent(NOTICE)).toContain('Started without Fast: Codex’s model list is still loading');
         expect(await tab.getByRole('button', { name: 'Create ferret' }).count()).toBe(0);

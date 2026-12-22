@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -22,12 +22,14 @@ const asserting = label === 'after';
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 
-const VARIANTS = [
+const GRID = [
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
   { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
 ] as const;
+// The default run samples the grid (phone-light and desktop-dark); `FY_VISUAL_GRID=full` runs every cell. Every state always runs.
+const VARIANTS = cells(GRID);
 
 let browser: Browser;
 let directory = '';
@@ -83,7 +85,7 @@ describe('the compact ferret list', () => {
         await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}`);
         await tab.waitForSelector('[data-sbar-session]');
         await tab.waitForSelector('[data-sbar-options-badge]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const box = (node: Element) => {
@@ -160,11 +162,12 @@ describe('the compact ferret list', () => {
 
 // THE WORST ROW (review of 4017): a pinned parent with three open sub-ferrets, a Needs-you count and its question, the outdated
 // mark and both quota windows high, in a 320px phone's drawer (a 266px row) and in a 280px desktop drawer.
-const WORST = [
+const WORST_GRID = [
   { name: '320-light', width: 320, height: 700, phone: true, scheme: 'light', drawer: '' },
   { name: '320-dark', width: 320, height: 700, phone: true, scheme: 'dark', drawer: '' },
   { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light', drawer: '&width=280px' },
 ] as const;
+const WORST = cells(WORST_GRID);
 
 describe('the worst row', () => {
   for (const variant of WORST) {
@@ -183,7 +186,7 @@ describe('the worst row', () => {
         await tab.waitForSelector('[data-sbar-session="c3"]');
         // A fine pointer shows pin and ⋯ on hover: hover the parent so every control is drawn.
         if (!variant.phone) await tab.hover('[data-sbar-session="p"]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `worst-${variant.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const box = (node: Element) => {
@@ -286,7 +289,7 @@ describe('what fits on the title line', () => {
         await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&extra=1&width=${variant.drawer}`);
         await tab.waitForSelector('[data-sbar-session="f-7"]');
         await tab.hover('[data-sbar-session="f-7"]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `fits-${variant.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const box = (node: Element) => node.getBoundingClientRect();
@@ -380,7 +383,7 @@ describe('the tight edges of the title line', () => {
           `${server?.url.origin ?? ''}/?theme=studio-light&style=${variant.style}&tight=1&width=${variant.drawer}`,
         );
         await tab.waitForSelector('[data-sbar-session="t-1"]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `tight-${variant.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const box = (node: Element) => node.getBoundingClientRect();
@@ -435,7 +438,7 @@ describe('the tight edges of the title line', () => {
         await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&tight=1&width=${variant.drawer}`);
         await tab.waitForSelector('[data-sbar-session="t-2"]');
         await tab.hover('[data-sbar-session="t-2"]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `tight-marks-${variant.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const row = document.querySelector('[data-sbar-session="t-2"]') as Element;
@@ -489,7 +492,7 @@ describe('the tight edges of the title line', () => {
       await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&worst=1&kids=100&width=280px`);
       await tab.waitForSelector('[data-sbar-session="p"]');
       await tab.hover('[data-sbar-session="p"]');
-      await tab.waitForTimeout(200);
+      await settled(tab);
       if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `tight-chevron-100-${label}.png`) });
       const read = await tab.evaluate(() => {
         const row = document.querySelector('[data-sbar-session="p"]') as Element;
@@ -539,7 +542,7 @@ describe('the head of the list and the moved mark', () => {
           `${server?.url.origin ?? ''}/?theme=studio-light&style=${variant.style}&worst=1&kids=100&width=${variant.drawer}`,
         );
         await tab.waitForSelector('[data-sbar-options]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         const read = await tab.evaluate(() => {
           const segs = [...document.querySelectorAll('.fy-sbar__seg')].map(node => {
             const box = node.getBoundingClientRect();
@@ -578,7 +581,7 @@ describe('the head of the list and the moved mark', () => {
       tab.setDefaultTimeout(8_000);
       await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&tight=1&width=280px`);
       await tab.waitForSelector('[data-sbar-session="t-3"]');
-      await tab.waitForTimeout(200);
+      await settled(tab);
       const read = await tab.evaluate(() => {
         const row = document.querySelector('[data-sbar-session="t-3"]') as Element;
         const line = (row.querySelector('.fy-sbar__title') as Element).getBoundingClientRect();
@@ -613,7 +616,7 @@ describe('the head of the list and the moved mark', () => {
         tab.setDefaultTimeout(8_000);
         await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-dark&${shot.query}`);
         await tab.waitForSelector('[data-sbar-options]');
-        await tab.waitForTimeout(250);
+        await settled(tab);
         await tab.screenshot({ path: join(shotsDir, `dark-${shot.name}-${label}.png`) });
       } finally {
         await context.close();
@@ -640,7 +643,7 @@ describe('the title minimum wins over the numbers', () => {
         );
         await tab.waitForSelector('[data-sbar-session="p"]');
         await tab.hover('[data-sbar-session="p"]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `minimum-${variant.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const row = document.querySelector('[data-sbar-session="p"]') as Element;
@@ -698,7 +701,7 @@ describe('the controls are as wide as they render', () => {
         );
         await tab.waitForSelector('[data-sbar-session="p"]');
         await tab.hover('[data-sbar-session="p"]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `slot-${variant.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const row = document.querySelector('[data-sbar-session="p"]') as Element;
@@ -749,7 +752,7 @@ describe('the controls are as wide as they render', () => {
         tab.setDefaultTimeout(8_000);
         await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&style=${style}&worst=1&kids=100`);
         await tab.waitForSelector('[data-sbar-session="p"]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `touch-${style}-320-${label}.png`) });
         const read = await tab.evaluate(() => {
           const row = document.querySelector('[data-sbar-session="p"]') as Element;
@@ -808,7 +811,7 @@ describe('the filter strip', () => {
           `${server?.url.origin ?? ''}/?theme=studio-light&style=${strip.style}&worst=1&kids=${strip.kids}&width=${strip.drawer}`,
         );
         await tab.waitForSelector('[data-sbar-filter]');
-        await tab.waitForTimeout(200);
+        await settled(tab);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `strip-${strip.name}-${label}.png`) });
         const read = await tab.evaluate(() => {
           const buttons = [...document.querySelectorAll<HTMLElement>('[data-sbar-filter]')];
