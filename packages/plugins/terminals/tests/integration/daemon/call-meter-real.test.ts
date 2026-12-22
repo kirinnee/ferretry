@@ -87,6 +87,8 @@ describe.skipIf(!linux || bash === null)('the command tree on a real machine', (
     expect(burner?.cpuMs).toBeLessThanOrEqual(said + 50);
     expect(tree[0]).toBe(burner); // the largest stack is the burner: that is what cost the time
     expect(burner?.peakBytes).toBeGreaterThan(0);
+    expect(burner?.selfMs).toBeGreaterThan(0); // nothing runs under the burner
+    console.log(JSON.stringify({ said, tree }));
   });
 
   it('moves the CPU of a process that runs another program to the word it has now', async () => {
@@ -96,6 +98,7 @@ describe.skipIf(!linux || bash === null)('the command tree on a real machine', (
     expect(row).toMatchObject({ how: 'seen', away: true });
     const tree = row.tree ?? [];
     expect(tree.reduce((n, t) => n + t.cpuMs, 0)).toBeLessThanOrEqual(said + 50);
+    console.log(JSON.stringify({ said, tree }));
     expect(tree.some(t => ['bun', 'node'].includes(t.words.join('>')) && t.cpuMs > said * 0.6)).toBe(true); // a one-word stack: the program itself, below nothing
   });
 });

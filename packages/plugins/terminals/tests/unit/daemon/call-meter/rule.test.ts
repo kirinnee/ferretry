@@ -592,7 +592,7 @@ function treeRun(seed: number, lossy: boolean) {
     w.exit(p);
   };
   const every = 1 + Math.floor(rand() * 40);
-  const checks: { sum: number; truth: number; ticks: number; shown: number; at: number }[] = [];
+  const checks: { sum: number; truth: number; ticks: number; shown: number; at: number; selfOver: boolean }[] = [];
   for (let i = 0; i < 1_500; i++) {
     w.step();
     if (i % every === 0 && rand() > 0.1) {
@@ -605,6 +605,7 @@ function treeRun(seed: number, lossy: boolean) {
           truth: w.all.filter(p => p.owner === 'cmd').reduce((n, p) => n + p.ticks, 0),
           ticks: rec.ticks,
           shown: treeOf(rec.stacks).reduce((n, s) => n + s.cpuMs, 0),
+          selfOver: [...rec.stacks.values()].some(s => s.selfMs > s.aliveMs),
           at: look.at,
         });
     }
@@ -643,6 +644,7 @@ describe('the tree of a command: no stack is above the truth, no tick is counted
           else expect({ seed, sum: c.sum }).toEqual({ seed, sum: c.truth });
           expect(c.ticks).toBeGreaterThanOrEqual(c.sum);
           expect(c.shown).toBeLessThanOrEqual(c.ticks * 10);
+          expect(c.selfOver).toBe(false); // a program's own time is part of the time it was alive
         }
     expect(looks).toBeGreaterThan(1_000);
   });

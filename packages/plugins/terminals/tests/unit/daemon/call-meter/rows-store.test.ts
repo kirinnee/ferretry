@@ -54,8 +54,8 @@ describe('what the meter keeps', () => {
   it('keeps the tree and the away mark with a row, and null for a row that was not measured', () => {
     const store = new RowsStore(sqlite());
     const tree = [
-      { words: ['direnv', 'bash', 'bun'] as const, cpuMs: 1_200, seenMs: 3_400, peakBytes: 50_000 },
-      { words: ['nix'] as const, cpuMs: 30, seenMs: 0, peakBytes: null },
+      { words: ['direnv', 'bash', 'bun'] as const, cpuMs: 1_200, seenMs: 3_400, selfMs: 3_000, peakBytes: 50_000 },
+      { words: ['nix'] as const, cpuMs: 30, seenMs: 0, selfMs: 0, peakBytes: null },
     ];
     store.write([
       { ...row(1, 'f', 1), tree, away: true },
@@ -70,13 +70,15 @@ describe('what the meter keeps', () => {
   });
 
   it('writes a tree as closed words and numbers and reads a damaged or foreign one as little as it can', () => {
-    expect(encodeTree([{ words: ['bash', 'bun'], cpuMs: 5, seenMs: 6, peakBytes: null }])).toBe('bash>bun,5,6,-');
-    expect(decodeTree('bash>bun,5,6,-;evil-tool>bun,1,2,3')).toEqual([
-      { words: ['bash', 'bun'], cpuMs: 5, seenMs: 6, peakBytes: null },
-      { words: ['other', 'bun'], cpuMs: 1, seenMs: 2, peakBytes: 3 }, // a word not on the list is `other`, never what it was
+    expect(encodeTree([{ words: ['bash', 'bun'], cpuMs: 5, seenMs: 6, selfMs: 4, peakBytes: null }])).toBe(
+      'bash>bun,5,6,4,-',
+    );
+    expect(decodeTree('bash>bun,5,6,4,-;evil-tool>bun,1,2,1,3')).toEqual([
+      { words: ['bash', 'bun'], cpuMs: 5, seenMs: 6, selfMs: 4, peakBytes: null },
+      { words: ['other', 'bun'], cpuMs: 1, seenMs: 2, selfMs: 1, peakBytes: 3 }, // a word not on the list is `other`, never what it was
     ]);
     expect(decodeTree('')).toEqual([]);
-    expect(decodeTree('bash,x,1,-;bash,1,2,z;,1,2,3;bash,1,2')).toEqual([]);
+    expect(decodeTree('bash,x,1,1,-;bash,1,2,1,z;,1,2,1,3;bash,1,2;bash,1,2,y,3')).toEqual([]);
   });
 
   it('reads /proc text as numbers and refuses what is not', () => {
