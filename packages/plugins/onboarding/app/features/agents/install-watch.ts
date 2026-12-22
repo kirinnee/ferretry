@@ -150,8 +150,7 @@ export function step(state: Watch, event: Event): Out {
 }
 
 export const running = (state: Watch): ReadonlySet<string> => new Set([...state.own, ...state.found]);
-export const slow = (state: Watch, slowMs: number): boolean =>
-  state.found.size > 0 && state.now - state.moved.at >= slowMs;
+const slow = (state: Watch, slowMs: number): boolean => state.found.size > 0 && state.now - state.moved.at >= slowMs;
 export const blind = (state: Watch, slowMs: number): boolean =>
   running(state).size > 0 && state.now - state.lastOk >= slowMs;
 /** What Next does now: wait (a found install runs), go on installing nothing (it has been slow or unseen for a while), or install. */

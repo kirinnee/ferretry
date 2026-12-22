@@ -19,7 +19,7 @@ export const notInstalledKeys = (memory: Readonly<Record<string, unknown>>): rea
   keysIn(memory, 'notInstalled');
 
 /** A tool the person ticked that was never installed, because another install was running when they went on. */
-export const notInstalledLines = (keys: readonly string[], labelOf: (key: string) => string): readonly string[] =>
+const notInstalledLines = (keys: readonly string[], labelOf: (key: string) => string): readonly string[] =>
   keys.map(key => `${labelOf(key)} was not installed, because another install was running. Install it in Settings.`);
 
 /**
