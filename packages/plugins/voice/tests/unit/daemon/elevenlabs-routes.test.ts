@@ -44,6 +44,8 @@ describe('the ElevenLabs reply voice on the daemon', () => {
     expect(response.status).toBe(200);
     const status = ElevenLabsStatusSchema.parse(response.json());
     expect(status).toMatchObject({ keySet: true, voiceId: VOICE, model: 'eleven_flash_v2_5' });
+    // Who reads IN EFFECT: the app tells a held move to ElevenLabs from one that is on.
+    expect(status.provider).toBe('elevenlabs');
     expect(status.usage).toMatchObject({ usedChars: 0, dailyChars: 20_000 });
     expect(String(response.body)).not.toContain(XI_KEY);
     const bare = await voiceHost({}, () => voices(), config);

@@ -81,6 +81,8 @@ export type ElevenLabsUsage = z.infer<typeof ElevenLabsUsageSchema>;
 /** `GET /v1/voice/reply-voice/elevenlabs`: free, opens no key. */
 export const ElevenLabsStatusSchema = z.strictObject({
   usage: ElevenLabsUsageSchema,
+  /** Who reads a ferret's spoken lines IN EFFECT now (a change the machine holds for the owner is not this). */
+  provider: ReplyProviderSchema,
   /** Whether `ELEVENLABS_API_KEY` is in the secret store (a name lookup). */
   keySet: z.boolean(),
   /** The voice the owner chose and the model it speaks with. */

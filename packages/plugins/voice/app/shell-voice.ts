@@ -383,7 +383,8 @@ import { parseFerretryNotice, parseHandoffPointer, parsePeerEnvelope } from '../
 /** The header a configuration write names the digest it was edited from in (the plugin client carries it as `etag`). */
 const CONFIG_IF_MATCH_HEADER = 'if-match';
 
-const ConfigFileReadSchema = z.looseObject({ text: z.string(), etag: z.string() });
+/** `state`: `pending` when a change to the file waits for the owner; missing or unknown counts as no change waiting. */
+const ConfigFileReadSchema = z.looseObject({ text: z.string(), etag: z.string(), state: z.string().optional() });
 const ConfigFileWriteSchema = z.looseObject({
   outcome: z.enum(['applied', 'pending']),
   pending: z.looseObject({ changes: z.array(z.string()) }).optional(),

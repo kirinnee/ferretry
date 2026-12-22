@@ -257,6 +257,7 @@ describe('ready, and the voices', () => {
     const { voice } = build({ keys: [] });
     expect(await voice.status()).toEqual({
       usage: { day: '2026-11-24', usedChars: 0, dailyChars: 20_000 },
+      provider: expect.any(String),
       keySet: false,
       voiceId: VOICE,
       model: 'eleven_flash_v2_5',

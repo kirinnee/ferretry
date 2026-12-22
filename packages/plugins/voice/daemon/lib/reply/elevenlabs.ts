@@ -148,9 +148,11 @@ export class ElevenLabsReplyVoice implements ReplySpeakerApi {
   }
 
   async status(): Promise<ElevenLabsStatus> {
-    const config = this.parts.settings().elevenlabs;
+    const settings = this.parts.settings();
+    const config = settings.elevenlabs;
     return {
       usage: await this.usage(),
+      provider: settings.provider,
       keySet: await this.keySet(),
       ...(config.voiceId === undefined ? {} : { voiceId: config.voiceId }),
       model: config.model,

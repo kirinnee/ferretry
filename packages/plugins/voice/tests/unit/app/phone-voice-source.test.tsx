@@ -41,6 +41,7 @@ const source = (provider: ReplyProvider = 'kokoro', took = true) => {
   const state: ReplyVoiceSourceState = {
     choice: { ...DEFAULT_REPLY_VOICE_CHOICE, provider },
     status: null,
+    waiting: false,
     voices: null,
     busy: null,
     error: null,

@@ -56,7 +56,10 @@ const reason = (cause: unknown): string => (cause instanceof Error ? cause.messa
 type Saved = { readonly kind: 'applied' } | { readonly kind: 'pending'; readonly message: string };
 
 export interface ReplyVoiceSourceState {
+  /** What is IN EFFECT: while ElevenLabs only waits for the owner this still says the voice that is reading. */
   readonly choice: ReplyVoiceChoice;
+  /** The file names ElevenLabs but the machine holds that change: it is not on, and the cost has not been agreed to. */
+  readonly waiting: boolean;
   readonly status: ElevenLabsStatus | null;
   readonly voices: ElevenLabsVoices | null;
   readonly busy: 'saving' | 'loading' | null;
@@ -70,7 +73,8 @@ export interface ReplyVoiceSourceState {
 
 /** What the machine's `voice.yaml` and ElevenLabs status say, and the three acts a person has here. */
 export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoiceSourceState {
-  const [choice, setChoice] = useState<ReplyVoiceChoice>(DEFAULT_REPLY_VOICE_CHOICE);
+  const [fileChoice, setFileChoice] = useState<ReplyVoiceChoice>(DEFAULT_REPLY_VOICE_CHOICE);
+  const [fileHeld, setFileHeld] = useState(false);
   const [status, setStatus] = useState<ElevenLabsStatus | null>(null);
   const [voices, setVoices] = useState<ElevenLabsVoices | null>(null);
   const [busy, setBusy] = useState<'saving' | 'loading' | null>(null);
@@ -81,7 +85,11 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     if (client === null) return undefined;
     let current = true;
     void readConfigFile(client, VOICE_FILE)
-      .then(file => current && setChoice(readReplyVoice(file.text) ?? DEFAULT_REPLY_VOICE_CHOICE))
+      .then(file => {
+        if (!current) return;
+        setFileChoice(readReplyVoice(file.text) ?? DEFAULT_REPLY_VOICE_CHOICE);
+        setFileHeld(file.state === 'pending');
+      })
       .catch(() => undefined);
     void client
       .request(ELEVENLABS_PATH, ElevenLabsStatusSchema, { quiet: true })
@@ -105,7 +113,10 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
           return false;
         }
         const written = await writeConfigFile(client, VOICE_FILE, text, file.etag);
-        setChoice(readReplyVoice(text) ?? DEFAULT_REPLY_VOICE_CHOICE);
+        // What the machine says now, not what was sent: other changes may still wait, and a move to ElevenLabs may be one.
+        const again = await readConfigFile(client, VOICE_FILE);
+        setFileChoice(readReplyVoice(again.text) ?? DEFAULT_REPLY_VOICE_CHOICE);
+        setFileHeld(again.state === 'pending');
         const saved: Saved =
           written.outcome === 'pending'
             ? {
@@ -139,7 +150,14 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     }
   }, [client]);
 
-  return { choice, status, voices, busy, error, pending, save, loadVoices };
+  // The file names ElevenLabs, the machine holds it, and nothing in effect says so: it waits, and the person has not yet seen the
+  // cost HERE (a yes in this view leaves its own "saved, but not in effect" message, which is not asked again).
+  const heldToEleven =
+    fileHeld && fileChoice.provider === 'elevenlabs' && status !== null && status.provider !== 'elevenlabs';
+  const waiting = heldToEleven && pending === null;
+  // While it only waits, the row says what IS reading: it must never look as if ElevenLabs were on.
+  const choice = heldToEleven && status !== null ? { ...fileChoice, provider: status.provider } : fileChoice;
+  return { choice, waiting, status, voices, busy, error, pending, save, loadVoices };
 }
 
 /** What the picker offers: the machine's two sources, and this device's own voice between them. */
@@ -211,11 +229,14 @@ export function ReplyVoiceSourceRow({
   speechReady,
   hear,
 }: ReplyVoiceSourceRowProps) {
-  const { choice, status, busy, error, pending } = state;
+  const { choice, status, busy, error, pending, waiting } = state;
   const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   const onPhone = device.settings.replyOnPhone;
   // ElevenLabs was picked and the cost is on screen: nothing is saved until the person says yes to it.
-  const [asking, setAsking] = useState(false);
+  const [pickedAsk, setAsking] = useState(false);
+  // A change to ElevenLabs that the machine holds asks the same question, before anything else is saved.
+  const asking = pickedAsk || waiting;
+  const inEffect: ReplyProvider = status?.provider ?? choice.provider;
   const source: SourceId = onPhone ? 'phone' : choice.provider;
   const eleven = !onPhone && choice.provider === 'elevenlabs';
   const choose = (next: SourceId): void => {
@@ -233,6 +254,11 @@ export function ReplyVoiceSourceRow({
   };
   const accept = (): void => {
     setAsking(false);
+    if (waiting) {
+      group.current?.focus();
+      void state.save({ provider: 'elevenlabs' });
+      return;
+    }
     // Already on ElevenLabs on the machine (only this device was on its own voice): nothing to write. Otherwise save FIRST and leave
     // the phone's voice only once the machine took it, so a refused save keeps the person's choice.
     if (choice.provider === 'elevenlabs') {
@@ -243,6 +269,14 @@ export function ReplyVoiceSourceRow({
       if (took) device.update({ replyOnPhone: false });
     });
   };
+  // "Not now" on a waiting change puts the file back to what is in effect, so nothing waits for it any more.
+  const decline = (): void => {
+    setAsking(false);
+    if (waiting) {
+      group.current?.focus();
+      void state.save({ provider: inEffect });
+    }
+  };
   const askId = useId();
   const noButton = useRef<HTMLButtonElement>(null);
   const group = useRef<HTMLDivElement>(null);
@@ -250,10 +284,10 @@ export function ReplyVoiceSourceRow({
   // The question takes the focus when it opens (on "Not now", the safe answer, which reads the cost out as its description) and
   // gives it back to the source group when it closes, on the group itself: the choices are disabled while a save runs.
   useEffect(() => {
-    if (asking) noButton.current?.focus();
+    if (pickedAsk) noButton.current?.focus();
     else if (wasAsking.current) group.current?.focus();
-    wasAsking.current = asking;
-  }, [asking]);
+    wasAsking.current = pickedAsk;
+  }, [pickedAsk]);
   const usage = status?.usage;
   // A move the machine is holding is not in effect, so the machine would still speak in Kokoro: there is nothing to hear yet.
   const ready = eleven && pending === null && status?.keySet === true && choice.voiceId !== undefined;
@@ -293,6 +327,11 @@ export function ReplyVoiceSourceRow({
             aria-label="Use ElevenLabs?"
             data-voice-eleven-ask=""
           >
+            {waiting && (
+              <p className="m-0" data-voice-eleven-waiting="">
+                A change to use ElevenLabs is waiting for you. It is not on yet.
+              </p>
+            )}
             <p className="m-0" id={askId}>
               {ELEVENLABS_COST_SENTENCE}
             </p>
@@ -311,7 +350,7 @@ export function ReplyVoiceSourceRow({
                 className="kt-btn max-md:min-h-[44px]"
                 ref={noButton}
                 aria-describedby={askId}
-                onClick={() => setAsking(false)}
+                onClick={decline}
                 data-voice-eleven-no=""
               >
                 Not now
