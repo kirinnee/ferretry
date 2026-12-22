@@ -134,8 +134,8 @@ const resolved = (url: string, scheme: 'http' | 'socks5', credentials = true): P
     ...(credentials
       ? {
           credentials: {
-            username: new OwnSecret('PROXY_US1_USER', 'user1'),
-            password: new OwnSecret('PROXY_US1_PASS', 'pass1'),
+            username: new OwnSecret('PROXY_POOL_US1_USER', 'user1'),
+            password: new OwnSecret('PROXY_POOL_US1_PASS', 'pass1'),
           },
         }
       : {}),
@@ -301,13 +301,13 @@ describe('MachineForwarder: the proxy is down', () => {
         name: 'us1',
         scheme: 'http',
         url: 'http://127.0.0.1:1',
-        secret: 'PROXY_US1_PASS',
+        secret: 'PROXY_POOL_US1_PASS',
         why: 'not_configured',
       },
     };
     const front = await forwarder({}, unusable);
     const text = await ask(front.port, connectHead(origin.at));
-    expect(text).toContain('PROXY_US1_PASS');
+    expect(text).toContain('PROXY_POOL_US1_PASS');
     expect(text).toContain('nothing leaves this machine');
   });
 

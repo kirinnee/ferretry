@@ -38,7 +38,7 @@ export function useWorkspaceInstanceList(
     for (const item of items) {
       const callbacks: InstanceActions = {
         select: () => latest.current.select(item.id),
-        close: () => latest.current.close(item.id),
+        close: options => latest.current.close(item.id, options),
       };
       store.open(
         {

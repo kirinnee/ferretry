@@ -113,6 +113,27 @@ function isCodexToolOutput(itemType: string): boolean {
   }
 }
 
+const absent = (value: unknown): boolean =>
+  value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+
+/**
+ * A reasoning item that carries only the provider's encrypted thought. Codex writes one for almost every step
+ * (`{summary: [], content: null, encrypted_content}`): there is nothing to show and nothing is missing. A summary or content
+ * that is there and holds no text is still a broken record.
+ */
+const isSealedReasoning = (payload: Record<string, unknown>): boolean =>
+  absent(payload.summary) &&
+  absent(payload.content) &&
+  (transcriptString(payload.encrypted_content)?.trim() ?? '') !== '';
+
+/**
+ * Items Codex writes for itself, in the shape it writes them: the tools it offered the model, and a changed reasoning effort
+ * (the next `turn_context` states it too). Neither is something said or done in the conversation, so neither is a gap.
+ */
+const isCodexBookkeeping = (itemType: string, payload: Record<string, unknown>): boolean =>
+  (itemType === 'additional_tools' && Array.isArray(payload.tools)) ||
+  (itemType === 'configuration_update' && transcriptObject(payload.reasoning) !== undefined);
+
 function codexToolFailed(payload: Record<string, unknown>): boolean {
   const status = transcriptString(payload.status)?.toLowerCase();
   return (
@@ -528,7 +549,10 @@ export class CodexTranscriptParser implements TranscriptParser {
       return { events, issues, recognized: true };
     }
 
+    if (isCodexBookkeeping(itemType, payload)) return { events, issues, recognized: true };
+
     if (itemType === 'reasoning') {
+      if (isSealedReasoning(payload)) return { events, issues, recognized: true };
       const summary = Array.isArray(payload.summary) ? payload.summary : [];
       const content = Array.isArray(payload.content) ? payload.content : [];
       const text = transcriptText([...summary, ...content]);

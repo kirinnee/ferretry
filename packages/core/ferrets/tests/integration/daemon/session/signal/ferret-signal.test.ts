@@ -23,6 +23,7 @@ interface Script {
   working?: FerretWorking | undefined;
   waiting?: FerretWaiting | undefined;
   credit?: number | undefined;
+  finishedAt?: string | undefined;
   resolved?: string | undefined;
 }
 
@@ -47,13 +48,14 @@ const hostOf = (script: Script) => {
       calls.push('saveWorking');
       savedWork.push(working);
     },
+    finishedAt: () => script.finishedAt,
     saveFinished: async (_ferret, at) => void calls.push(`saveFinished ${at}`),
     writeSummary: async (_ferret, text) => void calls.push(`summary ${JSON.stringify(text)}`),
     history: async (_ferret, type, data) => {
       calls.push(`history ${type}`);
       history.push({ type, data });
     },
-    stop: async (_ferret, reason) => void calls.push(`stop ${reason}`),
+    stop: async (_ferret, reason, end) => void calls.push(`stop ${reason} as ${end}`),
   };
   return { host, calls, saved, savedWork, history };
 };
@@ -63,6 +65,18 @@ describe('reading a ferret as a signal target', () => {
     const { host, calls } = hostOf({ record: undefined });
     expect(await new FerretSignalRepository(host).read(ID)).toBeUndefined();
     expect(calls).toEqual(['ready']);
+  });
+
+  test('carries only the durable completion the host names for this launch', async () => {
+    const { host } = hostOf({ record: { state: 'stopped' }, finishedAt: AT });
+    expect((await new FerretSignalRepository(host).read(ID))?.finishedAt).toBe(AT);
+  });
+
+  test('carries the durable end cause so a completion retry cannot certify an owner stop', async () => {
+    for (const kind of ['completed', 'stopped'] as const) {
+      const { host } = hostOf({ record: { state: 'stopped', cause: { kind } } });
+      expect((await new FerretSignalRepository(host).read(ID))?.endCause).toBe(kind);
+    }
   });
 
   test('reads each ferret state in the status words the domain reasons in', async () => {
@@ -207,12 +221,13 @@ describe('the evidence a signal leaves', () => {
 });
 
 describe('the signal terminal', () => {
-  test('keeps no final frame of its own and stops the ferret with the reason it was given', async () => {
+  test('keeps no final frame of its own and stops the ferret with the reason and the end cause it was given', async () => {
     const { host, calls } = hostOf({});
     const terminal = new FerretSignalTerminal(host);
     await terminal.snapshot();
-    await terminal.stop(ID, 'the ferret said done');
-    expect(calls).toEqual(['stop the ferret said done']);
+    await terminal.stop(ID, 'the ferret said done', 'completed');
+    await terminal.stop(ID, 'the ferret asked a person', 'stopped');
+    expect(calls).toEqual(['stop the ferret said done as completed', 'stop the ferret asked a person as stopped']);
   });
 });
 

@@ -25,6 +25,7 @@ export * from './sign-in-grant.ts';
 export * from './sign-in-rules.ts';
 export * from './sign-in-stop.ts';
 export * from './sign-in-tree.ts';
+export * from './ssh-keys.ts';
 export * from './two-factor.ts';
 
 export * from './reveal.ts';

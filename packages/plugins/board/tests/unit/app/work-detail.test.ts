@@ -4,6 +4,13 @@ import { CREATED, SPEC_TEXT, specState, specTask, TRIAGE } from './work-detail-s
 
 const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 
+it('shows approval reasons only from the read of the current spec version', () => {
+  const reasons = specState().reasons;
+  expect(specView(specTask(), specState() as never, NOW)?.reasons).toEqual(reasons);
+  expect(specView(specTask(), specState({ version: 1 }) as never, NOW)?.reasons).toEqual([]);
+  expect(specView(specTask(), null, NOW)?.reasons).toEqual([]);
+});
+
 describe('triageView', () => {
   it('says a quick start was begun without triage, with no questions to show', () => {
     const work = specTask().work;

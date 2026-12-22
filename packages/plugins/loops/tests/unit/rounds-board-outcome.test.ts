@@ -155,6 +155,25 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     expect(run.fakes.warnings.filter(message => message.includes('could not be delivered'))).toHaveLength(1);
   });
 
+  test('a trip refused after the task reached Built tells the Inbox the Board refusal without a stalled command', async () => {
+    const { run, stage } = await composed({}, (fakes, held, adapter) => {
+      fakes.board = {
+        ...adapter,
+        stage: async (task, words) => {
+          await held.work.move('F12' as never, { stage: 'built', reason: 'lead built first' }, OWNER);
+          return await adapter.stage(task, words);
+        },
+      };
+    });
+    await trip(run);
+    expect(await stage()).toBe('built');
+    const ask = [...run.fakes.asked.values()][0];
+    expect(ask?.why).not.toContain('fy task stage');
+    expect(ask?.context).not.toContain('The task is stalled');
+    expect(ask?.context).toContain('at built');
+    expect(run.fakes.asked.size).toBe(1);
+  });
+
   test('the trip tells the owner how to free the task, with the real task id', async () => {
     const { run } = await composed();
     await trip(run);
