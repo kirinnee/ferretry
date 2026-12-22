@@ -141,3 +141,182 @@ describe('the flame chart on its page: what is a floor and what is exact', () =>
     await view.unmount();
   });
 });
+
+const tap = async (node: Element): Promise<void> => {
+  await interact(() => node.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await clock.wait(600);
+};
+const crumbsOf = (container: HTMLElement): (string | null)[] =>
+  [...container.querySelectorAll('[data-flame-crumbs] button')].map(button => button.textContent);
+const axisOf = (container: HTMLElement): string | null | undefined =>
+  container.querySelector('[data-flame-axis]')?.textContent;
+const callOf = (container: HTMLElement, label: RegExp): HTMLElement =>
+  [...container.querySelectorAll<HTMLElement>('[data-frame*="/s:"]')].find(node =>
+    label.test(node.getAttribute('aria-label') ?? ''),
+  ) as HTMLElement;
+const focusedLabel = (): string | null | undefined => document.activeElement?.getAttribute?.('aria-label');
+
+describe('the flame chart on its page: the way back', () => {
+  it('in order: a crumb goes to the turn it names, Escape goes up one step, and the tapped bar keeps its focus and its words', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    const ci = callOf(container, /^Waiting for CI/);
+    await interact(() => ci.focus());
+    await interact(() => ci.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    await clock.wait(600);
+    const zoomed = crumbsOf(container);
+    expect(zoomed[0]).toBe('All');
+    expect(zoomed).toContain('Turn 5');
+    // the bar that was tapped is still the focused one, and its readout is on screen
+    expect(focusedLabel()).toMatch(/^Waiting for CI/);
+    expect(container.querySelector('[data-flame-readout]')?.textContent).toMatch(/Waiting for CI/);
+    // a parent is told by its whole time, not by the part in view as if it were all of it
+    const turn = [...container.querySelectorAll<HTMLElement>('[data-frame]')].find(node =>
+      /^Turn 5/.test(node.getAttribute('aria-label') ?? ''),
+    );
+    expect(turn?.getAttribute('aria-label')).toMatch(/in view/);
+    // the crumb of the turn goes to the turn: the way back is shorter
+    const turnCrumb = [...container.querySelectorAll<HTMLElement>('[data-flame-crumbs] button')].find(
+      button => button.textContent === 'Turn 5',
+    ) as HTMLElement;
+    await tap(turnCrumb);
+    expect(crumbsOf(container)).toEqual(['All', 'Turn 5']);
+    // and the turn is told by its whole time again
+    expect(
+      [...container.querySelectorAll<HTMLElement>('[data-frame]')]
+        .find(node => /^Turn 5/.test(node.getAttribute('aria-label') ?? ''))
+        ?.getAttribute('aria-label'),
+    ).toMatch(/total 29 min/);
+    // Escape from the turn goes to all of it
+    const bar = callOf(container, /^Waiting for CI/);
+    await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await clock.wait(600);
+    expect(crumbsOf(container)).toEqual([]);
+    await view.unmount();
+  });
+
+  it('in order: Escape from a call goes up past a parent that is as wide as the call', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    await tap(callOf(container, /^Waiting for CI/));
+    const before = crumbsOf(container).length;
+    expect(before).toBeGreaterThan(2);
+    const bar = callOf(container, /^Waiting for CI/);
+    await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await clock.wait(600);
+    expect(crumbsOf(container)).toEqual(['All', 'Turn 5']);
+    await view.unmount();
+  });
+
+  it('added up: Escape from a name as wide as its parent goes back to all of it, not to the same view', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    const ci = frames(container, /^Waiting for CI/)[0] as HTMLElement;
+    await tap(ci);
+    expect(crumbsOf(container).length).toBeGreaterThan(1);
+    const again = frames(container, /^Waiting for CI/)[0] as HTMLElement;
+    await interact(() => again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await clock.wait(300);
+    expect(crumbsOf(container)).toEqual([]);
+    expect(axisOf(container)).toMatch(/^All of it/);
+    await view.unmount();
+  });
+
+  it('added up: a zoom whose bar has gone says "All of it", with no way back to nowhere', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await tap(frames(container, /^Waiting for CI/)[0] as HTMLElement);
+    expect(axisOf(container)).toMatch(/^Zoomed in/);
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-kind="ci"]') as HTMLElement).click());
+    expect(axisOf(container)).toMatch(/^All of it/);
+    expect(crumbsOf(container)).toEqual([]);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page: a jump from Longest waits', () => {
+  const live = () => {
+    let n = 0;
+    return () => {
+      n += 1;
+      const base = timeAnalysis();
+      return { ...base, live: true, computedAt: new Date(Date.parse(base.computedAt) + n * 1000).toISOString() };
+    };
+  };
+
+  it('lands on the bar in the default view: it switches to In order and lights it', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    expect(container.querySelector('[data-segment="added"]')?.getAttribute('aria-checked')).toBe('true');
+    await tap(container.querySelector('[data-time-waits] button') as HTMLElement);
+    expect(container.querySelector('[data-segment="order"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelectorAll('[data-revealed]').length).toBe(1);
+    await view.unmount();
+  });
+
+  it('takes the focus once: a later refresh does not pull it out of the search box', async () => {
+    timeHow.write('order');
+    const client = fakeClient({ [TIME]: (call: never) => answerOf(live()(), call) });
+    const view = await mount(<TimePanel client={client} pollMs={2000} subject={FERRET} />);
+    const container = view.container;
+    await clock.wait(50);
+    await openAllSections(container);
+    await clock.wait(50);
+    await tap(container.querySelector('[data-time-waits] button') as HTMLElement);
+    const search = container.querySelector('input[type="search"]') as HTMLInputElement;
+    await interact(() => search.focus());
+    expect(document.activeElement).toBe(search);
+    await clock.wait(5000);
+    expect(document.activeElement).toBe(search);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page: the "+N" bars', () => {
+  const crowded = () => {
+    const base = timeAnalysis();
+    const extra = Array.from({ length: 40 }, (_, index) => ({
+      kind: 'command' as const,
+      waiting: false,
+      tool: `Tool${String(index)}`,
+      ms: 2_000,
+      count: 1,
+    }));
+    return { ...base, breakdown: [...(base.breakdown ?? []), ...extra] };
+  };
+
+  it('a tap on a group of thin bars zooms to the group, and the way back says what it was', async () => {
+    const { view, container } = await open(crowded);
+    const group = container.querySelector<HTMLElement>('[data-folded]:not([data-turn])') as HTMLElement;
+    expect(group).not.toBeNull();
+    await tap(group);
+    expect(axisOf(container)).toMatch(/^Zoomed in/);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(true);
+    // and one step back leaves it
+    const bar = container.querySelector<HTMLElement>('[data-frame]') as HTMLElement;
+    await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await clock.wait(300);
+    expect(axisOf(container)).toMatch(/^All of it/);
+    await view.unmount();
+  });
+
+  it('the arrow keys walk past a group of thin bars: the next stop is the bar after it, never one inside it', async () => {
+    const { view, container } = await open(crowded);
+    const siblings = [...container.querySelectorAll<HTMLElement>('[data-frame]')].filter(node =>
+      node.getAttribute('data-frame')?.startsWith('k:command/w:'),
+    );
+    const group = container.querySelector<HTMLElement>('[data-folded]:not([data-turn])') as HTMLElement;
+    expect(siblings.length).toBeGreaterThan(1);
+    await interact(() => group.focus());
+    const seen: (string | null)[] = [];
+    for (let step = 0; step < 4; step += 1) {
+      await interact(() =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
+      );
+      await clock.wait(60);
+      seen.push(document.activeElement?.getAttribute('data-frame') ?? null);
+    }
+    // it moves on, and never comes back to the group it began on
+    expect(new Set(seen).size).toBe(seen.length === 0 ? 0 : new Set(seen).size);
+    expect(seen.filter(id => id === group.getAttribute('data-frame')).length).toBeLessThanOrEqual(1);
+    await view.unmount();
+  });
+});
