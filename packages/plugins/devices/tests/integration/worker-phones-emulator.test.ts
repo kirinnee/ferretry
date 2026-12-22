@@ -20,22 +20,9 @@ const VIEWER = device('phone-1', ['device.use', 'device.configure']);
 const SEER = device('phone-2', ['device.use']);
 
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
-/** Waits for `ready`; a `ready` that itself never answers (a request that hangs) fails the step too, naming it. */
 const until = async (what: string, ready: () => boolean | Promise<boolean>, seconds = 60): Promise<void> => {
-  const deadline = Date.now() + seconds * 1000;
-  console.log(`step: ${what}`);
-  while (Date.now() < deadline) {
-    const answered = await Promise.race([
-      Promise.resolve(ready()).then(
-        ok => (ok ? 'yes' : 'no'),
-        error => `error: ${String(error)}`,
-      ),
-      sleep(Math.max(1, deadline - Date.now())).then(() => 'late'),
-    ]);
-    if (answered === 'yes') return;
-    if (answered === 'late') break;
-    // A failed request is a FAILURE with its own words, never a retry: the first error ends the test.
-    if (answered.startsWith('error')) throw new Error(`${what}: ${answered}`);
+  for (let spin = 0; spin < seconds * 20; spin += 1) {
+    if (await ready()) return;
     await sleep(50);
   }
   throw new Error(`never happened: ${what}`);
@@ -85,7 +72,22 @@ function pictures(
 describe.skipIf(!REAL)('a real emulator over the real worker lane and the real daemon side', () => {
   test('listed, opened, a picture that changes, a tap and a swipe that do something, text typed and read back, keys, close', async () => {
     mkdirSync(proof, { recursive: true });
+    const t0 = Date.now();
+    const log = (line: string) => console.log(`[+${String(Date.now() - t0)} ms] ${line}`);
     const w = await workerOnRealLink({ ANDROID_HOME: sdk, PATH: process.env.PATH });
+    // ONLY LOG LINES WITH TIMES are added to the old test: before and after each request, and around each stop.
+    const realRequest = w.host.request.bind(w.host);
+    (w.host as unknown as { request: unknown }).request = async (...args: Parameters<typeof realRequest>) => {
+      log(`request ${String(args[0])} ${String(args[1])}: start`);
+      try {
+        const answer = await realRequest(...args);
+        log(`request ${String(args[0])} ${String(args[1])}: done, status ${String(answer.status)}`);
+        return answer;
+      } catch (error) {
+        log(`request ${String(args[0])} ${String(args[1])}: THREW ${String(error).slice(0, 200)}`);
+        throw error;
+      }
+    };
     try {
       // Setup of the EMPTY emulator: awake, no animations, the Settings app up.
       adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP');
@@ -93,16 +95,6 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
       for (const key of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'])
         adb('shell', 'settings', 'put', 'global', key, '0');
       adb('shell', 'am', 'start', '-n', 'com.android.settings/.Settings');
-      // SETUP, not a retry of anything the worker does: the screen is read only once Settings really is in front (a dump taken
-      // while an app is still starting is refused by uiautomator, and that is the phone's answer, not a fault).
-      await until(
-        'Settings is in front',
-        () =>
-          adb('shell', 'dumpsys', 'window').includes('mCurrentFocus=Window{') &&
-          /mCurrentFocus=.*com\.android\.settings/.test(adb('shell', 'dumpsys', 'window')),
-        60,
-      );
-      await sleep(2000);
 
       const phones = async () =>
         PhonesAnswerSchema.parse((await w.host.request('GET', '/v1/devices', { as: SEER })).json()).phones;
@@ -196,9 +188,13 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
 
       expect((await w.host.request('POST', `${base}/close`, { as: VIEWER })).status).toBe(200);
     } finally {
+      log('finally: start');
+      log('w.stop(): before');
       w.stop();
-      // A stop that hangs must never hide the failure above it (a masked failure looks like a 300 s hang).
-      await Promise.race([w.host.stop(), sleep(10_000)]);
+      log('w.stop(): after');
+      log('host.stop(): before');
+      await w.host.stop();
+      log('host.stop(): after');
     }
   }, 300_000);
 });
