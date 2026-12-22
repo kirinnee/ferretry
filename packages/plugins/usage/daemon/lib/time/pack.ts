@@ -8,6 +8,7 @@ import {
   type TimeKind,
   type TimePack,
 } from '../../../contract/index.ts';
+import { ratesStamp, tagOf } from '../context/answer-tag.ts';
 import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
 import type { Budget } from '../context/fold-reads.ts';
 import { breakdownRows } from './breakdown.ts';
@@ -80,7 +81,8 @@ export class LaneCache {
 }
 
 export interface TimePackDeps {
-  readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance' | 'cost' | 'fileState'>;
+  readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance' | 'cost' | 'fileState'> &
+    Partial<Pick<TimeAnalyzer, 'stamp'>>;
   /** Called with a listener that hears of a ferret whose Context fold was thrown away (its price may differ now). */
   readonly onInvalidated?: (listener: (ferret: string) => void) => void;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
@@ -190,6 +192,47 @@ export class TimePackAnalyzer {
     options: { readonly breakdown?: boolean } = {},
   ): Promise<TimePack> {
     return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead, options.breakdown === true));
+  }
+
+  /**
+   * The tag of the answer `analyze` would give this caller (see {@link tagOf}), from a look at the files: `undefined` unless every
+   * lane's timeline and cost are at rest. Each lane's ferret, name, state and times are in it, and so are the ferrets the caller may
+   * read; the clock is not (the page draws the growing end of a live lane itself).
+   */
+  async tag(
+    rootId: FerretId,
+    mayRead: (ferret: string) => boolean,
+    options: { readonly breakdown?: boolean } = {},
+  ): Promise<string | undefined> {
+    const { deps } = this;
+    const summary = await deps.get(rootId);
+    if (summary === undefined || deps.analyzer.stamp === undefined) return undefined;
+    const readable = packOf(summary, await deps.list()).filter(member => mayRead(member.id));
+    const { order, depth } = treeOrder(summary, readable);
+    const shown = chooseLanes(order, deps.nowMs(), TIME_PACK_LIMITS.lanes);
+    const members = order.filter(member => shown.has(member.id));
+    const stamps = await Promise.all(members.map(async member => await deps.analyzer.stamp?.(member.id as FerretId)));
+    if (stamps.some(stamp => stamp === undefined)) return undefined;
+    return tagOf([
+      'pack',
+      rootId,
+      options.breakdown === true,
+      order.length,
+      members.map((member, at) => [
+        member.id,
+        member.parent,
+        member.name,
+        member.title,
+        member.state,
+        member.createdAt,
+        member.stateAt,
+        member.finishedAt,
+        depth.get(member.id),
+        stamps[at],
+      ]),
+      ratesStamp(await deps.rates()),
+      TIME_PACK_LIMITS,
+    ]);
   }
 
   async #analyze(rootId: FerretId, mayRead: (ferret: string) => boolean, breakdown: boolean): Promise<TimePack> {

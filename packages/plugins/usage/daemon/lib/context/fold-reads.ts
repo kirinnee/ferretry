@@ -143,6 +143,43 @@ export class FoldReads {
     return made;
   }
 
+  /**
+   * WHAT THE ANSWER BUILT FROM THIS FERRET'S FOLD STANDS ON, from a look at the file and nothing else: the fold's place and the
+   * file's, the history the fold was booked under. `undefined` unless the ferret is AT REST: a fold held, no read or pause in
+   * force, and the file ends exactly where the fold does and is the file the fold read. Nothing is folded, written or cloned.
+   */
+  async stamp(ferret: FerretId): Promise<string | undefined> {
+    const fold = await this.deps.store.read(ferret);
+    if (fold === undefined || fold.accountingOverflow || this.#inflight.has(ferret) || this.#stalled.has(ferret))
+      return undefined;
+    const page = await this.deps.events(ferret, {
+      from: fold.offset,
+      maxBytes: 1,
+      validateOnly: true,
+      ...(fold.file === '' ? {} : { file: fold.file }),
+      ...(fold.checkpoint === undefined ? {} : { checkpoint: fold.checkpoint }),
+    });
+    if (!page.ok) return undefined;
+    const now = page.value;
+    const rest =
+      fold.offset === fold.size &&
+      now.size === fold.size &&
+      now.file === fold.file &&
+      now.checkpoint === fold.checkpoint &&
+      now.spendFromOffset === fold.spendFromOffset &&
+      now.ownerCreatedAt === fold.ownerCreatedAt;
+    if (!rest) return undefined;
+    const timeline = await this.deps.logins?.(ferret).catch(() => undefined);
+    return JSON.stringify([
+      fold.file,
+      fold.offset,
+      fold.checkpoint,
+      fold.attributedWith,
+      this.#folded.get(fold) ?? 0,
+      generationKey(timeline),
+    ]);
+  }
+
   forget(ferret: string): void {
     this.#stalled.delete(ferret);
     this.deps.store.remove?.(ferret);
