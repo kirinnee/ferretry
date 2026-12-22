@@ -180,10 +180,11 @@ function endedGroup(state: CommandState, handle: string): number | undefined {
 }
 
 /** The group a tool call belongs to: its command word, `other-command`, `mcp`, `read` for a built-in file read, else `tool`. */
-function groupOf(tool: string, command: ContextCommandKind | undefined): CommandGroup {
+function groupOf(tool: string, command: ContextCommandKind | undefined, noCommand: boolean): CommandGroup {
   if (serverOf(tool) !== null) return 'mcp';
   if (isFileRead(tool)) return 'read';
-  return isShellTool(tool) ? (command ?? 'other-command') : 'tool';
+  // A script that runs no command (a patch, another tool called from code) is an other tool, not an other command.
+  return isShellTool(tool) && !noCommand ? (command ?? 'other-command') : 'tool';
 }
 
 /** Tokens added to the context by anything (a message, a call's input, a result): the `N` of the next request. */
@@ -234,7 +235,7 @@ export function callStarted(
       : { polls: event.polls, ...(event.alsoPolls === undefined ? {} : { alsoPolls: event.alsoPolls }) };
   if (event.polls !== undefined && event.starts !== true) return polled;
   const state = fold.commands;
-  const g = indexOf(groupOf(event.tool, event.command));
+  const g = indexOf(groupOf(event.tool, event.command, event.noCommand === true));
   statsOf(state, g).runs += 1;
   if (stored) state.awaiting[g] = (state.awaiting[g] as number) + 1;
   else statsOf(state, g).endUnknown += 1;

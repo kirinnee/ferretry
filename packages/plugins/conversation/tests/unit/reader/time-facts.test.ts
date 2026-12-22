@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
-import { messageFrom, polledHandles, scriptOutcome } from '../../../daemon/reader/lib/time-facts.ts';
+import { messageFrom, polledHandles, scriptOutcome, startsNoCommand } from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -396,6 +396,39 @@ describe('what a Codex script’s result says about its commands', () => {
         Array.from({ length: 40 }, (_, at) => `tools.write_stdin({session_id: ${String(at)}});`).join('\n'),
       ),
     ).toHaveLength(16);
+  });
+
+  test('a script that starts no command and polls none is said to run no command', () => {
+    expect(startsNoCommand('exec', 'await tools.apply_patch({ patch: "…" });')).toBe(true);
+    expect(startsNoCommand('exec', 'tools.exec_command({"cmd":"ls"});')).toBe(false);
+    expect(startsNoCommand('exec', 'tools.write_stdin({session_id: 4});')).toBe(false);
+    // an object input is no script, and a tool that is not a shell tool is never one
+    expect(startsNoCommand('exec_command', { cmd: 'ls' })).toBe(false);
+    expect(startsNoCommand('apply_patch', 'x')).toBe(false);
+  });
+
+  test('the reader says it on the call event', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const line = JSON.stringify({
+      timestamp: stamp(310),
+      ordinal: 310,
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'n1',
+        name: 'exec',
+        input: 'await tools.apply_patch({ patch: "…" });',
+      },
+    });
+    const page = await readerOver('codex', [...fixture, line]).page('lead', {});
+    expect(page.events.filter(event => event.kind === 'tool-call').at(-1)).toMatchObject({ noCommand: true });
   });
 
   test('the reader says every polled session of a call: polls is the first, alsoPolls the rest', async () => {
