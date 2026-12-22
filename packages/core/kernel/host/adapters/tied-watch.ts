@@ -31,8 +31,8 @@ export interface ProcessReads {
   readonly proc: boolean;
   /** `/proc/<pid>/stat`, whole; throws with a `code` when it cannot be read. */
   readonly stat: (pid: number) => string;
-  /** `ps -o ppid= -o stat= -o lstart= -p <pid>` with the watcher's environment. */
-  readonly ps: (pid: number) => { readonly out: string; readonly code: number };
+  /** `ps -o ppid= -o stat= -o lstart= -p <pid>` with the watcher's environment; absent, the real `/bin/ps`. */
+  readonly ps?: (pid: number) => { readonly out: string; readonly code: number };
   /** Starts the watcher: a shell of its own, in a session of its own, that outlives nothing it should not. */
   readonly start: (command: readonly string[]) => void;
 }
@@ -40,12 +40,6 @@ export interface ProcessReads {
 const REAL_READS: ProcessReads = {
   proc: process.platform === 'linux',
   stat: pid => readFileSync(`/proc/${pid}/stat`, 'latin1'),
-  ps: pid => {
-    const listed = Bun.spawnSync(['/bin/ps', '-o', 'ppid=', '-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
-      env: { ...WATCHER_ENVIRONMENT },
-    });
-    return { out: listed.stdout.toString(), code: listed.exitCode ?? 1 };
-  },
   start: command => {
     // A session of its own, so a signal to the daemon's process group does not take the watcher with it.
     Bun.spawn([...command], {
@@ -57,6 +51,14 @@ const REAL_READS: ProcessReads = {
       detached: true,
     }).unref();
   },
+};
+
+/** What `/bin/ps` says of one process. */
+const psOf = (pid: number): { readonly out: string; readonly code: number } => {
+  const listed = Bun.spawnSync(['/bin/ps', '-o', 'ppid=', '-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
+    env: { ...WATCHER_ENVIRONMENT },
+  });
+  return { out: listed.stdout.toString(), code: listed.exitCode ?? 1 };
 };
 
 /** Read at once after the start, in the same turn, so the daemon has not yet reaped the child. Throws when unreadable. */
@@ -75,7 +77,7 @@ function childIdentity(pid: number, reads: ProcessReads): ChildRead {
     if (start === undefined || start === '') throw new Error(`the start time of process ${pid} cannot be read`);
     return { parent: Number(fields[1]), start };
   }
-  const listed = reads.ps(pid);
+  const listed = (reads.ps ?? psOf)(pid);
   const words = listed.out.trim().split(/\s+/u).filter(Boolean);
   if ((words.length === 0 && listed.code === 1) || (words[1] ?? '').startsWith('Z')) return 'ended';
   if (listed.code !== 0 || words.length < 3) throw new Error(`the start time of process ${pid} cannot be read`);

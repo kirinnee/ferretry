@@ -243,6 +243,19 @@ describe('a child started tied to the process that started it', () => {
     should(await until(() => !watched(child.pid), 6_000)).be.true();
   }, 30_000);
 
+  it('should watch a real live child by what /bin/ps says where there is no /proc', async () => {
+    const child = Bun.spawn(['sleep', '300'], { stdout: 'ignore', stderr: 'ignore' });
+    pids.push(child.pid);
+    const commands: (readonly string[])[] = [];
+    watchTiedChild(child.pid, tieHelper(), { proc: false, stat: () => '', start: command => commands.push(command) });
+    should(commands).have.length(1);
+    should(commands[0]?.[commands[0].length - 3]).equal(String(process.pid));
+    process.kill(child.pid, 'SIGKILL');
+    await child.exited;
+    watchTiedChild(child.pid, tieHelper(), { proc: false, stat: () => '', start: command => commands.push(command) });
+    should(commands).have.length(1);
+  }, 20_000);
+
   it('should be killed outright when it ignores SIGTERM', async () => {
     const started = await owner("trap '' TERM; while :; do sleep 1; done");
     process.kill(started.owner, 'SIGKILL');
