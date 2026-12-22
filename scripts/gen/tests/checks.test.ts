@@ -17,8 +17,7 @@ import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
-import { parity } from '../../../packages/core/kernel/testing/parity.ts';
-import { readChanges } from '../../validate/descriptor-parity.ts';
+import { routeSecurityFindings } from '../../validate/route-security.ts';
 import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
 import {
   check as guarantees,
@@ -1187,48 +1186,52 @@ describe('pins', () => {
   });
 });
 
-// ─── descriptor parity, guarantees ────────────────────────────────────────────────────────────────────────────────
+// ─── route security, guarantees ───────────────────────────────────────────────────────────────────────────────────
 
-describe('descriptor-parity', () => {
-  const today = [
-    {
-      table: 'route' as const,
-      key: 'GET /v1/a',
-      minimum: 'authenticated',
-      caller: 'any',
-      capability: 'unresolved:CAP',
-    },
+describe('route-security', () => {
+  const snapshot = [
+    { table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', caller: 'person', noStore: true },
     { table: 'route' as const, key: 'GET /v1/gone', minimum: 'authenticated', caller: 'any' },
-    { table: 'tool' as const, key: 'x_read' },
+    { table: 'tool' as const, key: 'x_read', capability: { capability: 'terminal', axis: 'use' } },
   ];
-  test('planted: a changed field, a missing route, a new route, a stale recorded change', () => {
-    const next = [
-      { table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', caller: 'any' },
+  test('planted: a lowered minimum, a dropped capability, a dropped noStore, a new route and a gone one', () => {
+    const now = [
+      { table: 'route' as const, key: 'GET /v1/a', minimum: 'authenticated', caller: 'person' },
       { table: 'route' as const, key: 'GET /v1/new', minimum: 'authenticated', caller: 'any' },
-      {
-        table: 'tool' as const,
-        key: 'x_read',
-        minimum: 'authenticated',
-        caller: 'any',
-        capability: { capability: 'terminal', axis: 'use' },
-      },
+      { table: 'tool' as const, key: 'x_read' },
     ];
-    const changes = readChanges('route\tGET /v1/x\tremoved\tnever existed\n');
-    const result = parity(today, next, changes);
-    const found = messages(result.findings);
-    expect(found).toContain('route GET /v1/a: minimum authenticated → operator');
-    expect(found).toContain('route GET /v1/gone: today has it');
-    expect(found).toContain('route GET /v1/new: new in 5.0');
-    expect(found).toContain('recorded as removed but that no longer holds');
-    expect(result.unresolved).toBe(1);
+    const found = messages(routeSecurityFindings(snapshot, now, []));
+    expect(found).toContain('route GET /v1/a: loosened: minimum operator → authenticated; noStore true → ∅');
+    expect(found).toContain('tool x_read: loosened: capability');
+    expect(found).toContain('route GET /v1/new: not in scripts/validate/route-security.json');
+    expect(found).toContain('route GET /v1/gone: gone');
   });
-  test('recorded changes with reasons pass', () => {
-    const next = [
-      { table: 'route' as const, key: 'GET /v1/a', minimum: 'authenticated', caller: 'any' },
-      { table: 'tool' as const, key: 'x_read', minimum: 'authenticated', caller: 'any' },
+  test('a tightening passes, consultsGrants added does not, and a LOOSENINGS line excuses exactly its field', () => {
+    const tighter = [
+      {
+        table: 'route' as const,
+        key: 'GET /v1/a',
+        minimum: 'admin-token',
+        caller: 'person',
+        noStore: true,
+        privilegedOnly: true,
+      },
+      {
+        table: 'route' as const,
+        key: 'GET /v1/gone',
+        minimum: 'authenticated',
+        caller: 'person',
+        capability: { capability: 'fleet', axis: 'use' },
+      },
+      { table: 'tool' as const, key: 'x_read', capability: { capability: 'terminal', axis: 'use' } },
     ];
-    const changes = readChanges('# reasons\nroute\tGET /v1/gone\tremoved\tthe older peer is gone (A452)\n');
-    expect(parity(today, next, changes).findings).toEqual([]);
+    expect(routeSecurityFindings(snapshot, tighter, [])).toEqual([]);
+    const granted = [...tighter.slice(0, 2), { ...tighter[2]!, consultsGrants: true }];
+    expect(messages(routeSecurityFindings(snapshot, granted, []))).toContain('tool x_read: loosened: consultsGrants');
+    const accepted = [{ table: 'tool', key: 'x_read', field: 'consultsGrants', reason: 'owner ok' }];
+    expect(routeSecurityFindings(snapshot, granted, accepted)).toEqual([]);
+    const other = [{ table: 'tool', key: 'x_read', field: 'noStore', reason: 'a different field' }];
+    expect(routeSecurityFindings(snapshot, granted, other)).not.toEqual([]);
   });
 });
 

@@ -69,10 +69,8 @@ export {
   COMPARED,
   type DescriptorRow,
   type FieldDiff,
-  type ParityResult,
   type Table,
   fieldDiffs,
-  parity,
   rowsOf,
 } from './parity.ts';
 export { RouteTable, compareRouteSpecificity, orderRoutesBySpecificity } from './router.ts';

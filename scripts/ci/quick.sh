@@ -98,12 +98,10 @@ status=0
 # rows needs every unit test's report, so a scoped run proves those rows by EXISTENCE and says so.
 if [[ ${scope_mode} == scoped ]]; then
   guarantee_args=(--strict --tier unit --existence-only)
-  parity_args=(--tier unit)
   guarantee_note="guarantees: SCOPED run - rows are proved by test EXISTENCE only (--existence-only); the unit tests of skipped plugins did not run, so their PASS is not proved here"
   ledger_note="coverage ledger: SCOPED - judges the platform packages and the selected plugins only, NOT the complete unit production ledger"
 else
   guarantee_args=(--strict --tier unit --results coverage/unit --results coverage/scripts)
-  parity_args=(--tier unit --results coverage/unit --results coverage/scripts)
   guarantee_note="guarantees: FULL run - every kept row's test must exist and have PASSED"
   ledger_note="coverage ledger: complete unit production ledger"
 fi
@@ -123,7 +121,6 @@ if [[ ${dry_run} == 1 ]]; then
   echo "DRY RUN ${guarantee_note}"
   echo "DRY RUN ${ledger_note}"
   echo "DRY RUN check.ts guarantees ${guarantee_args[*]}"
-  echo "DRY RUN check.ts parity-ticks ${parity_args[*]}"
   exit 0
 fi
 # The static parts are NOT in this pool: in CI they are their own job (above), and a test's timing budget is never raised
@@ -144,9 +141,4 @@ fi
 # and the owner's own suite). integration.sh judges its own tier the same way.
 echo "📝 ${guarantee_note}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 bun scripts/gen/check.ts guarantees "${guarantee_args[@]}" || status=1
-# THE TICK PROOF: every `[x]` parity row names a test that exists AND passed in these same reports (integration.sh judges its own tier).
-# LOAD-BEARING: a row whose test is under tests/integration/ is skipped here by design and judged only by the integration job, which
-# a pull request runs only with the `full-ci` label. Without that label such a tick is not proven by any run; keep the label on
-# the rebuild PR (or run integration.sh) before trusting an integration-tier tick.
-bun scripts/gen/check.ts parity-ticks "${parity_args[@]}" || status=1
 exit "${status}"

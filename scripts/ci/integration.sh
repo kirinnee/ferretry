@@ -6,7 +6,7 @@ cd "${root_dir}"
 # THE INTEGRATION SET IS A MATRIX OF JOBS (config/test-groups.json: every int group names its `job`). Each job runs
 #   integration.sh shards <job>    its groups, at once, on its own 8x16 runner (uploads coverage/int and coverage/ci/int)
 # and one last job, "Integration Tests", merges what they uploaded and judges the whole set:
-#   integration.sh ledger          the 100% ledger, the guarantee proof and the parity ticks over EVERY group
+#   integration.sh ledger          the 100% ledger and the guarantee proof over EVERY group
 # With no argument it does both over every group, as one local run (FY_INT_MAX_STREAMS then bounds the pool).
 mode="${1:-all}"
 job="${2:-}"
@@ -25,7 +25,6 @@ status=0
 judge() {
   ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
   bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
-  bun scripts/validate/parity-ticks.ts --tier int --results coverage/int || status=1
 }
 if [[ ${mode} == "ledger" ]]; then
   judge
