@@ -56,7 +56,7 @@ export const Note = ({ tone = 'plain', role, children }: NoteProps) => (
 );
 
 /** One loader for a files surface: `page` when it is the whole surface, `bar` when it is one part of it. */
-export const Loading = ({ what, kind }: { what: string; kind: 'page' | 'bar' }) => (
+export const Loading = ({ what, kind }: { what: string; kind: 'page' | 'panel' | 'bar' }) => (
   <LoadingMark kind={kind} label={`Loading ${what}…`} />
 );
 

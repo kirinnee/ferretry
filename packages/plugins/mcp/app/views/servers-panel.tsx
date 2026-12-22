@@ -122,7 +122,7 @@ export function McpServersPanel({
     return (
       <div className="flex min-w-0 flex-col gap-sm" data-mcp-panel="">
         {repoFilesBanner}
-        <Loading kind="page" label="Reading MCP servers…" />
+        <Loading kind="panel" label="Reading MCP servers…" />
       </div>
     );
 

@@ -396,7 +396,7 @@ export const useFileInstanceSurface = ({
         // so there is no fourth state to describe.
         parsedDiff === null ? (
           diff.error === null ? (
-            <Loading what="the diff" kind="page" />
+            <Loading what="the diff" kind="panel" />
           ) : (
             <Failed what="the diff" error={diff.error} onRetry={diff.reload} />
           )
@@ -429,7 +429,7 @@ export const useFileInstanceSurface = ({
       ) : file.error ? (
         <Failed what={baseName(tab.path)} error={file.error} onRetry={file.reload} />
       ) : (
-        <Loading what={baseName(tab.path)} kind="page" />
+        <Loading what={baseName(tab.path)} kind="panel" />
       )}
     </>
   );
