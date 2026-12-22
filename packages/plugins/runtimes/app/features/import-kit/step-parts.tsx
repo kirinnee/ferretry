@@ -94,28 +94,3 @@ export function InstalledDemo({
     </div>
   );
 }
-
-/** An agent that asks before running a command, against one that runs it straight through. */
-export function PermissionDemo({ tool, mode }: { readonly tool: string; readonly mode: 'auto' | 'skip' }) {
-  return (
-    <div
-      className="ob-demo"
-      role="img"
-      aria-label={
-        mode === 'auto'
-          ? `${tool} asks before it runs a command`
-          : `${tool} runs the command straight through, without asking`
-      }
-      data-demo={`permission-${mode}`}
-      data-demo-tool={tool}
-      key={mode}
-    >
-      <p className="ob-demo__line">› rm -rf build/</p>
-      {mode === 'auto' ? (
-        <p className="ob-demo__line ob-ask">Run this command? [y/N]</p>
-      ) : (
-        <p className="ob-demo__line ob-run">✓ ran, without asking</p>
-      )}
-    </div>
-  );
-}

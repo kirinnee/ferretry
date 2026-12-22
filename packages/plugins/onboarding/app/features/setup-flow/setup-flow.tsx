@@ -9,7 +9,9 @@ import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
+import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
 import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
@@ -30,6 +32,8 @@ function resetScroll(from: HTMLElement | null): void {
 
 /** The plugin whose last page is project setup: its step memory says where the end page goes on. */
 const PROJECTS_PLUGIN = 'projects';
+/** How long the closing page waits for the permission files to be read before it says it could not. */
+const STANDING_WAIT_MS = 10_000;
 
 export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
   return function SetupFlow(_props: ScreenProps): ReactNode {
@@ -46,6 +50,26 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     // The first ferret (projects' last step) said where its conversation is: once the closing steps have settled their
     // defaults, the flow goes there instead of drawing the end page. A settle that failed keeps the end page, with its retry.
     const router = useOptionalRouter();
+    // The Permissions question left unanswered: the closing page says what the files say now (read once, only then).
+    const left = flow.summary.some(
+      step =>
+        step.plugin === 'onboarding' &&
+        step.id === 'permissions' &&
+        (step.state === 'later' || step.state === 'pending'),
+    );
+    const [standing, setStanding] = useState<StandingRow | undefined>(undefined);
+    // A layout effect: the old row is cleared before the first paint of the closing page, never shown for a frame.
+    useLayoutEffect(() => {
+      if (flow.at !== END || !left) return;
+      let current = true;
+      // An earlier reading is never left standing while a new one is taken; a daemon that does not answer is said after 10 s.
+      setStanding(CHECKING);
+      // A write the page left out is waited for (the row says "Checking" until it has ended, landed or failed), then the files are read.
+      void readStandingAfterWrites(client, STANDING_WAIT_MS).then(row => current && setStanding(row));
+      return () => {
+        current = false;
+      };
+    }, [flow.at, left]);
     const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
     const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
@@ -95,6 +119,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             unsaved={flow.unsaved}
             onRetry={flow.retryStep}
             offers={flow.offers.map(step => step.key)}
+            permissionsStanding={standing}
           />
         );
       }
