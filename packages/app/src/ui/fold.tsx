@@ -18,6 +18,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -41,11 +42,22 @@ import { cn } from './lib/class-names.ts';
 interface Registered {
   readonly id: string;
   readonly title: string;
+  /** Where the section is in the document (its own box, or the marker a hidden one leaves), so the menu keeps the page's order. */
+  readonly where?: () => Element | null;
+}
+
+/** Sections in the order they stand in the document; one that cannot say where it is keeps its place. */
+function inPageOrder(sections: readonly Registered[]): readonly Registered[] {
+  return [...sections].sort((a, b) => {
+    const [first, second] = [a.where?.(), b.where?.()];
+    if (first == null || second == null || first === second) return 0;
+    return first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  });
 }
 
 export interface FoldPageApi {
   readonly memory: FoldMemory;
-  /** The sections this page has now, in the order they appeared. */
+  /** The sections this page has now, in the order they stand on the page. */
   readonly sections: readonly Registered[];
   readonly setOpen: (id: string, open: boolean) => void;
   readonly setHidden: (id: string, hidden: boolean) => void;
@@ -67,7 +79,14 @@ export function FoldPage({ page, children }: { readonly page: string; readonly c
   const memory = useSyncExternalStore(store.subscribe, store.read, store.read);
   const [sections, setSections] = useState<readonly Registered[]>([]);
   const register = useCallback((section: Registered): (() => void) => {
-    setSections(previous => [...previous.filter(each => each.id !== section.id), section]);
+    // A section that is already known (its title changed) is replaced where it stands; a new one is placed by its place on the page.
+    setSections(previous =>
+      inPageOrder(
+        previous.some(each => each.id === section.id)
+          ? previous.map(each => (each.id === section.id ? section : each))
+          : [...previous, section],
+      ),
+    );
     return () => setSections(previous => previous.filter(each => each.id !== section.id));
   }, []);
   const api = useMemo<FoldPageApi>(() => {
@@ -84,6 +103,23 @@ export function FoldPage({ page, children }: { readonly page: string; readonly c
     };
   }, [memory, sections, store, register]);
   return <FoldPageContext.Provider value={api}>{children}</FoldPageContext.Provider>;
+}
+
+/**
+ * Shows a section of `page` and opens it, from anywhere (a handler outside the page's own tree, a tap in another view). The memory
+ * is the device's, so it works whether or not that page is on screen now.
+ */
+export const revealFold = (page: string, id: string): void =>
+  foldStore(page).update(current => withFoldRevealed(current, id));
+
+/** Is the body of this section drawn now (open and not hidden)? What a section's data is read for: a closed one reads nothing. */
+export function useFoldDrawn(page: string, id: string): boolean {
+  const store = foldStore(page);
+  return useSyncExternalStore(
+    store.subscribe,
+    () => isFoldOpen(store.read(), id) && !isFoldHidden(store.read(), id),
+    () => false,
+  );
 }
 
 function Chevron({ open }: { readonly open: boolean }) {
@@ -109,6 +145,8 @@ export interface FoldProps {
   readonly title: string;
   /** The ONE short line a closed section shows: its answer ("Idle 93%, model 1%"). */
   readonly summary?: string | undefined;
+  /** `problem`: the closed line is drawn in the problem colour AND carries a mark and the word "Problem", never colour alone. */
+  readonly summaryTone?: 'problem' | undefined;
   readonly className?: string;
   readonly children: ReactNode;
 }
@@ -117,17 +155,19 @@ export interface FoldProps {
  * One section. The whole heading is the button (an arrow, `aria-expanded`, at least 44 px high); closed it shows the title and
  * the summary, and its children are NOT mounted. Outside a `FoldPage` it still folds, but remembers nothing.
  */
-export function Fold({ id, title, summary, className, children }: FoldProps) {
+export function Fold({ id, title, summary, summaryTone, className, children }: FoldProps) {
   const page = useFoldPage();
   const [alone, setAlone] = useState(false);
   const register = page?.register;
-  useEffect(() => register?.({ id, title }), [register, id, title]);
+  const anchor = useRef<HTMLElement | null>(null);
+  useEffect(() => register?.({ id, title, where: () => anchor.current }), [register, id, title]);
   const panel = useId();
   const open = page === undefined ? alone : isFoldOpen(page.memory, id);
-  if (page !== undefined && isFoldHidden(page.memory, id)) return null;
+  // A hidden section leaves an empty marker where it stood, so the menu still knows its place.
+  if (page !== undefined && isFoldHidden(page.memory, id)) return <span data-fold-hidden={id} hidden ref={anchor} />;
   const toggle = (): void => (page === undefined ? setAlone(!alone) : page.setOpen(id, !open));
   return (
-    <section className={cn('min-w-0', className)} data-fold={id} data-open={open ? '' : undefined}>
+    <section className={cn('min-w-0', className)} data-fold={id} data-open={open ? '' : undefined} ref={anchor}>
       <h2 className="m-0 text-base font-semibold">
         <button
           aria-controls={open ? panel : undefined}
@@ -141,7 +181,17 @@ export function Fold({ id, title, summary, className, children }: FoldProps) {
           <span className="grid min-w-0 gap-0.5">
             <span>{title}</span>
             {open || summary === undefined || summary === '' ? null : (
-              <span className="text-meta font-normal text-muted" data-fold-summary="">
+              <span
+                className={cn('text-meta font-normal', summaryTone === 'problem' ? 'text-err' : 'text-muted')}
+                data-fold-summary=""
+                data-tone={summaryTone}
+              >
+                {summaryTone === 'problem' ? (
+                  <>
+                    <span aria-hidden="true">⚠ </span>
+                    <span className="sr-only">Problem: </span>
+                  </>
+                ) : null}
                 {summary}
               </span>
             )}
