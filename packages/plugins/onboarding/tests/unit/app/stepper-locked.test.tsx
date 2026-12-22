@@ -4,7 +4,7 @@
  * `401 unlock_required` EXCEPT the passkey list, and the client PARKS a background read behind that unlock (waiting
  * quietly, never raising the prompt), so such a read never settles at all while the machine stays locked.
  */
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { DaemonClient } from '@ferretry/app/testing';
 import { useStepper } from '../../../app/features/stepper/use-stepper.ts';
 import { readStepperFacts, type FactKey } from '../../../app/features/stepper/stepper-facts.ts';
@@ -51,6 +51,12 @@ const SET_UP: Record<string, unknown> = {
     ],
   },
 };
+
+/** Every client a test made: one that is never stopped dials its event feed again and again, into the tests of later files. */
+const made: DaemonClient[] = [];
+afterEach(() => {
+  for (const client of made.splice(0)) client.stop();
+});
 
 /** A machine that answers the passkey list whatever its lock, and every other read only once `state.locked` is false. */
 function machine(options: { passkeys: number }) {
@@ -102,6 +108,7 @@ function machine(options: { passkeys: number }) {
       } as never,
     },
   });
+  made.push(client);
   const plugin = client.forPackage('onboarding');
   return {
     state,

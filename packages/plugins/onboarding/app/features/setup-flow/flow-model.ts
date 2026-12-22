@@ -400,6 +400,7 @@ export function summaryOf(
         group: segment.group,
         phase: 'daemon' as const,
         ...(step.asked === false ? { asked: false as const } : {}),
+        ...(step.key in outcomes ? { ranHere: true as const } : {}),
         state: outcomes[step.key] ?? step.state ?? 'pending',
       })),
   );

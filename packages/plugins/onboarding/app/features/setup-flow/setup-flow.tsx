@@ -7,8 +7,11 @@
  */
 import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
-import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
-import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
+import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
+import { ONBOARDING_STEP_SLOT, OnboardingEndpoints } from '../../../contract/index.ts';
+import { ToolInstallProgressSchema, type ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
+import { optionalGapsLine } from '../host-tools/host-tools-model.ts';
+import { closingInstallWords, notInstalledKeys, stillInstallingKeys } from './late-install.ts';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
@@ -70,6 +73,70 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         current = false;
       };
     }, [flow.at, left]);
+    // The optional tools this machine lacks are one line here, not a page: read once on arrival, and silent when it cannot be read.
+    const [optionalTools, setOptionalTools] = useState<string | undefined>(undefined);
+    useEffect(() => {
+      if (flow.at !== END) return;
+      let current = true;
+      endpointsClient(OnboardingEndpoints, client)
+        .hostTools({ quiet: true })
+        .then(
+          view => current && setOptionalTools(optionalGapsLine(view)),
+          () => current && setOptionalTools(undefined),
+        );
+      return () => {
+        current = false;
+      };
+    }, [flow.at]);
+    // A tool still installing when the person went on: the closing page says where to sign in (read once, from what the daemon still knows).
+    // Said only for a tool whose sign-in was NOT answered in this run, and gone again when nothing is remembered (going back clears it).
+    const stillKeys = stillInstallingKeys(flow.memoryOf('onboarding')).join(',');
+    const notKeys = notInstalledKeys(flow.memoryOf('onboarding')).join(',');
+    const signedInHere = flow.summary.some(
+      step =>
+        step.plugin === 'onboarding' &&
+        step.id === 'sign-in' &&
+        step.ranHere === true &&
+        (step.state === 'done' || step.state === 'found'),
+    );
+    const [lateInstalls, setLateInstalls] = useState<string | undefined>(undefined);
+    useEffect(() => {
+      if (flow.at !== END) return;
+      let current = true;
+      const say = (progress: ToolInstallProgress | null): void => {
+        if (!current) return;
+        const labels = new Map((flow.flow?.harnesses ?? []).map(harness => [harness.key, harness.label]));
+        const labelOf = (key: string): string => labels.get(key) ?? key;
+        const hereKeys = new Set(
+          (flow.flow?.harnesses ?? []).filter(harness => harness.install?.found === true).map(harness => harness.key),
+        );
+        setLateInstalls(
+          closingInstallWords({
+            // A tool that has landed since still needs its sign-in said, so `still` is kept; one ticked and left out is not said once it is here
+            // (that list is read when the setup opens).
+            still: stillKeys === '' ? [] : stillKeys.split(','),
+            here: hereKeys,
+            notInstalled: notKeys === '' ? [] : notKeys.split(','),
+            signedInHere,
+            progress,
+            labelOf,
+          }),
+        );
+      };
+      if (stillKeys === '' || signedInHere) {
+        say(null);
+        return () => {
+          current = false;
+        };
+      }
+      client.call('GET /v1/runtimes/machine/tools/install/progress', { quiet: true }).then(
+        answer => say(ToolInstallProgressSchema.parse(answer)),
+        () => say(null),
+      );
+      return () => {
+        current = false;
+      };
+    }, [flow.at, stillKeys, notKeys, signedInHere, flow.flow]);
     const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
     const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
@@ -120,6 +187,8 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             onRetry={flow.retryStep}
             offers={flow.offers.map(step => step.key)}
             permissionsStanding={standing}
+            optionalTools={optionalTools}
+            lateInstalls={lateInstalls}
           />
         );
       }

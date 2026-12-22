@@ -193,7 +193,7 @@ export function BoardSideTab({
               : `No tasks of your own yet. ${tasks.hiddenAgents} agent ${tasks.hiddenAgents === 1 ? 'task is' : 'tasks are'} hidden.`}
           </p>
         ) : (
-          <Loading kind="bar" label="Reading the board…" />
+          <Loading kind="panel" label="Reading the board…" />
         )
       ) : view === 'kanban' ? (
         <div className={density === 'page' ? 'fy-board-kanban' : 'fy-board-side__kanban'} data-board-side-kanban="">

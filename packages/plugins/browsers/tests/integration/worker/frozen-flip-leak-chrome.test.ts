@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright-core';
+import { settled } from '@ferretry/kernel/testing';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
@@ -170,7 +171,9 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
     const watching = await own.newCDPSession(plain);
     await watching.send('Page.startScreencast', { format: 'jpeg', quality: 50 });
     flipAt = 'screenshot';
-    await expect(capture.frame(plain, 'native-frame')).rejects.toThrow(/changed during capture/u);
+    await expect((await settled(capture.frame(plain, 'native-frame'))).promise).rejects.toThrow(
+      /changed during capture/u,
+    );
     expect(flipAt).toBeUndefined(); // the flip really ran between the scan and the picture
   } finally {
     await own.close();

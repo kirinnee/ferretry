@@ -45,6 +45,7 @@ import {
   ThemePreferenceStore,
 } from '../../../src/theme/preferences.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
+import { startOnStudio } from './studio-start.ts';
 
 /** The core surfaces every fake machine has, for a scene that builds its own list for {@link renderSettingsShellOf}. */
 export { CORE };
@@ -210,6 +211,7 @@ export function renderSettingsShellOf(
     },
   });
   const storage = memoryStore();
+  startOnStudio(storage);
   if (options.deviceLayout !== undefined)
     writeRecord(storage, APP_STORAGE.layout, storedOverrides(options.deviceLayout));
   const themes = new ThemePreferenceStore(storage);
