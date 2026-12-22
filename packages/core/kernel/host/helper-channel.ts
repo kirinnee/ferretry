@@ -211,7 +211,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const readLine = async (connection: Connection): Promise<string | undefined> => {
         const buffer = Buffer.alloc(MAX_REQUEST_BYTES);
         let length = 0;
-        while (!connection.ended) {
+        for (;;) {
           const count = readNow(connection.peer.fd, buffer, length);
           if (count === 'again') {
             await sleep(5);
@@ -231,7 +231,6 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const writeAll = async (connection: Connection, bytes: Uint8Array): Promise<boolean> => {
         let sent = 0;
         while (sent < bytes.length) {
-          if (connection.ended) return false;
           const count = writeNow(connection.peer.fd, bytes, sent);
           if (count === 'again') await sleep(5);
           else sent += count;
@@ -316,7 +315,6 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         // The limit ENDS the connection: its descriptor closes and its slot is free whatever a read or the caller is waiting on.
         connection.timer = setTimeout(() => {
           connection.stop('expired');
-          end(connection);
         }, host.connectionMs ?? CONNECTION_MS);
         connections.add(connection);
         const work = run(connection).then(
@@ -327,7 +325,6 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         if (connection.why === 'expired') refuse('timeout');
         else if (connection.why === 'closed') refuse('closed');
         else if (typeof outcome === 'object' && outcome.refusal !== undefined) refuse(outcome.refusal);
-        end(connection);
       };
 
       const tryAccept = (): PeerConnection | undefined => {
