@@ -54,6 +54,15 @@
   --shadow-panel: var(--shadow-md);
   --shadow-popover: var(--shadow-lg);
   --shadow-active: none;
+  /* OUTER ROOM (styles/outer-room.css): how far this style paints beyond a box, per side. 0 until a style declares it; the test fails a style whose declaration is smaller than its shadows and focus ring draw. */
+  --room-control-top: 0px;
+  --room-control-right: 0px;
+  --room-control-bottom: 0px;
+  --room-control-left: 0px;
+  --room-panel-top: 0px;
+  --room-panel-right: 0px;
+  --room-panel-bottom: 0px;
+  --room-panel-left: 0px;
   --press-translate: 0px;
   --rail-active: none;
   /* ONE highlight cue per row, app-wide: a light NEUTRAL fill (ink-over-transparent, so it reads on any surface and in

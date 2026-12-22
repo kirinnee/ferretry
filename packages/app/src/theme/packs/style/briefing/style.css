@@ -15,6 +15,16 @@
    ============================================================================ */
 :root[data-style='briefing'],
 [data-swatch][data-style='briefing'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 3px;
+  --room-control-right: 9px;
+  --room-control-bottom: 15px;
+  --room-control-left: 9px;
+  --room-panel-top: 3px;
+  --room-panel-right: 9px;
+  --room-panel-bottom: 15px;
+  --room-panel-left: 9px;
   /* ═══ structural token layer ═══ */
   --font-display: 'Poppins', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --font-body: 'Poppins', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
