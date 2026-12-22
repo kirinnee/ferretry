@@ -12,6 +12,7 @@
  */
 import { harnessContext, type CodexHarness, type CodexHarnessOptions } from '../harness/parts/context.ts';
 import { CODEX_HARNESS_PARTS } from '../harness/parts/list.ts';
+import { bindLaunchSettings } from '../lib/settings.ts';
 
 export type { CodexHarness, CodexHarnessOptions };
 
@@ -25,5 +26,7 @@ const complete = (composed: Composed): CodexHarness => composed;
 
 export function codexHarness(options: CodexHarnessOptions): CodexHarness {
   const context = harnessContext(options);
-  return complete(Object.assign({}, ...CODEX_HARNESS_PARTS.map(part => part(context))) as Composed);
+  const harness = complete(Object.assign({}, ...CODEX_HARNESS_PARTS.map(part => part(context))) as Composed);
+  bindLaunchSettings(harness, context);
+  return harness;
 }

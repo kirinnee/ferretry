@@ -9,6 +9,20 @@ const problems = (value: unknown): string =>
     .join('; ') ?? '';
 
 describe('proxies.yaml schema', () => {
+  test('pool credentials cannot name the browser proxy namespace or another machine secret', () => {
+    for (const name of ['PROXY_USER', 'PROXY_PASSWORD', 'PROXY_US1_USER', 'GITHUB_TOKEN'])
+      expect(
+        parse({
+          pool: {
+            a: {
+              url: 'http://p.example:1',
+              username: `\u0024{secret:${name}}`,
+              password: '${secret:PROXY_POOL_A_PASS}',
+            },
+          },
+        }).success,
+      ).toBe(false);
+  });
   test('an absent file parses to an empty pool, off, stop, ferrets only', () => {
     expect(parse({}).data).toEqual({ pool: {}, machine: { via: 'off', onDown: 'stop', scope: ['ferrets'] } });
   });
@@ -31,12 +45,14 @@ describe('proxies.yaml schema', () => {
     );
   });
 
-  test('credentials are ${secret:PROXY_…} references, as a pair, never a value or another secret', () => {
+  test('credentials are ${secret:PROXY_POOL_…} references, as a pair, never a value or another secret', () => {
     const entry = (extra: object) => ({ pool: { a: { url: 'http://p.example:1', ...extra } } });
     expect(problems(entry({ username: 'bob', password: 'x' }))).toContain('reference');
-    expect(problems(entry({ username: '${secret:GITHUB_TOKEN}', password: '${secret:PROXY_X}' }))).toContain('PROXY_');
-    expect(problems(entry({ username: '${secret:PROXY_}', password: '${secret:PROXY_X}' }))).toContain('PROXY_');
-    expect(problems(entry({ password: '${secret:PROXY_X}' }))).toContain('both username and password');
+    expect(problems(entry({ username: '${secret:GITHUB_TOKEN}', password: '${secret:PROXY_POOL_X}' }))).toContain(
+      'PROXY_',
+    );
+    expect(problems(entry({ username: '${secret:PROXY_}', password: '${secret:PROXY_POOL_X}' }))).toContain('PROXY_');
+    expect(problems(entry({ password: '${secret:PROXY_POOL_X}' }))).toContain('both username and password');
   });
 
   test('the machine must go via a proxy of the pool, or off; onDown is stop or direct', () => {

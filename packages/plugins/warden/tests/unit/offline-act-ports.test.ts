@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'bun:test';
 import should from 'should';
@@ -137,24 +137,37 @@ describe('no outward call is made outside the gate', () => {
       }
     });
 
-  /** Every caller of a gated port must read a refusal as "nothing happened": it names OfflineRefusedError within the call's try. */
-  const callers: readonly [string, RegExp][] = [
-    ['lib/sweep.ts', /remedies\.(nudge|closeLeftoverBrowsers)\(/u],
-    ['lib/stuck-ladder-sweep.ts', /remedies\.nudge\(/u],
-    ['lib/lead-teller.ts', /ports\.nudge\(/u],
-  ];
-  for (const [file, pattern] of callers)
-    it(`should have every gated-port caller of ${file} treat OfflineRefusedError as nothing-happened`, () => {
-      const lines = readFileSync(join(root, file), 'utf8').split('\n');
-      const hits = lines.map((line, index) => [line, index] as const).filter(([line]) => pattern.test(line));
-      should(hits.length).be.greaterThan(0);
-      for (const [line, index] of hits) {
-        const window = lines.slice(index, index + (/closeLeftoverBrowsers/u.test(line) ? 60 : 14)).join('\n');
-        // The one send that the sweep's own act path (carryOut) handles in its outer catch is the verdict nudge.
-        if (/act\.action === 'nudge'/u.test(line)) continue;
-        should(/OfflineRefusedError/u.test(window)).be.true(`${file}:${index + 1} ${line.trim()}`);
-      }
-    });
+  /**
+   * Every caller of a gated port must read a refusal as "nothing happened". The callers are DISCOVERED here, not listed: every daemon
+   * source that calls a gated port by name must name OfflineRefusedError, or be declared below with the reason it does not need to.
+   */
+  const GATED_CALL =
+    /\b(?:remedies|ports)\.(?:nudge|nudgeReceipt|closeLeftoverBrowsers|stop|stopIf|start|resume|interrupt|ask|move|spawn)\(|\.stopIf\(|\bsend\.call\(/u;
+  const DECLARED_UNGATED: Readonly<Record<string, string>> = {
+    'lib/dialog-clear.ts':
+      'a dialog-clear nudge is a typed hint, not a gated act (declared gap: other Warden nudges are not gated)',
+    'lib/command-prompt.ts': 'a refusal hint to the owner command, not a gated act (declared gap)',
+    'lib/command-decide.ts': 'ports.ask is the decision API call, not an act on a ferret',
+    'lib/inbox-fix.ts': 'its move goes through the auto-move service, which reads the refusal',
+    'lib/revive-service.ts':
+      'the resume outcome carries offline:true, which the revive reads (no charge, no refusal, no telling)',
+  };
+  const sourcesOf = (dir: string): string[] =>
+    readdirSync(join(root, dir))
+      .filter(name => name.endsWith('.ts'))
+      .map(name => `${dir}/${name}`);
+  it('should have every daemon source that calls a gated port name OfflineRefusedError, or be declared', () => {
+    const calling = [...sourcesOf('lib'), ...sourcesOf('.').map(name => name.replace('./', ''))].filter(file =>
+      GATED_CALL.test(readFileSync(join(root, file), 'utf8')),
+    );
+    should(calling.length).be.greaterThan(8);
+    for (const file of calling)
+      if (DECLARED_UNGATED[file] === undefined)
+        should(/OfflineRefusedError/u.test(readFileSync(join(root, file), 'utf8'))).be.true(
+          `${file} calls a gated port and never names OfflineRefusedError: teach it the refusal, or declare why not`,
+        );
+    for (const file of Object.keys(DECLARED_UNGATED)) should(calling).containEql(file);
+  });
 
   it('should hold the revive start while the internet is known to be down (030 wires it into startsHeld)', () => {
     const source = readFileSync(join(root, 'features/030-revive.feature.ts'), 'utf8');

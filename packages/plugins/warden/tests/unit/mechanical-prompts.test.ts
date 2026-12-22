@@ -81,6 +81,7 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
   let lag = 0;
   let drawn: string | undefined;
   const slept: number[] = [];
+  const acts: string[] = [];
   let before: (() => void) | undefined;
   const ports: MechanicalPromptPorts = {
     memory: {
@@ -98,6 +99,9 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
     },
     sleep: async ms => {
       slept.push(ms);
+    },
+    acted: (sessionId, action, outcome, detail) => {
+      acts.push(`${sessionId} ${action} ${outcome} ${detail}`);
     },
     read: async () => current,
     folder: async () => own,
@@ -123,6 +127,7 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
     run: new MechanicalPrompts(ports),
     keys,
     slept,
+    acts,
     lag: (value: number) => {
       lag = value;
     },
@@ -152,9 +157,13 @@ test('durably burns one attempt before each key, rechecks inside keyOnly, and ne
   const f = rig();
   expect(await f.run.clear([watched()])).toEqual({ toTell: [], cleared: 1 });
   expect(f.keys).toEqual(['Down', 'Enter']);
+  expect(f.acts).toEqual([
+    'f1 dismiss_dialog done Trusted the project folder on a claude trust screen (a folder registered as a project).',
+  ]);
   await f.run.clear([watched()]);
   await new MechanicalPrompts(f.ports).clear([watched()]);
   expect(f.keys).toEqual(['Down', 'Enter']);
+  expect(f.acts).toHaveLength(1);
 });
 for (const state of ['held', 'typing', 'unknown'] as const)
   test('does nothing before taking permission while ' + state, async () => {
@@ -180,6 +189,7 @@ for (const reason of ['hold', 'typing', 'unknown', 'launch', 'folder', 'record',
     await f.run.clear([watched()]);
     expect(f.keys).toEqual([]);
     expect(f.memory().f1).toEqual(['%1', 'trust-1']);
+    expect(f.acts).toEqual([]);
   });
 
 test('a person taking the screen between Down and Enter receives no Enter', async () => {
@@ -189,6 +199,7 @@ test('a person taking the screen between Down and Enter receives no Enter', asyn
   });
   await f.run.clear([watched()]);
   expect(f.keys).toEqual(['Down']);
+  expect(f.acts).toEqual([]);
 });
 test('an unreadable frame and absent live launch receive no key', async () => {
   const f = rig({ frame: async () => undefined });
@@ -215,6 +226,7 @@ test('a failed durable write cannot press; a failed key never retries', async ()
   await g.run.clear([watched()]);
   expect(g.keys).toEqual([]);
   expect(g.memory().f1).toEqual(['%1', 'trust-1']);
+  expect(g.acts).toEqual([]);
 });
 test('unknown dialogs and unrecognized panes stay for the existing notice path', async () => {
   const f = rig();

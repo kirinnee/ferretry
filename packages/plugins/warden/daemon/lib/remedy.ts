@@ -104,7 +104,14 @@ export type WardenVerdictAct =
   | {
       readonly action: Exclude<
         WardenActionKind,
-        'bless' | 'failover' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
+        | 'bless'
+        | 'failover'
+        | 'close_leftover'
+        | 'revive'
+        | 'approve_command'
+        | 'refuse_command'
+        | 'interrupt'
+        | 'dismiss_dialog'
       >;
       readonly reason: string;
     }
@@ -114,7 +121,7 @@ const DEFAULT_REASONS: Readonly<
   Record<
     Exclude<
       WardenActionKind,
-      'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
+      'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt' | 'dismiss_dialog'
     >,
     string
   >

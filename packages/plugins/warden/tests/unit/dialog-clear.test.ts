@@ -250,6 +250,7 @@ function stand(
 ) {
   let memory: Record<string, readonly string[]> = {};
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
+  const acts: { sessionId: string; action: string; outcome: string; detail: string }[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
   const clear = new WardenDialogClear({
     rules: async () => rules,
@@ -259,6 +260,9 @@ function stand(
     ...pane,
     nudge: (sessionId, text) => {
       nudges.push({ sessionId, text });
+    },
+    acted: (sessionId, action, outcome, detail) => {
+      acts.push({ sessionId, action, outcome, detail });
     },
     sleep: async () => undefined,
     memory: {
@@ -272,7 +276,7 @@ function stand(
     },
     ...extra,
   });
-  return { clear, events, nudges, memory: () => memory };
+  return { clear, events, nudges, acts, memory: () => memory };
 }
 
 const watched = (
@@ -292,7 +296,7 @@ describe('every known screen has a rule that leaves it', () => {
     it(`should press ${screen.keys.join(' ')} once on the ${screen.rule} screen, journal it, and tell nobody`, async () => {
       // Arrange
       const { state, ports } = fakePane(screen);
-      const { clear, events } = stand(ports);
+      const { clear, events, acts } = stand(ports);
 
       // Act
       const first = await clear.clear([watched(screen)]);
@@ -312,6 +316,17 @@ describe('every known screen has a rule that leaves it', () => {
             kind: screen.dialog.kind,
             rule: screen.rule,
           },
+        },
+      ]);
+      should(acts).eql([
+        {
+          sessionId: 'f1',
+          action: screen.dialog.kind === 'permission' ? 'refuse_command' : 'dismiss_dialog',
+          outcome: 'done',
+          detail:
+            screen.dialog.kind === 'permission'
+              ? `Declined a command prompt (rule ${screen.rule}).`
+              : `Dismissed a ${screen.dialog.harness as string} ${screen.dialog.kind} screen (rule ${screen.rule}).`,
         },
       ]);
     });
@@ -2074,5 +2089,62 @@ describe('the dialog watch hands the clearer the ferrets whose screen it could n
     unreadable = [];
     await watch.look(true);
     should(pane.state.pressed).have.length(keys);
+  });
+});
+
+describe('Activity: one row per dismissal, none when nothing was sent', () => {
+  const screen = SCREENS[1] as Screen;
+  const noRow = async (
+    pane: Pick<DialogClearPorts, 'frame' | 'key' | 'words'>,
+    extra: Partial<DialogClearPorts> = {},
+    rules = BUILT_IN,
+  ) => {
+    const { clear, acts } = stand(pane, rules, extra);
+    await clear.clear([watched(screen)]);
+    await clear.clear([watched(screen)]);
+    return acts;
+  };
+
+  it('should leave no row when a key is refused', async () => {
+    should(await noRow(fakePane(screen, { refuse: true }).ports)).eql([]);
+  });
+
+  it('should leave no row when the pane no longer shows the screen', async () => {
+    const fake = fakePane(screen);
+    fake.state.gone = true;
+    should(await noRow(fake.ports)).eql([]);
+  });
+
+  it('should leave no row when the cursor never reached the chosen row', async () => {
+    const { ports } = fakePane(screen);
+    should(await noRow({ ...ports, frame: async () => ({ visible: frameOf(screen, 1), blocking: 'dialog' }) })).eql([]);
+  });
+
+  it('should leave no row when no rule names the screen or the plan has no row', async () => {
+    const { ports } = fakePane(screen);
+    should(await noRow(ports, {}, [])).eql([]);
+    should(
+      await noRow({
+        ...ports,
+        frame: async () => ({ visible: '\n  New MCP server found: docs\n', blocking: 'dialog' }),
+      }),
+    ).eql([]);
+  });
+
+  it('should leave no row when a person takes the screen before the key (a driven ferret)', async () => {
+    const { ports, state } = fakePane(screen);
+    const { clear, acts } = stand(ports, BUILT_IN, { screenState: async () => 'typing' });
+    await clear.clear([watched(screen, undefined, 'interactive')]);
+    should(state.pressed).eql([]);
+    should(acts).eql([]);
+  });
+
+  it('should write ONE row for a dismissal whose screen stays up, however many looks follow', async () => {
+    const { ports } = fakePane(screen, { stuck: true });
+    const { clear, acts } = stand(ports);
+    await clear.clear([watched(screen)]);
+    await clear.clear([watched(screen)]);
+    await clear.clear([watched(screen)]);
+    should(acts.map(act => act.action)).eql(['dismiss_dialog']);
   });
 });

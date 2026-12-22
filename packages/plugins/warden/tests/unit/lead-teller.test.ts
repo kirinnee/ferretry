@@ -1,4 +1,5 @@
 import { NETWORKS, offlineGate } from '../support/offline.ts';
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -69,6 +70,8 @@ function harness(
   fleet: readonly WardenSessionView[],
   options: {
     readonly nudgeFails?: boolean;
+    /** The send is refused at the call because the internet went (an OfflineRefusedError). */
+    readonly nudgeRefusedOffline?: boolean;
     readonly ownerWrite?: 'created' | 'unchanged' | 'rejected';
     readonly readFails?: boolean;
     readonly writeFails?: boolean;
@@ -90,6 +93,7 @@ function harness(
       return live;
     },
     nudge: async (lead, message) => {
+      if (options.nudgeRefusedOffline === true) throw new OfflineRefusedError();
       if (options.nudgeFails === true) throw new Error('typing refused');
       nudges.push({ lead, message });
     },
@@ -851,6 +855,32 @@ describe('a message that cannot be typed', () => {
       should(h.nudges).have.length(0);
       should(h.notes).have.length(0);
     }
+  });
+
+  it('should keep a lead-only report for the lead when nobody leads, and never write an owner note for it', async () => {
+    // Arrange: no live lead, and the caller says the owner is told elsewhere (the mover's own notice).
+    const h = harness([view({ id: 'child', status: 'failed' })]);
+
+    // Act
+    const outcome = await h.tell(request({ ownerFallback: false, leadOnly: true }));
+    h.advance(6 * 60_000);
+    await h.teller.reconcile();
+
+    // Assert
+    should(outcome).equal('unsent');
+    should(h.notes).have.length(0);
+    should(h.nudges).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+  });
+
+  it('should never fall back to the owner when the lead send was refused at the call because the internet went, and tell the lead online', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
+      nudgeRefusedOffline: true,
+    });
+    should(await h.tell(request())).equal('unsent');
+    should(h.notes).have.length(0);
+    should(journalled(h, 'fleet.warden_lead_unreached')).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
   });
 
   it('should quietly fall back after a failed lead send even if the caller claimed owner coverage', async () => {

@@ -41,6 +41,7 @@ function configTree(initial: Record<string, unknown> = {}, hold?: readonly strin
       return out;
     },
     watch: () => () => {},
+    prepare: () => () => {},
     watchState: () => () => {},
     etag: async () => 'absent',
     fileState: () => ({ state: 'absent', inEffect: false, sentences: [] }),

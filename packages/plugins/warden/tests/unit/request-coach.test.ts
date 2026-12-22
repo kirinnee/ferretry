@@ -1,4 +1,5 @@
 import { NETWORKS, offlineGate } from '../support/offline.ts';
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -29,6 +30,8 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     hold: undefined as string | undefined,
     unreadable: undefined as 'open' | 'words' | 'hold' | 'fleet' | undefined,
     refuseSend: false,
+    /** The send is refused at the call because the internet went (an OfflineRefusedError). */
+    refuseOffline: false,
     /** The word had to wait in the queue and was taken back. */
     withdraw: false,
     now: NOW,
@@ -60,6 +63,7 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
       return world.hold;
     },
     nudge: async (id, message) => {
+      if (world.refuseOffline) throw new OfflineRefusedError();
       if (world.refuseSend) throw new Error('refused');
       if (world.withdraw) {
         world.events.push('withdrawn');
@@ -184,6 +188,16 @@ describe('the request coach', () => {
     should(await coach.look()).eql({ coached: [], checked: [], failed: [] });
     should(world.sent).have.length(0);
     should(world.events).eql(['fleet.warden_request_coach_failed']);
+  });
+
+  it('should give the turn back, not mark it failed, when the send was refused at the call because the internet went', async () => {
+    const { world, coach } = stand();
+    world.refuseOffline = true;
+    should((await coach.look()).failed).eql([]);
+    should(world.memory.ryu).be.undefined();
+    world.refuseOffline = false;
+    should((await coach.look()).coached).eql(['ryu']);
+    should(world.sent).have.length(1);
   });
 
   it('should forget a ferret that left the fleet and keep one still there', async () => {
