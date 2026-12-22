@@ -16,9 +16,11 @@ import type {
 } from '../../contract/ports.ts';
 import { detachedAsked, detachedHandle, plainEnvironment } from '../detached.ts';
 import { PLUGIN_CHILD_FLAG } from '../plugin-child.ts';
+import { tiedAsked } from '../tied-start.ts';
 import { programName } from '../../manifest/reach.ts';
 import { embeddedWorkerUrl } from './embedded-worker.ts';
 import { ABANDONED, readCapped } from './process-capture.ts';
+import { tieHelper, watchTiedChild } from './tied-watch.ts';
 
 /** What a child gets when its caller names no deadline or byte cap (CORE-1); a long-lived `start` has neither. */
 export interface SpawnLimits {
@@ -269,6 +271,11 @@ export function bunSpawn(
   managers: Readonly<Record<string, string>> = {},
   /** The deadline and byte cap a caller that names none is given. */
   defaults: SpawnLimits = DEFAULT_SPAWN_LIMITS,
+  /** How a tied start finds its helper and watches its child; the real ones, unless a test makes one fail. */
+  tie: { readonly helper: () => string; readonly watch: (pid: number, sleep: string) => void } = {
+    helper: tieHelper,
+    watch: watchTiedChild,
+  },
 ): SpawnPort {
   // Fixed when the kernel builds the adapter. Loader/runtime options must not run code before --plugin-child dispatch.
   const daemonEnv: Record<string, string> = {};
@@ -365,7 +372,18 @@ export function bunSpawn(
   };
   const start = (program: string, args: readonly string[], options?: SpawnOptions): ChildHandle => {
     if (detachedAsked(options)) return startDetached(program, args, options, env);
-    return spawnChild(program, args, options).handle;
+    if (!tiedAsked(options)) return spawnChild(program, args, options).handle;
+    // The helper is resolved BEFORE anything runs; the child itself is started exactly as an untied one is, and its
+    // watcher right after it. A child that cannot be watched is ended: tied or not at all.
+    const sleep = tie.helper();
+    const { handle } = spawnChild(program, args, options);
+    try {
+      tie.watch(handle.pid, sleep);
+    } catch (error) {
+      handle.kill('SIGKILL');
+      throw error;
+    }
+    return handle;
   };
   return {
     start,
