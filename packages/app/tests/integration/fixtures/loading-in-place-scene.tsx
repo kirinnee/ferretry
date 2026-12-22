@@ -1,16 +1,16 @@
 /**
  * The browser entry for "a loader sits in the middle of the part it loads" (`loading-in-place.visual.test.ts`), over fake data: the
- * app's REAL `Loading kind="panel"` and `LoadingGroup` in the boxes real panels are: the side column's shown panel (a column of
+ * app's REAL `Loading kind="panel"` in the boxes real panels are: the side column's shown panel (a column of
  * a fixed height, with a plugin's plain `<section>` inside it and a header above the loader), a box with no height of its own, and a
- * panel of three parts that wait together.
+ * DEEPER box (the loader's parent is not the panel's root: a list pane inside a column, as the Processes and Files tabs draw it).
  *
  *   ?theme=<family>-<mode>   the theme the page is drawn in
- *   ?case=side|free|group    which box
+ *   ?case=side|free|deep    which box
  *   ?done=1                  the read has answered: the content stands where the loader was (for the "nothing jumps" check)
  *   ?slow=1                  a fake slow answer: the loader stays up for the picture (no timer ends it)
  */
 import { createRoot } from 'react-dom/client';
-import { Loading, LoadingGroup } from '../../../src/ui/loading.tsx';
+import { Loading } from '../../../src/ui/loading.tsx';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -55,25 +55,26 @@ const Free = () => (
   </div>
 );
 
-const Part = ({ name }: { readonly name: string }) =>
-  done ? <p data-part={name}>{name} is here</p> : <Loading kind="panel" label={`Reading ${name}…`} />;
-
-/** Three parts of one panel waiting at once: one loader for the panel, never three. */
-const Group = () => (
+/**
+ * The loader sits DEEPER than the panel's root: root column > list pane (the real `.fy-proc-listpane` class, which the loader's own
+ * stylesheet knows) > loader. The pane is the part that waits; its middle is the middle of what the column leaves it.
+ */
+const Deep = () => (
   <div
     className="fy-panel"
     data-box=""
     style={{ display: 'flex', flexDirection: 'column', height: '70vh', padding: 8 }}
   >
-    <section aria-label="Info" data-panel-root="">
-      <LoadingGroup>
-        <Part name="usage" />
-        <Part name="context" />
-        <Part name="turns" />
-      </LoadingGroup>
-    </section>
+    <div data-panel-root="" style={{ display: 'flex', flex: '1 1 0', flexDirection: 'column', minHeight: 0 }}>
+      <h3 data-head="" style={{ margin: '0 0 8px' }}>
+        Deeper
+      </h3>
+      <div className="fy-proc-listpane" data-pane="" style={{ flex: '1 1 0', overflow: 'auto' }}>
+        {done ? <Content lines={3} /> : <Loading kind="panel" label="Loading processes…" />}
+      </div>
+    </div>
   </div>
 );
 
 const root = document.getElementById('root');
-if (root !== null) createRoot(root).render(which === 'free' ? <Free /> : which === 'group' ? <Group /> : <Side />);
+if (root !== null) createRoot(root).render(which === 'free' ? <Free /> : which === 'deep' ? <Deep /> : <Side />);

@@ -576,7 +576,15 @@ function QueueTabView({ sections, handlers, loading, inboxUnread = false, now = 
           title="Outbox"
         />
         <QueueSection
-          empty={loading ? <Loading kind="bar" label="Reading the queue…" /> : inboxUnread ? INBOX_UNREAD : INBOX_EMPTY}
+          empty={
+            loading ? (
+              <Loading compact kind="panel" label="Reading the queue…" />
+            ) : inboxUnread ? (
+              INBOX_UNREAD
+            ) : (
+              INBOX_EMPTY
+            )
+          }
           handlers={handlers}
           hint={INBOX_HINT}
           id="inbox"

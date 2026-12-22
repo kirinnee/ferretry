@@ -7,7 +7,7 @@
  *           panel's header and fills down to the box's end; the box does not scroll; when the content comes the header stays put
  *   free    a box with no height of its own: the loader holds a small minimum (and no more), is centred across the box, and the box
  *           does not scroll
- *   group   three parts waiting at once: ONE loader, in the middle
+ *   deep    the loader sits one box DEEPER than the panel's root (a list pane in a column, as Processes and Files draw it): still the middle
  *
  * Set `FY_LOADERS_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
  */
@@ -107,16 +107,21 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
       await page.waitForTimeout(700);
       await run.shot(page, `${look.name}-free-loading`);
 
-      // group: three parts, one loader.
-      await run.goto(url('group'));
+      // deep: the loader's parent is a list pane inside the root column, not the root itself.
+      await run.goto(url('deep'));
       await page.waitForSelector('[data-loading="panel"]');
-      const group = await measure(page);
-      expect(group.count).toBe(1);
-      const groupMiddle = middleOf(group.orb, group.words);
-      expect(Math.abs(groupMiddle.y - (group.loader.y + group.loader.h / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
-      expect(group.scrolls).toBe(false);
+      const deep = await measure(page);
+      const deepMiddle = middleOf(deep.orb, deep.words);
+      const pane = await page.evaluate(() => {
+        const r = document.querySelector('[data-pane]')?.getBoundingClientRect();
+        return r === undefined ? null : { x: r.x, y: r.y, w: r.width, h: r.height };
+      });
+      expect(pane).not.toBeNull();
+      expect(Math.abs(deepMiddle.y - ((pane?.y ?? 0) + (pane?.h ?? 0) / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(Math.abs(deepMiddle.x - ((pane?.x ?? 0) + (pane?.w ?? 0) / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(deep.scrolls).toBe(false);
       await page.waitForTimeout(700);
-      await run.shot(page, `${look.name}-group-loading`);
+      await run.shot(page, `${look.name}-deep-loading`);
     });
   }
 });

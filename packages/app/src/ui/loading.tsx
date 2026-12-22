@@ -5,8 +5,8 @@
  *    both ways, with its few words ({@link Loading} `kind="panel"`);
  *  - a REFRESH behind content that stands there is the bar (`kind="bar"`): nothing jumps, nothing is drawn in place;
  *  - ONE wait, ONE loader: the outer one wins BY STRUCTURE — a page that waits draws its page loader INSTEAD of its parts, so ten
- *    parts are never ten loaders — and parts that wait together inside one panel share a {@link LoadingGroup}: one loader for the
- *    panel until its first part can be shown, then each remaining part its own small one — never five wheels in one column.
+ *    parts are never ten loaders — and a panel that waits under its page's own page loader, in the same column, keeps only its words
+ *    for a screen reader. (Several parts of one panel waiting together are NOT yet one loader: no screen needs it today.)
  *    Nothing here is counted for the whole app: a loader in one part never silences another part, hidden or not.
  * A read that FAILS or answers "nothing" ends its loader: the caller draws the sentence or the empty page in its place.
  *
@@ -23,19 +23,7 @@
  * visible and stills the movement. A loader leaves WITH its read: nothing of it is ever left drawn over the content that
  * replaced it (a page that has drawn shows no blocking loader). The mark and the bar read colour from the theme's tokens, light and dark alike.
  */
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS, loadingGateStyle } from './loading-gate.ts';
 import { Spinner } from './spinner.tsx';
 
@@ -96,7 +84,7 @@ const delayStyle = loadingGateStyle();
 export interface LoadingProps {
   /**
    * `page`: the full-area animation, which REPLACES what is being waited for (draw it once per page).
-   * `panel`: the FIRST read of a part (a panel, section, tab, dialog): fills that part and centres in it, both ways. Among the parts of one {@link LoadingGroup} only the lead part draws until a part has been shown.
+   * `panel`: the FIRST read of a part (a panel, section, tab, dialog): fills that part and centres in it, both ways.
    * `bar`: a non-intrusive wait — draws nothing in place and puts the shell's one top bar up while it is mounted.
    */
   readonly kind: 'page' | 'panel' | 'bar';
@@ -140,10 +128,9 @@ const pageAbove = (element: HTMLElement): boolean => {
 };
 
 /**
- * The first read of one part: drawn where it stands. Inside a {@link LoadingGroup} it is drawn only as the lead part or once a part
- * has been shown (then small, so five parts are never five wheels); a part that waits its turn, or whose page already shows a page
- * loader above it in the same column, keeps only its words for a screen reader (one wait, one wheel). It counts for nothing outside
- * its own column: it neither raises nor lowers the shell's bar, and a page loader elsewhere never silences it.
+ * The first read of one part: drawn where it stands. A part whose page already shows a page loader above it in the same column keeps
+ * only its words for a screen reader (one wait, one wheel). It counts for nothing outside its own column: it neither raises nor
+ * lowers the shell's bar, and a page loader elsewhere never silences it.
  */
 function PanelLoading({
   label,
@@ -152,9 +139,6 @@ function PanelLoading({
   delayMs,
   marks,
 }: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
-  const group = useContext(GroupContext);
-  const id = useId();
-  const turn = useGroupTurn(group, id);
   const here = useRef<HTMLElement | null>(null);
   const mark = useCallback((node: HTMLElement | null): void => {
     here.current = node;
@@ -170,14 +154,13 @@ function PanelLoading({
   useLayoutEffect(() => {
     setCovered(here.current === null ? false : pageAbove(here.current));
   });
-  if (turn === 'wait' || covered)
+  if (covered)
     return (
       <span className="sr-only" data-loading="queued" ref={mark} {...marks}>
         {label ?? 'Loading…'}
       </span>
     );
-  const small = compact || turn === 'small';
-  const extra = (small ? ' fy-loading--compact' : '') + (className === undefined ? '' : ` ${className}`);
+  const extra = (compact ? ' fy-loading--compact' : '') + (className === undefined ? '' : ` ${className}`);
   return (
     <div
       aria-live="polite"
@@ -191,56 +174,11 @@ function PanelLoading({
       <span aria-hidden="true" className="fy-loading__orb">
         <span className="fy-loading__ring" />
         <span className="fy-loading__ring fy-loading__ring--late" />
-        <Spinner className="fy-loading__spin" size={small ? 24 : 38} />
+        <Spinner className="fy-loading__spin" size={compact ? 24 : 38} />
       </span>
       <span className="fy-loading__label">{label ?? 'Loading…'}</span>
     </div>
   );
-}
-
-// ---- parts that wait together inside one panel --------------------------------------------------------------------
-
-interface Group {
-  /** The parts waiting now, in the order they began. */
-  readonly waiting: string[];
-  /** Whether some part of the group has been shown (its read ended): the others may then draw their own small loader. */
-  shown: boolean;
-  readonly listeners: Set<() => void>;
-}
-const GroupContext = createContext<Group | null>(null);
-
-/**
- * The parts of ONE panel that wait at once (Info beside a ferret has many sections). The first part to wait is the panel's loader;
- * the others stay quiet until a part has been shown, and each then draws its own small loader. Wrap the panel's parts once.
- */
-export function LoadingGroup({ children }: { readonly children: ReactNode }) {
-  const group = useMemo<Group>(() => ({ waiting: [], shown: false, listeners: new Set() }), []);
-  return <GroupContext.Provider value={group}>{children}</GroupContext.Provider>;
-}
-
-type Turn = 'lead' | 'small' | 'wait';
-
-function useGroupTurn(group: Group | null, id: string): Turn {
-  const [, bump] = useState(0);
-  // Registered when the part is in the document, not while it renders (a render is never a side effect).
-  useEffect(() => {
-    if (group === null) return undefined;
-    group.waiting.push(id);
-    const tell = (): void => bump(n => n + 1);
-    group.listeners.add(tell);
-    for (const other of [...group.listeners]) other();
-    return () => {
-      group.waiting.splice(group.waiting.indexOf(id), 1);
-      group.shown = true;
-      group.listeners.delete(tell);
-      for (const other of [...group.listeners]) other();
-    };
-  }, [group, id]);
-  if (group === null) return 'lead';
-  if (group.shown) return 'small';
-  const first = group.waiting[0];
-  // Before this part has registered (its first render) it is the lead only when nobody else waits.
-  return first === undefined || first === id ? 'lead' : 'wait';
 }
 
 function PageLoading({

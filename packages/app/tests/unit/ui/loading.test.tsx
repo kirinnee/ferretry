@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useState } from 'react';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
-import { Loading, LoadingBarHost, LoadingGroup, useBackgroundLoad, useHeldLoading } from '../../../src/ui/loading.tsx';
+import { Loading, LoadingBarHost, useBackgroundLoad, useHeldLoading } from '../../../src/ui/loading.tsx';
 import { Spinner } from '../../../src/ui/spinner.tsx';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
 
@@ -221,42 +221,7 @@ describe('Loading kind="panel"', () => {
   });
 });
 
-describe('LoadingGroup: the parts of one panel that wait together', () => {
-  const setters: Record<string, (value: boolean) => void> = {};
-  function Part({ name }: { readonly name: string }) {
-    const [reading, set] = useState(true);
-    setters[name] = set;
-    return reading ? <Loading kind="panel" label={`Reading ${name}…`} /> : <p data-part={name}>{name} is here</p>;
-  }
-  const words = (): string[] =>
-    [...(view?.container.querySelectorAll('[data-loading="panel"]') ?? [])].map(node => node.textContent ?? '');
-
-  test('one loader for the panel until a part can be shown, then each part its own small one', async () => {
-    view = await mount(
-      <LoadingGroup>
-        <Part name="usage" />
-        <Part name="context" />
-        <Part name="turns" />
-      </LoadingGroup>,
-    );
-    // Three parts wait: ONE wheel, never three in a column.
-    expect(words()).toEqual(['Reading usage…']);
-    expect(view.container.querySelector('.fy-loading--compact')).toBeNull();
-    // The parts that wait their turn keep only their words for a screen reader, and raise no bar.
-    expect(view.container.querySelectorAll('[data-loading="queued"]').length).toBe(2);
-    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(0);
-    // The lead part is shown: the ones still waiting each draw a small loader of their own.
-    await interact(() => setters.usage?.(false));
-    expect(words()).toEqual(['Reading context…', 'Reading turns…']);
-    expect(view.container.querySelectorAll('.fy-loading--compact').length).toBe(2);
-    await interact(() => {
-      setters.context?.(false);
-      setters.turns?.(false);
-    });
-    expect(words()).toEqual([]);
-    expect(view.container.querySelectorAll('[data-part]').length).toBe(3);
-  });
-
+describe('a panel loader ends with its read', () => {
   test('a part that fails or answers nothing ends its loader: its sentence stands where it was', async () => {
     function Answer({ outcome }: { readonly outcome: 'failed' | 'empty' | 'waiting' }) {
       if (outcome === 'waiting') return <Loading kind="panel" label="Reading…" />;

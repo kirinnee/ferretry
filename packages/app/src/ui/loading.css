@@ -61,13 +61,16 @@
 }
 /* The part that holds a panel loader is a column, so the loader's `flex: 1` has a box to fill: a plugin's panel root is a plain
    `<section>` or `<div>`, and asking each of them to be a column would be one invention per panel. Only the ROOT of a shell panel
-   (`.fy-panel > root`) and the Info body are asked, never every div of the app: the rule only looks at the children of `.fy-panel`, so a long
+   (`.fy-panel > root`) and the three deeper boxes a panel loader is known to sit in (the Info body, the Processes list pane, the Files
+   pane) are asked, never every div of the app: the rule only looks at the children of `.fy-panel`, so a long
    chat (which sits in no `.fy-panel`) costs nothing for it. A root that already lays itself out (a grid, a flex row) is left as it is. */
 .fy-panel
 > :where(section, div, article, aside, form):not([class*='grid'], [class*='flex-row'], [class*='inline']):has(
   > .fy-loading--panel
 ),
-.fy-info__body:has(> .fy-loading--panel) {
+.fy-info__body:has(> .fy-loading--panel),
+.fy-proc-listpane:has(> .fy-loading--panel),
+.kt-fs-scroll:has(> .fy-loading--panel) {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
