@@ -2,7 +2,7 @@ import { ActionRow, Button, Dialog, SetupNote } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import { SecretListSchema, RemovedSecretSchema, type SecretList } from '@ferretry/core-vault/contract';
 import type { PoolEntry } from '../../contract/index.ts';
-import { type CallClient, reasonOf } from '../lib/proxies-config.ts';
+import { type CallClient, otherProxiesUsing, reasonOf } from '../lib/proxies-config.ts';
 import type { Outcome } from './outcome.tsx';
 
 /** What the person must know before ticking: a recipe is named as one; any other user of the sign-in is named by its origin. */
@@ -13,17 +13,23 @@ const stopsWorking = (origin: string): string => {
     : `The recipe “${recipe}” will stop working if you delete this sign-in.`;
 };
 
+/** Another pool proxy that names the same sign-in. */
+const proxyStops = (proxy: string): string => `The proxy “${proxy}” will stop working if you delete this sign-in.`;
+
 /** A person's explicit optional deletion, through the existing owner Secrets routes; no plugin cleanup authority. */
 export function ProxyRemove({
   client,
   name,
   entry,
+  poolText,
   remove,
   close,
 }: {
   readonly client: CallClient;
   readonly name: string;
   readonly entry: PoolEntry | undefined;
+  /** The pool file as the page read it: where the other proxies that name the same sign-in are found. */
+  readonly poolText: string;
   readonly remove: () => Promise<Outcome>;
   readonly close: () => void;
 }) {
@@ -58,8 +64,9 @@ export function ProxyRemove({
     };
   }, [client, names.length]);
 
-  // One entry per recipe, however many of this proxy's sign-in names it uses.
+  // One sentence per other proxy and per recipe, however many of this proxy's sign-in names it uses.
   const recipes = [
+    ...otherProxiesUsing(poolText, name, names).map(proxyStops),
     ...new Set(
       listing === null
         ? []
@@ -145,7 +152,8 @@ export function ProxyRemove({
             </label>
             <p className="m-0 text-cell text-muted">
               Without this tick, its credentials stay in Secrets until you delete them there. Deleting a sign-in cannot
-              be undone; anything else that uses these names will stop working.
+              be undone. Runtimes and MCP servers are not checked: anything else that uses these names will stop
+              working.
             </p>
             {listing === null ? (
               <p className="m-0 text-cell text-muted">

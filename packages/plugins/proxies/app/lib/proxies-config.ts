@@ -141,6 +141,21 @@ export function proxyEntry(text: string, name: string): PoolEntry | undefined {
   return entry?.success === true ? entry.data : undefined;
 }
 
+const SECRET_REFERENCE = /^\$\{secret:([A-Z0-9_]+)\}$/u;
+
+/** The OTHER pool proxies whose entry names one of these secrets, from the file text the page already holds. */
+export function otherProxiesUsing(text: string, name: string, secrets: readonly string[]): readonly string[] {
+  const pool = rawOf(text).pool;
+  if (!isRecord(pool)) return [];
+  return Object.keys(pool).filter(other => {
+    if (other === name) return false;
+    const entry = proxyEntry(text, other);
+    return [entry?.username, entry?.password].some(
+      reference => reference !== undefined && secrets.includes(SECRET_REFERENCE.exec(reference)?.[1] ?? ''),
+    );
+  });
+}
+
 /** The address the Browser tab's own proxy uses, for "copy from the Browser tab": the address only, never its sign-in. */
 export async function browserProxyAddress(client: CallClient): Promise<string | undefined> {
   const file = FileView.parse(await client.call('GET /v1/config/file', { query: { path: 'browsers.yaml' } }));
