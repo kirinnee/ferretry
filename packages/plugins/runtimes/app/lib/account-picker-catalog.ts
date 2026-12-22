@@ -83,6 +83,18 @@ export interface AccountPickerHealthCatalog {
 const PICKER_LOGINS_ROUTE = 'GET /v1/logins' as const;
 const PICKER_CHECK_ROUTE = 'POST /v1/logins/:loginId/check' as const;
 
+/**
+ * Why a runtime cannot start, in the daemon's own words, or `null` when it can. The one rule: the pickers, the
+ * Runtimes list and a runtime's page all say this. A harness Runtimes has no behaviour for is refused by name,
+ * whatever the daemon said.
+ */
+export const runtimeUnavailableReason = (runtime: RuntimeView): string | null =>
+  runtime.discovery === undefined && !isSupportedHarnessKey(runtime.harness)
+    ? unsupportedHarnessSentence(runtime.harness)
+    : runtime.launch.available
+      ? null
+      : runtime.launch.reason;
+
 /** One runtime as the picker reads it. A model set's models are offered; the harness default offers none. */
 export const pickerAccount = (
   runtime: RuntimeView,
@@ -141,12 +153,7 @@ export const pickerAccount = (
         }),
   // A runtime on a harness Runtimes has no behaviour for is never offered to start on, whatever the daemon said.
   available: runtime.launch.available && (runtime.discovery !== undefined || isSupportedHarnessKey(runtime.harness)),
-  unavailableReason:
-    runtime.discovery === undefined && !isSupportedHarnessKey(runtime.harness)
-      ? unsupportedHarnessSentence(runtime.harness)
-      : runtime.launch.available
-        ? null
-        : runtime.launch.reason,
+  unavailableReason: runtimeUnavailableReason(runtime),
 });
 
 /** Read this machine's runtimes through the client bound to it. */

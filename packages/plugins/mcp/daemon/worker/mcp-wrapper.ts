@@ -23,6 +23,8 @@ declare const self: {
 
 /** Bun closes an idle connection after this many seconds unless told otherwise; an MCP stream can be quiet for longer (its maximum). */
 const IDLE_SECONDS = 255;
+/** Listening without a completed replay is a failed start, retried through the lane's normal crash budget. */
+const REPLAY_TIMEOUT_MS = 10_000;
 
 if (!isMainThread) {
   self.onmessage = () => self.postMessage({ probe: true, ok: true });
@@ -36,6 +38,8 @@ function emit(event: McpWrapperEvent): void {
 
 async function run(): Promise<void> {
   let proxy: WrapperProxy | undefined;
+  let granted = false;
+  let replayDeadline: ReturnType<typeof setTimeout> | undefined;
   const handle = async (line: string): Promise<void> => {
     let parsed: unknown;
     try {
@@ -61,21 +65,46 @@ async function run(): Promise<void> {
         ask: reason => emit({ type: 'renew', reason }),
       });
       proxy = own;
-      const server = Bun.serve({
-        hostname: message.host,
-        port: message.port,
-        idleTimeout: IDLE_SECONDS,
-        // A chunked body is read whole before any size check of ours: the server refuses it past the limit as it arrives.
-        maxRequestBodySize: WRAPPER_MAX_BODY_BYTES,
-        fetch: request => own.handle(request),
-      });
+      let server: ReturnType<typeof Bun.serve>;
+      try {
+        server = Bun.serve({
+          hostname: message.host,
+          port: message.port,
+          idleTimeout: IDLE_SECONDS,
+          // A chunked body is read whole before any size check of ours: the server refuses it past the limit as it arrives.
+          maxRequestBodySize: WRAPPER_MAX_BODY_BYTES,
+          // Listening precedes replay: a still-valid credential must not provoke the harness's own OAuth with a 401.
+          fetch: request =>
+            granted
+              ? own.handle(request)
+              : new Response(
+                  JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: null,
+                    error: { code: -32_000, message: 'Ferretry is restoring this server. Reconnect shortly.' },
+                  }),
+                  { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '1' } },
+                ),
+        });
+      } catch (error) {
+        // The port is held by another process: say so (the daemon starts on another port) and leave. Nothing was handed over yet.
+        const taken = (error as { code?: string }).code === 'EADDRINUSE';
+        const event: McpWrapperEvent = { type: 'port-taken' };
+        // Leave only once the line is written, so the daemon reads why.
+        process.stdout.write(taken ? `${JSON.stringify(event)}\n` : '', () => process.exit(1));
+        return;
+      }
+      replayDeadline = setTimeout(() => process.exit(1), REPLAY_TIMEOUT_MS);
       emit({ type: 'ready', port: server.port as number });
       return;
     }
     if (proxy === undefined) return;
-    if (message.type === 'grant') proxy.grant(message.credential);
-    else if (message.type === 'revoke') proxy.revoke(message.credential);
-    else if (message.type === 'token') proxy.setToken(message.token, message.expiresAt);
+    if (message.type === 'grant') proxy.grant(message.digest);
+    else if (message.type === 'revoke') proxy.revoke(message.digest);
+    else if (message.type === 'granted') {
+      granted = true;
+      clearTimeout(replayDeadline);
+    } else if (message.type === 'token') proxy.setToken(message.token, message.expiresAt);
     else proxy.unavailable(message.reason);
   };
 

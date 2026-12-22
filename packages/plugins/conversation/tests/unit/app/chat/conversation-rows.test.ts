@@ -61,6 +61,19 @@ describe('conversation rows as the existing chat', () => {
     ]);
     expect(entries[1]?.sent?.to).toBe('velvet');
   });
+  test('every entry names the log records it stands for, so a search hit finds its row by id', () => {
+    const rows = invented([
+      { id: 'u1', kind: 'user', text: 'run it' },
+      { id: 'c1', kind: 'tool-call', text: '{}', tool: { id: 't1', name: 'Bash' } },
+      { id: 'x1', kind: 'tool-result', text: 'done', tool: { id: 't1', name: 'Bash' } },
+      { id: 'c2', kind: 'tool-call', text: '{}', tool: { id: 't2', name: 'Read' } },
+      { id: 'a1', kind: 'assistant-text', text: 'all done' },
+    ])!;
+    const entries = conversationEntries(rows);
+    expect(entries.map(entry => entry.records)).toEqual([['u1'], ['c1', 'x1', 'c2'], ['a1']]);
+    expect(entries.every(entry => entry.records?.includes(entry.id) || entry.tools !== undefined)).toBe(true);
+  });
+
   test('retains durable identity, exact instant, source and repeated words', () => {
     const rows = invented([
       { id: 'u1', kind: 'user', text: 'same words', at, source },

@@ -41,7 +41,6 @@ import {
   AEAD_KEY_BYTES,
   AEAD_NONCE_BYTES,
   type CloneCrypto,
-  type DaemonIdentity,
   ED25519_SIGNATURE_BYTES,
   type PrivateKeyHandle,
   publicKeyMatchesDaemonId,
@@ -62,11 +61,13 @@ import {
   type SecretExportResponse,
   type SecretImportId,
   type SecretImportOffer,
+  type SecretImportOpenRequest,
   type SecretImportResult,
+  SECRET_COPY_SCOPE,
 } from '../../../contract/index.ts';
 
 /** Domain separation: an offer signature can never be replayed as a relay claim, or the reverse. */
-const OFFER_SIGNATURE_LABEL = 'ferretry-secret-import-offer-v1';
+const OFFER_SIGNATURE_LABEL = 'ferretry-secret-import-offer-v2';
 /** The authenticated header of a bundle. */
 const BUNDLE_HEADER_LABEL = 'ferretry-secret-clone-bundle-v1';
 /** The HKDF label the bundle key is expanded under. */
@@ -101,9 +102,23 @@ export class SecretCloneError extends Error {
   }
 }
 
-/** This daemon's own identity, read when a clone needs it. `undefined` when it cannot be read. */
+/** What this machine's identity says of an offer it signed: its id, its public key (SPKI, base64url) and the signature. */
+interface SignedCloneOffer {
+  readonly daemonId: DaemonId;
+  readonly identityKey: string;
+  readonly signature: string;
+}
+
+/**
+ * This daemon's own identity, read when a clone needs it. The KEY NEVER REACHES THIS FILE: the kernel signs the offer's
+ * fields under the secret-offer label (`kernel.signer.signSecretOffer`) and nothing else, so there is no "sign these
+ * bytes" here. `undefined`: it cannot be read.
+ */
 export interface SecretCloneIdentitySource {
-  load(): Promise<DaemonIdentity | undefined>;
+  daemonId(): Promise<DaemonId | undefined>;
+  signOffer(
+    fields: Omit<SecretImportOffer, 'daemonId' | 'identityKey' | 'signature'>,
+  ): Promise<SignedCloneOffer | undefined>;
 }
 
 /**
@@ -135,6 +150,10 @@ function offerSignedBytes(offer: Omit<SecretImportOffer, 'signature'>): Uint8Arr
       offer.identityKey,
       offer.publicKey,
       offer.expiresAt,
+      offer.sourceDaemonId,
+      offer.scope,
+      String(offer.names.length),
+      ...offer.names,
     ].map(field => lengthPrefixed(utf8Bytes(field))),
   );
 }
@@ -167,14 +186,16 @@ async function bundleKey(
   return await crypto.deriveKey(shared, utf8Bytes(importId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
 }
 
-async function ownIdentity(source: SecretCloneIdentitySource): Promise<DaemonIdentity> {
-  const identity = await source.load();
-  if (identity === undefined)
-    throw new SecretCloneError(
-      'identity_unavailable',
-      'this machine cannot read its own identity, so it cannot take part in copying secrets',
-    );
-  return identity;
+const identityUnavailable = (): SecretCloneError =>
+  new SecretCloneError(
+    'identity_unavailable',
+    'this machine cannot read its own identity, so it cannot take part in copying secrets',
+  );
+
+async function ownDaemonId(source: SecretCloneIdentitySource): Promise<DaemonId> {
+  const id = await source.daemonId();
+  if (id === undefined) throw identityUnavailable();
+  return id;
 }
 
 /** Everything the TARGET needs. */
@@ -207,9 +228,14 @@ export class SecretImportService {
 
   constructor(private readonly deps: SecretImportDependencies) {}
 
-  /** Opens one import: a fresh key pair, signed by this machine's identity. */
-  async open(): Promise<SecretImportOffer> {
-    const identity = await ownIdentity(this.deps.identity);
+  /**
+   * Opens one import for ONE source and ONE selection: a fresh key pair, signed together with that source and those
+   * names by this machine's identity, so the offer can be used for nothing else.
+   */
+  async open(request: SecretImportOpenRequest): Promise<SecretImportOffer> {
+    const ownId = await ownDaemonId(this.deps.identity);
+    if (request.sourceDaemonId === ownId)
+      throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
     const nowMs = Date.parse(this.deps.clock.now());
     this.#prune(nowMs);
     while (this.#open.size >= MAX_OPEN_SECRET_IMPORTS) {
@@ -221,13 +247,15 @@ export class SecretImportService {
     const unsigned = {
       v: SECRET_CLONE_SCHEMA_VERSION,
       importId: `${IMPORT_ID_PREFIX}${toBase64Url(this.deps.crypto.randomBytes(IMPORT_ID_BYTES))}`,
-      daemonId: identity.daemonId,
-      identityKey: toBase64Url(identity.publicKeySpki),
       publicKey: toBase64Url(keys.publicKey),
       expiresAt: instantFromEpochMs(expiresAtMs),
+      sourceDaemonId: request.sourceDaemonId,
+      scope: SECRET_COPY_SCOPE,
+      names: request.names,
     };
-    const signature = await this.deps.crypto.signEd25519(identity.privateKey, offerSignedBytes(unsigned));
-    const offer: SecretImportOffer = { ...unsigned, signature: toBase64Url(signature) };
+    const signed = await this.deps.identity.signOffer(unsigned);
+    if (signed === undefined) throw identityUnavailable();
+    const offer: SecretImportOffer = { ...unsigned, ...signed };
     this.#open.set(offer.importId, { offer, privateKey: keys.privateKey, expiresAtMs });
     return offer;
   }
@@ -264,11 +292,14 @@ export class SecretImportService {
     if (
       bundle.importId !== offer.importId ||
       bundle.targetDaemonId !== offer.daemonId ||
-      bundle.expiresAt !== offer.expiresAt
+      bundle.sourceDaemonId !== offer.sourceDaemonId ||
+      bundle.expiresAt !== offer.expiresAt ||
+      bundle.names.join('\n') !== offer.names.join('\n')
     )
-      throw new SecretCloneError('bundle_invalid', 'this bundle was sealed for another import or another machine');
-    if (bundle.sourceDaemonId === offer.daemonId)
-      throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
+      throw new SecretCloneError(
+        'bundle_invalid',
+        'this bundle was sealed for another import, another machine or another selection',
+      );
     const ephemeralKey = fromBase64UrlFixed(bundle.ephemeralKey, X25519_PUBLIC_KEY_BYTES);
     const nonce = fromBase64UrlFixed(bundle.nonce, AEAD_NONCE_BYTES);
     const ciphertext = fromBase64Url(bundle.ciphertext);
@@ -331,13 +362,16 @@ export interface SecretExportDependencies {
   readonly identity: SecretCloneIdentitySource;
   /** THE SIXTH HOLDER. Read here; what leaves is ciphertext only another machine can open. */
   readonly vault: SecretVault;
+  /** Serializes the durable source claim with every other write to the sealed vault. */
+  readonly directory: SecretDirectory;
   readonly clock: Clock;
 }
 
 /**
  * The SOURCE's half: check an offer, seal the chosen values to it.
  *
- * Stateless: everything it decides is in the request and the vault. The passkey confirmation that must
+ * The sealed vault remembers imports already claimed through their whole acceptance window, including restarts, so
+ * ONE OFFER SEALS ONCE. What it decides is otherwise in the request and the vault. The passkey confirmation that must
  * precede it is the route's to demand (`mounts/secrets.ts`), because the boundary owns the step-up.
  */
 export class SecretExportService {
@@ -345,23 +379,35 @@ export class SecretExportService {
 
   async seal(importId: SecretImportId, request: SecretExportRequest): Promise<SecretExportResponse> {
     const { offer, names } = request;
-    const identity = await ownIdentity(this.deps.identity);
+    const ownId = await ownDaemonId(this.deps.identity);
     if (offer.importId !== importId)
       throw new SecretCloneError('offer_invalid', 'the offer is for another import than the one asked for');
-    if (offer.daemonId === identity.daemonId)
-      throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
+    if (offer.daemonId === ownId) throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
     const offerKey = await this.#verifiedOfferKey(offer);
+    // THE OFFER IS THE TARGET'S SIGNED WORD ON WHICH MACHINE MAY SEAL AND WHICH NAMES: this one is for no other.
+    if (offer.sourceDaemonId !== ownId)
+      throw new SecretCloneError('offer_invalid', 'the offer was opened for another machine than this one');
+    if (names.join('\n') !== offer.names.join('\n'))
+      throw new SecretCloneError('offer_invalid', 'the offer was opened for other secrets than the ones asked for');
     // The machine's secrets only: a project's or a ferret's value is never one that is copied to another machine.
     const values = lookupFor(await this.deps.vault.values(), {});
     const missing = names.filter(name => !values.has(name));
     if (missing.length > 0) throw new UnknownSecretError(missing);
+    // Persist the claim before any bundle is sealed; the directory's write turn checks expiry and admits ONE winner.
+    const claim = await this.deps.directory.claimExport(offer.importId, Date.parse(offer.expiresAt) + CLOCK_SKEW_MS);
+    if (claim === 'expired')
+      throw new SecretCloneError('offer_expired', 'the other machine’s import timed out; open a new one there');
+    if (claim === 'spent')
+      throw new SecretCloneError('import_spent', 'this import was already sealed for; open a new one to copy again');
+    if (claim === 'full')
+      throw new SecretCloneError('offer_invalid', 'too many copies are in flight; try again in a few minutes');
     const ephemeral = await this.deps.crypto.generateEphemeralKeyPair();
     const key = await bundleKey(this.deps.crypto, ephemeral.privateKey, offerKey, offer.importId);
     if (key === null) throw new SecretCloneError('offer_invalid', 'the offer carries a key no machine could hold');
     const header = {
       v: SECRET_CLONE_SCHEMA_VERSION,
       importId: offer.importId,
-      sourceDaemonId: identity.daemonId,
+      sourceDaemonId: ownId,
       targetDaemonId: offer.daemonId,
       expiresAt: offer.expiresAt,
       names,

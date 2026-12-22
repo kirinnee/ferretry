@@ -26,6 +26,7 @@ import {
 import { ConversationLeases } from '../../../../../daemon/lib/session/lifecycle/conversation-leases.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
 import manifest from '../../../../../manifest.ts';
+import { runLeaseSweepScenario } from '../../../../support/daemon/lease-sweep-scenario.ts';
 
 const CONVERSATION = ConversationIdSchema.parse('0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21');
 const folders: string[] = [];
@@ -156,10 +157,39 @@ describe('ConversationLeaseStateDisk files', () => {
     await should(reading).be.rejectedWith(`the lease for ${CONVERSATION} is not a regular file`);
   });
 
+  it('should give the time a lease was written, nothing for a missing or linked one, and an error, never "gone", when the pool is broken', async () => {
+    // Arrange
+    const { port, pool } = await home();
+    const subject = disk(port);
+    const linked = ConversationIdSchema.parse('linked');
+    await subject.write('claude', CONVERSATION, 'x');
+    await symlink(join(pool, `${CONVERSATION}.lease`), join(pool, 'linked.lease'));
+    const written = (await stat(join(pool, `${CONVERSATION}.lease`))).mtimeMs;
+
+    // Act
+    const present = await subject.modifiedAt('claude', CONVERSATION);
+    const link = await subject.modifiedAt('claude', linked);
+    const missing = await subject.modifiedAt('claude', ConversationIdSchema.parse('never-written'));
+    await rm(pool, { recursive: true });
+    await writeFile(pool, 'not a folder');
+    const broken = subject.modifiedAt('claude', CONVERSATION);
+
+    // Assert
+    should(present).equal(written);
+    should(link).be.undefined();
+    should(missing).be.undefined();
+    await should(broken).be.rejectedWith({ code: 'ENOTDIR' });
+  });
+
   it('should hand the process start to whoever decides', async () => {
     // Arrange
     const { port } = await home();
-    const subject = new ConversationLeaseStateDisk(port, { startOf: async pid => pid * 2 }, clock, process.platform);
+    const subject = new ConversationLeaseStateDisk(
+      port,
+      { startOf: async pid => pid * 2, probe: async () => ({ state: 'unknown' as const }) },
+      clock,
+      process.platform,
+    );
 
     // Act
     const start = await subject.startOf(21);
@@ -494,5 +524,16 @@ describe('the daemon and `fy history claim` over ONE set of lease files', () => 
     await should(waiting).be.rejectedWith(/stayed busy/u);
     release();
     await holding;
+  });
+});
+
+describe('ConversationLeaseStateDisk sweep and release on real files', () => {
+  it('should sweep stale leases and release a session while a claim gets in, in short holds of the lock', async () => {
+    // Arrange
+    const { port, pool } = await home();
+    const subject = disk(port);
+
+    // Act + Assert
+    await runLeaseSweepScenario(subject, pool);
   });
 });
