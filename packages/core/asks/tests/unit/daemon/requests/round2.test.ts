@@ -175,6 +175,30 @@ describe('only the owner closes a Request the owner is asked (class: a lead acts
   });
 });
 
+describe('a refusal and an expiry are never a yes (moved from the probe files)', () => {
+  test('an owner NO covers nobody: a late joiner on that key is told it is not covered', async () => {
+    const first = await raise({ key: 'k-no' });
+    expect((await answer(first.id, first.etag, { type: 'choice', choice: 'deny' })).status).toBe(200);
+    expect((await raise({ key: 'k-no', waiting: 'f-late' })).covered).toBe(false);
+  });
+
+  test('an expired inbox Request promoted never expires again and is never pushed', async () => {
+    r.rig.leads.set('f-p2', 'f-p2-lead');
+    const made = await inboxRaise('f-p2', 'k-p2', { expiresAt: r.iso(minutes(5)), default: 'park' });
+    r.at += minutes(6);
+    expect(await r.requests.expireDue()).toBe(1);
+    const promoted = await promote('f-p2-lead', made.id, { expiresAt: r.iso(minutes(10)), problemKey: 'k-p2b' });
+    await r.requests.push(made.id as never);
+    r.at += minutes(11);
+    await r.requests.expireDue();
+    const stack = (bodyOf(await r.send('GET', '/v1/requests', human)) as { rows: { id: string }[] }).rows.map(
+      x => x.id,
+    );
+    expect(promoted.status === 200 ? stack.includes(made.id) : false).toBe(false);
+    r.at -= minutes(17);
+  });
+});
+
 describe('an answer left out never freezes the default (class: a round answering for too long is settled in-process, as at a restart)', () => {
   type Apply = (applying: { readonly ask: string }) => Promise<'applied' | { readonly refused: string }>;
   let apply: Apply = async () => 'applied';

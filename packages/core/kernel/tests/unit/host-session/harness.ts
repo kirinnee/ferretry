@@ -362,6 +362,20 @@ export class TestClient {
     await this.pump();
   }
 
+  /**
+   * `pump` again and again until `done` holds, for as long as the daemon is still answering (up to `limitMs`). A pump ends
+   * after a short quiet spell, and the daemon's own work (sealing a record is a worker-thread call) can be slower than that
+   * spell on a loaded machine: a test that waits for a RESULT waits on the result, not on a count of quiet rounds. When the
+   * limit passes it returns and the test's own assertion says what was missing.
+   */
+  async pumpUntil(done: () => boolean, limitMs = 15_000): Promise<void> {
+    const until = Date.now() + limitMs;
+    for (;;) {
+      await this.pump();
+      if (done() || this.carrierEnd !== undefined || Date.now() >= until) return;
+    }
+  }
+
   /** Pull everything the daemon has, opening records, until it has nothing more. */
   async pump(): Promise<void> {
     let idle = 0;

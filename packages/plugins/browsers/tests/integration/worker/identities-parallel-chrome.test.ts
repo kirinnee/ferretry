@@ -31,6 +31,8 @@ const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
 const xvfb = Bun.which('Xvfb');
 const WORKERS = REAL_WORKER();
 const sessions = new Set(['s1', 's2', 's3']);
+/** Clicks per identity, in flight together: the blocking run proves none is lost with 20; FY_TEST_FULL=1 (nightly) sends 100. */
+const CLICKS = process.env.FY_TEST_FULL === '1' ? 100 : 20;
 
 /** A loopback port the system picks (port 0) and releases at once, for a launch that must be told its port. */
 const freeRangePort = async (): Promise<number> =>
@@ -241,72 +243,76 @@ describe.if(process.platform === 'linux')('one Chrome per identity, in parallel,
     if (root !== '') await rm(root, { recursive: true, force: true });
   });
 
-  it('should keep two identities’ cookies apart, drive both at once without losing a click, and stream each its own frames', async () => {
-    // Arrange — two sessions, two identities, opened at the same moment.
-    const [one, two] = await Promise.all([
-      pages.openPage('s1', 'site', { identity: 'one', url: `${base}/set?v=one` }),
-      pages.openPage('s2', 'site', { identity: 'two', url: `${base}/set?v=two` }),
-    ]);
+  it.serial(
+    'should keep two identities’ cookies apart, drive both at once without losing a click, and stream each its own frames',
+    async () => {
+      // Arrange — two sessions, two identities, opened at the same moment.
+      const [one, two] = await Promise.all([
+        pages.openPage('s1', 'site', { identity: 'one', url: `${base}/set?v=one` }),
+        pages.openPage('s2', 'site', { identity: 'two', url: `${base}/set?v=two` }),
+      ]);
 
-    // Act — each reads back the cookie its own server saw.
-    await Promise.all([
-      pages.actOnPage('s1', 'site', { action: 'navigate', url: `${base}/read` }),
-      pages.actOnPage('s2', 'site', { action: 'navigate', url: `${base}/read` }),
-    ]);
-    const [seenByOne, seenByTwo] = await Promise.all([textOf('s1', 'site'), textOf('s2', 'site')]);
+      // Act — each reads back the cookie its own server saw.
+      await Promise.all([
+        pages.actOnPage('s1', 'site', { action: 'navigate', url: `${base}/read` }),
+        pages.actOnPage('s2', 'site', { action: 'navigate', url: `${base}/read` }),
+      ]);
+      const [seenByOne, seenByTwo] = await Promise.all([textOf('s1', 'site'), textOf('s2', 'site')]);
 
-    // Assert — each identity holds only its own cookie.
-    should(seenByOne).equal('cookie:who=one');
-    should(seenByTwo).equal('cookie:who=two');
-    should(one.id).not.equal(two.id);
+      // Assert — each identity holds only its own cookie.
+      should(seenByOne).equal('cookie:who=one');
+      should(seenByTwo).equal('cookie:who=two');
+      should(one.id).not.equal(two.id);
 
-    // Act — 100 clicks per identity, interleaved, all in flight together.
-    await Promise.all([
-      pages.actOnPage('s1', 'site', { action: 'navigate', url: `${base}/count` }),
-      pages.actOnPage('s2', 'site', { action: 'navigate', url: `${base}/count` }),
-    ]);
-    const frames = new Map<string, BrowserScreencastFrame[]>([
-      ['s1', []],
-      ['s2', []],
-    ]);
-    const watching = await Promise.all(
-      ['s1', 's2'].map(
-        async id =>
-          await pages.attachViewer(
-            id,
-            frame => frames.get(id)?.push(frame),
-            () => undefined,
-            'admin',
-          ),
-      ),
-    );
-    const clicks = Array.from({ length: 100 }, () => [
-      pages.actOnPage('s1', 'site', { action: 'click', selector: '#b' }),
-      pages.actOnPage('s2', 'site', { action: 'click', selector: '#b' }),
-    ]).flat();
-    await Promise.all(clicks);
+      // Act — CLICKS clicks per identity, interleaved, all in flight together.
+      await Promise.all([
+        pages.actOnPage('s1', 'site', { action: 'navigate', url: `${base}/count` }),
+        pages.actOnPage('s2', 'site', { action: 'navigate', url: `${base}/count` }),
+      ]);
+      const frames = new Map<string, BrowserScreencastFrame[]>([
+        ['s1', []],
+        ['s2', []],
+      ]);
+      const watching = await Promise.all(
+        ['s1', 's2'].map(
+          async id =>
+            await pages.attachViewer(
+              id,
+              frame => frames.get(id)?.push(frame),
+              () => undefined,
+              'admin',
+            ),
+        ),
+      );
+      const clicks = Array.from({ length: CLICKS }, () => [
+        pages.actOnPage('s1', 'site', { action: 'click', selector: '#b' }),
+        pages.actOnPage('s2', 'site', { action: 'click', selector: '#b' }),
+      ]).flat();
+      await Promise.all(clicks);
 
-    // Assert — none lost, and neither identity's clicks landed in the other's page.
-    should(await textOf('s1', 'site')).equal('n:100');
-    should(await textOf('s2', 'site')).equal('n:100');
+      // Assert — none lost, and neither identity's clicks landed in the other's page.
+      should(await textOf('s1', 'site')).equal(`n:${String(CLICKS)}`);
+      should(await textOf('s2', 'site')).equal(`n:${String(CLICKS)}`);
 
-    // Assert — each screen streamed frames of its own page and no other.
-    await waitFor(
-      () => (frames.get('s1')?.length ?? 0) > 0 && (frames.get('s2')?.length ?? 0) > 0,
-      'a frame per screen',
-    );
-    should(new Set(frames.get('s1')?.map(frame => frame.pageId))).deepEqual(new Set([one.id]));
-    should(new Set(frames.get('s2')?.map(frame => frame.pageId))).deepEqual(new Set([two.id]));
-    for (const attachment of watching) attachment.detach();
+      // Assert — each screen streamed frames of its own page and no other.
+      await waitFor(
+        () => (frames.get('s1')?.length ?? 0) > 0 && (frames.get('s2')?.length ?? 0) > 0,
+        'a frame per screen',
+      );
+      should(new Set(frames.get('s1')?.map(frame => frame.pageId))).deepEqual(new Set([one.id]));
+      should(new Set(frames.get('s2')?.map(frame => frame.pageId))).deepEqual(new Set([two.id]));
+      for (const attachment of watching) attachment.detach();
 
-    // Measure — what two live identities cost the machine, as the operating system counts it (written in the PR).
-    const sizes = await Promise.all(
-      ['one', 'two'].map(async identity => await memoryKiB(await tree(await chromePid(identity)))),
-    );
-    console.info(memoryLine('headless', ['one', 'two'], sizes));
-  }, 120_000);
+      // Measure — what two live identities cost the machine, as the operating system counts it (written in the PR).
+      const sizes = await Promise.all(
+        ['one', 'two'].map(async identity => await memoryKiB(await tree(await chromePid(identity)))),
+      );
+      console.info(memoryLine('headless', ['one', 'two'], sizes));
+    },
+    120_000,
+  );
 
-  it('should resolve a Chrome only inside the requested test profile root, even when another Chrome has the same identity', async () => {
+  it.concurrent('should resolve a Chrome only inside the requested test profile root, even when another Chrome has the same identity', async () => {
     await pages.openPage('s1', 'pidcheck', { identity: 'one', url: `${base}/read` });
     const decoyRoot = await mkdtemp(join(tmpdir(), 'ferretry-identities-decoy-'));
     const decoy = new NodeSessionBrowserLauncher(
@@ -333,7 +339,7 @@ describe.if(process.platform === 'linux')('one Chrome per identity, in parallel,
     }
   }, 60_000);
 
-  it('should attach only the Chrome that bound the port when two real launches are forced onto the same port', async () => {
+  it.concurrent('should attach only the Chrome that bound the port when two real launches are forced onto the same port', async () => {
     const collisionRoot = await mkdtemp(join(tmpdir(), 'ferretry-identities-collision-'));
     const port = await freeRangePort();
     const collision = new NodeSessionBrowserLauncher(
@@ -361,81 +367,93 @@ describe.if(process.platform === 'linux')('one Chrome per identity, in parallel,
     }
   }, 60_000);
 
-  it('should leave one identity’s pages live when the other identity’s Chrome is killed', async () => {
-    // Act — identity one's Chrome is killed outright.
-    process.kill(await chromePid('one'), 'SIGKILL');
-    // Until the service learns its worker is gone, a read of that identity fails; the daemon half treats both as "gone".
-    await waitFor(
-      async () => (await pages.status('s1').catch(() => undefined))?.pages.length === 0,
-      'identity one’s pages to be gone',
-    );
+  it.serial(
+    'should leave one identity’s pages live when the other identity’s Chrome is killed',
+    async () => {
+      // Act — identity one's Chrome is killed outright.
+      process.kill(await chromePid('one'), 'SIGKILL');
+      // Until the service learns its worker is gone, a read of that identity fails; the daemon half treats both as "gone".
+      await waitFor(
+        async () => (await pages.status('s1').catch(() => undefined))?.pages.length === 0,
+        'identity one’s pages to be gone',
+      );
 
-    // Assert — identity two's page still answers and still counts.
-    should(await textOf('s2', 'site')).equal('n:100');
-    await pages.actOnPage('s2', 'site', { action: 'click', selector: '#b' });
-    should(await textOf('s2', 'site')).equal('n:101');
-    should((await pages.status('s2')).pages).have.length(1);
-  }, 60_000);
+      // Assert — identity two's page still answers and still counts.
+      should(await textOf('s2', 'site')).equal(`n:${String(CLICKS)}`);
+      await pages.actOnPage('s2', 'site', { action: 'click', selector: '#b' });
+      should(await textOf('s2', 'site')).equal(`n:${String(CLICKS + 1)}`);
+      should((await pages.status('s2')).pages).have.length(1);
+    },
+    60_000,
+  );
 
-  it('should refuse the identity past maxRunning with a sentence naming the running ones, and take it once one is gone', async () => {
-    // Arrange — identity two is running; the cap is two.
-    maxRunning = 2;
-    await pages.openPage('s1', 'again', { identity: 'one', url: `${base}/read` });
+  it.serial(
+    'should refuse the identity past maxRunning with a sentence naming the running ones, and take it once one is gone',
+    async () => {
+      // Arrange — identity two is running; the cap is two.
+      maxRunning = 2;
+      await pages.openPage('s1', 'again', { identity: 'one', url: `${base}/read` });
 
-    // Act
-    const refused = await pages.openPage('s3', 'third', { identity: 'three', url: `${base}/read` }).then(
-      () => undefined,
-      (error: unknown) => error as Error,
-    );
+      // Act
+      const refused = await pages.openPage('s3', 'third', { identity: 'three', url: `${base}/read` }).then(
+        () => undefined,
+        (error: unknown) => error as Error,
+      );
 
-    // Assert
-    should(refused?.message).match(/two, one|one, two/u);
-    should(refused?.message).match(/at most 2/u);
-    should([...pages.runningIdentities()].sort()).deepEqual(['one', 'two']);
-    await pages.act('s1', { action: 'stop' });
-    await pages.openPage('s3', 'third', { identity: 'three', url: `${base}/read` });
-    should([...pages.runningIdentities()].sort()).deepEqual(['three', 'two']);
-    maxRunning = 4;
-  }, 90_000);
+      // Assert
+      should(refused?.message).match(/two, one|one, two/u);
+      should(refused?.message).match(/at most 2/u);
+      should([...pages.runningIdentities()].sort()).deepEqual(['one', 'two']);
+      await pages.act('s1', { action: 'stop' });
+      await pages.openPage('s3', 'third', { identity: 'three', url: `${base}/read` });
+      should([...pages.runningIdentities()].sort()).deepEqual(['three', 'two']);
+      maxRunning = 4;
+    },
+    90_000,
+  );
 
-  it('should send each identity through its own proxy, and sign in only with its own credentials, through its own relay', async () => {
-    // Arrange — one identity straight to the first fake proxy, the other to the second with a sign-in (so a relay).
-    const first = await fakeProxy('alpha');
-    const second = await fakeProxy('beta');
-    proxies.set('plain', { setting: { url: `http://127.0.0.1:${String(first.port)}`, bypass: [] } });
-    proxies.set('signed', {
-      setting: {
-        url: `http://127.0.0.1:${String(second.port)}`,
-        bypass: [],
-        username: '${secret:U}',
-        password: '${secret:P}',
-      },
-      credentials: { username: 'beta-user', password: 'beta-pass' },
-    });
-    try {
-      // Act — both open a site that only a proxy can answer.
-      await Promise.all([
-        pages.openPage('s1', 'viaplain', { identity: 'plain', url: 'http://one.upstream.test/' }),
-        pages.openPage('s2', 'viasigned', { identity: 'signed', url: 'http://two.upstream.test/' }),
-      ]);
+  it.serial(
+    'should send each identity through its own proxy, and sign in only with its own credentials, through its own relay',
+    async () => {
+      // Arrange — one identity straight to the first fake proxy, the other to the second with a sign-in (so a relay).
+      const first = await fakeProxy('alpha');
+      const second = await fakeProxy('beta');
+      proxies.set('plain', { setting: { url: `http://127.0.0.1:${String(first.port)}`, bypass: [] } });
+      proxies.set('signed', {
+        setting: {
+          url: `http://127.0.0.1:${String(second.port)}`,
+          bypass: [],
+          username: '${secret:U}',
+          password: '${secret:P}',
+        },
+        credentials: { username: 'beta-user', password: 'beta-pass' },
+      });
+      try {
+        // Act — both open a site that only a proxy can answer.
+        await Promise.all([
+          pages.openPage('s1', 'viaplain', { identity: 'plain', url: 'http://one.upstream.test/' }),
+          pages.openPage('s2', 'viasigned', { identity: 'signed', url: 'http://two.upstream.test/' }),
+        ]);
 
-      // Assert — each reached its own upstream, and only the relayed one carried a sign-in, which was its own.
-      should(await textOf('s1', 'viaplain')).equal('answered-by:alpha');
-      should(await textOf('s2', 'viasigned')).equal('answered-by:beta');
-      should(first.seen.some(each => each.line.includes('one.upstream.test'))).be.true();
-      should(first.seen.some(each => each.line.includes('two.upstream.test'))).be.false();
-      should(second.seen.some(each => each.line.includes('two.upstream.test'))).be.true();
-      should(second.seen.some(each => each.line.includes('one.upstream.test'))).be.false();
-      should(first.seen.every(each => each.authorization === undefined)).be.true();
-      should(second.seen.every(each => each.authorization === `Basic ${btoa('beta-user:beta-pass')}`)).be.true();
-    } finally {
-      first.stop();
-      second.stop();
-      await pages.closeAll();
-    }
-  }, 120_000);
+        // Assert — each reached its own upstream, and only the relayed one carried a sign-in, which was its own.
+        should(await textOf('s1', 'viaplain')).equal('answered-by:alpha');
+        should(await textOf('s2', 'viasigned')).equal('answered-by:beta');
+        should(first.seen.some(each => each.line.includes('one.upstream.test'))).be.true();
+        should(first.seen.some(each => each.line.includes('two.upstream.test'))).be.false();
+        should(second.seen.some(each => each.line.includes('two.upstream.test'))).be.true();
+        should(second.seen.some(each => each.line.includes('one.upstream.test'))).be.false();
+        should(first.seen.every(each => each.authorization === undefined)).be.true();
+        should(second.seen.every(each => each.authorization === `Basic ${btoa('beta-user:beta-pass')}`)).be.true();
+      } finally {
+        first.stop();
+        second.stop();
+        await pages.closeAll();
+      }
+    },
+    120_000,
+  );
 
-  it.if(xvfb !== null)(
+  it.serial.if(xvfb !== null)(
     'should draw a window identity on an X display of its own, and take the display away with its Chrome',
     async () => {
       // Arrange
@@ -481,7 +499,7 @@ describe.if(process.platform === 'linux')('one Chrome per identity, in parallel,
     120_000,
   );
 
-  it.skipIf(xvfb === null).each([false, true])(
+  it.serial.skipIf(xvfb === null).each([false, true])(
     'should finish shutdown during a real window launch with no Chrome or Xvfb left behind (initial snapshot fails: %s)',
     async failSnapshot => {
       await pages.closeAll();
@@ -552,30 +570,34 @@ describe.if(process.platform === 'linux')('one Chrome per identity, in parallel,
     90_000,
   );
 
-  it('should preserve worker-local native secret masking in two identities and keep their page ids distinct', async () => {
-    await pages.closeAll();
-    const opened = await Promise.all([
-      pages.openPage('s1', 'maskone', { identity: 'maskone', url: `${base}/mask?v=one` }),
-      pages.openPage('s1', 'masktwo', { identity: 'masktwo', url: `${base}/mask?v=two` }),
-    ]);
-    try {
-      should(opened[0]?.id).startWith('maskone-pg-');
-      should(opened[1]?.id).startWith('masktwo-pg-');
-      for (const name of ['maskone', 'masktwo']) {
-        const read = await textOf('s1', name);
-        should(read).containEql('[redacted]');
-        should(read).containEql('ordinary-readable');
-        should(read).not.match(/synthetic-native-(one|two)-/u);
-        const evaluated = await pages.scriptOnPage('s1', name, {
-          source: '() => document.querySelector("input").value',
-        });
-        should(evaluated.text).containEql('[redacted]');
-        should(JSON.stringify(evaluated)).not.match(/synthetic-native-(one|two)-/u);
-      }
-    } finally {
+  it.serial(
+    'should preserve worker-local native secret masking in two identities and keep their page ids distinct',
+    async () => {
       await pages.closeAll();
-    }
-  }, 90_000);
+      const opened = await Promise.all([
+        pages.openPage('s1', 'maskone', { identity: 'maskone', url: `${base}/mask?v=one` }),
+        pages.openPage('s1', 'masktwo', { identity: 'masktwo', url: `${base}/mask?v=two` }),
+      ]);
+      try {
+        should(opened[0]?.id).startWith('maskone-pg-');
+        should(opened[1]?.id).startWith('masktwo-pg-');
+        for (const name of ['maskone', 'masktwo']) {
+          const read = await textOf('s1', name);
+          should(read).containEql('[redacted]');
+          should(read).containEql('ordinary-readable');
+          should(read).not.match(/synthetic-native-(one|two)-/u);
+          const evaluated = await pages.scriptOnPage('s1', name, {
+            source: '() => document.querySelector("input").value',
+          });
+          should(evaluated.text).containEql('[redacted]');
+          should(JSON.stringify(evaluated)).not.match(/synthetic-native-(one|two)-/u);
+        }
+      } finally {
+        await pages.closeAll();
+      }
+    },
+    90_000,
+  );
 });
 
 function pidAlive(pid: number): boolean {
