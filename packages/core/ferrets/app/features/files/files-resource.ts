@@ -64,6 +64,13 @@ export interface FsResource<T> {
   readonly reload: () => void;
   /** The page's own re-read (a revision moved): never a press, so it never opens the prompt by itself. */
   readonly refresh: () => void;
+  /**
+   * A newer value for the key on screen, from a question the page asked itself ("has it changed?"): it replaces the old one quietly
+   * (no "refreshing", no notice), and counts as a new snapshot. A value that arrives for another key is dropped.
+   */
+  readonly accept: (value: T) => void;
+  /** The key on screen can no longer be read (the file is gone): its old value goes, and `error` says why, as a first read would. */
+  readonly drop: (error: unknown) => void;
 }
 
 interface ResourceState<T> {
@@ -112,6 +119,22 @@ export const useFsResource = <T>(
   // lets every consumer read "a read is in flight" straight off `refreshing` and
   // `loading`, instead of each deciding for itself whether a settled failure
   // still applies while its replacement is being fetched.
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const accept = useCallback((value: T) => {
+    setState(previous =>
+      previous.key === keyRef.current && previous.key !== null
+        ? { ...previous, data: value, error: null, revision: previous.revision + 1 }
+        : previous,
+    );
+  }, []);
+  const drop = useCallback((error: unknown) => {
+    setState(previous =>
+      previous.key === keyRef.current && previous.key !== null
+        ? { ...previous, data: null, error: describeFsError(error), revision: 0 }
+        : previous,
+    );
+  }, []);
   const pressRef = useRef(false);
   const askAgain = useCallback(() => {
     setState(previous => (previous.error === null ? previous : { ...previous, error: null }));
@@ -189,5 +212,7 @@ export const useFsResource = <T>(
     revision: mine ? state.revision : 0,
     reload: pressAgain,
     refresh: askAgain,
+    accept,
+    drop,
   };
 };
