@@ -85,7 +85,7 @@ describe('a notice only for pressure that lasts', () => {
     expect(first?.request.notice).toBe(true);
     expect(first?.request.ping).toBeUndefined();
     expect(first?.ref).toStartWith('warden:pressure:');
-    expect(first?.members).toEqual([first?.ref.slice('warden:pressure:'.length)]);
+    expect(first?.members).toEqual([String(first?.ref).slice('warden:pressure:'.length)]);
   });
 
   test('a missing reading neither starts the hold time nor ends an episode', async () => {
