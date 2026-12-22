@@ -1,0 +1,54 @@
+---
+title: The device's held drafts
+summary: Text typed into a file and not yet saved, kept sealed on this device so a killed app does not lose it, and when it is wiped.
+---
+
+# The device's held drafts
+
+iOS kills a backgrounded app without asking, and the text a person was typing into a file went with it. So the editor
+keeps a **draft** — the text typed into a file and not yet saved — on this device, in this browser (`fy-drafts`, IndexedDB),
+and offers it back. It is a store of its own, built on the same seal as [the device's held reads](held-reads.md).
+
+**What is kept.** One row per file that has a draft: `{ ferretId, path, baseVersion, baseText, text, at }` — the version and
+text the file had when the person began, what they typed, and when. Only text the editor can save back (the file's own
+`version` came with it): never a masked, ignored, denied, binary or too-large file. A draft is **written** about half a second
+after typing stops and at once when the page is hidden or leaves (`visibilitychange`, `pagehide`), and only while it differs from
+the file. It is **deleted** when it is saved, discarded, replaced by "Use theirs", or equal to the file again; a write already on its
+way never brings a deleted draft back (the store runs one operation after another, in the order asked).
+
+**How it is sealed.** Exactly as the held reads are: AES-GCM under a **non-extractable** per-machine key, additional data = the
+machine's id and the row's name. The row's name is a hash of (machine, ferret, path), so neither the ferret nor the path is in
+the clear (the machine's id is: it is how the machine's rows are found). A second sealed row per ferret lists its paths, because
+the ferret's Files view must ask which files hold a draft. **A read verifies, never trusts:** a row that does not open under this
+machine's key and this file's binding, names another machine, or says another ferret or path inside is treated as absent and
+deleted, and a key row that is not a non-extractable AES-GCM key wipes the machine's drafts and key. It is **a speed bump, not a
+vault** — the browser keeps the key beside the data, so it stops a casual read of the raw browser files and a backup taken without
+the page, and does **not** stop code running on this origin or anyone holding your unlocked phone (a script on this origin can ask
+the stored key to open a draft, or to seal a row of its own). **Declared gap:** an older, valid copy of a draft put back whole
+opens; the machine still decides what comes of it (below).
+
+**Differences from the held reads, on purpose.** (1) **Nothing is dropped to make room.** The read cache evicts its oldest rows; a
+draft is somebody's work. Per ferret 50 files and 1 MiB a draft: past either, the new draft is refused and the editor says so, and
+no older one goes. (2) **Its own key.** The read cache is wiped whenever a plugin's standing on the machine changes, and a locked
+device (a refused plugin list) is such a change; a locked phone must not lose typed text.
+
+**What comes back is the machine's to say.** The file is read from the machine FIRST, every time, and nothing of a draft is shown
+until it has answered. The same version: the editor opens with the typed text, unsaved. Another version: the conflict view. The
+file's text already equal to the draft: the draft is deleted, there is nothing to restore. Deleted (404): the typed text with the
+"deleted" words. **Masked, denied, ignored or `403` for this file or this device:** the row is deleted, nothing of it is shown, and
+one line says a draft was removed because this device may no longer read the file (or can no longer edit it). **Offline, locked
+(`401`, a passkey step-up) or the daemon failing:** the row stays and nothing of it is shown until the machine answers. The person
+sees "Unsaved changes from <time>" with **Continue editing** and **Discard** when they open the file and in the ferret's Files view.
+
+**When it is wiped** (the machine's drafts and key, and the database itself when it was the last machine): when you unpair, forget
+or remove the machine or pair it again (`packages/app/src/shell/runtime.ts`, `#drop`), when it refuses this device (`4403`) or the
+daemon at its address is not the one paired (`#refuse`). **Not** when a device is locked, a plugin's standing changes or the
+connection is lost. A draft write that began before a wipe cannot land after it. Clearing site data does the same by the
+browser's own hand.
+
+**Where it cannot be kept** (no IndexedDB, a private window, a full disk, a draft over the limit) typing is never slowed and never
+throws: the editor says, beside that draft, that it is kept only while the page is open.
+
+**What it does not protect.** Text sits on this device, sealed with a key beside it, until it is saved or discarded: anyone who can
+run code on this origin, or open your unlocked phone and this app, can read it. **iOS itself may clear a site's storage after a
+long time unused**, so a draft is a safety net for an app that was killed, not an archive.

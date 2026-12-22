@@ -1174,3 +1174,42 @@ button.kt-fs-row:active {
   padding: var(--gap-xs) var(--gap-sm);
   background: var(--surface-2);
 }
+
+/* ---- a draft the device kept: "Unsaved changes from <time>" --------------- */
+.kt-fs-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--pad-panel);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--warn-bg);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-base);
+}
+
+.kt-fs-draft-words {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+
+.kt-fs-draft-path {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.kt-fs-draft-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--gap-sm);
+}
+
+.kt-fs-draft-actions .kt-btn {
+  min-height: 44px;
+}

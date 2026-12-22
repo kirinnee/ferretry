@@ -21,6 +21,7 @@ import { Button } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import type { DraftRegistry } from './file-drafts.ts';
 import { canSave, type EditState, hasUnsaved, phaseWords, separatorOf, unsavedQuestion } from './file-edit-model.ts';
+import { UnkeptNote } from './file-draft-notice.tsx';
 import { Loading, Note } from './files-views.tsx';
 
 // Each is its own chunk: the page's start bundle holds neither CodeMirror nor the merge view.
@@ -312,9 +313,15 @@ export const EditBody = ({
       </Note>
     ) : null;
   if (state.phase === 'conflict')
-    return <ConflictView registry={registry} path={path} state={state} discardAsk={discardAsk} />;
+    return (
+      <>
+        <UnkeptNote registry={registry} path={path} />
+        <ConflictView registry={registry} path={path} state={state} discardAsk={discardAsk} />
+      </>
+    );
   return (
     <>
+      <UnkeptNote registry={registry} path={path} />
       {note}
       <ChunkBoundary fallback={<PlainEditor registry={registry} path={path} />}>
         <Suspense fallback={<Loading what="the editor" kind="page" />}>

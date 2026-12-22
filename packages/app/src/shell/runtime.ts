@@ -21,6 +21,7 @@ import { BUILD_TIME, type TestInstanceKind } from '@ferretry/kernel/contract';
 import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
+import { type DraftStores, noteClientDrafts, UNAVAILABLE_DRAFT_DOOR } from '../storage/held-drafts.ts';
 import type { HeldStores } from '../storage/held-store.ts';
 import { type DeviceSync, deviceSyncOver, type SyncPorts } from './device-sync.ts';
 import { ShapeMemory } from './shape-memory.ts';
@@ -105,6 +106,12 @@ export interface ShellRuntimeOptions {
   readonly daemons: DaemonList;
   /** Where this device keeps its home-machine choice; absent, it is kept in memory only. */
   readonly homeStorage?: KeyValueStore | null;
+  /**
+   * The device's sealed store of unsaved file drafts, one per daemon (`storage/held-drafts.ts`). Wiped when the machine is
+   * unpaired, forgotten or paired again, when it refuses this device (`4403`) or is not the daemon paired; NOT when a plugin's
+   * standing changes or the device is locked. `null` (no IndexedDB): every draft lives in memory for the page alone.
+   */
+  readonly drafts?: DraftStores | null;
   readonly connect: TransportFactory;
   /**
    * Access's passkey provision, read per connection (`passkey/passkey.ts`): its handler is what every daemon call
@@ -201,6 +208,7 @@ export class ShellRuntime {
   readonly #grants: GrantsCache;
   readonly #shape: ShapeMemory | undefined;
   readonly #held: HeldStores | undefined;
+  readonly #drafts: DraftStores | null | undefined;
   readonly #syncPorts: SyncPorts | undefined;
   readonly #syncs = new Map<string, DeviceSync>();
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
@@ -243,6 +251,7 @@ export class ShellRuntime {
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
     this.#held = options.held ?? undefined;
+    this.#drafts = options.drafts;
     this.#syncPorts = options.sync ?? undefined;
     this.#grants = new GrantsCache(
       () => {
@@ -937,6 +946,8 @@ export class ShellRuntime {
     if (connection?.kind !== 'connected') return undefined;
     const client = connection.client.forPackage(packageId, { origin });
     noteClientDaemon(client, daemon);
+    if (this.#drafts !== undefined)
+      noteClientDrafts(client, this.#drafts === null ? UNAVAILABLE_DRAFT_DOOR : this.#drafts.door(daemon));
     return client;
   }
 
@@ -948,6 +959,8 @@ export class ShellRuntime {
     this.#shape?.clear(daemon);
     // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
     void this.#held?.for(daemon).wipe();
+    // Drafts go with a refusal too (and not with a standing change or a lock): what this machine said is not drawn again.
+    void this.#drafts?.forget(daemon);
     void this.#syncs.get(daemon)?.stop();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
@@ -990,6 +1003,7 @@ export class ShellRuntime {
     this.#shape?.clear(daemon);
     // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
     void this.#held?.forget(daemon);
+    void this.#drafts?.forget(daemon);
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
     // The only place a daemon's clients go: a re-pair opens a new connection, so its clients are new objects.

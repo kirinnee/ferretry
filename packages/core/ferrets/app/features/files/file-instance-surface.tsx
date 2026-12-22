@@ -31,6 +31,7 @@ import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.t
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
 import { useFsResource } from './files-resource.ts';
 import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files-tab-model.ts';
+import { FileDraftOffer } from './file-draft-notice.tsx';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
 import { langFromPath } from './seams.tsx';
@@ -160,6 +161,11 @@ export const useFileInstanceSurface = ({
   const title = formatCodeReference({ path: tab.path, ...tab.selection });
 
   const startEdit = (): void => {
+    // A draft the device kept for this file comes first: Edit continues it instead of starting over it.
+    if (drafts.offer(tab.path) !== undefined) {
+      drafts.continueEditing(tab.path);
+      return;
+    }
     if (offer.kind !== 'edit') return;
     drafts.begin(scope, tab.path, offer.content, offer.version);
   };
@@ -235,6 +241,7 @@ export const useFileInstanceSurface = ({
   const notice =
     draft !== undefined ? null : (
       <>
+        <FileDraftOffer registry={drafts} path={tab.path} discardAsk={discardAsk} />
         {whyOpen && offer.kind === 'read-only' && <Note role="status">{offer.why}</Note>}
         <StaleNotice
           dismissible
