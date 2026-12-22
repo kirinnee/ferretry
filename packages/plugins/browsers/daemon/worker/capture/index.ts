@@ -10,6 +10,8 @@ import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
 
 export interface CaptureFrameEvent {
+  /** When the worker was handed it (the capture's own clock, ms): it was drawn before that, whatever its stamp says. */
+  readonly receivedAt?: number;
   readonly data?: unknown;
   readonly sessionId?: unknown;
   readonly metadata?: { readonly deviceWidth?: unknown; readonly deviceHeight?: unknown; readonly timestamp?: unknown };
@@ -31,6 +33,11 @@ export function withheldPageStatus(
     canGoForward: false,
   };
 }
+
+/** A frame's stamp can be up to two 60 Hz intervals later than the page state it shows (one to draw it, one to show it). */
+const STAMP_LEAD_MS = 34;
+/** The furthest ahead of the clock a frame's stamp is waited for: a few display intervals, on a slow machine. */
+const STAMP_AHEAD_MAX_MS = 100;
 
 /** One capture boundary for the worker's tools, live stream and recording stream. */
 export class BrowserCapture {
@@ -80,6 +87,9 @@ export class BrowserCapture {
     makeCompositor: () => Promise<Page>,
     private readonly deadline: <T>(work: Promise<T>) => Promise<T>,
     private readonly now: () => number,
+    private readonly wait: (milliseconds: number) => Promise<void>,
+    /** The scale a page is drawn at (1 unless a screen watches it sharply): an agent's clipped screenshot is asked for at CSS size regardless. */
+    private readonly scaleOf: (page: Page) => number = () => 1,
   ) {
     this.pixels = new CapturePixels(makeCompositor);
   }
@@ -157,6 +167,15 @@ export class BrowserCapture {
     if (epoch !== this.contextEpochs.get(context))
       throw new Error('related pages changed during sensitive field inspection');
     return scans;
+  }
+
+  /**
+   * Whether this page's context is protected against binary export (PDF, downloads): it received a native password or one-time
+   * code of any length. The same decision withholds the page's tab icon, which is opaque attacker-chosen bytes the text masks
+   * cannot judge. Read after `inspect` has scanned the context (a status always does).
+   */
+  binaryHeld(page: Page): boolean {
+    return this.protectedContexts.has(page.context());
   }
 
   async binary(page: Page): Promise<void> {
@@ -321,7 +340,13 @@ export class BrowserCapture {
         fromSurface: true,
         captureBeyondViewport:
           clip.x < 0 || clip.y < 0 || clip.x + clip.w > viewport.clientWidth || clip.y + clip.h > viewport.clientHeight,
-        clip: { x: clip.x + viewport.pageX, y: clip.y + viewport.pageY, width: clip.w, height: clip.h, scale: 1 },
+        clip: {
+          x: clip.x + viewport.pageX,
+          y: clip.y + viewport.pageY,
+          width: clip.w,
+          height: clip.h,
+          scale: 1 / this.scaleOf(page),
+        },
       });
       const after = await fields.scan();
       const stable =
@@ -356,11 +381,18 @@ export class BrowserCapture {
   async prepareFrames(page: Page): Promise<void> {
     if (this.sensitiveContexts.has(page.context()) || this.protectedContexts.has(page.context())) return;
     await this.cleanFrame(page);
+    // The first frame must be stamped a full lead after this scan, or the guard cannot tell that it was drawn after it.
+    await this.wait(STAMP_LEAD_MS);
   }
 
-  private async cleanFrame(page: Page, event?: { renderedAt: unknown }): Promise<void> {
+  /** `shoot`, when given, runs INSIDE the turn after the epoch is read and before the scan: the picture and its guard share one turn, so no input write interleaves. */
+  private async cleanFrame<T = undefined>(
+    page: Page,
+    event?: { renderedAt: unknown; lead?: number },
+    shoot?: () => Promise<T>,
+  ): Promise<T | undefined> {
     const context = page.context();
-    await this.pixelTurn(context, async () => {
+    return await this.pixelTurn(context, async () => {
       if (this.failedContexts.has(context)) throw new Error('browser capture state unavailable');
       this.watchContext(context);
       const epoch = this.contextEpochs.get(context);
@@ -369,7 +401,8 @@ export class BrowserCapture {
         await this.bounded(async () => {
           for (const related of context.pages()) {
             const fields = this.of(related);
-            for (const session of await fields.captureSessions()) await window.watch(session);
+            for (const session of await fields.captureSessions())
+              await window.watch(session, () => this.sensitiveContexts.add(context));
             if (await fields.sensitiveNode()) {
               this.sensitiveContexts.add(context);
               // Drop this trigger; the next frame takes one frozen context scan.
@@ -380,15 +413,54 @@ export class BrowserCapture {
         if (epoch !== this.contextEpochs.get(context) || this.protectedContexts.has(context))
           throw new Error('browser context changed during capture');
       };
+      const taken = await shoot?.();
       if (event === undefined) await window.prime(scan);
-      else await window.check(event.renderedAt, scan);
+      else await window.check(event.renderedAt, scan, event.lead);
+      return taken;
     });
   }
 
-  async frame(page: Page, nativePixels: string, renderedAt?: unknown): Promise<string> {
+  /**
+   * A frame drawn at the page's device scale. Chrome's screencast always sends CSS pixels, whatever the page is emulated at
+   * (measured: 390x700 at 1, 2 and 3), so a sharp frame is a screenshot taken when the screencast says the page changed.
+   * It is held to the same guard as a native frame: a clean field scan must already cover the moment BEFORE the picture was
+   * asked for, and a second one must complete AFTER it came back (`renderedAt` is that earlier moment, the scan runs later).
+   * A page that holds a sensitive field takes the frozen, masked path below, exactly as a native frame does.
+   */
+  /** A page with a filled sensitive field, or a protected one, is always drawn from the guard's own screenshot (at its real scale), never from a screencast frame. */
+  paintsOwnPixels(page: Page): boolean {
     const context = page.context();
-    if (!this.sensitiveContexts.has(context) && !this.protectedContexts.has(context)) {
-      await this.cleanFrame(page, { renderedAt });
+    return this.sensitiveContexts.has(context) || this.protectedContexts.has(context);
+  }
+
+  async sharpFrame(page: Page): Promise<string> {
+    if (this.paintsOwnPixels(page)) return await this.frame(page, '');
+    const session = await this.session(page);
+    const asked = { renderedAt: 0 as unknown };
+    const shot = await this.cleanFrame(page, asked, async () => {
+      asked.renderedAt = this.now() / 1000;
+      return await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
+    });
+    if (shot === undefined) throw new Error('the sharp frame was not taken');
+    return shot.data;
+  }
+
+  /**
+   * Chrome 156 stamps a frame with the time it plans to SHOW it, some 10 ms after handing it over (154 stamped the past). The guard wants a
+   * clean scan that ends after the stamp, so the scan starts once the stamp has passed: the rule stays as strict, and the wait holds no
+   * pixel turn, so it delays no input. A stamp further ahead than any display plan is not waited for, and the guard withholds it.
+   */
+  private async reached(renderedAt: unknown): Promise<void> {
+    const ahead = typeof renderedAt === 'number' ? Math.ceil(renderedAt * 1000 - this.now()) : 0;
+    if (ahead > 0 && ahead <= STAMP_AHEAD_MAX_MS) await this.wait(ahead);
+  }
+
+  async frame(page: Page, nativePixels: string, renderedAt?: unknown, receivedAt = this.now()): Promise<string> {
+    if (!this.paintsOwnPixels(page)) await this.reached(renderedAt);
+    if (!this.paintsOwnPixels(page)) {
+      // A stamp ahead of the moment the frame was handed over is at least that much later than its drawing.
+      const ahead = typeof renderedAt === 'number' ? renderedAt * 1000 - receivedAt : 0;
+      await this.cleanFrame(page, { renderedAt, lead: Math.max(STAMP_LEAD_MS, ahead) });
       return nativePixels;
     }
     // Native pixels have old geometry. A protected frame owns one frozen context scan and a fresh image.

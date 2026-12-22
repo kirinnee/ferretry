@@ -22,7 +22,7 @@ export interface SlotRegistry<P> {
   subscribe(listener: () => void): () => void;
 }
 
-export function createSlotRegistry<P>(): SlotRegistry<P> {
+function createSlotRegistry<P>(): SlotRegistry<P> {
   let held: readonly Entry<P>[] = [];
   const listeners = new Set<() => void>();
   return {

@@ -10,6 +10,7 @@ export * from './bound.ts';
 export * from './build-time.ts';
 export * from './compare.ts';
 export * from './doctor.ts';
+export * from './endpoint.ts';
 export * from './define.ts';
 export * from './bounded-cache.ts';
 export * from './find.ts';

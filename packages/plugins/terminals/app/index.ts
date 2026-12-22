@@ -1,6 +1,7 @@
 import { provideToShell } from '@ferretry/app';
-import { implementApp } from '@ferretry/kernel/manifest';
+import { endpointsClient, implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
+import { TerminalsEndpoints } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { browserTerminalDeckHost } from './components/session-terminal-deck.tsx';
 import { AgentProcessCard, agentProcessOf } from './features/workspace/agent-process-card.tsx';
@@ -8,7 +9,7 @@ import { ConsolePanel, ProcessesPanel, TerminalsPanel } from './features/workspa
 import { limitsCommands } from './features/settings/limits-command.ts';
 import { LimitsSurface } from './features/settings/limits-settings.tsx';
 import { TerminalSlotsSettings } from './features/settings/terminal-slots-settings.tsx';
-import { pluginTerminalDeckDependencies, pluginTerminalSlotsClient } from './lib/plugin-client.ts';
+import { pluginTerminalDeckDependencies } from './lib/plugin-client.ts';
 import { daemonConnection } from './shell.ts';
 
 /**
@@ -27,10 +28,10 @@ export default provideToShell(
   implementApp(manifest, {
     build: ({ client }) => {
       const dependencies = pluginTerminalDeckDependencies(client, browserTerminalDeckHost());
-      const slots = pluginTerminalSlotsClient(client);
+      const api = endpointsClient(TerminalsEndpoints, client);
       // ONE function for the half's life: the panels read in an effect keyed on it, so a new arrow per render re-sent
       // their read on every re-render of the app — and a refused read re-rendered the app (A555 r7).
-      const createSlotsClient = async () => slots;
+      const createSlotsClient = async () => api;
       return {
         panels: {
           terminals: ({ subject, intent }) =>
@@ -57,7 +58,7 @@ export default provideToShell(
           terminals: () =>
             createElement(TerminalSlotsSettings, { connection: THIS_DAEMON, createClient: createSlotsClient }),
           // Read-only: limits change only through limits.yaml (docs/ferret-limits.md).
-          limits: () => createElement(LimitsSurface, { connection: THIS_DAEMON, createClient: createSlotsClient }),
+          limits: () => createElement(LimitsSurface, { api }),
         },
         renderers: {
           'reference:%terminal': ({ value }) =>

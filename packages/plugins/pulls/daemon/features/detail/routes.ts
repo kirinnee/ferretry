@@ -1,7 +1,8 @@
-import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import { ApiError } from '@ferretry/kernel/contract';
+import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
 import { ProjectIdSchema } from '@ferretry/plugin-projects/contract';
-import { PULLS_CODES, PullPageAnswerSchema, type PullsCode } from '../../../contract/index.ts';
+import { PULLS_CODES, type PullEndpoints, type PullsCode } from '../../../contract/index.ts';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
 import { readPullPage } from './read.ts';
@@ -26,16 +27,15 @@ const STATUS: Readonly<Record<PullsCode, number>> = {
  * reviews) and its head commit's checks. The account is the one linked to that repository (or its project). The body is
  * the wire shape alone: GitHub's `body_html` and avatar addresses never reach it.
  */
-export const detailRoute =
-  (deps: DetailDeps): RouteHandler =>
-  async call => {
-    const project = ProjectIdSchema.safeParse(decodeParameter(call.params.get('project') ?? ''));
+export const detailHandler =
+  (deps: DetailDeps): EndpointHandler<typeof PullEndpoints.page> =>
+  async ({ params }) => {
+    const project = ProjectIdSchema.safeParse(params.project);
     if (!project.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
-    const repo = parseRepoSegment(decodeParameter(call.params.get('repo') ?? '') ?? '');
+    const repo = parseRepoSegment(params.repo);
     if (repo === undefined)
       throw new ApiError(400, 'the repository in the path is not owner~name', 'invalid_repository');
-    const rawNumber = decodeParameter(call.params.get('number') ?? '') ?? '';
-    const number = /^[1-9][0-9]{0,8}$/u.test(rawNumber) ? Number(rawNumber) : 0;
+    const number = /^[1-9][0-9]{0,8}$/u.test(params.number) ? Number(params.number) : 0;
     if (number === 0) throw new ApiError(400, 'the pull request number in the path is not usable', 'invalid_number');
 
     const resolved = await resolveRepo(deps.projects, project.data, repo);
@@ -52,5 +52,5 @@ export const detailRoute =
       number,
     });
     if (!answer.ok) throw new ApiError(STATUS[answer.error.code], answer.error.message, answer.error.code);
-    return jsonResponse(PullPageAnswerSchema.parse(answer.value));
+    return answer.value;
   };

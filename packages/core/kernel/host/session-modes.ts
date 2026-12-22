@@ -7,7 +7,13 @@ import type { HookEngine } from './hooks.ts';
 export type SessionModeKey = z.infer<typeof SessionModeKeySchema>;
 
 /** The modes whose providers are checked at every serving change; a provider that went away ends the sessions it verified. */
-export const SESSION_MODE_KEYS = ['device', 'pair', 'member', 'link'] as const satisfies readonly SessionModeKey[];
+export const SESSION_MODE_KEYS = [
+  'device',
+  'pair',
+  'member',
+  'guest',
+  'link',
+] as const satisfies readonly SessionModeKey[];
 
 /** The mode a provider answers for now, or `undefined` when it is off, failed or absent (an unknown kind: the one refusal). */
 export function liveMode(hooks: HookEngine, mode: SessionModeKey): SessionMode | undefined {

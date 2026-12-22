@@ -560,18 +560,31 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
   test('a URL fetch and a provably read-only command are repeatable reads; a state-changing or doubtful command is not', async () => {
     const { page } = await projecting([
       at({ kind: 'tool-call', call: { id: 'a', name: 'WebFetch', input: { url: 'https://example.test/x' } } }),
-      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'rg needle /p/src' } } }),
+      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'grep -rn needle /p/src' } } }),
       at({ kind: 'tool-call', call: { id: 'c', name: 'Bash', input: { command: 'rm -rf build' } } }),
       at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
       at({
         kind: 'tool-call',
-        call: { id: 'e', name: 'exec_command', input: { cmd: ['bash', '-lc', 'git status'], workdir: '/p' } },
+        call: { id: 'e', name: 'exec_command', input: { cmd: 'ls /p/src', workdir: '/p' } },
       }),
       at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
       at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
     expect(access).toEqual(['url', 'command', undefined, undefined, 'command', undefined, undefined]);
+  });
+
+  test('a process-relative path is not an absolute one', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      // /proc/self/cwd is the caller's folder: never a stable place, with or without a recorded folder.
+      run('a', { command: 'cat /proc/self/cwd/README.md' }, 'Bash'),
+      run('b', { cmd: 'cat /proc/self/cwd/README.md', workdir: '/p/one' }),
+      run('c', { command: 'cat /dev/stdin' }, 'Bash'),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([undefined, undefined, undefined]);
   });
 
   test('a command is the same read only in the same folder: a relative one with no known folder is not counted at all', async () => {
@@ -583,9 +596,9 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       run('c', { cmd: 'cat README.md', workdir: '/p/one' }),
       run('d', { cmd: 'cat README.md' }),
       run('e', { cmd: 'cat README.md', workdir: 'relative/dir' }),
-      run('f', { command: 'git status' }, 'Bash'),
-      run('g', { command: 'git -C /p/one status' }, 'Bash'),
-      run('h', { command: 'git -C /p/one status' }, 'Bash'),
+      run('f', { command: 'ls' }, 'Bash'),
+      run('g', { command: 'ls /p/one' }, 'Bash'),
+      run('h', { command: 'ls /p/one' }, 'Bash'),
       run('i', { command: 'cat /p/one/README.md' }, 'Bash'),
       run('j', { cmd: 'tree -o listing.txt', workdir: '/p/one' }),
       run('k', { cmd: 'uniq in.txt out.txt', workdir: '/p/one' }),
@@ -607,5 +620,152 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     expect(calls[9]?.access).toBeUndefined();
     expect(calls[10]?.access).toBeUndefined();
     expect(JSON.stringify(page)).not.toContain('/p/one');
+  });
+
+  test('argv calls keep their argument boundaries and are never a repeatable read; the recorded folder is kept exactly', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: ['grep', 'needle /tmp/a.txt', '/tmp/b.txt'], workdir: '/tmp' }),
+      run('b', { cmd: ['grep', 'needle', '/tmp/a.txt', '/tmp/b.txt'], workdir: '/tmp' }),
+      run('c', { command: ['grep', 'needle /tmp/a.txt', '/tmp/b.txt'] }, 'Bash'),
+      run('d', { command: ['grep', 'needle', '/tmp/a.txt', '/tmp/b.txt'] }, 'Bash'),
+      run('e', { cmd: 'cat README.md', workdir: '/tmp/project' }),
+      run('f', { cmd: 'cat README.md', workdir: '/tmp/project ' }),
+      run('g', { cmd: 'cat README.md', workdir: '/tmp/project' }),
+    ]);
+    const calls = page.events as readonly { key?: string; access?: string }[];
+    expect(calls.slice(0, 4).map(call => call.access)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
+    expect(calls[2]?.key).not.toBe(calls[3]?.key);
+    expect(calls[4]?.key).not.toBe(calls[5]?.key);
+    expect(calls[6]?.key).toBe(calls[4]?.key);
+  });
+
+  test('no git form is ever a repeatable read, even with the folder recorded', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'git --no-optional-locks diff --stat', workdir: '/p' }),
+      run('b', { cmd: 'git log --oneline -5', workdir: '/p' }),
+      run('c', { cmd: 'git show HEAD', workdir: '/p' }),
+      run('d', { command: 'git --no-optional-locks -C /p diff --cached' }, 'Bash'),
+      run('e', { command: 'git -C /p log -p' }, 'Bash'),
+      run('f', { command: 'git -C /p blame README.md' }, 'Bash'),
+      run('g', { cmd: 'git --no-optional-locks status --short', workdir: '/p' }),
+      run('h', { command: 'git -C /p ls-files' }, 'Bash'),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual(access.map(() => undefined));
+    expect(access).toHaveLength(8);
+  });
+
+  test('no git command is a repeatable read, and a process-relative recorded folder is no known folder', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'git --no-optional-locks status --short', workdir: '/p' }),
+      run('b', { command: 'git --no-optional-locks -C /p status' }, 'Bash'),
+      run('c', { cmd: 'git -C /p ls-files', workdir: '/p' }),
+      run('d', { cmd: 'git --no-lazy-fetch --no-pager cat-file -p HEAD', workdir: '/p' }),
+      // The recorded folder must itself be a stable absolute path.
+      run('e', { cmd: 'cat README.md', workdir: '/proc/self/cwd' }),
+      run('f', { cmd: 'cat README.md', workdir: '/proc/1234/cwd' }),
+      run('g', { cmd: 'cat README.md', workdir: '/dev/fd/3' }),
+      run('h', { cmd: 'cat README.md', workdir: '/p/../proc/self/cwd' }),
+      run('i', { cmd: 'cat README.md', workdir: '/p//one' }),
+      run('j', { cmd: 'cat README.md', workdir: '/p/./one' }),
+      run('k', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('l', { cmd: 'cat README.md', workdir: '/p/one/' }),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'command',
+      'command',
+    ]);
+  });
+
+  test('no sort, no rg, and a process path is never a repeatable read, even from a stable folder', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'cat /proc/self/stat', workdir: '/p/one' }),
+      run('b', { cmd: 'cat /dev/stdin', workdir: '/p/one' }),
+      run('c', { cmd: 'cat /p/../README.md', workdir: '/p/one' }),
+      run('d', { cmd: 'sort -rn counts.txt', workdir: '/p/one' }),
+      run('e', { command: 'rg needle /p/src' }, 'Bash'),
+      run('f', { cmd: 'rg needle /p/src', workdir: '/p/one' }),
+      run('g', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('h', { command: 'grep -rn needle /p/src' }, 'Bash'),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, 'command', 'command']);
+  });
+
+  test('a relative operand is resolved against the recorded folder before the process-path check', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'cat proc/self/stat', workdir: '/' }),
+      run('b', { cmd: 'cat fd/3', workdir: '/dev' }),
+      run('c', { cmd: 'cat ../proc/self/stat', workdir: '/p' }),
+      run('d', { cmd: 'cat proc/self/stat', workdir: '/p' }),
+      run('e', { cmd: 'cat ../README.md', workdir: '/p/one' }),
+      run('f', { cmd: 'uniq /p/a.txt', workdir: '/p' }),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([undefined, undefined, undefined, 'command', 'command', undefined]);
+  });
+
+  test('a write spelled so the shell hides it, or a search that reaches outside its named places, is no repeatable read', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      // With a recorded folder: ANSI-C quoted writer options and a quoted option are never counted.
+      run('a', { cmd: "sort $'-o' out.txt in.txt", workdir: '/p/one' }),
+      run('b', { cmd: "sort $'--output=out.txt' in.txt", workdir: '/p/one' }),
+      run('c', { cmd: "sort '-o' out.txt in.txt", workdir: '/p/one' }),
+      run('d', { cmd: 'grep --fil=123 /p/a /p/b', workdir: '/p/one' }),
+      run('e', { cmd: 'rg --ignore-file=ignore.txt needle /p/src', workdir: '/p/one' }),
+      // With no folder: an option that reads a file, or a search with no path, is not independent of the folder.
+      run('f', { command: 'rg -f /tmp/p.txt' }, 'Bash'),
+      run('g', { command: 'grep -f 123 /tmp/in.txt' }, 'Bash'),
+      run('h', { command: 'rg --ignore-file=ignore.txt needle /p/src' }, 'Bash'),
+      run('i', { command: "sort $'-o' out.txt /p/in.txt" }, 'Bash'),
+      // And the plain reads still count.
+      run('j', { command: 'grep -rn needle /p/src' }, 'Bash'),
+      run('k', { cmd: 'head -n 5 counts.txt', workdir: '/p/one' }),
+      // A shell wrapper is never classified: its quoting belongs to the outer shell.
+      run('l', { cmd: ['bash', '-lc', 'cat /p/a.txt'], workdir: '/p/one' }),
+      run('m', { command: `bash -c "cat '/tmp/$PWD/x'"` }, 'Bash'),
+      run('n', { command: 'rg --files src /tmp/shared' }, 'Bash'),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'command',
+      'command',
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });

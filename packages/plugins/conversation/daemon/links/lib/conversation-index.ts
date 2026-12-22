@@ -74,17 +74,7 @@ const CODEX_INDEX_READ_MAX_BYTES = 1024 * 1024;
 const ROLLOUT_ID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/iu;
 /** Bump when a column or what a column holds changes: the cache is dropped and rebuilt. */
 const LAYOUT = '3';
-/**
- * Bump when the RULE that makes a fallback title (`file_title`, from the first message) changes: every cached row is then read
- * again once, so a conversation indexed under the old rule gets the new title. Unlike `LAYOUT` nothing is dropped: a row's ferret
- * name and title (an owner's Rename included) are carried over. The row's title is made again with the precedence a fresh index
- * gives it (a /rename, else a generated title, else the first message), from names found by one read of the WHOLE transcript
- * (`#wholeNames`), so a /rename in the middle of a long transcript is found. A guess from the cached words is never made.
- * A cached title is replaced ONLY past one guard (`#scanComplete`, shared by every way a stale row is read): the read reached the
- * size the walk saw and the file still has that size and modified time. Otherwise the cached title stays and the row stays stale.
- */
-const TITLE_RULE = '2';
-/** A row's `size` while its fallback title waits to be made again: no file can match it. */
+/** A row's `size` while an incomplete read waits to be retried: no file can match it. */
 const STALE_SIZE = -1;
 const NAME_FALLBACK_MAX = 60;
 /** What a row is called when nothing readable is left to name it by (every word of it was masked). */
@@ -454,12 +444,6 @@ export class ConversationIndex {
       'CREATE TABLE IF NOT EXISTS index_names (source TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (source, id))',
     );
     db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('layout', ?)", [LAYOUT]);
-    if (db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'title_rule'")[0]?.v !== TITLE_RULE)
-      db.transaction(() => {
-        // No stamp can match a file again, and `scanned = 0` keeps an append from being folded onto the old title (`#delta`).
-        db.run('UPDATE conv SET size = ?, mtime_ms = -1, scanned = 0', [STALE_SIZE]);
-        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('title_rule', ?)", [TITLE_RULE]);
-      });
     // Rows written (or dropped) by a run that stopped before it settled the winners: they are settled by the next one.
     this.#changed = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'winners_dirty'")[0]?.v === '1';
     this.#db = db;
@@ -821,12 +805,12 @@ export class ConversationIndex {
         result = await this.#describeText(source, found, wide);
       }
     }
-    // A row waiting on the title rule replaces its cached title ONLY from a COMPLETE scan (`#scanComplete`), whichever way the
+    // A row waiting on an incomplete read replaces its cached title ONLY from a COMPLETE scan (`#scanComplete`), whichever way the
     // file was read: the names of one read of the whole file (`#wholeNames`) when what was read left the middle out, or the whole
     // read itself (a file small enough, or a widened tail, that was taken whole).
     const stale = old?.size === STALE_SIZE;
-    const scanned = stale && (result !== undefined || old.ok === 1);
-    const whole = scanned && read.partial ? await this.#wholeNames(source, found) : undefined;
+    const scanned = (stale || !read.partial) && (result !== undefined || old?.ok === 1);
+    const whole = stale && scanned && read.partial ? await this.#wholeNames(source, found) : undefined;
     const incomplete =
       scanned && !(read.partial ? whole !== undefined : await this.#scanComplete(source, found, read.wholeBytes));
     // The scan was not complete: the cached row stands untouched and keeps waiting, so the next refresh scans the file again.
@@ -889,7 +873,7 @@ export class ConversationIndex {
   }
 
   /**
-   * The names of a transcript read WHOLE, for a row waiting on the title rule (`STALE_SIZE`): the latest /rename and the latest
+   * The names of a transcript read WHOLE, for a row waiting on an incomplete read (`STALE_SIZE`): the latest /rename and the latest
    * generated title anywhere in the file, which the two ends of a long one may not hold. Read in runs, each cut to whole records;
    * only the name records are parsed, so the file is never held. `undefined` when the scan is not complete: a run cannot be read,
    * the file ends before the size the scan began with, or its size or time is no longer the one it began with.
@@ -922,7 +906,7 @@ export class ConversationIndex {
   }
 
   /**
-   * THE guard every path that replaces a cached title goes through (a row waiting on `TITLE_RULE` clears only past it): a scan is
+   * THE guard every path that replaces a cached title goes through (an incomplete row clears only past it): a scan is
    * complete only when it read up to the size the walk saw (`readTo`: not an early end, not a failed read) AND the file still has
    * that size and modified time (it did not change while it was read). Anything else keeps the cached title and the row waiting.
    */
@@ -1186,7 +1170,7 @@ export class ConversationIndex {
             key,
             ferret.title === undefined
               ? null
-              : (cleanTitle(ferret.title, scrub, ferret.titleSource === 'auto' ? 'generated' : 'owner') ?? null),
+              : (cleanTitle(ferret.title, scrub, ferret.titleSource === 'owner' ? 'owner' : 'generated') ?? null),
           ]),
         ),
     );
@@ -1209,7 +1193,7 @@ export class ConversationIndex {
         const keep =
           !complete && snapshotTitle === null && row.ferret_id === ferret.ferret && row.ferret_title !== null;
         const title = keep ? row.ferret_title : snapshotTitle;
-        const owner = keep ? row.ferret_title_owner : ferret.titleSource === 'auto' ? 0 : 1;
+        const owner = keep ? row.ferret_title_owner : ferret.titleSource === 'owner' ? 1 : 0;
         if (
           row.ferret_id !== ferret.ferret ||
           row.ferret_name !== name ||

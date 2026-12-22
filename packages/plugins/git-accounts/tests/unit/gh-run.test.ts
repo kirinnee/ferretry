@@ -96,7 +96,7 @@ async function boot(
     responses.push(response.body);
     return response;
   };
-  const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+  const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
   await host.clock.advance(5000);
   await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
   connecting = false;
@@ -200,7 +200,7 @@ describe('project write checks on the mounted routes', () => {
       expect((await ssh({ argv: ['git@github.com', "git-receive-pack 'acme/app'"], account: ACCOUNT })).status).toBe(
         400,
       );
-      expect((await ssh({ argv: ['x'.repeat(150_000)] })).status).toBe(400);
+      expect((await ssh({ argv: ['x'.repeat(150_000)] })).status).toBe(413);
       standing = ferretStanding('neighbour' as never);
       expect((await ssh({ argv: ['git@github.com', "git-upload-pack 'acme/app'"] })).json()).toHaveProperty('refused');
       expect(world.calls).toHaveLength(0);

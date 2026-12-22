@@ -15,7 +15,7 @@ import { repoSegment } from '../../../contract/repo-segment.ts';
 import { folded } from '../list/model.ts';
 import { localTime } from '../pr-page/format.ts';
 import { safeGithubUrl } from '../threads/place.ts';
-import type { ReleasesClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import {
   CAPPED_WORDS,
   checkedLabel,
@@ -181,7 +181,7 @@ function RepoReleases({ entry, shared }: { readonly entry: ReleaseEntry; readonl
 }
 
 export interface ReleasesSectionProps extends Shared {
-  readonly client: ReleasesClient;
+  readonly client: PullsClient;
 }
 
 export function ReleasesSection({ client, ...shared }: ReleasesSectionProps) {

@@ -1,4 +1,5 @@
 import type { TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import type { BrowserAction, BrowserLoginAction } from '../../contract/index.ts';
 import { EXIT_USAGE, flag, parseVerb, UsageError } from './args.ts';
 import type { BrowserClient, ToolAnswer } from './client.ts';
 import { PrivateText } from './private-text.ts';
@@ -125,15 +126,22 @@ export class BrowserDispatcher {
         return { ...toolOutcome(answer), ok: !answer.isError && answer.matched !== false };
       }
       case 'control': {
-        const view = await this.client.control(plan.action, plan.key, ferret as string);
+        const view = await this.client.routes.control({
+          params: { ferretId: ferret as string },
+          body: { action: plan.action, key: plan.key },
+        });
         return { text: renderControlView(view), data: view, ok: true };
       }
       case 'view': {
-        const view = await this.client.view(ferret as string);
+        const view = await this.client.routes.controlView({ params: { ferretId: ferret as string } });
         return { text: renderControlView(view), data: view, ok: true };
       }
       case 'whole': {
-        const result = await this.client.browser(ferret as string, plan.body);
+        const params = { ferretId: ferret as string };
+        const result =
+          plan.body === undefined
+            ? { status: await this.client.routes.status({ params }) }
+            : await this.client.routes.act({ params, body: plan.body as BrowserAction });
         if (plan.shows === 'screenshot' && plan.screenshotTo !== undefined) {
           await this.ports.writeFile(plan.screenshotTo, Buffer.from(screenshotPayload(result), 'base64'));
           const text = `screenshot written to ${plan.screenshotTo}`;
@@ -143,12 +151,17 @@ export class BrowserDispatcher {
         return { text, data: stripPicture(result), ok: true };
       }
       case 'login': {
-        const status = await this.client.login(plan.body);
+        const status =
+          plan.body === undefined
+            ? await this.client.routes.loginStatus()
+            : await this.client.routes.login({ body: plan.body as BrowserLoginAction });
         return { text: renderLoginStatus(status), data: status, ok: true };
       }
       case 'proxy-test': {
         // A proxy that does not work is an answer, not a crash: one line, exit 1, no stack.
-        const result = await this.client.proxyTest(plan.proxy);
+        const result = await this.client.routes.proxyTest({
+          body: plan.proxy === undefined ? {} : { proxy: plan.proxy },
+        });
         return { text: renderProxyTest(result), data: result, ok: result.reachable };
       }
       case 'print':

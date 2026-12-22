@@ -7,7 +7,8 @@ import { panelsInSlot } from '@ferretry/app/testing';
 import type { Instant } from '@ferretry/std';
 import { SpeedupKeyRow } from '../../../../app/features/speedups/key-row.tsx';
 import { daemonConnection } from '../../../../app/shell-voice.ts';
-import { mount, must, submit, typeInto } from '../../../support/app/dom.ts';
+import { interact, mount, must, submit, typeInto } from '../../../support/app/dom.ts';
+import { watchKeyLeaks } from '../../../support/app/key-leaks.ts';
 import type { SpeedupsView } from '../../../../contract/index.ts';
 
 const AT = '2026-10-16T10:00:00.000Z' as Instant;
@@ -92,6 +93,34 @@ describe('SpeedupKeyRow', () => {
       expect(mounted.container.querySelector('input')).toBeNull();
       expect(mounted.container.querySelector('[data-speedup-set]')).not.toBeNull();
     } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps the raw key out of storage and the console, and spends a provider call only when Test is pressed', async () => {
+    const calls: string[] = [];
+    const leaks = watchKeyLeaks(KEY);
+    const mounted = await mount(
+      <SpeedupKeyRow connection={connection} provider="jev" createClient={fake(calls, [])} />,
+    );
+    const tests = () => calls.filter(call => call.endsWith('/test')).length;
+    try {
+      await settle();
+      await typeInto(must(mounted.container.querySelector('input'), 'the key field'), KEY);
+      await submit(mounted.container.querySelector('form'));
+      await settle();
+      expect(mounted.container.querySelector('[data-speedup-set]')).not.toBeNull();
+      expect(tests(), 'saving a key spends nothing').toBe(0);
+      const test = must(
+        mounted.container.querySelector<HTMLButtonElement>('button[aria-label="Test the Jev key"]'),
+        'the Test button',
+      );
+      await interact(() => test.click());
+      await settle();
+      expect(tests(), 'one press is one call').toBe(1);
+      expect(leaks.found()).toEqual([]);
+    } finally {
+      leaks.stop();
       await mounted.unmount();
     }
   });

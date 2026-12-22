@@ -23,7 +23,7 @@ import {
   type RepoGroup,
   REPOS_OPEN,
 } from './model.ts';
-import type { ListClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { IssuesSection } from '../issues/issues-section.tsx';
 import { ReleasesSection } from '../releases/releases-section.tsx';
 import { WatchControls } from './watch-controls.tsx';
@@ -138,7 +138,7 @@ function NeedsAccount({ view }: { readonly view: WatchProjectView }) {
 }
 
 export interface ProjectBlockProps extends Shared {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly view: WatchProjectView;
   readonly filter: Filter;
   /** The project's own record says its folder holds no repository (see `emptyReason`). */

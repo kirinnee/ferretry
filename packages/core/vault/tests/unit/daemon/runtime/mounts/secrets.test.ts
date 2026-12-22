@@ -142,7 +142,7 @@ async function refusal(work: Promise<ApiResponse>): Promise<ApiError> {
 const descriptor = (key: string) => manifest.actions.routes.find(route => route.key === key);
 
 describe('the secret routes', () => {
-  it('S6 S28 no route returns a value: there is no read of one secret, and a listing carries names and instants', async () => {
+  it('S6 S28 ordinary routes never return a value: listings carry names and instants', async () => {
     // Arrange
     const { directory, handlers } = subsystem();
     await directory.put('TOKEN', TOKEN);
@@ -158,7 +158,7 @@ describe('the secret routes', () => {
     ]);
   });
 
-  it('S28 the app never receives a value: write-only in, and only the mask or the summary ever comes back out', async () => {
+  it('S28 management and use responses contain only a mask or summary', async () => {
     // Arrange
     const { handlers } = subsystem();
 
@@ -685,7 +685,7 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
 
 describe('scoped secrets through the routes', () => {
   const PROJECT = '11111111-1111-4111-8111-111111111111';
-  const SCOPED = 'project:' + PROJECT + ':TOKEN';
+  const SCOPED = `project:${PROJECT}:TOKEN`;
 
   it('the owner sets a project and a ferret value; the answer names the scope and never the value', async () => {
     const { directory, handlers, changes } = subsystem();
@@ -731,7 +731,7 @@ describe('scoped secrets through the routes', () => {
 
   it('the owner removes a project secret by its key and keeps a ferret one; a project secret cannot be kept', async () => {
     const { directory, handlers } = subsystem();
-    await directory.put('project:' + PROJECT + ':TOKEN', TOKEN);
+    await directory.put(`project:${PROJECT}:TOKEN`, TOKEN);
     await directory.put('ferret:f1:TOKEN', 'ferret-value-0001');
 
     const kept = await handlers['POST /v1/secrets/:name/keep'](
@@ -757,7 +757,7 @@ describe('scoped secrets through the routes', () => {
     const callerFor = async (ferret: string | undefined) => (ferret === undefined ? {} : { ferret, project: PROJECT });
     const { directory, handlers } = subsystem(undefined, undefined, callerFor);
     await directory.put('TOKEN', 'machine-value-0001');
-    await directory.put('project:' + PROJECT + ':TOKEN', 'project-value-0002');
+    await directory.put(`project:${PROJECT}:TOKEN`, 'project-value-0002');
 
     const used = await handlers['POST /v1/secrets/use'](
       call(FERRET, { command: ['printenv', 'TOKEN'], cwd: '/srv/app', secrets: ['TOKEN'] }),

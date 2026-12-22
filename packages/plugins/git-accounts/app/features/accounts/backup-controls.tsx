@@ -3,16 +3,16 @@
  * login, or an organisation its projects push to). On a machine that has none of a backup's projects, the backup is offered
  * back. Only owner names, project names, folders and remote addresses are drawn; nothing here can carry a token.
  */
+import { useAction, useRead } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  BackupRestoreAnswer,
-  BackupRestoreOffer,
-  BackupStatus,
-  BackupTargetView,
-  GitAccount,
+import { type EndpointsClient, endpointsClient } from '@ferretry/kernel/manifest';
+import { useMemo, useState } from 'react';
+import {
+  type BackupRestoreOffer,
+  type BackupTargetView,
+  type GitAccount,
+  GitBackupEndpoints,
 } from '../../../contract/index.ts';
-import { getBackup, getRestoreOffer, restoreBackup, setBackup } from '../../lib/accounts-api.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 
@@ -75,42 +75,26 @@ function Target({
 
 function RestoreCard({
   account,
-  client,
+  api,
   offer,
   onDone,
 }: {
   readonly account: GitAccount;
-  readonly client: GitAccountsClient;
+  readonly api: EndpointsClient<typeof GitBackupEndpoints>;
   readonly offer: BackupRestoreOffer['offers'][number];
   readonly onDone: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<BackupRestoreAnswer | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const running = useRef(false);
   const count = offer.projects.length;
-  const restore = async () => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setFailure(null);
-    try {
-      setAnswer(
-        await restoreBackup(
-          client,
-          account.id,
-          offer.owner,
-          offer.projects.map(project => project.id),
-        ),
-      );
-      onDone();
-    } catch (cause) {
-      setFailure(explainFailure(cause));
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  };
+  const restore = useAction(async () => {
+    const answer = await api.restore({
+      params: { id: account.id },
+      body: { owner: offer.owner, ids: offer.projects.map(project => project.id) },
+    });
+    onDone();
+    return answer;
+  });
+  const { answer, busy } = restore;
+  const failure = restore.error === undefined ? null : explainFailure(restore.error);
   return (
     <section
       className="flex flex-col gap-2 rounded-panel bg-surface-2 p-4"
@@ -128,8 +112,8 @@ function RestoreCard({
           </li>
         ))}
       </ul>
-      {answer === null ? (
-        <Button type="button" className="min-h-[44px]" busy={busy} onClick={() => void restore()}>
+      {answer === undefined ? (
+        <Button type="button" className="min-h-[44px]" busy={busy} onClick={() => void restore.run()}>
           Restore {count === 1 ? '1 project' : `${String(count)} projects`}
         </Button>
       ) : (
@@ -163,42 +147,24 @@ export function BackupControls({
   readonly client: GitAccountsClient;
   readonly onChanged: () => void;
 }) {
-  const [status, setStatus] = useState<BackupStatus | null>(null);
-  const [offer, setOffer] = useState<BackupRestoreOffer | null>(null);
-  const [busy, setBusy] = useState(false);
+  const api = useMemo(() => endpointsClient(GitBackupEndpoints, client), [client]);
+  // A failed read leaves no status and no offer, never an error on the screen: finding a backup asks GitHub.
+  const statusRead = useRead(call => api.status({ params: { id: account.id }, ...call }), [api, account.id]);
+  const offerRead = useRead(call => api.offers({ params: { id: account.id }, ...call }), [api, account.id]);
+  const status = statusRead.value ?? null;
+  const offer = offerRead.value ?? null;
   const [said, setSaid] = useState<{ owner: string; text: string } | undefined>();
-  const [failure, setFailure] = useState<string | null>(null);
-  const running = useRef(false);
-
-  const load = useCallback(async () => {
-    try {
-      setStatus(await getBackup(client, account.id));
-    } catch {
-      setStatus(null);
-    }
-  }, [client, account.id]);
-  useEffect(() => {
-    void load();
-    // Finding a backup asks GitHub; a failure is no offer, never an error on the screen.
-    getRestoreOffer(client, account.id).then(setOffer, () => setOffer(null));
-  }, [load, client, account.id]);
-
-  const onSwitch = async (target: BackupTargetView, enabled: boolean) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setFailure(null);
-    try {
-      const answer = await setBackup(client, account.id, target.owner, enabled);
-      setSaid({ owner: target.owner, text: answer.said });
-      await load();
-    } catch (cause) {
-      setFailure(explainFailure(cause));
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  };
+  const onSwitch = useAction(async (target: BackupTargetView, enabled: boolean) => {
+    const answer = await api.setEnabled({ params: { id: account.id, owner: target.owner }, body: { enabled } });
+    setSaid({ owner: target.owner, text: answer.said });
+    // The switch shows what the press answered, also when the read after it fails.
+    statusRead.set(
+      now => now && { ...now, targets: now.targets.map(each => (each.owner === target.owner ? answer.target : each)) },
+    );
+    await statusRead.refresh();
+  });
+  const busy = onSwitch.busy;
+  const failure = onSwitch.error === undefined ? null : explainFailure(onSwitch.error);
 
   if (status === null && offer === null) return null;
   return (
@@ -211,10 +177,10 @@ export function BackupControls({
         <RestoreCard
           key={each.owner}
           account={account}
-          client={client}
+          api={api}
           offer={each}
           onDone={() => {
-            void load();
+            void statusRead.refresh();
             onChanged();
           }}
         />
@@ -232,7 +198,7 @@ export function BackupControls({
                 target={target}
                 busy={busy}
                 said={said?.owner === target.owner ? said.text : undefined}
-                onSwitch={(each, enabled) => void onSwitch(each, enabled)}
+                onSwitch={(each, enabled) => void onSwitch.run(each, enabled)}
               />
             ))}
           </ul>

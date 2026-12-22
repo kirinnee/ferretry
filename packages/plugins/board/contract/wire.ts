@@ -1158,7 +1158,7 @@ export const BoardConfigSchema = z.strictObject({
 });
 export type BoardConfig = z.infer<typeof BoardConfigSchema>;
 
-// ─── the `card_progress` agent tool ──────────────────────────────────────────────────────────────────────────────
+// ─── the `task_progress` agent tool ──────────────────────────────────────────────────────────────────────────────
 /** What a ferret hands `task_progress`: the task and the parts of its progress it rewrites (the rest are kept). */
 export const TaskProgressToolInputSchema = z.strictObject({
   task: CardIdSchema,
@@ -1167,15 +1167,6 @@ export const TaskProgressToolInputSchema = z.strictObject({
   next: z.string().max(MAX_PROGRESS_PART_LENGTH).optional(),
 });
 export type TaskProgressToolInput = z.infer<typeof TaskProgressToolInputSchema>;
-
-/** What a ferret's old instructions hand `card_progress`, the old name of `task_progress`: the same input under the old key. */
-export const CardProgressToolInputSchema = z.strictObject({
-  card: CardIdSchema,
-  now: z.string().max(MAX_PROGRESS_PART_LENGTH).optional(),
-  doneSoFar: z.string().max(MAX_PROGRESS_PART_LENGTH).optional(),
-  next: z.string().max(MAX_PROGRESS_PART_LENGTH).optional(),
-});
-export type CardProgressToolInput = z.infer<typeof CardProgressToolInputSchema>;
 
 /**
  * `state/board/answers.json`: how far the board has read Asks' answers feed (`cursor`, an `answerCursor`).

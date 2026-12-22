@@ -147,38 +147,6 @@ export const KeepResultSchema = z.strictObject({
 });
 export type KeepResult = z.infer<typeof KeepResultSchema>;
 
-/** `GET /v1/imports/history[/:importId]`: the read-only foreign history of a harness (today's `foreign-history`). */
-export const ForeignHistoryEntrySchema = z.strictObject({
-  id: z.string().min(1),
-  harness: HarnessIdSchema,
-  title: z.string().optional(),
-  at: InstantSchema,
-  /** The turns the conversation holds (a floor when `turnsAtLeast`: its file could not be read through). */
-  turns: z.number().int().nonnegative(),
-  turnsAtLeast: z.literal(true).optional(),
-});
-/** `GET /v1/links/history`: a harness, a search, a page. */
-export const HistoryQuerySchema = z.strictObject({
-  harness: HarnessIdSchema.optional(),
-  q: z.string().max(200).optional(),
-  limit: LinkQuerySchema.shape.limit,
-  cursor: LinkCursorSchema.optional(),
-});
-export type HistoryQuery = z.infer<typeof HistoryQuerySchema>;
-export const ForeignHistoryListSchema = z.strictObject({
-  entries: z.array(ForeignHistoryEntrySchema),
-  /** The `cursor` of the page after this one; absent on the last page. */
-  next: LinkCursorSchema.optional(),
-  /** The transcripts the listing could not read: said aloud, never swapped for an empty conversation. */
-  skipped: z.number().int().nonnegative(),
-  /** `skipped`, split by harness; absent when nothing was skipped. The sum is `skipped`. */
-  skippedBy: SkippedByHarnessSchema.optional(),
-});
-export const ForeignHistorySchema = z.strictObject({
-  entry: ForeignHistoryEntrySchema,
-  messages: z.array(ExchangeMessageSchema),
-});
-
 /** `state/conversation/links.json`: which conversations a ferret reads from the harness's own file. */
 export const LinksFileSchema = z.strictObject({
   format: z.literal(1),

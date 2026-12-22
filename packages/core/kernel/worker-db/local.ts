@@ -25,7 +25,10 @@ export type LocalWorkerDb = Pick<WorkerDb, 'read' | 'page' | 'mutate'> & { close
 export interface OpenLocalWorkerDbOptions {
   /** The database file; its folder is the caller's to have made (`0700`). */
   readonly file: string;
-  /** The caller's tables and indexes, appended to the standard ones; append-only like a worker's. */
+  /**
+   * The caller's tables and indexes, appended to the standard ones; append-only like a worker's. A file an older build made is
+   * brought up to the list at open: an appended CREATE, and (this store has no format step) an appended `ALTER TABLE … ADD COLUMN`.
+   */
   readonly schema: readonly string[];
   readonly clock: Pick<Clock, 'nowMs'>;
   readonly deadlineMs?: number;
@@ -142,7 +145,7 @@ export function openLocalWorkerDb(options: OpenLocalWorkerDbOptions): DbResult<L
     requireFormat(handle, options.file);
     raw.run('PRAGMA journal_mode = WAL');
     raw.run('PRAGMA synchronous = NORMAL');
-    installSchema(handle, options.schema, options.file);
+    installSchema(handle, options.schema, options.file, undefined, 'creates-and-columns');
   } catch (error) {
     // A setup that fails lets go of everything it took: the handle and the lease.
     raw?.close();
