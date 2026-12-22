@@ -177,12 +177,14 @@ describe('the command tables of the analytics index', () => {
     expect(again.commands.commandCosts(['a'], COMMAND_COST_RULES_VERSION).size).toBe(1);
   });
 
-  test('answers only what was made under the counting rules asked for, and a table from before the version reads as version 0', async () => {
+  test('answers only what was made under the counting rules asked for, and a table from before the version, or before the price columns, reads as version 0 with none', async () => {
     const first = await open();
     first.store.upsert([sessionOf('a'), sessionOf('b')]);
     first.commands.writeCommandCosts([entry('a'), { ...entry('b'), rulesVersion: COMMAND_COST_RULES_VERSION + 1 }]);
     expect([...first.commands.commandCosts(['a', 'b'], COMMAND_COST_RULES_VERSION).keys()]).toEqual(['a']);
     first.database.run('ALTER TABLE analytics_command_sessions DROP COLUMN rules_version');
+    first.database.run('ALTER TABLE analytics_command_sessions DROP COLUMN priced_with');
+    first.database.run('ALTER TABLE analytics_command_sessions DROP COLUMN unpriced');
     first.database.close();
     databases.delete(first.database);
 
@@ -191,6 +193,11 @@ describe('the command tables of the analytics index', () => {
     expect(again.rebuildRequired).toBe(false);
     expect([...again.commands.commandMarkers().values()].map(marker => marker.rulesVersion)).toEqual([0, 0]);
     expect(again.commands.commandCosts(['a', 'b'], COMMAND_COST_RULES_VERSION).size).toBe(0);
+    // the columns added later come back too, empty: a marker with no price list is read again by the filler
+    expect([...again.commands.commandMarkers().values()].map(marker => [marker.pricedWith, marker.unpriced])).toEqual([
+      ['', false],
+      ['', false],
+    ]);
   });
 
   test('the filler goes on after a restart: what the first run stored is not read again, what it left is', async () => {
