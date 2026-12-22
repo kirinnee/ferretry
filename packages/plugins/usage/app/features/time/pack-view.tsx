@@ -367,6 +367,7 @@ export function PackView({
             id="pack-sankey"
             inputs={pack.lanes.every(lane => lane.breakdown !== undefined) ? packInputs(pack.lanes) : undefined}
             left={left}
+            onLeft={onLeft}
             scope="Covers the whole time, not the part you zoomed to. Ferrets run side by side, so this is ferret time, longer than the clock."
             summary={`${String(pack.lanes.length)} ferrets, side by side`}
             title="Where the pack's time flows"

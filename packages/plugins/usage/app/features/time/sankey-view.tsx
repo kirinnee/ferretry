@@ -1,8 +1,9 @@
 /**
- * THE SANKEY OF TIME: ferrets > kind of work > command word > program, a flow as thick as the time it took. Our own SVG; the
- * layout is `sankey-model.ts`. Hover, tap and focus say the amount and the share; a column with more than twelve nodes shows the
- * largest and one "N more" node that opens. On a phone it runs top to bottom, or, when that is the better picture, as a readable
- * list: the same facts either way (and the list is what a screen reader reads).
+ * THE SANKEY OF TIME: [ferrets >] kind of work > command word > program, a flow as thick as the time it took. Our own SVG; the layout
+ * is `sankey-model.ts`. A node says its name and, under it, its time and share, when there is room: room for one line only, the
+ * name; no room, no label (the list and the readout have every figure). Tap or focus a node or a flow and its whole path stays while
+ * the rest fades; one line under the picture says it in words. A column with more nodes than fit shows the largest and one "N more"
+ * node that opens, and can be closed again. On a phone it is a folded list first, and the diagram (top to bottom) one tap away.
  *
  * It covers the whole time, not the part zoomed to, and says so; over a pack the time of ferrets side by side adds up to more
  * than the clock, and says that too.
@@ -13,22 +14,36 @@ import { useBoxWidth } from './use-box-width.ts';
 import { formatDuration } from './format.ts';
 import { percentOf } from './flame-model.ts';
 import {
-  COLUMN_WORDS,
+  fitLabel,
+  figuresOf,
+  type Label,
   layoutSankey,
+  leftOutLine,
+  linkKey,
+  LINE_PX,
   NODE_BAR_PX,
+  nodeSentence,
   nodeTone,
+  type Picked,
+  pickSentence,
   type PlacedNode,
   ribbonPath,
+  COLUMN_WORDS,
   type SankeyGraph,
   type SankeyNode,
   type SankeyRow,
+  shadeOf,
+  traceOf,
 } from './sankey-model.ts';
-import { KIND_TONE, KIND_WORD } from './time-model.ts';
+import { KIND_TONE } from './time-model.ts';
 
 const PHONE_BELOW_PX = 560;
-/** How tall the picture is: across the columns on a desktop, along them on a phone. */
-const ACROSS_DESKTOP = 360;
-const FLOW_PHONE = 560;
+/** How tall the nodes' area is across the columns on a desktop, and the room for the column headings over it. */
+const ACROSS_DESKTOP = 440;
+const HEAD_PX = 22;
+/** How long the picture is along the flow on a phone, and the band kept under its last column for that column's labels. */
+const FLOW_PHONE = 600;
+const PHONE_TAIL = 36;
 
 export type SankeyLook = 'diagram' | 'list';
 
@@ -37,29 +52,13 @@ const LOOKS = [
   { value: 'diagram', label: 'Diagram' },
 ] as const;
 
-/** What a label may take: the room to the next node in its column, in pixels; a name is cut with "…" before it reaches the next. */
-const GLYPH_PX = 6;
-const labelFits = (name: string, room: number, down: boolean): string => {
-  const chars = Math.floor((room - 2) / GLYPH_PX);
-  if (chars < (down ? 3 : 2) || (!down && room < 12)) return '';
-  const limit = Math.min(chars, 22);
-  return name.length <= limit ? name : `${name.slice(0, Math.max(1, limit - 1))}…`;
-};
-
-/** The words for one node: its name, its column, its time and its share of all the time drawn. */
-export const nodeReadout = (graph: SankeyGraph, node: SankeyNode): string => {
-  const column = COLUMN_WORDS[node.column].toLowerCase();
-  const kind = node.kind === undefined || node.column === 1 ? '' : ` · ${KIND_WORD[node.kind]}`;
-  const wait = node.waiting ? ' · waiting' : '';
-  const end = node.out < node.ms ? `, ${formatDuration(node.ms - node.out)} ends here` : '';
-  const more = node.more === undefined ? '' : ' · open the column to see each one';
-  return `${node.name} (${column})${kind}${wait} · ${formatDuration(node.ms)}, ${String(percentOf(node.ms, graph.total))}% of ${graph.ferrets > 1 ? 'the ferret time' : 'the time'}${end}${more}`;
-};
+const samePick = (a: Picked | undefined, b: Picked): boolean =>
+  a !== undefined && ('node' in a ? 'node' in b && a.node === b.node : 'link' in b && a.link === b.link);
 
 export function SankeyView({
   graph,
   rows,
-  onOpenParent,
+  onToggleParent,
   onToggleRow,
   onOpen,
   look,
@@ -69,9 +68,11 @@ export function SankeyView({
   readonly graph: SankeyGraph;
   /** The same sum as a tree, for the list. */
   readonly rows: readonly SankeyRow[];
-  readonly onOpenParent: (parent: string) => void;
+  /** Opens a parent's "N more" in the list, or closes it again. */
+  readonly onToggleParent: (parent: string) => void;
   /** Opens or closes one row of the list. */
   readonly onToggleRow: (id: string) => void;
+  /** Opens a column of the diagram, or closes it again. */
   readonly onOpen: (column: number) => void;
   /** `undefined` chooses by width: the list on a phone (the diagram is one tap away), the diagram with the list under it elsewhere. */
   readonly look: SankeyLook | undefined;
@@ -84,37 +85,65 @@ export function SankeyView({
   const id = useId().replaceAll(':', '');
   const measured = width > 0 ? width : 640;
   const phone = measured < PHONE_BELOW_PX;
-  const [active, setActive] = useState<string | undefined>(undefined);
+  const [picked, setPicked] = useState<Picked | undefined>(undefined);
+  const [point, setPoint] = useState<Picked | undefined>(undefined);
   const down = phone;
   const flow = down ? FLOW_PHONE : measured;
   const across = down ? Math.max(120, measured) : ACROSS_DESKTOP;
-  const layout = useMemo(
-    () => layoutSankey(graph, down ? FLOW_PHONE : measured, down ? Math.max(120, measured) : ACROSS_DESKTOP),
-    [graph, down, measured],
-  );
-  const shown = active === undefined ? undefined : layout.byId.get(active)?.node;
-  // the room each label has: up to the next node of its column (or the end), so a name is cut before it runs into the next one
-  const rooms = useMemo(() => {
+  const tail = down ? PHONE_TAIL : Math.min(150, Math.round(measured * 0.2));
+  const layout = useMemo(() => layoutSankey(graph, flow, across, tail), [graph, flow, across, tail]);
+  const shades = useMemo(() => {
     const out = new Map<string, number>();
-    for (let column = 0; column < 4; column += 1) {
-      const nodes = layout.nodes.filter(placed => placed.node.column === column).sort((a, b) => a.b - b.b);
-      nodes.forEach((placed, index) => {
-        const next = nodes[index + 1];
-        out.set(placed.node.id, (next === undefined ? across : next.b) - placed.b - 2);
-      });
-    }
+    for (const column of graph.columns) column.forEach((node, index) => out.set(node.id, shadeOf(index)));
     return out;
-  }, [layout, across]);
+  }, [graph]);
+  // what is followed: a pointer or focus on it for a moment, or a tap that holds it
+  const on = point ?? picked;
+  const trace = useMemo(() => (on === undefined ? undefined : traceOf(graph, on)), [graph, on]);
+  const sentence = on === undefined ? undefined : pickSentence(graph, on);
   const chosen: SankeyLook = look ?? (phone ? 'list' : 'diagram');
-  const empty = graph.total <= 0;
-  if (empty)
+  const left = leftOutLine(graph);
+  if (graph.total <= 0)
     return (
-      <p className="tm-cap" data-sankey-empty="">
-        Nothing to draw: everything is left out. Tick a kind above to see it.
-      </p>
+      <div className="fy-sk" data-sankey="">
+        <p className="tm-cap" data-sankey-empty="">
+          Nothing to draw: everything is left out. Use Filter to bring a kind back.
+        </p>
+        {left === undefined ? null : (
+          <p className="tm-cap" data-sankey-left-out="">
+            {left}
+          </p>
+        )}
+      </div>
     );
+  const labelOf = (placed: PlacedNode): Label | undefined => {
+    const peers = layout.nodes.filter(each => each.node.column === placed.node.column).sort((a, b) => a.b - b.b);
+    const next = peers[peers.indexOf(placed) + 1];
+    const room = Math.max(0, (next === undefined ? across : next.b) - placed.b - 2);
+    const lastColumn = graph.columns.findIndex(column => column.includes(placed.node)) === graph.columns.length - 1;
+    const figures = figuresOf(graph, placed.node);
+    return down
+      ? fitLabel(
+          placed.node.name,
+          figures,
+          Math.min(room, across - placed.b - 2),
+          lastColumn ? tail - 4 : layout.step - NODE_BAR_PX - 6,
+        )
+      : fitLabel(placed.node.name, figures, lastColumn ? tail - 10 : layout.step - NODE_BAR_PX - 14, room);
+  };
+  const flowKey = (link: { from: string; to: string }): string => linkKey(link);
   return (
-    <div className="fy-sk" data-sankey="" ref={host}>
+    <div
+      className="fy-sk"
+      data-sankey=""
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          setPicked(undefined);
+          setPoint(undefined);
+        }
+      }}
+      ref={host}
+    >
       <p className="tm-mut" data-sankey-scope="">
         {scope}
       </p>
@@ -131,58 +160,88 @@ export function SankeyView({
         </div>
       ) : null}
       {phone && chosen === 'list' ? (
-        <SankeyTree graph={graph} onOpenParent={onOpenParent} onToggleRow={onToggleRow} rows={rows} />
+        <SankeyTree graph={graph} onToggleParent={onToggleParent} onToggleRow={onToggleRow} rows={rows} />
       ) : (
         <>
           {down ? (
             <p className="tm-mut" data-sankey-order="">
-              Top to bottom: {COLUMN_WORDS.join(', then ')}.
+              Top to bottom: {graph.words.join(', then ')}.
             </p>
-          ) : (
-            <div className="fy-sk-cols">
-              {COLUMN_WORDS.map(word => (
-                <span key={word}>{word}</span>
-              ))}
-            </div>
-          )}
+          ) : null}
           <svg
             aria-label="Where the time went, as flows"
-            height={down ? flow : across}
+            data-following={trace === undefined ? undefined : ''}
+            height={down ? flow : across + HEAD_PX}
             role="group"
-            viewBox={down ? `0 0 ${String(across)} ${String(flow)}` : `0 0 ${String(flow)} ${String(across)}`}
+            viewBox={down ? `0 0 ${String(across)} ${String(flow)}` : `0 0 ${String(flow)} ${String(across + HEAD_PX)}`}
             width={down ? across : flow}
           >
-            <g className="fy-sk-links">
-              {layout.links.map(link => {
-                const from = layout.byId.get(link.link.from)?.node;
-                const to = layout.byId.get(link.link.to)?.node;
-                return (
-                  <path
-                    className="fy-sk-link"
-                    d={ribbonPath(layout, link, down, { flow, across })}
-                    data-active={active === link.link.from || active === link.link.to ? '' : undefined}
-                    key={`${link.link.from}>${link.link.to}`}
-                    style={{ ['--c' as string]: from === undefined ? 'var(--fg-soft)' : nodeTone(to ?? from) }}
-                  >
-                    <title>{`${from?.name ?? ''} to ${to?.name ?? ''} · ${formatDuration(link.link.ms)}, ${String(percentOf(link.link.ms, graph.total))}%`}</title>
-                  </path>
-                );
-              })}
-            </g>
-            <g className="fy-sk-nodes">
-              {layout.nodes.map(placed => (
-                <Node
-                  active={active === placed.node.id}
-                  down={down}
-                  graph={graph}
-                  key={placed.node.id}
-                  onActive={setActive}
-                  onOpen={onOpen}
-                  placed={placed}
-                  room={rooms.get(placed.node.id) ?? 0}
-                  stripe={`fy-sk-stripe-${id}`}
-                />
-              ))}
+            {down
+              ? null
+              : graph.columns.map((column, index) => (
+                  <text className="fy-sk-head" key={graph.words[index]} x={index * layout.step} y={12}>
+                    {graph.words[index]}
+                  </text>
+                ))}
+            <g transform={down ? undefined : `translate(0 ${String(HEAD_PX)})`}>
+              <g className="fy-sk-links">
+                {layout.links.map(link => {
+                  const from = layout.byId.get(link.link.from)?.node;
+                  const to = layout.byId.get(link.link.to)?.node;
+                  const key = flowKey(link.link);
+                  const shade = shades.get(link.link.to) ?? 72;
+                  const d = ribbonPath(layout, link, down, { flow, across });
+                  const faded = trace !== undefined && !trace.links.has(key);
+                  return (
+                    <g data-faded={faded ? '' : undefined} key={key}>
+                      <path
+                        className="fy-sk-link"
+                        d={d}
+                        data-flow={key}
+                        data-on={trace?.links.has(key) === true ? '' : undefined}
+                        onClick={() =>
+                          setPicked(previous => (samePick(previous, { link: key }) ? undefined : { link: key }))
+                        }
+                        onPointerEnter={() => setPoint({ link: key })}
+                        onPointerLeave={() => setPoint(undefined)}
+                        style={{
+                          ['--c' as string]: from === undefined || to === undefined ? 'var(--fg-soft)' : nodeTone(to),
+                          ['--soft' as string]: `${String(Math.round(shade / 2))}%`,
+                        }}
+                      />
+                      {to?.waiting === true ? (
+                        <path d={d} fill={`url(#fy-sk-stripe-${id})`} pointerEvents="none" />
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
+              <g className="fy-sk-nodes">
+                {layout.nodes.map(placed => {
+                  const { node } = placed;
+                  return (
+                    <Node
+                      active={samePick(picked, { node: node.id })}
+                      down={down}
+                      faded={trace !== undefined && !trace.nodes.has(node.id)}
+                      graph={graph}
+                      key={node.id}
+                      label={labelOf(placed)}
+                      onActivate={() => {
+                        if (node.more !== undefined) onOpen(node.column);
+                        else
+                          setPicked(previous =>
+                            samePick(previous, { node: node.id }) ? undefined : { node: node.id },
+                          );
+                      }}
+                      onPoint={on => setPoint(on ? { node: node.id } : undefined)}
+                      placed={placed}
+                      shade={shades.get(node.id) ?? 72}
+                      stripe={`fy-sk-stripe-${id}`}
+                    />
+                  );
+                })}
+              </g>
             </g>
             <defs>
               <pattern
@@ -196,18 +255,27 @@ export function SankeyView({
               </pattern>
             </defs>
           </svg>
+          {graph.closable.length === 0 ? null : (
+            <p className="fy-sk-close">
+              {graph.closable.map(column => (
+                <button className="tm-link" key={column} onClick={() => onOpen(column)} type="button">
+                  Show fewer in “{COLUMN_WORDS[column]}”
+                </button>
+              ))}
+            </p>
+          )}
         </>
       )}
       <p className="fy-fl-readout" data-sankey-readout="">
-        {shown === undefined ? 'Point at a flow or a node, or tap it.' : nodeReadout(graph, shown)}
+        {sentence ?? 'Tap or focus a node or a flow to follow it.'}
       </p>
-      {graph.leftOutMs > 0 ? (
+      {left === undefined ? null : (
         <p className="tm-cap" data-sankey-left-out="">
-          Left out: {formatDuration(graph.leftOutMs)}.
+          {left}
         </p>
-      ) : null}
+      )}
       {phone ? null : (
-        <SankeyTree collapsed graph={graph} onOpenParent={onOpenParent} onToggleRow={onToggleRow} rows={rows} />
+        <SankeyTree collapsed graph={graph} onToggleParent={onToggleParent} onToggleRow={onToggleRow} rows={rows} />
       )}
     </div>
   );
@@ -215,22 +283,26 @@ export function SankeyView({
 
 function Node({
   placed,
-  room,
+  label,
   graph,
   down,
   active,
-  onActive,
-  onOpen,
+  faded,
+  onActivate,
+  onPoint,
+  shade,
   stripe,
 }: {
   readonly placed: PlacedNode;
-  /** Pixels to the next node of the column: what its label may take. */
-  readonly room: number;
+  /** What it may say, cut to the room it has (none when it has none). */
+  readonly label: Label | undefined;
   readonly graph: SankeyGraph;
   readonly down: boolean;
   readonly active: boolean;
-  readonly onActive: (id: string | undefined) => void;
-  readonly onOpen: (column: number) => void;
+  readonly faded: boolean;
+  readonly onActivate: () => void;
+  readonly onPoint: (on: boolean) => void;
+  readonly shade: number;
   readonly stripe: string;
 }) {
   const { node } = placed;
@@ -238,34 +310,35 @@ function Node({
   const y = down ? placed.a : placed.b;
   const w = down ? placed.thickness : NODE_BAR_PX;
   const h = down ? NODE_BAR_PX : placed.thickness;
-  const label = labelFits(node.name, room, down);
+  const lines = label === undefined ? 0 : label.figures === undefined ? 1 : 2;
+  // across a desktop the label sits at the node's middle when the node is tall; on a phone it hangs under the bar
+  const top = down ? y + h + 3 : y + Math.max(0, (h - lines * LINE_PX) / 2);
+  const left = down ? x + 1 : x + w + 5;
   return (
     <g
-      aria-label={nodeReadout(graph, node)}
+      aria-label={nodeSentence(graph, node)}
       className="fy-sk-node"
       data-active={active ? '' : undefined}
+      data-faded={faded ? '' : undefined}
       data-node={node.id}
-      onBlur={() => onActive(undefined)}
-      onClick={() => {
-        onActive(node.id);
-        if (node.more !== undefined) onOpen(node.column);
-      }}
-      onFocus={() => onActive(node.id)}
+      onBlur={() => onPoint(false)}
+      onClick={onActivate}
+      onFocus={() => onPoint(true)}
       onKeyDown={event => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          if (node.more !== undefined) onOpen(node.column);
+          onActivate();
         }
       }}
-      onPointerEnter={() => onActive(node.id)}
-      onPointerLeave={() => onActive(undefined)}
+      onPointerEnter={() => onPoint(true)}
+      onPointerLeave={() => onPoint(false)}
       role="button"
       tabIndex={0}
     >
       <rect
         height={h}
         rx={2}
-        style={{ fill: `color-mix(in srgb, ${nodeTone(node)} 70%, var(--bg))` }}
+        style={{ fill: `color-mix(in srgb, ${nodeTone(node)} ${String(shade)}%, var(--bg))` }}
         width={w}
         x={x}
         y={y}
@@ -273,17 +346,16 @@ function Node({
       {node.waiting ? (
         <rect fill={`url(#${stripe})`} height={h} pointerEvents="none" rx={2} width={w} x={x} y={y} />
       ) : null}
-      {label !== '' ? (
-        <text
-          className="fy-sk-label"
-          dominantBaseline="central"
-          textAnchor={!down && node.column === 3 ? 'end' : 'start'}
-          x={down ? x + 4 : node.column === 3 ? x - 4 : x + w + 4}
-          y={down ? y + h + 10 : y + Math.min(h / 2, 12)}
-        >
-          {label}
+      {label === undefined ? null : (
+        <text className="fy-sk-label" dominantBaseline="central" x={left} y={top + LINE_PX / 2}>
+          {label.name}
+          {label.figures === undefined ? null : (
+            <tspan className="fy-sk-figures-svg" dy={LINE_PX} x={left}>
+              {label.figures}
+            </tspan>
+          )}
         </text>
-      ) : null}
+      )}
     </g>
   );
 }
@@ -292,13 +364,13 @@ function Node({
 function SankeyTree({
   graph,
   rows,
-  onOpenParent,
+  onToggleParent,
   onToggleRow,
   collapsed = false,
 }: {
   readonly graph: SankeyGraph;
   readonly rows: readonly SankeyRow[];
-  readonly onOpenParent: (parent: string) => void;
+  readonly onToggleParent: (parent: string) => void;
   readonly onToggleRow: (id: string) => void;
   /** Under the diagram it is a closed table, for a screen reader and for anyone who wants figures. */
   readonly collapsed?: boolean;
@@ -316,8 +388,12 @@ function SankeyTree({
             style={{ ['--depth' as string]: row.depth }}
           >
             {row.more !== undefined ? (
-              <button className="tm-link fy-sk-row" onClick={() => onOpenParent(row.parent)} type="button">
+              <button className="tm-link fy-sk-row" onClick={() => onToggleParent(row.parent)} type="button">
                 {row.name} · {formatDuration(row.ms)} · open
+              </button>
+            ) : row.fewer === true ? (
+              <button className="tm-link fy-sk-row" onClick={() => onToggleParent(row.parent)} type="button">
+                {row.name}
               </button>
             ) : row.children > 0 ? (
               <button
@@ -349,13 +425,15 @@ function SankeyTree({
                 </span>
               </span>
             )}
-            <span aria-hidden="true" className="fy-sk-track">
-              <span
-                className="fy-sk-fill"
-                data-waiting={row.waiting ? '' : undefined}
-                style={{ width: `${String(Math.max(1, share))}%`, ['--c' as string]: rowTone(row) }}
-              />
-            </span>
+            {row.more !== undefined || row.fewer === true ? null : (
+              <span aria-hidden="true" className="fy-sk-track">
+                <span
+                  className="fy-sk-fill"
+                  data-waiting={row.waiting ? '' : undefined}
+                  style={{ width: `${String(Math.max(1, share))}%`, ['--c' as string]: rowTone(row) }}
+                />
+              </span>
+            )}
           </li>
         );
       })}

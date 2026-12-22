@@ -405,6 +405,7 @@ export function TimePanel({
                   : [{ ferret: undefined, name: 'This ferret', rows: analysis.breakdown }]
               }
               left={left}
+              onLeft={setLeft}
               scope="Covers the whole time, not the part you zoomed to."
               summary={rows
                 .slice(0, 2)

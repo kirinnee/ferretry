@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, pressKey } from '@ferretry/app/testing';
 import { type Filters, startFilters } from '../../../app/features/time/flame-model.ts';
-import { buildSankey, buildSankeyTree, type SankeyInput } from '../../../app/features/time/sankey-model.ts';
-import { nodeReadout, SankeyView, type SankeyLook } from '../../../app/features/time/sankey-view.tsx';
+import {
+  buildSankey,
+  buildSankeyTree,
+  nodeSentence,
+  pickSentence,
+  type SankeyInput,
+} from '../../../app/features/time/sankey-model.ts';
+import { SankeyView, type SankeyLook } from '../../../app/features/time/sankey-view.tsx';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { fakeClient } from './support/client.ts';
 import { openSection, startClosed } from './support/folds.ts';
@@ -21,6 +27,11 @@ beforeEach(() => {
 
 const rows = breakdownOfSpans(richSpans().main);
 const inputs: readonly SankeyInput[] = [{ ferret: undefined, name: 'This ferret', rows }];
+const pack3: readonly SankeyInput[] = [
+  { ferret: 'a', name: 'milo', rows },
+  { ferret: 'b', name: 'tess', rows: rows.map(row => ({ ...row, ms: Math.max(1, Math.round(row.ms / 4)) })) },
+  { ferret: 'c', name: 'otto', rows: rows.map(row => ({ ...row, ms: Math.max(1, Math.round(row.ms / 9)) })) },
+];
 const graphOf = (left = startFilters(), open: ReadonlySet<number> = new Set()) => buildSankey(inputs, left, open);
 
 const realRect = Element.prototype.getBoundingClientRect;
@@ -41,6 +52,7 @@ const render = async (
     left?: Filters;
     openParents?: ReadonlySet<string>;
     toggled?: ReadonlySet<string>;
+    open?: ReadonlySet<number>;
   } = {},
 ) => {
   const looks: SankeyLook[] = [];
@@ -51,11 +63,11 @@ const render = async (
   const left = props.left ?? startFilters();
   const view = await mount(
     <SankeyView
-      graph={buildSankey(from, left)}
+      graph={buildSankey(from, left, props.open)}
       look={props.look}
       onLook={look => looks.push(look)}
       onOpen={column => opened.push(column)}
-      onOpenParent={parent => parents.push(parent)}
+      onToggleParent={parent => parents.push(parent)}
       onToggleRow={id => toggles.push(id)}
       rows={buildSankeyTree(from, left, props.openParents, props.toggled)}
       scope="Covers the whole time."
@@ -71,22 +83,30 @@ describe('the sankey view', () => {
     expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toBe('Covers the whole time.');
     const nodes = [...view.container.querySelectorAll('[data-node]')];
     expect(nodes.length).toBe(graph.columns.flat().length);
-    const first = graph.columns[1]?.[0];
+    const first = graph.columns[0]?.[0];
     if (first === undefined) throw new Error('no node');
     expect(view.container.querySelector(`[data-node="${first.id}"]`)?.getAttribute('aria-label')).toBe(
-      nodeReadout(graph, first),
+      nodeSentence(graph, first),
     );
     expect(view.container.querySelectorAll('[data-sankey-list] li').length).toBe(0);
-    expect(view.container.querySelectorAll('.fy-sk-cols span').length).toBe(4);
+    // the column headings are on the picture, over one ferret there is no ferret column
+    expect([...view.container.querySelectorAll('.fy-sk-head')].map(head => head.textContent)).toEqual([
+      'Kind of work',
+      'Command or tool',
+      'Program',
+    ]);
     expect(view.container.querySelector('[data-sankey-left-out]')?.textContent).toContain('Left out:');
     // the readout follows focus, and clears again
     const node = view.container.querySelector(`[data-node="${first.id}"]`) as Element;
     await interact(() => node.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
     await interact(() => (node as HTMLElement).focus());
-    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toBe(nodeReadout(graph, first));
+    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toBe(nodeSentence(graph, first));
     await interact(() => (node as HTMLElement).blur());
-    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toContain('Point at a flow');
+    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toContain('Tap or focus a node');
     await interact(() => node.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })));
+    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toBe(nodeSentence(graph, first));
+    await interact(() => node.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })));
+    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toContain('Tap or focus a node');
     await view.unmount();
   });
 
@@ -112,6 +132,7 @@ describe('the sankey view', () => {
     const none = { kinds: new Set(rows.map(row => row.kind)), commands: new Set<string>() };
     const { view } = await render({ left: none });
     expect(view.container.querySelector('[data-sankey-empty]')?.textContent).toContain('everything is left out');
+    expect(view.container.querySelector('[data-sankey-left-out]')?.textContent).toContain('Left out:');
     await view.unmount();
   });
 
@@ -129,7 +150,7 @@ describe('the sankey view', () => {
         })),
       },
     ];
-    const { view, opened, parents } = await render({ from: crowded, toggled: new Set(['/f:self/k:command']) });
+    const { view, opened, parents } = await render({ from: crowded });
     const more = view.container.querySelector('[data-node="more:2"]') as Element;
     expect(more.getAttribute('aria-label')).toContain('9 more');
     await interact(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
@@ -148,7 +169,7 @@ describe('the sankey view', () => {
       details.dispatchEvent(new Event('toggle'));
     });
     await interact(() => (view.container.querySelector('[data-sankey-list] button.tm-link') as HTMLElement).click());
-    expect(parents).toEqual(['/f:self/k:command']);
+    expect(parents).toEqual(['/k:command']);
     await view.unmount();
   });
 
@@ -189,14 +210,119 @@ describe('the sankey view', () => {
     await view.unmount();
   });
 
-  it('cuts a label before the next one, and gives the thin last level its words when there is room', async () => {
+  it('says a name and, under it, its time and share, when there is room', async () => {
+    widthOf(1000);
+    const { view } = await render({ look: 'diagram' });
+    const labels = [...view.container.querySelectorAll('.fy-sk-label')];
+    expect(labels.length).toBeGreaterThan(2);
+    const figures = [...view.container.querySelectorAll('.fy-sk-figures-svg')].map(each => each.textContent ?? '');
+    expect(figures.length).toBeGreaterThan(0);
+    for (const text of figures) expect(text).toMatch(/^\d.* · \d+%$/);
+    // the last level has its words too
+    const last = buildSankey(inputs, startFilters()).columns.at(-1) ?? [];
+    const names = labels.map(label => label.firstChild?.textContent ?? '');
+    expect(last.some(node => names.includes(node.name))).toBe(true);
+    await view.unmount();
+  });
+
+  it('gives a phone diagram labels, cut before the next one, and none where there is no room', async () => {
     widthOf(390);
     const { view } = await render({ look: 'diagram' });
-    const labels = [...view.container.querySelectorAll('.fy-sk-label')].map(label => label.textContent ?? '');
-    expect(labels.length).toBeGreaterThan(2);
-    expect(labels.every(label => label.length <= 22)).toBe(true);
-    // a name cut short ends in an ellipsis, never in the middle of the next label
-    for (const label of labels) if (label.endsWith('…')) expect(label.length).toBeGreaterThan(1);
+    const names = [...view.container.querySelectorAll('.fy-sk-label')].map(
+      label => label.firstChild?.textContent ?? '',
+    );
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name.length).toBeLessThanOrEqual(62);
+    // a name cut short ends in an ellipsis
+    for (const name of names) if (name.endsWith('…')) expect(name.length).toBeGreaterThan(1);
+    await view.unmount();
+  });
+
+  it('follows a node: its path stays, the rest fades, one line says it, and a second tap or Escape lets go', async () => {
+    widthOf(1000);
+    const { view } = await render({ from: pack3, look: 'diagram' });
+    const graph = buildSankey(pack3, startFilters());
+    const faded = () => view.container.querySelectorAll('[data-faded]').length;
+    const readout = () => view.container.querySelector('[data-sankey-readout]')?.textContent;
+    expect(faded()).toBe(0);
+    const kind = graph.columns[1]?.find(node => node.kind === 'build');
+    if (kind === undefined) throw new Error('no node');
+    const node = view.container.querySelector(`[data-node="${kind.id}"]`) as HTMLElement;
+    await interact(() => node.click());
+    expect(faded()).toBeGreaterThan(0);
+    expect(readout()).toBe(pickSentence(graph, { node: kind.id }));
+    expect(node.hasAttribute('data-active')).toBe(true);
+    // the node itself is not faded
+    expect(node.hasAttribute('data-faded')).toBe(false);
+    await interact(() => node.click());
+    expect(faded()).toBe(0);
+    await interact(() => node.click());
+    expect(faded()).toBeGreaterThan(0);
+    await interact(() => pressKey(node, 'Escape'));
+    expect(faded()).toBe(0);
+    expect(readout()).toContain('Tap or focus a node');
+    // Enter and Space follow it as well
+    await interact(() => pressKey(node, 'Enter'));
+    expect(faded()).toBeGreaterThan(0);
+    await interact(() => pressKey(node, ' '));
+    expect(faded()).toBe(0);
+    await view.unmount();
+  });
+
+  it('follows a flow too, by a tap or a pointer', async () => {
+    widthOf(1000);
+    const { view } = await render({ from: pack3, look: 'diagram' });
+    const link = view.container.querySelector('[data-flow]') as Element;
+    await interact(() => link.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })));
+    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toContain(' to ');
+    await interact(() => link.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })));
+    expect(view.container.querySelectorAll('[data-faded]').length).toBe(0);
+    await interact(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(view.container.querySelectorAll('[data-faded]').length).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('[data-on]').length).toBeGreaterThan(0);
+    await interact(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(view.container.querySelectorAll('[data-faded]').length).toBe(0);
+    await view.unmount();
+  });
+
+  it('closes an opened column again, in the diagram and in the list', async () => {
+    widthOf(1000);
+    const crowded: SankeyInput[] = [
+      {
+        ferret: undefined,
+        name: 'This ferret',
+        rows: Array.from({ length: 20 }, (_, n) => ({
+          kind: 'command' as const,
+          waiting: false,
+          tool: `tool${String(n).padStart(2, '0')}`,
+          ms: 100 + n,
+          count: 1,
+        })),
+      },
+    ];
+    const closed = await render({ from: crowded, look: 'diagram' });
+    expect(closed.view.container.querySelector('.fy-sk-close')).toBeNull();
+    await closed.view.unmount();
+    const { view, opened, parents } = await render({
+      from: crowded,
+      look: 'diagram',
+      open: new Set([2]),
+      openParents: new Set(['/k:command']),
+    });
+    const button = view.container.querySelector('.fy-sk-close button') as HTMLElement;
+    expect(button.textContent).toBe('Show fewer in “Command or tool”');
+    await interact(() => button.click());
+    expect(opened).toEqual([2]);
+    const details = view.container.querySelector('details.fy-fl-table') as HTMLDetailsElement;
+    await interact(() => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    const fewer = [...view.container.querySelectorAll('[data-sankey-list] button.tm-link')].find(
+      each => each.textContent === 'Show fewer',
+    ) as HTMLElement;
+    await interact(() => fewer.click());
+    expect(parents).toEqual(['/k:command']);
     await view.unmount();
   });
 
@@ -218,9 +344,9 @@ describe('the sankey view', () => {
 
     const diagram = await render({ look: 'diagram' });
     expect(diagram.view.container.querySelector('[data-sankey-order]')?.textContent).toBe(
-      'Top to bottom: Ferrets, then Kind of work, then Command or tool, then Program.',
+      'Top to bottom: Kind of work, then Command or tool, then Program.',
     );
-    expect(diagram.view.container.querySelector('.fy-sk-cols')).toBeNull();
+    expect(diagram.view.container.querySelector('.fy-sk-head')).toBeNull();
     expect(diagram.view.container.querySelector('svg')).not.toBeNull();
     await diagram.view.unmount();
   });
@@ -233,7 +359,7 @@ describe('the sankey view', () => {
       ],
       startFilters(),
     );
-    expect(nodeReadout(pack, pack.columns[0]?.[0] as never)).toContain('of the ferret time');
+    expect(nodeSentence(pack, pack.columns[0]?.[0] as never)).toContain('of the ferret time');
   });
 });
 
@@ -264,7 +390,15 @@ describe('the Time page with the Sankey', () => {
       'Covers the whole time, not the part you zoomed to.',
     );
     expect(view.container.querySelectorAll('[data-node]').length).toBeGreaterThan(3);
-    // the filters are the page's own: ticking a kind off takes it out of the flows too
+    // the section has its own Filter button, on the page's one state: ticking a kind off here takes it out of the flows and says so
+    const here = fold.querySelector('[data-flame-filter-button]') as HTMLElement;
+    expect(here).not.toBeNull();
+    await interact(() => here.click());
+    await interact(() => (fold.querySelector('[data-flame-kind="you"]') as HTMLInputElement).click());
+    expect(fold.querySelector('[data-sankey-left-out]')?.textContent).toContain('waiting for you');
+    await interact(() => (fold.querySelector('[data-flame-kind="you"]') as HTMLInputElement).click());
+    await interact(() => here.click());
+    // the same state is the flame chart's: ticking a kind off there takes it out of the flows too
     const before = view.container.querySelectorAll('[data-node]').length;
     await openSection(view.container, 'timeline');
     await interact(() => (view.container.querySelector('[data-flame-filter-button]') as HTMLElement).click());

@@ -1,0 +1,57 @@
+/**
+ * The Sankey of time in a real browser over invented data: a pack of six, one ferret, and a stress case of forty ferrets with long
+ * names and thirty programs. Each is shot as the SECTION only, at 2x: closed, open, one node picked, and at 390 the list and the
+ * diagram. Set `FY_SANKEY_SHOTS_DIR` to keep `<scene>-<width>-<look>-<step>.png`.
+ */
+import { describe, expect, it } from 'bun:test';
+import { settled, visualScene } from '@ferretry/app/testing/browser';
+
+const scene = visualScene({ entry: 'fixtures/sankey-scene.tsx', from: import.meta.dir, shots: 'SANKEY' });
+
+const LOOKS = [
+  { name: 'studio-light', query: 'theme=studio-light', scheme: 'light' as const },
+  { name: 'studio-dark', query: 'theme=studio-dark', scheme: 'dark' as const },
+  { name: 'paint-watercolour-light', query: 'look=paint-watercolour-light', scheme: 'light' as const },
+  { name: 'paint-watercolour-dark', query: 'look=paint-watercolour-dark', scheme: 'dark' as const },
+];
+const WIDTHS = [390, 1280];
+const SCENES = ['pack', 'one', 'stress'];
+const SECTION = '[data-fold="sankey"]';
+
+describe('Time Sankey', () => {
+  for (const name of SCENES)
+    for (const width of WIDTHS)
+      for (const look of LOOKS)
+        it(`draws ${name} at ${String(width)} px (${look.name})`, () =>
+          scene.open(
+            { width, scheme: look.scheme },
+            async (page, run) => {
+              await run.goto(`/?${look.query}&scene=${name}`);
+              const prefix = `${name}-${String(width)}-${look.name}`;
+              const shot = (step: string) => run.shot(page.locator(SECTION) as never, `${prefix}-${step}`);
+              await page.waitForSelector(SECTION);
+              // closed: nothing is drawn
+              expect(await page.locator('[data-sankey]').count()).toBe(0);
+              await shot('closed');
+              await page.locator(`${SECTION} [data-fold-toggle]`).click();
+              await page.waitForSelector('[data-sankey]');
+              await settled(page);
+              expect(
+                await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+              ).toBe(0);
+              await shot('open');
+              if (width < 560) {
+                await page.locator('[data-sankey] [data-segment="diagram"]').click();
+                await settled(page);
+                await shot('diagram');
+              }
+              // one node picked: its path stays, the rest fades, and a line says it in words
+              await page.locator('[data-node]').first().click();
+              await settled(page);
+              expect(await page.locator('[data-faded]').count()).toBeGreaterThan(0);
+              await shot('picked');
+              expect(run.errors).toEqual([]);
+            },
+            { context: { deviceScaleFactor: 2 } },
+          ));
+});

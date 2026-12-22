@@ -629,26 +629,23 @@
   max-width: 100%;
   height: auto;
 }
-.fy-sk-cols {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--gap-xs);
-  font-size: var(--text-meta, 12px);
-  color: var(--fg-soft);
-}
-.fy-sk-cols > span:nth-child(n + 2):nth-child(-n + 3) {
-  text-align: center;
-}
-.fy-sk-cols > span:last-child {
-  text-align: right;
+.fy-sk-head {
+  fill: var(--fg-soft);
+  font-size: 12px;
 }
 .fy-sk-link {
-  fill: color-mix(in srgb, var(--c) 38%, transparent);
+  fill: color-mix(in srgb, var(--c) var(--soft, 36%), transparent);
   stroke: none;
+  cursor: pointer;
   transition: fill-opacity 0.12s;
 }
-.fy-sk-link[data-active] {
-  fill: color-mix(in srgb, var(--c) 70%, transparent);
+.fy-sk-link[data-on] {
+  fill: color-mix(in srgb, var(--c) 62%, transparent);
+}
+/* What is not on the followed path fades; it is still there to tap. */
+.fy-sk [data-faded] {
+  opacity: 0.18;
+  transition: opacity 0.12s;
 }
 .fy-sk-node {
   cursor: pointer;
@@ -663,11 +660,24 @@
 }
 .fy-sk-label {
   fill: var(--fg);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   paint-order: stroke;
   stroke: var(--bg);
-  stroke-width: 3px;
+  stroke-width: 4px;
+  stroke-linejoin: round;
   pointer-events: none;
+}
+.fy-sk-figures-svg {
+  fill: var(--fg-soft);
+  font-size: 11px;
+  font-weight: 400;
+}
+.fy-sk-close {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  margin: 0;
 }
 .fy-sk-list {
   display: grid;
