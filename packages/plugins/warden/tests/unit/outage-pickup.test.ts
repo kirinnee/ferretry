@@ -378,6 +378,19 @@ describe('identities, stable ids and receipts live in memory', () => {
     should(await pickup.batch()).equal(1);
     should(w.calls).eql(['f1', 'f1']);
   });
+  it('r4: a backward clock step keeps the cut and its records, so the same ended turn is never sent twice', async () => {
+    const w = world();
+    const pickup = w.run();
+    should(await pickup.batch()).equal(1);
+    // The wall clock steps back before the cut closed: nothing is sent, and nothing is forgotten.
+    w.time(UNTIL - 5_000);
+    should(await pickup.batch()).equal(0);
+    // It passes the close again, well past the wave gap: the same ended turn is not sent a second time.
+    w.time(UNTIL + 30_000);
+    should(await pickup.batch()).equal(0);
+    should(w.calls).eql(['f1']);
+    should(w.sendIds).eql(['send-1']);
+  });
   it('drops an identity once no cut it could match is still in its window', async () => {
     const w = world();
     const pickup = w.run();

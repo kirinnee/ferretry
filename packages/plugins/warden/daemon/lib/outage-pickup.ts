@@ -122,8 +122,9 @@ export class OutagePickup {
       if (observed !== undefined && observed.until === undefined) return 0; // the internet is down right now
       if (observed?.until !== undefined && !this.cuts.some(cut => cut.since === observed.since))
         this.cuts = [...this.cuts, { since: observed.since, until: observed.until }];
-      // Forget what no cut still in its window could match.
-      this.cuts = this.cuts.filter(cut => inWindow(cut, this.ports.nowMs()));
+      // Forget what no cut still in its window could match. A cut is dropped only once its window is over, never
+      // because the clock reads earlier than its close: a backward step sends nothing but must not forget a send.
+      this.cuts = this.cuts.filter(cut => this.ports.nowMs() - cut.until <= PICKUP_WINDOW_MS);
       this.records = this.records.filter(row => this.cuts.some(cut => cutAt(cut, row.endedAt)));
       if (this.cuts.length === 0 || !live()) return 0;
       const cutOf = (reading: PickupReading | undefined): Cut | undefined =>
