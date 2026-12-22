@@ -98,7 +98,7 @@ export interface SummaryStep {
   readonly asked?: false;
   /** This run answered the step (any answer): what an earlier run did is not this. */
   readonly ranHere?: true;
-  /** This run applied the step's default itself and the write was answered as in effect: only then may its row say what the default is. */
+  /** A save the page registered ran and resolved in this run (and nobody took the row over since): only then may its row say what the default is. */
   readonly appliedHere?: true;
 }
 
