@@ -27,7 +27,7 @@ const ORIGIN = 'https://app.example';
 const HERE = { origin: ORIGIN, href: `${ORIGIN}/d/d1/ferrets/a/chat` };
 const parse = (pathname: string) =>
   pathname.startsWith('/d/')
-    ? ({ kind: 'daemon-home', daemon: 'd1' } as const)
+    ? ({ kind: 'daemon-home', daemon: pathname.split('/')[2] ?? '' } as const)
     : ({ kind: 'not-found', path: pathname } as const);
 const plain: LinkClick = {
   defaultPrevented: false,
