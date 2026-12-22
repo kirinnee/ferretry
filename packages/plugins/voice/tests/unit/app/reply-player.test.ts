@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
+import { advanceBy } from '../../support/app/clock-until.ts';
 import { UNIT_SAMPLES, framesFor } from '../../../contract/index.ts';
 import type { PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { replyHeard } from '../../../app/lib/stream/pausable-player.ts';
@@ -253,6 +255,7 @@ describe('the reply player', () => {
   });
 
   test("sound that is decoded in order is scheduled in order, whatever the decoder's own speed", async () => {
+    const clock = installManualClock();
     const { context, started } = fakeContext();
     const slowThenFast: PacketDecoder = {
       engine: 'wasm',
@@ -265,7 +268,8 @@ describe('the reply player', () => {
     const player = createReplyPlayer(context, async () => slowThenFast);
     player.play([Uint8Array.of(1)], 640, 0);
     player.play([Uint8Array.of(2)], 640, 0);
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await advanceBy(clock, 60);
+    clock.restore();
     expect(started.map(part => Math.round(part.level * 128))).toEqual([1, 2]);
   });
 
