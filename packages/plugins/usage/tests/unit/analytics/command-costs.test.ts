@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { COMMAND_COST_RULES_VERSION } from '../../../daemon/lib/context/command-cost.ts';
 import {
   COMMAND_BACKFILL_DAYS,
-  COMMAND_COST_RULES_VERSION,
   COMMAND_MAX_BITES,
   COMMAND_STALLED_TRIES,
   COMMAND_UNREAD_RETRY_MS,

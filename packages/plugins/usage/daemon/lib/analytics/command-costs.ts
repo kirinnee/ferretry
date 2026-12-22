@@ -5,6 +5,7 @@ import {
   CommandInsightsSchema,
   mergeCommandCosts,
 } from '../../../contract/index.ts';
+import { COMMAND_COST_RULES_VERSION } from '../context/command-cost.ts';
 
 /**
  * WHAT EACH KIND OF COMMAND COST, for a PERIOD (`GET /v1/usage/insights/commands`).
@@ -18,13 +19,6 @@ import {
  * NOTHING HERE IS CONTENT. A stored answer is counts, milliseconds, micro-dollars and the fixed words of the contract; the one
  * sentence it keeps (`partial.why`, a row's `why`) is Context's own, never text from a transcript.
  */
-
-/**
- * THE VERSION OF THE COUNTING RULES the stored answers were made under. Bump it whenever `commandCostOf` or the fold it rides
- * on starts counting differently (naia's rules): a session stored under an older number is not served (it is `notCounted`) and is
- * read again, newest first, so a figure made by a rule that was wrong never stays. One number, here; the store only keeps it.
- */
-export const COMMAND_COST_RULES_VERSION = 1;
 
 /** A session that was read, as the store keeps it. */
 export interface CommandCostMarker {

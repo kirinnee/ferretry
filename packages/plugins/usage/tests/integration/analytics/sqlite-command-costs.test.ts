@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { COMMAND_COST_RULES_VERSION } from '../../../daemon/lib/context/command-cost.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { join } from 'node:path';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
 import { storedSession } from '../../support/analytics-fixtures.ts';
-import { COMMAND_COST_RULES_VERSION, CommandCostFiller } from '../../../daemon/lib/analytics/command-costs.ts';
+import { CommandCostFiller } from '../../../daemon/lib/analytics/command-costs.ts';
 import { costOf, groupRow } from '../../support/command-cost-fixtures.ts';
 
 /**
