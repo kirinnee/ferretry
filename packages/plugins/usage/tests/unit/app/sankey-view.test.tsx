@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
 import { interact, mount, pressKey } from '@ferretry/app/testing';
-import { type Filters, startFilters } from '../../../app/features/time/flame-model.ts';
+import { type Filters, startFilters, withKind } from '../../../app/features/time/flame-model.ts';
 import {
   buildSankey,
   introLine,
