@@ -1,3 +1,5 @@
+// The hosted deploy's seed step, RUN: its shell block from the workflow in a real `bash` (curl alone is a shell function the
+// test defines). A unit test starts no process, so the case lives here; it was tests/unit/worker/hosted-deploy-seed.test.ts.
 import { expect, it } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

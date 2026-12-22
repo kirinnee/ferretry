@@ -20,7 +20,11 @@ import {
   unlistedScriptHashes,
   unusedScriptHashes,
 } from '../../scripts/get-started-page.ts';
-import config from '../../vite.config.ts';
+import { loadViteConfig } from '../support/vite-config.ts';
+
+// The build config, loaded with the two stamp scripts it runs answered by the test (tests/support/vite-config.ts): a unit
+// test starts no process, and whichever unit file runs first in the shared process is the one that evaluates the config.
+const config = await loadViteConfig();
 
 /**
  * S14 (m6, m4): the static `/get-started/` page is Onboarding's own document, emitted by the shell's build, and its
