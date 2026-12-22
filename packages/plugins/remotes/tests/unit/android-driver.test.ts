@@ -25,9 +25,9 @@ describe('listing what exists', () => {
     expect(await createAndroidDriver(ports).phones()).toEqual({
       ok: true,
       value: [
-        { serial: 'emulator-5554', state: 'device', emulator: true, model: 'Pixel_8' },
-        { serial: 'R5CT123ABC', state: 'device', emulator: false, model: 'SM_G991B' },
-        { serial: '0123456789', state: 'unauthorized', emulator: false },
+        { serial: 'emulator-5554', state: 'device', emulator: true, model: 'Pixel_8', transport: '1' },
+        { serial: 'R5CT123ABC', state: 'device', emulator: false, model: 'SM_G991B', transport: '2' },
+        { serial: '0123456789', state: 'unauthorized', emulator: false, transport: '3' },
       ],
     });
     expect(calls).toEqual([{ tool: 'adb', args: ['devices', '-l'] }]);

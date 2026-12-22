@@ -1,17 +1,29 @@
 import { describe, expect, test } from 'bun:test';
+import { Flights, MAX_FLIGHTS_PER_PHONE } from '../../agent/phones/flights.ts';
 import { type ServePhonesConfig, MAX_QUEUE, servePhones } from '../../agent/phones/serve.ts';
 import type { Listed } from '../../agent/phones/backend.ts';
 import { png } from '../support/png.ts';
 import { clock, daemonEnd } from '../support/phone-lane.ts';
 import { PIXEL, SECOND, fakeBackend } from '../support/fake-backend.ts';
 
-function machine(listed: Listed[] = [PIXEL], offers: ServePhonesConfig['offers'] = ['android']) {
+function machine(
+  listed: Listed[] = [PIXEL],
+  offers: ServePhonesConfig['offers'] = ['android'],
+  flights: Flights = new Flights(),
+) {
   const time = clock();
   const backend = fakeBackend(listed);
   const end = daemonEnd();
   const said: string[] = [];
   const stop = servePhones(
-    { backends: [backend.backend], offers, timer: time.timer, now: time.now, say: line => void said.push(line) },
+    {
+      backends: [backend.backend],
+      offers,
+      flights,
+      timer: time.timer,
+      now: time.now,
+      say: line => void said.push(line),
+    },
     end.worker,
   );
   return { time, backend, end, said, stop };
@@ -298,5 +310,143 @@ describe('screens that fail, and the end of everything', () => {
     await m.time.advance(5_000);
     expect(m.backend.calls.some(call => call.startsWith('screenshot'))).toBe(false);
     expect(m.said.some(line => line.includes('did not read'))).toBe(true);
+  });
+});
+
+describe('one hiccup of the tool is not the end of an open screen', () => {
+  test('a look that fails keeps the last list: nothing is ended, nothing is re-sent, the capture goes on', async () => {
+    const m = machine([PIXEL, SECOND]);
+    await m.time.advance(0);
+    await open(m, PIXEL.id, 1);
+    await m.time.advance(1_000);
+    const sent = m.end.messages.length;
+    const lists = m.end.messages.filter(message => message.t === 'phones').length;
+    m.backend.state.listAnswer = { ok: false, sentence: 'adb is busy.' };
+    await m.time.advance(10_000);
+    await m.time.advance(10_000);
+    expect(m.end.messages.filter(message => message.t === 'ended')).toEqual([]);
+    expect(m.end.messages.filter(message => message.t === 'phones').length).toBe(lists);
+    expect(m.end.messages.length).toBeGreaterThanOrEqual(sent);
+    m.backend.state.screens = [png(8, 16, { color: [9, 9, 9] })];
+    await m.time.advance(2_000);
+    expect(m.end.pictures.length).toBeGreaterThan(0);
+    // The tool is back and names the phone: still open, still the same list.
+    m.backend.state.listAnswer = undefined;
+    await m.time.advance(10_000);
+    expect(m.end.messages.filter(message => message.t === 'ended')).toEqual([]);
+    // Only a list that WORKED and no longer names the phone ends it.
+    m.backend.state.listed = [SECOND];
+    await m.time.advance(10_000);
+    expect(m.end.messages.filter(message => message.t === 'ended')).toEqual([{ t: 'ended', phone: PIXEL.id }]);
+  });
+});
+
+describe('what the daemon can make the worker run is counted outside any open phone', () => {
+  const round = async (m: ReturnType<typeof machine>, at: number) => {
+    m.end.send({ t: 'open', req: 1000 + at, phone: PIXEL.id });
+    await m.time.advance(0);
+    m.end.send({ t: 'tree', req: 2000 + at, phone: PIXEL.id });
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'home' });
+    await m.time.advance(0);
+    m.end.send({ t: 'close', req: 3000 + at, phone: PIXEL.id });
+    await m.time.advance(0);
+  };
+
+  test('open, tree, key, close over and over on one phone: calls in flight stay under a fixed number, and are 0 once the link has ended', async () => {
+    const flights = new Flights();
+    const m = machine([PIXEL], ['android'], flights);
+    m.backend.state.hold = new Promise(() => undefined); // every call hangs until its signal kills it
+    await m.time.advance(0);
+    for (let at = 0; at < 60; at += 1) await round(m, at);
+    expect(m.backend.state.maxLive).toBeLessThanOrEqual(MAX_FLIGHTS_PER_PHONE + 1);
+    expect(flights.total).toBeLessThanOrEqual(MAX_FLIGHTS_PER_PHONE);
+    m.end.send({ t: 'open', req: 9, phone: PIXEL.id });
+    await m.time.advance(0);
+    m.end.close();
+    await m.time.advance(0);
+    expect(m.backend.state.live).toBe(0);
+    expect(flights.total).toBe(0);
+  });
+
+  test('children that will not die: the loop cannot start more than the cap, and a new open is refused with a sentence while they run', async () => {
+    const flights = new Flights();
+    const m = machine([PIXEL], ['android'], flights);
+    m.backend.state.hold = new Promise(() => undefined);
+    m.backend.state.ignoreAbort = true;
+    await m.time.advance(0);
+    for (let at = 0; at < 60; at += 1) await round(m, at);
+    expect(m.backend.state.maxLive).toBeLessThanOrEqual(MAX_FLIGHTS_PER_PHONE);
+    expect(flights.total).toBeLessThanOrEqual(MAX_FLIGHTS_PER_PHONE);
+    m.end.send({ t: 'open', req: 77, phone: PIXEL.id });
+    await m.time.advance(0);
+    expect(m.end.answerOf(77)).toMatchObject({ ok: false });
+    expect(m.end.answerOf(77)?.sentence).toMatch(/still finishing/);
+  });
+
+  test('the count survives a redial: the next link does not start over the old children', async () => {
+    const flights = new Flights();
+    const first = machine([PIXEL], ['android'], flights);
+    first.backend.state.hold = new Promise(() => undefined);
+    first.backend.state.ignoreAbort = true;
+    await first.time.advance(0);
+    await open(first);
+    first.end.send({ t: 'tree', req: 5, phone: PIXEL.id });
+    await first.time.advance(0);
+    first.end.close(); // the link ends; the children are still running
+    await first.time.advance(0);
+    expect(flights.total).toBeGreaterThan(0);
+    const second = machine([PIXEL], ['android'], flights);
+    await second.time.advance(0);
+    second.end.send({ t: 'open', req: 1, phone: PIXEL.id });
+    await second.time.advance(0);
+    expect(second.end.answerOf(1)).toMatchObject({ ok: false });
+  });
+
+  test('a screen opened again after a close is not stopped by the first screen’s 8 second timer', async () => {
+    const m = machine();
+    m.backend.state.openAnswer = new Promise(() => undefined);
+    await m.time.advance(0);
+    await open(m, PIXEL.id, 1);
+    m.end.send({ t: 'close', req: 2, phone: PIXEL.id });
+    await m.time.advance(0);
+    m.backend.state.openAnswer = { ok: true, value: undefined };
+    m.backend.state.screens = [png(8, 16, { color: [5, 6, 7] }), png(8, 16, { color: [50, 60, 70] })];
+    await open(m, PIXEL.id, 3);
+    expect(m.end.answerOf(3)).toMatchObject({ ok: true });
+    await m.time.advance(9_000);
+    const before = m.end.pictures.length;
+    m.backend.state.screens = [png(8, 16, { color: [90, 90, 90] })];
+    await m.time.advance(2_000);
+    expect(m.end.pictures.length).toBeGreaterThan(before);
+    expect(m.end.messages.filter(message => message.t === 'ended')).toEqual([]);
+  });
+});
+
+describe('what a phone says about itself can never end the link', () => {
+  test('a phone whose size does not fit the channel is left out with one line; the others are listed and the lane lives', async () => {
+    const big: Listed = { ...SECOND, width: 99_999 };
+    const m = machine([PIXEL, big]);
+    await m.time.advance(0);
+    await m.time.advance(30_000);
+    expect(m.end.last('phones')?.phones.map(phone => phone.id)).toEqual([PIXEL.id]);
+    expect(m.said.filter(line => line.includes('left out')).length).toBe(1);
+    expect(m.end.failed).toBeUndefined();
+    expect(m.end.closed).toBe(false);
+  });
+});
+
+describe('an id that now names another phone', () => {
+  test('the open screen is ended when the same id comes back with another transport id, and not before', async () => {
+    const m = machine([{ ...PIXEL, generation: '1' }]);
+    await m.time.advance(0);
+    await open(m);
+    await m.time.advance(10_000);
+    expect(m.end.messages.filter(message => message.t === 'ended')).toEqual([]);
+    m.backend.state.listed = [{ ...PIXEL, generation: '2' }];
+    await m.time.advance(10_000);
+    expect(m.end.messages.filter(message => message.t === 'ended')).toEqual([{ t: 'ended', phone: PIXEL.id }]);
+    m.backend.calls.length = 0;
+    await m.time.advance(3_000);
+    expect(m.backend.calls.some(call => call.startsWith('screenshot'))).toBe(false);
   });
 });

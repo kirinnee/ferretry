@@ -70,6 +70,11 @@ export function daemonEnd() {
     worker: worker as ByteLink,
     messages,
     pictures,
+    /** The `result` the worker sent for one request. */
+    answerOf: (req: number) =>
+      messages.find(
+        (message): message is Extract<WorkerMessage, { t: 'result' }> => message.t === 'result' && message.req === req,
+      ),
     send(message: DaemonMessage): void {
       const frame = encodeMessage(message);
       if (frame === undefined) throw new Error('test message too large');

@@ -105,9 +105,9 @@ function PhoneList({
       <div className="flex flex-col gap-1 p-panel" data-phones-state="empty">
         <p className="m-0 text-body font-medium">No phones yet</p>
         <p className="m-0 text-cell text-muted">
-          A phone is listed only while it is running. On the worker machine, start an Android emulator or plug a phone
-          in (then `adb devices` shows it), or boot an iOS simulator (on a Mac). It appears here within about ten
-          seconds. Starting one from this app is not built yet.
+          A phone is listed only while it is running. On the worker machine, start an Android emulator, or plug in an
+          Android phone and allow USB debugging. It appears here within about ten seconds. Starting one from this app is
+          not built yet. iPhone and iPad simulators are not shown yet.
         </p>
       </div>
     );

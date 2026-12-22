@@ -252,7 +252,8 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
 
 - **What is listed.** Only phones that are **running and ready** (for Android: `adb devices -l` says `device` and `wm size` answers). A
   stopped emulator is not listed; starting one from the app is a declared gap, and the empty panel says what to start on the worker. The
-  list is looked at again every 10 s and sent **only when it changed**. A phone's name is cleaned (control, format and line-separator
+  list is looked at again every 10 s and sent **only when it changed**. A look that fails (a busy `adb` is normal) keeps the last list; an
+  open phone leaves it only when a look that WORKED no longer names the phone, and a known phone's size is not read again. A phone's name is cleaned (control, format and line-separator
   characters become a space; cut to 64) before it is encoded, because the channel's reader fails closed on a bad label.
 - **Only what this link opened.** Capture, touch, keys, text and the tree are done only for a phone the worker listed **and** this link
   opened. A phone never opened is never captured, touched or read, whatever the daemon sends. `open` answers inside the daemon's 10 s
@@ -354,7 +355,7 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
 - **`fyw run` serves Android phones on the `phones` lane; Apple simulators are not served yet.** The `phones` lane of a worker that offers `ios`, `ipados` or `watchos` is still unread (a lane nobody listens on drops its bytes, which is not a fault).
-- **Phones: what is not done.** Pinch and any second finger; Rotate, Shake and Crown (greyed with a reason); starting an emulator or simulator from the app (a phone is listed only while it is running); typing anything but plain keyboard characters on Android; a phone whose size changes by rotation keeps its listed size until its next picture.
+- **Phones: what is not done.** Pinch and any second finger; Rotate, Shake and Crown (greyed with a reason); starting an emulator or simulator from the app (a phone is listed only while it is running); typing anything but plain keyboard characters on Android (such a character fails alone; the text around it is still typed); a phone whose size changes by rotation keeps its listed size until its next picture.
 - **The browser program must be installed on the worker.** `fyw` runs `fyd-browser-worker --host` (found by `FYW_BROWSER_PROGRAM`, beside
   `fyw`, or on the PATH); a machine without it does not offer `browser` and says why in the log. The release channels that ship `fyw` do not
   yet put the browser program beside it. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).
