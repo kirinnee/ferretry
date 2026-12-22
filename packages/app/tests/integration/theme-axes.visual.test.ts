@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { PALETTES } from '../../src/theme/catalog.ts';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 // The picker draws the flat palettes first, then the gradient ones under their own subheading (G2 U10, beeab7878e).
 const PALETTE_LABELS = [...PALETTES.filter(palette => !palette.mesh), ...PALETTES.filter(palette => palette.mesh)].map(
@@ -254,7 +254,7 @@ describe.skipIf(shotsDir === '')('the Look group, shot per style on its own defa
           for (const mode of ['Light', 'Dark']) {
             await tab.locator(`[data-choice="${style}"]`).click();
             await tab.locator('[role="radiogroup"][aria-label="Colour mode"] label', { hasText: mode }).click();
-            await tab.waitForTimeout(1_200);
+            await settled(tab);
             const png = await tab.locator('[data-setting-group="Look"]').screenshot();
             await Bun.write(join(shotsDir, `${viewport.name}-${style}-${mode.toLowerCase()}.png`), png);
           }

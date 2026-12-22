@@ -21,7 +21,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, fullGrid, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -98,6 +98,15 @@ const STYLES = [
   'exaggerated',
 ] as const;
 const MODES = ['dark'] as const;
+/**
+ * A default run reads the looks that are most likely to break a panel (the roomiest and the most decorated first) at one phone and one
+ * desktop width (`cells`); `FY_VISUAL_GRID=full` (nightly) reads every look at every width.
+ */
+const RISKIEST = ['exaggerated', 'genz', 'pixel', 'retro', 'lucid', 'studio'] as const;
+const SAMPLED_STYLES: readonly string[] = fullGrid() ? STYLES : RISKIEST;
+const WIDTHS = cells(
+  VIEWPORTS.map(viewport => ({ viewport, width: viewport.width, phone: viewport.phone, scheme: 'dark' })),
+);
 const SCALES = ['default', 'larger'] as const;
 
 interface Box {
@@ -173,9 +182,9 @@ const measure = async (tab: Page) =>
 
 const EDGE = 1;
 
-for (const viewport of VIEWPORTS) {
+for (const { viewport } of WIDTHS) {
   describe(`Theme popover fit at ${viewport.name}`, () => {
-    for (const style of STYLES) {
+    for (const style of SAMPLED_STYLES) {
       for (const mode of MODES)
         for (const scale of SCALES) {
           it(`${style} ${mode} ${scale}: controls are inside the panel and on a grid`, async () => {

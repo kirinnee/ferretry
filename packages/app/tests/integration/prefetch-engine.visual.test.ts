@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { build } from 'vite';
 import { sharedChromium } from '../support/browser/chromium.ts';
+import { waitFor } from '../support/browser/wait-for.ts';
 
 const APP = join(import.meta.dir, '../..');
 const TYPES: Readonly<Record<string, string>> = {
@@ -112,8 +113,11 @@ describe('what a clean start of the built app fetches', () => {
       if (url.origin === origin) asked.push(url.pathname.slice(1));
     });
     await page.goto(`${origin}/app/`, { waitUntil: 'load' });
-    // The prefetch waits for load, then for the browser to be idle (at most 5 s): give it that and a margin.
-    await page.waitForTimeout(8_000);
+    // The prefetch waits for load, then for the browser to be idle (at most 5 s): wait until the whole plan has been asked for.
+    const plan = await listed();
+    await waitFor(() => plan.every(file => asked.includes(file)), 'every listed view chunk to be prefetched', {
+      within: 20_000,
+    });
     await context.close();
     const views = (await listed()).filter(file => asked.includes(file));
     expect(views.length).toBeGreaterThan(10);

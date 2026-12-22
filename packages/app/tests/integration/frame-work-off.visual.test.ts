@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -60,6 +60,17 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). */
+const GRID = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(theme => ({
+      viewport,
+      theme,
+      width: viewport.width,
+      scheme: theme.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
 
 /** The whole page's text, plus every accessible name and title on it (a hidden label would still be a trace). */
 const traces = async (
@@ -84,18 +95,18 @@ const traces = async (
   tab.setDefaultTimeout(8_000);
   await tab.goto(`${origin}${path}?theme=${theme}&work=${work}`);
   await tab.waitForSelector('.fy-main', { timeout: 8_000 });
-  await tab.waitForTimeout(400);
+  await settled(tab);
   // The phone keeps its places in the drawer: open it, so the shot and the text include them.
   if (viewport.phone) {
     await tab.click('button[aria-label="Menu"]');
     await tab.waitForSelector('.fy-drawer--overlay');
-    await tab.waitForTimeout(300);
+    await settled(tab);
   }
   // The destination finder (Ctrl+K), opened over the page: what it lists is part of what the page offers.
   if (finder) {
     await tab.keyboard.press('Control+k');
     await tab.waitForSelector('[role="dialog"]');
-    await tab.waitForTimeout(300);
+    await settled(tab);
   }
   if (shotsDir !== '')
     await tab.screenshot({
@@ -122,33 +133,31 @@ const traces = async (
 const TRACE = /\b(board|agenda)\b/i;
 
 describe('the work switch off: no trace of Board or Agenda in the nav or Settings', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      for (const path of ['/d/ws/ferrets', '/d/ws/settings']) {
-        it(`${viewport.name} ${theme} ${path}: off leaves neither, on shows both`, async () => {
-          const off = await traces(path, viewport, theme, 'off');
-          expect(off.match(TRACE), `a trace of Board or Agenda with work off: ${off.match(TRACE)?.[0]}`).toBeNull();
-          const on = await traces(path, viewport, theme, 'on');
-          expect(on).toMatch(/board/i);
-          expect(on).toMatch(/agenda/i);
-        });
-      }
+  for (const { viewport, theme } of GRID)
+    for (const path of ['/d/ws/ferrets', '/d/ws/settings']) {
+      it(`${viewport.name} ${theme} ${path}: off leaves neither, on shows both`, async () => {
+        const off = await traces(path, viewport, theme, 'off');
+        expect(off.match(TRACE), `a trace of Board or Agenda with work off: ${off.match(TRACE)?.[0]}`).toBeNull();
+        const on = await traces(path, viewport, theme, 'on');
+        expect(on).toMatch(/board/i);
+        expect(on).toMatch(/agenda/i);
+      });
+    }
 });
 
 // Two paired machines: `ws` has the work switch OFF, `ws2` has it ON. What each machine offers is its own: `ws` draws no
 // trace although `ws2` has Board and Agenda on, and `ws2` draws both (the nav, the Settings list and the finder).
 describe('two machines, one off and one on: each machine offers its own', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      for (const page of ['ferrets', 'settings']) {
-        it(`${viewport.name} ${theme} ${page}: ws (off) leaves neither, ws2 (on) shows both`, async () => {
-          const off = await traces(`/d/ws/${page}`, viewport, theme, 'split');
-          expect(off.match(TRACE), `a trace on the OFF machine: ${off.match(TRACE)?.[0]}`).toBeNull();
-          const on = await traces(`/d/ws2/${page}`, viewport, theme, 'split');
-          expect(on).toMatch(/board/i);
-          expect(on).toMatch(/agenda/i);
-        });
-      }
+  for (const { viewport, theme } of GRID)
+    for (const page of ['ferrets', 'settings']) {
+      it(`${viewport.name} ${theme} ${page}: ws (off) leaves neither, ws2 (on) shows both`, async () => {
+        const off = await traces(`/d/ws/${page}`, viewport, theme, 'split');
+        expect(off.match(TRACE), `a trace on the OFF machine: ${off.match(TRACE)?.[0]}`).toBeNull();
+        const on = await traces(`/d/ws2/${page}`, viewport, theme, 'split');
+        expect(on).toMatch(/board/i);
+        expect(on).toMatch(/agenda/i);
+      });
+    }
 
   for (const theme of THEMES)
     it(`1280 ${theme}: the finder on ws (off) lists neither, on ws2 (on) both`, async () => {

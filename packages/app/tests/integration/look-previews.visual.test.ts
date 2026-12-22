@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -225,7 +225,7 @@ describe('the Colour mode frame has an edge (L280b, L296b)', () => {
         const { tab, close } = await open(variant);
         try {
           await tab.locator('[role="radiogroup"][aria-label="Colour mode"] label', { hasText: choice }).click();
-          await tab.waitForTimeout(150);
+          await settled(tab);
           await seek(tab, PLAY_MS);
           const weakest = await weakestEdge(tab, 'Colour mode');
           if (shotsDir !== '') console.log(`edge ${variant.name} ${choice}: ${weakest.toFixed(3)}`);
@@ -283,7 +283,7 @@ describe('the Look previews', () => {
       try {
         await playAll(tab, false);
         await frameOf(tab, 'Motion').scrollIntoViewIfNeeded();
-        await tab.waitForTimeout(300);
+        await settled(tab);
         await tab.evaluate(() => {
           Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
           document.dispatchEvent(new Event('visibilitychange'));
@@ -305,7 +305,7 @@ describe('the Look previews', () => {
                 at: Number(a.currentTime ?? 0),
               })),
           );
-        await tab.waitForTimeout(150); // the pause lands on the next frame
+        await settled(tab); // the pause lands on the next frame
         const held = await mine();
         // The style's own spinner (r11 T13, eb08946a57: the Motion frame draws the real `Spinner`, no longer bouncing dots and a
         // ring) keeps its animation while paused: at least one spinner animation, all paused, each held past 0.
@@ -313,7 +313,7 @@ describe('the Look previews', () => {
         expect(spinning.length).toBeGreaterThan(0);
         expect(held.every(a => a.state === 'paused')).toBe(true);
         expect(spinning.every(a => a.at > 0)).toBe(true);
-        await tab.waitForTimeout(300);
+        await settled(tab);
         expect((await mine()).map(a => a.at)).toEqual(held.map(a => a.at));
       } finally {
         await close();

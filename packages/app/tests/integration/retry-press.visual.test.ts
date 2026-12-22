@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -100,7 +100,7 @@ describe('Try again opens the passkey dialog, and keeps opening it after a Cance
           // After the Cancel the same button opens it again.
           await tab.locator('[data-context-retry]').click();
           await tab.locator('[data-step-up-confirm]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(250);
+          await settled(tab);
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-retry-opens-dialog.png`) });
           await tab.locator('[data-step-up-cancel]').click();

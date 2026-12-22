@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -134,7 +134,7 @@ const hover = async (tab: Page, panel: string): Promise<void> => {
   }));
   await tab.mouse.move(at.x - 100, at.y);
   await tab.mouse.move(at.x, at.y);
-  await tab.waitForTimeout(250); // the line fades in over 120ms
+  await settled(tab); // the line fades in over 120ms
 };
 
 /** The strips whose visible line is painted right now. */

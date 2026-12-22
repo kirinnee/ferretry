@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -87,7 +87,7 @@ const open = async (viewport: (typeof VIEWPORTS)[number], state: 'fresh' | 'read
   await tab.goto(`${origin}${HOME}?theme=studio-light&state=${state}`);
   await tab.locator('.fy-slot:visible, .fy-page h1:visible').first().waitFor({ timeout: 15_000 });
   // Let every panel's reads come back and settle.
-  await tab.waitForTimeout(1_500);
+  await settled(tab);
   return { tab, close: async () => await context.close() };
 };
 
@@ -130,7 +130,7 @@ describe('the machine page is calm', () => {
         // A DOM click: the rail's living background keeps the element "unstable" for Playwright's own click.
         await tab.evaluate(() => (document.querySelector('[data-first-run-stepper-skip]') as HTMLElement).click());
         await tab.waitForSelector('[data-active-carrier]', { timeout: 15_000 });
-        await tab.waitForTimeout(1_000);
+        await settled(tab);
         await shot(tab, viewport, 'fresh-skipped');
         await noSidewaysScroll(tab);
         expect(await tab.locator('[data-first-run-stepper]').count()).toBe(0);

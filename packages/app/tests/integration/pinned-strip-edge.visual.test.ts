@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 import { PALETTES, lookOfPalette } from '../../src/theme/catalog.ts';
 
 setDefaultTimeout(120_000);
@@ -91,7 +91,7 @@ const stepUnderTheStrip = async (tab: Page): Promise<number> => {
     const scroller = document.querySelector('[data-scroller]') as HTMLElement;
     scroller.scrollTop = 420;
   });
-  await tab.waitForTimeout(150);
+  await settled(tab);
   const bottom = await tab.evaluate(
     () => (document.querySelector('.fy-spf__pin') as HTMLElement).getBoundingClientRect().bottom,
   );
@@ -177,7 +177,7 @@ describe('the pinned strip has a bottom edge that reads in dark', () => {
           await tab.evaluate(() => {
             (document.querySelector('[data-scroller]') as HTMLElement).scrollTop = 420;
           });
-          await tab.waitForTimeout(150);
+          await settled(tab);
           await shot(tab, `L213-${width}-${mode}`);
         } finally {
           await close();

@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -74,6 +74,10 @@ const DESK: Viewport = { name: '1440', width: 1_440, height: 900, phone: false }
 const PHONE: Viewport = { name: '390', width: 390, height: 844, phone: true };
 type Mode = 'light' | 'dark';
 const MODES: readonly Mode[] = ['light', 'dark'];
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. */
+const SAMPLE = cells([PHONE, DESK].flatMap(viewport => MODES.map(mode => ({ width: viewport.width, scheme: mode }))));
+const modesAt = (viewport: Viewport): readonly Mode[] =>
+  SAMPLE.filter(row => row.width <= 600 === viewport.phone).map(row => row.scheme as Mode);
 const ASIDE = '[data-ferret-side]';
 
 const open = async (viewport: Viewport, mode: Mode, path = 'ferrets/zoe/chat') => {
@@ -111,13 +115,13 @@ const open = async (viewport: Viewport, mode: Mode, path = 'ferrets/zoe/chat') =
     await tab.waitForSelector(`${ASIDE} [role="tab"]`);
   }
   // The shell connects, then the listener attaches: wait for the feed before the first event.
-  await tab.waitForTimeout(500);
+  await settled(tab);
   return { tab, problems, close: async () => await context.close() };
 };
 
 const calm = async (tab: Page): Promise<void> => {
   await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
-  await tab.waitForTimeout(250);
+  await settled(tab);
 };
 const shot = async (tab: Page, viewport: Viewport, mode: Mode, name: string): Promise<void> => {
   await calm(tab);
@@ -133,7 +137,7 @@ const opened = async (tab: Page, ferret: string, page: string): Promise<void> =>
       }),
     [ferret, page],
   );
-  await tab.waitForTimeout(400);
+  await settled(tab);
 };
 const shown = async (tab: Page): Promise<string[]> =>
   await tab.evaluate(
@@ -147,7 +151,7 @@ const phoneTab = async (tab: Page): Promise<string | null> =>
   await tab.evaluate(() => document.querySelector('[data-phone-workspace]')?.getAttribute('data-phone-tab') ?? null);
 
 describe('a page the agent opens, at a desk', () => {
-  for (const mode of MODES) {
+  for (const mode of modesAt(DESK)) {
     it(`${mode}: the Browser tab is on show, and another ferret's page leaves it where it was`, async () => {
       const { tab, problems, close } = await open(DESK, mode);
       try {
@@ -168,7 +172,7 @@ describe('a page the agent opens, at a desk', () => {
 });
 
 describe('a page the agent opens, on a phone', () => {
-  for (const mode of MODES) {
+  for (const mode of modesAt(PHONE)) {
     it(`${mode}: the Browser chip comes on screen, but not over an open sign-in card`, async () => {
       const held = await open(PHONE, mode);
       try {
@@ -193,7 +197,7 @@ const MARK = '[data-browser-opened-mark]';
 
 describe('a page the agent opens, on the ferrets list (no chat open)', () => {
   for (const viewport of [DESK, PHONE])
-    for (const mode of MODES) {
+    for (const mode of modesAt(viewport)) {
       it(`${viewport.name} ${mode}: the ferret's row gets the dot, and it clears once its Browser panel is seen`, async () => {
         const { tab, problems, close } = await open(viewport, mode, 'ferrets');
         try {

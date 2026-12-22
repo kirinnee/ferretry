@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
-import { sharedChromium } from '../support/browser/index.ts';
+import { cells, settled, sharedChromium } from '../support/browser/index.ts';
 import { PALETTES } from '../../src/theme/catalog.ts';
 import { readCssWithImports, readThemeCss, themeStylesDir } from '../../src/testing/theme-css.ts';
 
@@ -26,6 +26,8 @@ setDefaultTimeout(120_000);
 
 const MODES = ['light', 'dark'] as const;
 const WIDTHS = [1_280, 390] as const;
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). */
+const GRID = cells(WIDTHS.flatMap(width => MODES.map(mode => ({ width, mode }))));
 /** Per-channel difference under which two reads of one flat fill are the same (antialiasing, colour-space rounding). */
 const FLAT = 3;
 /**
@@ -91,7 +93,7 @@ async function paintedEnds(variant: string): Promise<{ top: number[]; bottom: nu
 
 /** The button row at 2x, kept under `shotsDir`. */
 async function shoot(name: string): Promise<void> {
-  await page.waitForTimeout(250); // the shared 120ms colour transition has settled
+  await settled(page); // the shared 120ms colour transition has settled
   await mkdir(shotsDir, { recursive: true });
   const row = await page.locator('body').boundingBox();
   if (row === null) return;
@@ -102,39 +104,37 @@ async function shoot(name: string): Promise<void> {
   });
 }
 
-for (const width of WIDTHS) {
-  describe(`retro button hover and press at ${width}`, () => {
-    for (const mode of MODES) {
-      for (const palette of PALETTES) {
-        it(`${palette.id} ${mode}: no bevel over a hover or press fill`, async () => {
-          await page.setViewportSize({ width, height: 600 });
-          await page.evaluate(
-            ({ tone, tint }) => {
-              document.documentElement.setAttribute('data-mode', tone);
-              document.documentElement.setAttribute('data-palette', tint);
-            },
-            { tone: mode, tint: palette.id },
-          );
-          const report: string[] = [];
-          const keep = shotsDir !== '' && shotsPalettes.includes(palette.id);
-          if (keep) await shoot(`${width}-${mode}-${palette.id}-rest`);
-          for (const state of STATES) {
-            await page.mouse.move(0, 0);
-            await page.locator(`#${state.variant}`).hover();
-            if (state.press) await page.mouse.down();
-            const image = await page.locator(`#${state.variant}`).evaluate(el => getComputedStyle(el).backgroundImage);
-            const { top, bottom } = await paintedEnds(state.variant);
-            if (keep) await shoot(`${width}-${mode}-${palette.id}-${state.name.replace(' ', '-')}`);
-            if (state.press) await page.mouse.up();
-            await page.mouse.move(0, 0);
-            if (image !== 'none') report.push(`${state.name}: background-image ${image}`);
-            if (top.some((value, i) => Math.abs(value - (bottom[i] as number)) > FLAT)) {
-              report.push(`${state.name}: not flat, top rgb(${top}) vs bottom rgb(${bottom})`);
-            }
+for (const { width, mode } of GRID) {
+  describe(`retro button hover and press at ${width}, ${mode}`, () => {
+    for (const palette of PALETTES) {
+      it(`${palette.id} ${mode}: no bevel over a hover or press fill`, async () => {
+        await page.setViewportSize({ width, height: 600 });
+        await page.evaluate(
+          ({ tone, tint }) => {
+            document.documentElement.setAttribute('data-mode', tone);
+            document.documentElement.setAttribute('data-palette', tint);
+          },
+          { tone: mode, tint: palette.id },
+        );
+        const report: string[] = [];
+        const keep = shotsDir !== '' && shotsPalettes.includes(palette.id);
+        if (keep) await shoot(`${width}-${mode}-${palette.id}-rest`);
+        for (const state of STATES) {
+          await page.mouse.move(0, 0);
+          await page.locator(`#${state.variant}`).hover();
+          if (state.press) await page.mouse.down();
+          const image = await page.locator(`#${state.variant}`).evaluate(el => getComputedStyle(el).backgroundImage);
+          const { top, bottom } = await paintedEnds(state.variant);
+          if (keep) await shoot(`${width}-${mode}-${palette.id}-${state.name.replace(' ', '-')}`);
+          if (state.press) await page.mouse.up();
+          await page.mouse.move(0, 0);
+          if (image !== 'none') report.push(`${state.name}: background-image ${image}`);
+          if (top.some((value, i) => Math.abs(value - (bottom[i] as number)) > FLAT)) {
+            report.push(`${state.name}: not flat, top rgb(${top}) vs bottom rgb(${bottom})`);
           }
-          expect(report).toEqual([]);
-        });
-      }
+        }
+        expect(report).toEqual([]);
+      });
     }
   });
 }

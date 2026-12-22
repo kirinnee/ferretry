@@ -19,7 +19,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -173,7 +173,7 @@ const VARIANTS = [
 ];
 
 describe('a sheet shows a scroll bar only when it needs one', () => {
-  for (const { width, scheme } of VARIANTS) {
+  for (const { width, scheme } of cells(VARIANTS)) {
     describe(`${width} ${scheme}`, () => {
       for (const scene of SCENES) {
         it(`${scene}: short content, nothing scrolls`, async () => {

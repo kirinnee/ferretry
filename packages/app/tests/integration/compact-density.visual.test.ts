@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -89,7 +89,7 @@ describe('a card on the machine Home is compact', () => {
           await tab.goto(`${origin}${HOME}?theme=studio-light&state=ready`);
           await tab.waitForSelector('[data-active-carrier]', { timeout: 15_000 });
           await tab.evaluate(name => (document.documentElement.dataset.style = name), look);
-          await tab.waitForTimeout(500);
+          await settled(tab);
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${look}-${viewport.width}.png`), fullPage: true });
           const read = await tab.evaluate(() => {

@@ -332,7 +332,13 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
       const { tab, close } = await open(variant, 'covered');
       try {
         await tab.waitForSelector('[data-loading="page"]');
-        await tab.waitForTimeout(650); // past the 300 ms threshold and the fade
+        // Past the 300 ms threshold and the fade: the loader is painted (not `settled`: the step is held busy on purpose).
+        await tab.waitForFunction(() => {
+          const loader = document.querySelector('[data-loading="page"]');
+          for (let node: Element | null = loader; node !== null; node = node.parentElement)
+            if (Number(getComputedStyle(node).opacity) <= 0.01) return false;
+          return loader !== null && loader.getBoundingClientRect().width > 0;
+        });
         await shotOf(tab, variant, 'busy-loader');
         const where = await tab.evaluate(() => {
           const loader = document.querySelector('[data-loading="page"]')?.getBoundingClientRect() ?? new DOMRect();
@@ -410,6 +416,7 @@ describe('r11-1c C3: the Next button spinner is gated like a page loader', () =>
       await tab.goto(`${origin}/?theme=studio-${variant.scheme}&scene=busy&busyMs=${busyMs}`);
       await tab.waitForSelector('[data-step-next]');
       await tab.locator('[data-step-next]').click();
+      // The busy turn is a timer in the scene, so its length is the one thing waited for in time; the log is read 1.2 s after it ends, which still fails on a spinner that comes up late.
       await tab.waitForTimeout(busyMs + 1_200);
       return await tab.evaluate(() => (window as unknown as { __nextSpinner: NextSpinnerRun[] }).__nextSpinner);
     } finally {

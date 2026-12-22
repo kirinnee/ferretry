@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -173,7 +173,7 @@ describe('T6 instance tabs', () => {
           expect(card.right).toBeLessThanOrEqual(variant.width);
         }
         expect(Math.abs((cards[0]?.w ?? 0) - (cards[1]?.w ?? 1))).toBeLessThanOrEqual(1);
-        await tab.waitForTimeout(500);
+        await settled(tab);
         const closeBox = await tab.locator('[data-grid-close="terminals.processes:a"]').boundingBox();
         expect(
           Math.min(closeBox?.width ?? 0, closeBox?.height ?? 0),

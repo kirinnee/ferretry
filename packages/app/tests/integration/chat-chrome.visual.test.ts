@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -118,7 +118,7 @@ describe('the chat page keeps its top chrome to one slim row', () => {
           if (BEFORE)
             await tab.evaluate(() => document.querySelector('.fy-frame')?.removeAttribute('data-chat-chrome'));
           // Let any late layout settle, then read the browser's own shift score.
-          await tab.waitForTimeout(400);
+          await settled(tab);
           await shot(tab, viewport.name + (BEFORE ? '-chat-before' : '-chat'));
           const top = await topOfChat(tab);
           const header = await tab.evaluate(() => {
@@ -198,7 +198,7 @@ describe('the machine switcher', () => {
   it('is not drawn while one machine is paired, so there is nothing to name from it either', async () => {
     const { tab, close } = await open(VIEWPORTS[0], '/d/ws/agenda?relay=0&host=unnamed', '[data-agenda-stand-in]');
     try {
-      await tab.waitForTimeout(500);
+      await settled(tab);
       expect(await tab.locator('[data-daemon-picker]').count()).toBe(0);
       expect(await tab.locator('[data-name-machine-offer]').count()).toBe(0);
     } finally {

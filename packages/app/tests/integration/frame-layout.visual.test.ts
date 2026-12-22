@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 // Each case drives a real browser through several taps and screenshots; the default 5s is too tight for a loaded machine.
 setDefaultTimeout(30_000);
@@ -68,6 +68,14 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+
+/** True once a matching loader is painted (its own and every ancestor's opacity is above 0.01): past the 300 ms gate and its fade. Not `settled`: this page is held loading on purpose. */
+const loaderShown = (selector: string): boolean =>
+  [...document.querySelectorAll(selector)].some(element => {
+    for (let node: Element | null = element; node !== null; node = node.parentElement)
+      if (Number(getComputedStyle(node).opacity) <= 0.01) return false;
+    return element.getBoundingClientRect().width > 0;
+  });
 
 const open = async (
   viewport: { readonly name: string; readonly width: number; readonly height: number; readonly phone: boolean },
@@ -182,47 +190,50 @@ describe('the install-as-app banner never changes the app’s height (O9-3, Q8c)
     { name: '390', width: 390, height: 844, phone: true },
     { name: '1440', width: 1_440, height: 900, phone: false },
   ] as const;
-  for (const viewport of BANNER_VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`at ${viewport.name} in ${mode}: the document and the frame keep their height with the banner shown, and the page makes room for it`, async () => {
-        const theme = `studio-${mode}`;
-        const hidden = await open(viewport, '/d/ws/agenda', '.fy-main', '&relay=0', theme);
-        const before = await heights(hidden.tab);
-        await hidden.close();
-        const shown = await open(viewport, '/d/ws/agenda', '[data-install-toast]', '&relay=0&install=1', theme);
-        try {
-          const after = await heights(shown.tab);
-          await shotOf(shown.tab, `${viewport.name}-install-banner-${mode}`);
-          expect(after.documentHeight, 'the document is as tall as without the banner').toBe(before.documentHeight);
-          expect(after.overflowY, 'the page does not scroll vertically').toBeLessThanOrEqual(0);
-          expect(after.overflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
-          expect(after.frame, 'the app is as tall as without the banner').toBe(before.frame);
-          expect(after.mainTop, 'the page does not move down').toBe(before.mainTop);
-          expect(after.navTop, 'the bottom bar stays where it was').toBe(before.navTop);
-          // It is docked at the bottom, above the bottom bar: the page above it is exactly that much shorter, so the dock
-          // sits on no pixel of the page, and the page's top (counter, title, back link, headings) is as it was.
-          const banner = await shown.tab.evaluate(() => {
-            const box = document.querySelector('[data-install-toast]')?.getBoundingClientRect();
-            return { top: box?.top ?? -1, bottom: box?.bottom ?? -1, left: box?.left ?? -1, right: box?.right ?? -1 };
-          });
-          expect(banner.left).toBeGreaterThanOrEqual(0);
-          expect(banner.right).toBeLessThanOrEqual(viewport.width);
-          expect(banner.top, 'the dock starts below the page').toBeGreaterThanOrEqual(after.mainBottom);
-          expect(after.main, 'the page is shorter by the dock, no more').toBeLessThanOrEqual(before.main);
-          expect(before.main - after.main, 'only the dock’s own room (row plus margins)').toBeLessThanOrEqual(
-            banner.bottom - banner.top + 8,
-          );
-          if (after.navTop > 0)
-            expect(banner.bottom, 'the dock is above the bottom bar').toBeLessThanOrEqual(after.navTop);
-          expect(banner.bottom, 'the dock is inside the window').toBeLessThanOrEqual(viewport.height);
-          // Install and dismiss are still real, named buttons a press reaches (not covered by anything).
-          for (const selector of ['[data-install-accept]', '[data-install-dismiss]'])
-            expect((await hitsItself(shown.tab, selector)).hit, `${selector} is reachable`).toBe(true);
-          expect(await shown.tab.locator('[data-install-dismiss]').getAttribute('aria-label')).toContain('Dismiss');
-        } finally {
-          await shown.close();
-        }
-      });
+  for (const { viewport, mode } of cells(
+    BANNER_VIEWPORTS.flatMap(viewport =>
+      (['light', 'dark'] as const).map(mode => ({ viewport, mode, width: viewport.width })),
+    ),
+  ))
+    it(`at ${viewport.name} in ${mode}: the document and the frame keep their height with the banner shown, and the page makes room for it`, async () => {
+      const theme = `studio-${mode}`;
+      const hidden = await open(viewport, '/d/ws/agenda', '.fy-main', '&relay=0', theme);
+      const before = await heights(hidden.tab);
+      await hidden.close();
+      const shown = await open(viewport, '/d/ws/agenda', '[data-install-toast]', '&relay=0&install=1', theme);
+      try {
+        const after = await heights(shown.tab);
+        await shotOf(shown.tab, `${viewport.name}-install-banner-${mode}`);
+        expect(after.documentHeight, 'the document is as tall as without the banner').toBe(before.documentHeight);
+        expect(after.overflowY, 'the page does not scroll vertically').toBeLessThanOrEqual(0);
+        expect(after.overflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
+        expect(after.frame, 'the app is as tall as without the banner').toBe(before.frame);
+        expect(after.mainTop, 'the page does not move down').toBe(before.mainTop);
+        expect(after.navTop, 'the bottom bar stays where it was').toBe(before.navTop);
+        // It is docked at the bottom, above the bottom bar: the page above it is exactly that much shorter, so the dock
+        // sits on no pixel of the page, and the page's top (counter, title, back link, headings) is as it was.
+        const banner = await shown.tab.evaluate(() => {
+          const box = document.querySelector('[data-install-toast]')?.getBoundingClientRect();
+          return { top: box?.top ?? -1, bottom: box?.bottom ?? -1, left: box?.left ?? -1, right: box?.right ?? -1 };
+        });
+        expect(banner.left).toBeGreaterThanOrEqual(0);
+        expect(banner.right).toBeLessThanOrEqual(viewport.width);
+        expect(banner.top, 'the dock starts below the page').toBeGreaterThanOrEqual(after.mainBottom);
+        expect(after.main, 'the page is shorter by the dock, no more').toBeLessThanOrEqual(before.main);
+        expect(before.main - after.main, 'only the dock’s own room (row plus margins)').toBeLessThanOrEqual(
+          banner.bottom - banner.top + 8,
+        );
+        if (after.navTop > 0)
+          expect(banner.bottom, 'the dock is above the bottom bar').toBeLessThanOrEqual(after.navTop);
+        expect(banner.bottom, 'the dock is inside the window').toBeLessThanOrEqual(viewport.height);
+        // Install and dismiss are still real, named buttons a press reaches (not covered by anything).
+        for (const selector of ['[data-install-accept]', '[data-install-dismiss]'])
+          expect((await hitsItself(shown.tab, selector)).hit, `${selector} is reachable`).toBe(true);
+        expect(await shown.tab.locator('[data-install-dismiss]').getAttribute('aria-label')).toContain('Dismiss');
+      } finally {
+        await shown.close();
+      }
+    });
 });
 
 /** Every interactive element and heading on the page, with its box, for "is anything under the banner". */
@@ -299,42 +310,45 @@ describe('the install-as-app banner on a ferret’s chat covers none of its chro
     { name: '390', width: 390, height: 844, phone: true },
     { name: '1440', width: 1_440, height: 900, phone: false },
   ] as const;
-  for (const viewport of CHAT_VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`at ${viewport.name} in ${mode}: the header, Menu, Modes, composer and nav still take the press`, async () => {
-        const { tab, close } = await open(
-          viewport,
-          '/d/ws/ferrets/zoe',
-          '[data-install-toast]',
-          '&relay=0&header=modes&install=1',
-          `studio-${mode}`,
-        );
-        try {
-          await tab.waitForSelector('[data-ferret-header] [data-modes-trigger]');
-          await shotOf(tab, `${viewport.name}-install-banner-chat-${mode}`);
-          const controls = ['[data-modes-trigger]', '[data-composer]'];
-          // The page's own controls under the header: the phone's tab chips, the wide page's side-panel toggle.
-          controls.push(viewport.phone ? '[data-phone-tab-row] [role=tab]' : '[data-side-toggle]');
-          if (viewport.phone) controls.push('[data-chat-menu]');
-          // The phone's bottom bar, where the scene draws one, is below the banner as well.
-          if ((await tab.locator('.fy-nav--bottom a').count()) > 0) controls.push('.fy-nav--bottom a');
-          for (const selector of controls)
-            expect((await hitsItself(tab, selector)).hit, `${selector} is not covered by the banner`).toBe(true);
-          // Nothing of the header row is under the banner at all: it hangs below the row.
-          const rows = await tab.evaluate(() => {
-            const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
-            return {
-              header: box('[data-ferret-header]')?.bottom ?? -1,
-              banner: box('[data-install-toast]')?.top ?? -1,
-            };
-          });
-          expect(rows.banner, 'the banner starts below the header row').toBeGreaterThanOrEqual(rows.header);
-          for (const selector of ['[data-install-accept]', '[data-install-dismiss]'])
-            expect((await hitsItself(tab, selector)).hit, `${selector} is reachable`).toBe(true);
-        } finally {
-          await close();
-        }
-      });
+  for (const { viewport, mode } of cells(
+    CHAT_VIEWPORTS.flatMap(viewport =>
+      (['light', 'dark'] as const).map(mode => ({ viewport, mode, width: viewport.width })),
+    ),
+  ))
+    it(`at ${viewport.name} in ${mode}: the header, Menu, Modes, composer and nav still take the press`, async () => {
+      const { tab, close } = await open(
+        viewport,
+        '/d/ws/ferrets/zoe',
+        '[data-install-toast]',
+        '&relay=0&header=modes&install=1',
+        `studio-${mode}`,
+      );
+      try {
+        await tab.waitForSelector('[data-ferret-header] [data-modes-trigger]');
+        await shotOf(tab, `${viewport.name}-install-banner-chat-${mode}`);
+        const controls = ['[data-modes-trigger]', '[data-composer]'];
+        // The page's own controls under the header: the phone's tab chips, the wide page's side-panel toggle.
+        controls.push(viewport.phone ? '[data-phone-tab-row] [role=tab]' : '[data-side-toggle]');
+        if (viewport.phone) controls.push('[data-chat-menu]');
+        // The phone's bottom bar, where the scene draws one, is below the banner as well.
+        if ((await tab.locator('.fy-nav--bottom a').count()) > 0) controls.push('.fy-nav--bottom a');
+        for (const selector of controls)
+          expect((await hitsItself(tab, selector)).hit, `${selector} is not covered by the banner`).toBe(true);
+        // Nothing of the header row is under the banner at all: it hangs below the row.
+        const rows = await tab.evaluate(() => {
+          const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
+          return {
+            header: box('[data-ferret-header]')?.bottom ?? -1,
+            banner: box('[data-install-toast]')?.top ?? -1,
+          };
+        });
+        expect(rows.banner, 'the banner starts below the header row').toBeGreaterThanOrEqual(rows.header);
+        for (const selector of ['[data-install-accept]', '[data-install-dismiss]'])
+          expect((await hitsItself(tab, selector)).hit, `${selector} is reachable`).toBe(true);
+      } finally {
+        await close();
+      }
+    });
 });
 
 describe('the test-instance banner covers nothing in the phone drawer (B5-2)', () => {
@@ -365,28 +379,31 @@ describe('the test-instance banner covers nothing in the phone drawer (B5-2)', (
 });
 
 describe('the ferrets page (the screen the side column holds)', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`at ${viewport.name} in ${mode}: the list is drawn once, and Board in the nav is a real link`, async () => {
-        const { tab, close } = await open(viewport, '/d/ws/ferrets', '[data-ferret-list]', '', `studio-${mode}`);
-        try {
-          await shotOf(tab, `${viewport.name}-ferrets-list-${mode}`);
-          expect(
-            await tab.locator('[data-ferret-list]').count(),
-            'the list is drawn once, not in the page and the column',
-          ).toBe(1);
-          // The nav is docked in the drawer (r11 S1): a phone's drawer is shut behind its menu button.
-          if (viewport.phone) {
-            await tab.click('button[aria-label="Menu"]');
-            await tab.waitForSelector('.fy-drawer--overlay');
-          }
-          const board = tab.locator('.fy-nav__item', { hasText: 'Board' });
-          expect(await board.evaluate(node => node.tagName)).toBe('A');
-          expect(await board.getAttribute('href')).toBe('/d/ws/board');
-        } finally {
-          await close();
+  for (const { viewport, mode } of cells(
+    VIEWPORTS.flatMap(viewport =>
+      (['light', 'dark'] as const).map(mode => ({ viewport, mode, width: viewport.width })),
+    ),
+  ))
+    it(`at ${viewport.name} in ${mode}: the list is drawn once, and Board in the nav is a real link`, async () => {
+      const { tab, close } = await open(viewport, '/d/ws/ferrets', '[data-ferret-list]', '', `studio-${mode}`);
+      try {
+        await shotOf(tab, `${viewport.name}-ferrets-list-${mode}`);
+        expect(
+          await tab.locator('[data-ferret-list]').count(),
+          'the list is drawn once, not in the page and the column',
+        ).toBe(1);
+        // The nav is docked in the drawer (r11 S1): a phone's drawer is shut behind its menu button.
+        if (viewport.phone) {
+          await tab.click('button[aria-label="Menu"]');
+          await tab.waitForSelector('.fy-drawer--overlay');
         }
-      });
+        const board = tab.locator('.fy-nav__item', { hasText: 'Board' });
+        expect(await board.evaluate(node => node.tagName)).toBe('A');
+        expect(await board.getAttribute('href')).toBe('/d/ws/board');
+      } finally {
+        await close();
+      }
+    });
 });
 
 describe('the ferret page', () => {
@@ -546,7 +563,7 @@ const scrolledToEnd = async (tab: Page) => {
     ))
       element.scrollTop = element.scrollHeight;
   });
-  await tab.waitForTimeout(150);
+  await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   return await tab.evaluate(
     ({ before: start }) => {
       const rect = (query: string) => document.querySelector(query)?.getBoundingClientRect();
@@ -874,7 +891,7 @@ describe('a slow daemon: ONE centred loader, never drawn over what is already dr
           await tab.goto(`${origin}/d/ws/new?theme=studio-${mode}&relay=0&slow=${SLOW_MS}`);
           // In the page, in the body of the window: counted by what a person sees, not by which component drew it.
           await tab.waitForSelector('[data-loading="page"]', { timeout: 5_000 });
-          await tab.waitForTimeout(650); // past the 300 ms threshold and the fade
+          await tab.waitForFunction(loaderShown, '[data-loading="page"]'); // past the 300 ms threshold and the fade: the loader is painted
           const waiting = await tab.evaluate(() => {
             const visible = (element: Element): boolean => {
               for (let node: Element | null = element; node !== null; node = node.parentElement)
@@ -956,7 +973,7 @@ describe('a slow daemon: ONE centred loader, never drawn over what is already dr
           await tab.goto(`${origin}/d/ws/board?theme=studio-${mode}&relay=0&boardSlow=${SLOW_MS}`);
           // The shell is ready at once; it is the Board's OWN read that is slow, so its own loader is the one drawn.
           await tab.waitForSelector('[data-board-stand] [data-loading="page"]', { timeout: 5_000 });
-          await tab.waitForTimeout(650);
+          await tab.waitForFunction(loaderShown, '[data-board-stand] [data-loading="page"]');
           const state = await tab.evaluate(() => {
             const visible = (element: Element): boolean => {
               for (let node: Element | null = element; node !== null; node = node.parentElement)

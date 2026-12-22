@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -176,10 +176,10 @@ describe('Settings › This device › Look, inside the real shell', () => {
           const width = await tab.locator('.fy-settings-page').evaluate(node => node.getBoundingClientRect().width);
           expect(width, 'the panel is the stacked one a 768 window leaves').toBeGreaterThanOrEqual(480);
         }
-        await tab.waitForTimeout(400);
+        await settled(tab);
         if (shotsDir !== '') {
           await tab.setViewportSize({ width: variant.width, height: 5_200 });
-          await tab.waitForTimeout(300);
+          await settled(tab);
           await tab.locator('[data-setting-group="Look"]').screenshot({ path: join(shotsDir, `${variant.name}.png`) });
           await tab.setViewportSize({ width: variant.width, height: variant.height });
         }
@@ -213,7 +213,7 @@ describe('Settings › This device › Look: a keyboard move shows the card it l
         // The arrows, Home and End move the focus only (2129): nothing is chosen until Enter, Space or a click.
         expect(await tab.evaluate(() => document.activeElement?.getAttribute('value'))).toBe(last);
         expect(await tab.locator(`[data-choice="${last}"] input`).isChecked()).toBe(false);
-        await tab.waitForTimeout(800); // a smooth scroll settles
+        await settled(tab); // a smooth scroll settles
         const box = await labelInWindow(tab, `[data-choice="${last}"] input`);
         expect(box.top, 'the last card starts inside the window').toBeGreaterThanOrEqual(-4);
         // 4px of slack: the card was scaled 0.98 by its select pulse when it was scrolled to.

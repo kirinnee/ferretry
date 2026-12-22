@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -50,7 +50,7 @@ describe('New ferret › Add a login', () => {
         await tab.waitForURL(/\/settings\//u);
         // The Settings page draws the tab, or says there is no such tab; it must be the tab.
         await tab.locator('.fy-page, .fy-main').first().waitFor({ state: 'visible' });
-        await tab.waitForTimeout(800);
+        await settled(tab);
         const body = (await tab.locator('body').innerText()).replace(/\s+/gu, ' ');
         expect(body, 'the address names a tab that does not exist').not.toContain('There is no settings tab called');
         expect(new URL(tab.url()).pathname).toBe('/d/ws/settings/logins/logins');
@@ -82,7 +82,7 @@ describe('New ferret › the Runtime well', () => {
           await tab.goto(`${origin}/d/ws/new?theme=studio-light${query}`);
           await tab.locator('[data-runtime-slot]').waitFor({ state: 'visible' });
           await tab.locator('[data-new-ferret-form="drawn"]').waitFor();
-          await tab.waitForTimeout(500);
+          await settled(tab);
           if (shotsDir !== '') {
             await mkdir(shotsDir, { recursive: true });
             await tab.screenshot({

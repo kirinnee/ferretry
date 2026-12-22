@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -121,9 +121,15 @@ describe('the drawer lists the ferrets, or says it is reading them, at every wid
     it(`${width} ${mode}: a slow read is SAID in the drawer, never an empty drawer`, async () => {
       const { tab, close } = await open(width, mode, '/d/ws/settings?holdFerrets=6000', true);
       try {
-        // Past the one 300 ms gate and its fade, well inside the 6 s hold.
+        // Past the one 300 ms gate and its fade (the loader reads as painted), well inside the 6 s hold. Not `settled`: held loading on purpose.
         await tab.waitForSelector('.fy-drawer__list [data-loading="page"]', { timeout: 5_000 });
-        await settled(tab);
+        await tab.waitForFunction(() =>
+          [...document.querySelectorAll('.fy-drawer__list [data-loading="page"]')].some(node => {
+            const box = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && Number(style.opacity) > 0.5;
+          }),
+        );
         await shot(tab, width, mode, 'drawer-reading');
         const seen = await listOf(tab);
         expect(seen.slot, 'the list slot is drawn').toBe(true);

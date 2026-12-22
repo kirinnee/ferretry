@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
 import { LONG_NAME_PROJECT_ID } from './fixtures/mobile-fake-daemon.ts';
 
 setDefaultTimeout(90_000);
@@ -81,7 +81,7 @@ describe('the project page under Exaggerated Minimalism, named by one long unbro
           } catch (error) {
             throw new Error(`the project page did not draw: ${String(error)}\n${problems.join('\n')}`);
           }
-          await tab.waitForTimeout(1_500);
+          await settled(tab);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${width}-${mode}-long-title.png`) });
           const report = await tab.evaluate(() => {
             const page = document.querySelector<HTMLElement>('[data-project-detail]');
