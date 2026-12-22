@@ -141,6 +141,46 @@ describe('the pack messages route', () => {
     }
   });
 
+  test('past the cap the ones that ended LONGEST AGO are left out, whatever their names: the newest-ended with the last name is read', async () => {
+    const ferrets = pack();
+    const base = { harness: 'claude-code', runner: 'tmux', folder: '/work', createdAt: iso(5000) } as const;
+    // 70 helpers, all ended: a0 ended longest ago, then a1, …; 'zz' (the LAST name) ended five minutes ago.
+    for (let n = 0; n < 70; n += 1)
+      ferrets.add({
+        ...base,
+        id: ferretId(`a${n}`),
+        name: `a${n}`,
+        parent: ferretId('lead'),
+        state: 'stopped',
+        stateAt: iso(4000 - n * 10),
+      });
+    ferrets.add({
+      ...base,
+      id: ferretId('zz'),
+      name: 'zz',
+      parent: ferretId('lead'),
+      state: 'stopped',
+      stateAt: iso(5),
+    });
+    const mailbox = new LedgerMailbox();
+    mailbox.seed(ferretId('zz'), queued('to-zz', 6, { from: 'lead' }));
+    mailbox.seed(ferretId('a0'), queued('to-a0', 7, { from: 'lead' }));
+    mailbox.seed(ferretId('a69'), queued('to-a69', 8, { from: 'lead' }));
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets }, uses: { mailbox } });
+    try {
+      // The ended window of the table (2 h) is not what decides: all of these are in the lineage.
+      const read = PackMessagesSchema.parse((await h.request('GET', '/v1/ferrets/lead/pack/messages')).json());
+      expect(mailbox.reads).toBe(64);
+      const toNames = read.messages.map(m => m.to.name);
+      expect(toNames).toContain('zz');
+      expect(toNames).toContain('a69');
+      expect(toNames).not.toContain('a0');
+      expect(read.notRead).toBe(3 + 71 - 64);
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('honours limit and keeps the whole count', async () => {
     const mailbox = new LedgerMailbox();
     mailbox.seed(ferretId('tobi'), ...[1, 2, 3, 4].map(n => queued(`m${n}`, n, { from: 'lead' })));

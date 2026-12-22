@@ -36,7 +36,9 @@ describe('Who wrote to whom on the Pack page', () => {
         );
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         const words = await page.locator('[data-pack-messages]').innerText();
-        expect(words).toContain('Messages from a pack member to someone outside the pack are not drawn.');
+        expect(words).toContain(
+          'Messages from a pack member to someone outside the pack, and messages to an archived helper, are not drawn.',
+        );
         if (phone) {
           expect(await page.locator('[data-pack-messages-list] li').count()).toBe(7);
           expect(words).toContain('ines → wren');

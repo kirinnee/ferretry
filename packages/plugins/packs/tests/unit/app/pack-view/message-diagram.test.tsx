@@ -106,7 +106,7 @@ describe('the message model', () => {
     expect(notes.join(' ')).toContain('what was sent to them is missing');
     expect(notes.join(' ')).toContain('ended longest ago');
     expect(model.limitNotes(read).join(' ')).toContain(
-      'Messages from a pack member to someone outside the pack are not drawn.',
+      'Messages from a pack member to someone outside the pack, and messages to an archived helper, are not drawn.',
     );
     expect(model.limitNotes(read).join(' ')).toContain('refused before it was accepted');
   });

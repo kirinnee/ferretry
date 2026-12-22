@@ -92,7 +92,7 @@ export interface DiagramScale {
   readonly row: number;
 }
 export const ZOOM_STEPS: readonly DiagramScale[] = [
-  { column: 84, row: 26 },
+  { column: 100, row: 40 },
   { column: 140, row: 44 },
   { column: 190, row: 56 },
 ];
@@ -207,7 +207,7 @@ export function limitNotes(read: PackMessages): readonly string[] {
       `${read.fromOutsideTotal} ${read.fromOutsideTotal === 1 ? 'message was' : 'messages were'} sent to this pack by a ferret this machine does not list as part of it (from outside, or archived) and ${read.fromOutsideTotal === 1 ? 'is' : 'are'} not drawn.`,
     );
   notes.push(
-    'Messages from a pack member to someone outside the pack are not drawn. A message the daemon refused before it was accepted leaves no record, so it is not drawn either.',
+    'Messages from a pack member to someone outside the pack, and messages to an archived helper, are not drawn. A message the daemon refused before it was accepted leaves no record, so it is not drawn either.',
   );
   return notes;
 }

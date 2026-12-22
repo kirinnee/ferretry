@@ -324,10 +324,16 @@ export default implementDaemon(manifest, {
         ({ ferret: member }) => member,
       );
       const lineage = [root, ...below];
-      // The live ones are read first: a pack past the cap loses its oldest-ended helpers, and says how many.
+      // Read order past the cap: the asked ferret first, then the live ones in tree order, then the ended ones NEWEST-ENDED FIRST (by
+      // their own end time, not by name), so what is left out is always what ended longest ago.
+      const endedMs = (member: FerretSummary): number => {
+        const at = Date.parse(member.stateAt);
+        return Number.isNaN(at) ? 0 : at;
+      };
       const ordered = [
-        ...lineage.filter(member => member.state !== 'stopped'),
-        ...lineage.filter(member => member.state === 'stopped'),
+        root,
+        ...below.filter(member => member.state !== 'stopped'),
+        ...below.filter(member => member.state === 'stopped').sort((a, b) => endedMs(b) - endedMs(a)),
       ];
       const read = ordered.slice(0, PACK_MESSAGES_MEMBERS_MAX);
       const kept = mailKept.get(root.id);
