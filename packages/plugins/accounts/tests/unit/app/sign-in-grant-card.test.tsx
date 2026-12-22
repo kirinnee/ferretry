@@ -4,6 +4,7 @@
  * its picture; a plain Yes / No by default, and at strength `passkey` the passkey is asked right after the yes. The yes
  * sends the revision and sign-ins the card SHOWED, and a card that moved is read again instead of granted on.
  */
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'bun:test';
 import { type RequestCard, type RequestKind, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -13,6 +14,7 @@ import { signInApprovalCard } from '../../../app/surfaces.tsx';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { SignInGrantCardSchema } from '../../../contract/routes/index.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
+import { ACCOUNT_REQUEST_KINDS } from '../../support/app/request-kinds.ts';
 import { DAEMON, installShellAsk, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 import { mount, must } from '../../support/app/dom.ts';
 
@@ -83,16 +85,14 @@ async function open(world: ReturnType<typeof rig>, askPasskey?: () => Promise<bo
   const [card] = await signInGrantKind(world.client, askPasskey).list();
   const done = { done: 0, refresh: 0 };
   const mounted = await mount(
-    <>
-      {must(card, 'a card').render({
-        onDone: () => {
-          done.done += 1;
-        },
-        onRefresh: () => {
-          done.refresh += 1;
-        },
-      })}
-    </>,
+    must(card, 'a card').render({
+      onDone: () => {
+        done.done += 1;
+      },
+      onRefresh: () => {
+        done.refresh += 1;
+      },
+    }) as ReactElement,
   );
   await settle();
   return { mounted, done, card: must(card, 'a card') as RequestCard };
@@ -144,7 +144,7 @@ describe('the grant card’s list', () => {
     try {
       await settle();
       const kinds = seen.at(-1) ?? [];
-      expect(kinds).toHaveLength(4);
+      expect(kinds).toHaveLength(ACCOUNT_REQUEST_KINDS.length);
       expect((await kinds[1]?.list())?.map(each => each.ask)).toEqual(['A7']);
     } finally {
       await mounted.unmount();
@@ -159,7 +159,7 @@ describe('the grant card’s list', () => {
       ferret: 'lizzette-id',
     };
     const mounted = await mount(
-      <>{signInApprovalCard({ call: async () => ({}) } as never, value, undefined, DAEMON)}</>,
+      signInApprovalCard({ call: async () => ({}) } as never, value, undefined, DAEMON) as ReactElement,
     );
     try {
       expect(mounted.container.querySelector('[data-open-request="A7"]')).not.toBeNull();
@@ -417,7 +417,7 @@ describe('at strength passkey', () => {
     );
     await settle();
     const [card] = (await seen.at(-1)?.[1]?.list()) ?? [];
-    const drawn = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    const drawn = await mount(card?.render({ onDone: () => undefined, onRefresh: () => undefined }) as ReactElement);
     try {
       await click(query(drawn.container, '[data-sign-in-grant-yes]'));
       await settle();

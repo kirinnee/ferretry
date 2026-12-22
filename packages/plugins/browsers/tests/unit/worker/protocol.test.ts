@@ -353,6 +353,14 @@ describe('browser worker lines', () => {
     should(parseWorkerLine('{"type":"fatal"}')).deepEqual({ kind: 'fatal', message: 'unknown error' });
   });
 
+  it('should read that a page’s picture stopped as its page and nothing else, and ignore one that names no page', () => {
+    should(
+      parseWorkerLine(JSON.stringify({ type: 'screencast-stopped', pageId: 'p1', url: 'https://secret.test/' })),
+    ).deepEqual({ kind: 'picture-stopped', pageId: 'p1' });
+    for (const pageId of [undefined, '', 7])
+      should(parseWorkerLine(JSON.stringify({ type: 'screencast-stopped', pageId }))).deepEqual({ kind: 'ignored' });
+  });
+
   it('should accept a screencast frame and round its dimensions up to a visible pixel', () => {
     // Act
     const event = parseWorkerLine(

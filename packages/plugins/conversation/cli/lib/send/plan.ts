@@ -9,6 +9,7 @@ import {
 
 /** How a send reached the ferret, as the daemon answered. */
 type SendDisposition = SendResult['disposition'];
+import { NOT_SURE_SENT_INLINE } from '../../../contract/send-words.ts';
 import { CommandError } from '../errors.ts';
 import type { SendEnvironment } from './ports.ts';
 
@@ -226,7 +227,7 @@ export function describeFate(record: SendRecord): string {
   if (record.fate === 'timed_out')
     return `not delivered (${reason}) after ${attempts} attempt(s); it is safe to send it again`;
   if (record.fate === 'unaccounted')
-    return `unconfirmed (${reason}) — it may still have landed, so do not resend it blindly`;
+    return `${NOT_SURE_SENT_INLINE} (${reason}) — it may still have landed, so do not resend it blindly`;
   if (record.fate === 'cancelled')
     return `cancelled by a person — ${CANCEL_EFFECTS[record.cancelEffect ?? 'not_in_pane']}`;
   if (record.typedNotSent === true)

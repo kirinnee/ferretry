@@ -3829,6 +3829,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/password-changes",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/phone-approvals",
       "minimum": "operator",
       "caller": "person",
@@ -6358,6 +6374,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/accounts/:id/password/change",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/accounts/:id/password/generate",
       "minimum": "operator",
       "caller": "person",
@@ -6371,6 +6403,38 @@
         "capability": "secrets",
         "axis": "configure",
         "promptsAsUse": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/accounts/:id/password/pending/discard",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/accounts/:id/password/pending/promote",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
       }
     },
     {
@@ -9171,6 +9235,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/password-changes/:id/answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use",
+        "act": "approve-sign-in-grant"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/plugins/added",
       "minimum": "operator",
       "caller": "any",
@@ -11587,6 +11668,22 @@
     },
     {
       "table": "route",
+      "key": "PUT /v1/accounts/:id/change-url",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "PUT /v1/accounts/:id/ssh-servers/:server/pin",
       "minimum": "operator",
       "caller": "person",
@@ -12684,6 +12781,21 @@
       "guard": "secrets",
       "demand": {
         "capability": "browser",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "tool",
+      "key": "change_password",
+      "minimum": "authenticated",
+      "caller": "any",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
         "axis": "use"
       }
     },

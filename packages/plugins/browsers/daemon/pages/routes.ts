@@ -31,6 +31,7 @@ import {
   selectorsOf,
 } from '../sealed/gate.ts';
 import { BrowserControlError, type BrowserLoginLifecycle, type BrowserLoginStatus } from '../worker/control/index.ts';
+import { BrowserTransportError } from '../worker/protocol.ts';
 import { acted, maskedSnapshot, maskedStatus, opOfAction, targetOfAction, writeAct } from './acts.ts';
 import { ferretAnswer, ferretStatus, withoutFavicon } from './agent-view.ts';
 import { type ProtectionWindows, pairingScreenGuard } from './pairing-screen-guard.ts';
@@ -284,9 +285,17 @@ export async function maskedRefusal(redaction: Redaction, error: unknown): Promi
   }
 }
 
+/** What a caller is told when the browser worker refused. Never the worker's own words: they can quote the page. */
+const WORKER_REFUSAL = 'The browser could not do that.';
+/** And when it did not answer in time (504): a click or a text may have landed, so nobody is told that it did not. */
+const WORKER_SILENCE =
+  'The browser did not answer in time. It may still have done it: look at the page before trying again.';
+
 /** Every failure a handler of this file can end in, as the transport's own refusal (never masked here: see {@link guarded}). */
 export function refusalOf(error: unknown): unknown {
   if (error instanceof BrowserControlError) return refusal(error);
+  if (error instanceof BrowserTransportError)
+    return new ApiError(error.status, error.status === 504 ? WORKER_SILENCE : WORKER_REFUSAL, error.code);
   if (!(error instanceof BrowserSessionError)) return error;
   const status = (
     {

@@ -133,7 +133,7 @@ this page, which is still how a message reaches the pane.
   the tick and its reason replace them. Two rules keep it honest. A queue state of `delivered` or `read`
   WINS over any ledger fate, and a ledger row that already says `delivered` outranks a queue that has not
   caught up — a message the agent received is never shown as "not delivered". And a ledger `timed_out` row
-  whose `unaccountedReason` is `session_ended` is shown as `unconfirmed` (quiet, not red): the session ended
+  whose `unaccountedReason` is `session_ended` is shown as "Not sure it arrived" (quiet, not red): the session ended
   before the proof arrived, so the message may well have landed. While a message is `queued` its bubble menu
   offers **Edit** (an inline editor that PATCHes) and **Cancel** (DELETE). A `409` says "it was just typed into
   the agent" and a `404` says the queue no longer has it; both refresh the row.
@@ -1020,15 +1020,15 @@ The kind is never offered for **Leave it alone**.
 
 ## What a message row can say
 
-| Row                         | Proof                                                                                                                                                |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sending                     | Accepted; nothing has proved where it is yet                                                                                                         |
-| Typed, not sent             | `typedNotSent`: the composer still holds this message — alone or beside other text — ≥4 s after it was typed (a pointer: after its last Enter nudge) |
-| Queued                      | The harness holds it in its own queue (a Claude queue record or `❯` entry above the spinner, or Codex's `↳` entry)                                   |
-| Delivered                   | A user record in the transcript carries it — or carries it JOINED to its neighbours                                                                  |
-| Unconfirmed / Not delivered | As before: `unaccounted` / `timed_out`, with the reason                                                                                              |
-| Cancelled                   | A person took it back; `cancelEffect` says what that did on the agent's screen                                                                       |
-| Status unknown              | THIS BROWSER could not read the ledger for 15 s; the row says since when, and why                                                                    |
+| Row                                 | Proof                                                                                                                                                |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sending                             | Accepted; nothing has proved where it is yet                                                                                                         |
+| Typed, not sent                     | `typedNotSent`: the composer still holds this message — alone or beside other text — ≥4 s after it was typed (a pointer: after its last Enter nudge) |
+| Queued                              | The harness holds it in its own queue (a Claude queue record or `❯` entry above the spinner, or Codex's `↳` entry)                                   |
+| Delivered                           | A user record in the transcript carries it — or carries it JOINED to its neighbours                                                                  |
+| Not sure it arrived / Not delivered | As before: `unaccounted` / `timed_out`, with the reason                                                                                              |
+| Cancelled                           | A person took it back; `cancelEffect` says what that did on the agent's screen                                                                       |
+| Status unknown                      | THIS BROWSER could not read the ledger for 15 s; the row says since when, and why                                                                    |
 
 `typedNotSent` is set by the tracker on **every** look (the first is ~2 s after the send), not only at a
 deadline, and is dropped when the composer no longer holds the message. **Queued** is set only when the
