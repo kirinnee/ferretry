@@ -10,7 +10,7 @@ import { useEffect } from 'react';
 
 const OPEN_TIME_ROW_ID = 'open-time';
 /** The id the manifest declares for the Time view on `ferret.side`. */
-export const TIME_PANEL_ID = 'time';
+const TIME_PANEL_ID = 'time';
 
 export function TimeActionsRow(props: PanelProps): null {
   const slot = isActionsRowSlotProps(props) ? props : null;

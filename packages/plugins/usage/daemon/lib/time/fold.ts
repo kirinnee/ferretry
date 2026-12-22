@@ -91,8 +91,8 @@ export interface TimeFold {
   longest: Span[];
 }
 
-export const KEPT_CALLS = 512;
-export const KEPT_BESIDE = 600;
+const KEPT_CALLS = 512;
+const KEPT_BESIDE = 600;
 const KEPT_RECENT = 128;
 const LONGEST = 10;
 

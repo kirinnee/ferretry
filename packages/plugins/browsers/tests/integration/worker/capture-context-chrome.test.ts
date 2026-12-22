@@ -135,18 +135,21 @@ it('clean native frames take one selector scan per page, no snapshots and no ren
   for (const page of context.pages()) await page.setContent('<!doctype html><p>Clean page</p>');
   const commands: string[] = [];
   const sessions = new Map<Page, Awaited<ReturnType<BrowserContext['newCDPSession']>>>();
+  // Counted on EVERY session: the guard scans over one of its own, pictures and freezes go over the page's shared one
+  const attach = context.newCDPSession.bind(context);
+  context.newCDPSession = async subject => {
+    const session = await attach(subject);
+    const send = session.send.bind(session);
+    session.send = ((method: string, params: never) => {
+      commands.push(method);
+      return send(method as never, params);
+    }) as typeof session.send;
+    return session;
+  };
   const capture = new BrowserCapture(
     async page => {
-      let session = sessions.get(page);
-      if (!session) {
-        session = await context.newCDPSession(page);
-        sessions.set(page, session);
-        const send = session.send.bind(session);
-        session.send = ((method: string, params: never) => {
-          commands.push(method);
-          return send(method as never, params);
-        }) as typeof session.send;
-      }
+      const session = sessions.get(page) ?? (await context.newCDPSession(page));
+      sessions.set(page, session);
       return session;
     },
     async () => {
