@@ -77,6 +77,8 @@ export function buildContext(deps: {
    */
   readonly readsOver: (store: FoldStore) => FoldReads;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
+  /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
+  readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -143,5 +145,6 @@ export function buildContext(deps: {
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
+    peekSpend: async sessions => spend.peek(sessions, await generationsOf(sessions, generationOf)),
   };
 }

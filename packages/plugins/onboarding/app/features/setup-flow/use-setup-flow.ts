@@ -78,7 +78,7 @@ import {
   summaryOf,
 } from './flow-model.ts';
 import { defaultPick, segmentsOf } from '../agents/agents-model.ts';
-import { undecidedPages } from './foresight.ts';
+import { locatedPages, undecidedPages } from './foresight.ts';
 import { readFlowAddress } from './flow-href.ts';
 
 /** What the flow needs from its surroundings; the defaults are the browser's. Tests hand in fakes. */
@@ -176,7 +176,9 @@ export interface SetupFlow {
   /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
   readonly toSettle: readonly FlowStep[];
   /** A defaulted step ended: record it (done, found, skipped or left for later). */
-  readonly settled: (step: FlowStep, how: Settled) => void;
+  readonly settled: (step: FlowStep, how: Settled, wrote: boolean) => void;
+  /** The person pressed Change on a default's closing row (see the closing page). */
+  readonly tookOver: (key: string) => void;
   /** The offers the closing page makes (an `asked: false` offer step not yet answered): GitHub. */
   readonly offers: readonly FlowStep[];
   /** Tries every unsaved answer again. */
@@ -225,6 +227,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const [, setMemoryRead] = useState(0);
   /** How each machine step ended during this run, for the closing summary. */
   const [outcomes, setOutcomes] = useState<Readonly<Record<string, StepState>>>({});
+  /** The defaulted steps whose registered save really ran and resolved in this run, and that nobody has taken over since. */
+  const [applied, setApplied] = useState<ReadonlySet<string>>(new Set());
   /** Segment memory: per plugin, this run only, never stored. */
   const memory = useRef(new Map<string, StepSegmentMemory>());
   /** How each page was answered during this run (so Next after a `done()` records nothing twice, and Later may become done). */
@@ -511,7 +515,23 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const toSettle =
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
   const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
-  const settled = useCallback((step: FlowStep, how: Settled): void => answer(step, how), [answer]);
+  const settled = useCallback(
+    (step: FlowStep, how: Settled, wrote: boolean): void => {
+      const first = !answeredNow.current.has(step.key);
+      answer(step, how);
+      if (first && how === 'done' && wrote) setApplied(known => new Set(known).add(step.key));
+    },
+    [answer],
+  );
+  /** The person pressed Change on a default's row: it is theirs now, so the row stops claiming this run applied it. */
+  const tookOver = useCallback((key: string): void => {
+    setApplied(known => {
+      if (!known.has(key)) return known;
+      const left = new Set(known);
+      left.delete(key);
+      return left;
+    });
+  }, []);
   const page = pages.find(candidate => candidate.key === live.at);
   const hidden = passedOver(live);
   const firstAfter = page === undefined ? live : advance(live, pages, answered);
@@ -530,9 +550,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
           ready.flow,
           pages,
           answered,
-          // The pages the answers leave out of the count: the ones of a harness the default
-          // pick (before "Which AI" is answered) or the person's pick leaves out. A page that passes itself over while the run goes
-          // on is NOT here: it stays counted, so the total moves only when an answer changes.
+          // The pages the answers leave out of the count: a harness the default pick (before "Which AI") or the person's pick leaves
+          // out, and the install page of a tool already here. A page that passes itself over mid-run stays counted.
           new Set([
             ...undecidedPages(
               pages,
@@ -541,6 +560,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
               picked === undefined &&
                 pages.some(candidate => candidate.key === AGENTS_KEY && !answered.has(candidate.key)),
             ),
+            ...locatedPages(pages, ready.flow.harnesses),
             ...pages
               .filter(candidate => picked?.off.includes(candidate.plugin) === true)
               .map(candidate => candidate.key),
@@ -585,7 +605,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     retry: () => setAttempt(count => count + 1),
     summary: withRuntimesRead(
       withUnfinished(
-        ready === undefined ? [] : summaryOf(ready.flow, { hidden, outcomes, answered, unaskedAnswered }),
+        ready === undefined ? [] : summaryOf(ready.flow, { hidden, outcomes, answered, unaskedAnswered, applied }),
         memoryOf,
       ),
       runtimesRead,
@@ -593,6 +613,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     runtimesRead,
     toSettle,
     settled,
+    tookOver,
     offers,
     retrySave,
     retryStep,

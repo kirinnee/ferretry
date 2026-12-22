@@ -10,6 +10,7 @@ import { WaitLine } from '../setup-flow/wait-line.tsx';
 import {
   coveredBy,
   factsPending,
+  plainWords,
   rowOf,
   type StandingRow,
   standingOf,
@@ -37,7 +38,7 @@ const FileSchema = z.looseObject({
   absolutePath: z.string().optional(),
   state: z.string().optional(),
 });
-const WroteSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
+const WroteSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']), etag: z.string().optional() });
 
 /** The failure fields a shell client puts on what it throws (\`DaemonCallError\`): read structurally, never by class. */
 const failureOf = (cause: unknown): { readonly status?: number; readonly carrier?: boolean; readonly code?: string } =>
@@ -56,7 +57,7 @@ const refusalWords = (cause: unknown): string =>
     : failureOf(cause).status === 403
       ? 'this device may not change how your AI tools are set up'
       : cause instanceof Error && cause.message.trim() !== ''
-        ? cause.message
+        ? plainWords(cause.message)
         : 'the machine refused it';
 
 /** The writes still out per machine client (a page left with a write out leaves it here), so every read and the closing row wait for them. */
@@ -102,11 +103,11 @@ const sendWrite = async (
   file: string,
   text: string,
   etag: string,
-): Promise<'applied' | 'held'> => {
+): Promise<'applied' | 'held' | { readonly held: string }> => {
   try {
-    return WroteSchema.parse(await client.call(WRITE, { body: { path: file, text, etag } })).outcome === 'pending'
-      ? 'held'
-      : 'applied';
+    const wrote = WroteSchema.parse(await client.call(WRITE, { body: { path: file, text, etag } }));
+    if (wrote.outcome !== 'pending') return 'applied';
+    return wrote.etag === undefined ? 'held' : { held: wrote.etag };
   } catch (cause) {
     if (refusal(cause)) throw new FileRefused(refusalWords(cause), isStepUpRefusal(cause));
     // A call that broke off with no answer from the machine (no status) says nothing about the file: the read after says.

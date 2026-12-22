@@ -17,7 +17,7 @@ import {
 } from '../../../app/features/setup-flow/flow-model.ts';
 import { readFlowAddress, setupFlowHref } from '../../../app/features/setup-flow/flow-href.ts';
 import { leftToFinish } from '../../../app/features/setup-flow/setup-summary.tsx';
-import { undecidedPages } from '../../../app/features/setup-flow/foresight.ts';
+import { locatedPages, undecidedPages } from '../../../app/features/setup-flow/foresight.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 
 const A = 'fy_daemon_a';
@@ -243,6 +243,23 @@ describe('the pages the pick leaves out of the count', () => {
   });
 });
 
+describe('the install pages a tool that is already here leaves out of the count', () => {
+  const pages = ['installed', 'sign-in'].flatMap(id =>
+    ['claude-code', 'codex'].map(plugin => ({ key: `${plugin}.${id}`, plugin, id, phase: 'daemon' as const })),
+  ) as never;
+  test('only the install page of a tool the machine found is left out (the bar may lose a page, here, before it is walked)', () => {
+    const left = locatedPages(pages, [
+      { key: 'claude-code', install: { found: true } },
+      { key: 'codex', install: { found: false } },
+    ]);
+    expect([...left]).toEqual(['claude-code.installed']);
+  });
+  test('a tool whose fact is not there yet, and a built-in one, leave nothing out (a page is never added behind the person later)', () => {
+    expect(locatedPages(pages, [{ key: 'claude-code' }, { key: 'codex', install: undefined }]).size).toBe(0);
+    expect(locatedPages(pages, []).size).toBe(0);
+  });
+});
+
 describe('the flow address', () => {
   test('builds the machine address with only the words given', () => {
     expect(setupFlowHref('fy_daemon_a')).toBe('/d/fy_daemon_a/onboarding/setup');
@@ -398,7 +415,13 @@ describe('the closing summary of steps the setup never asks (asked: false)', () 
 
   test('an asked:false step is in the summary with its flag, and never in the pages the run walks', () => {
     expect(keys(pagesOf(flow))).toEqual(['onboarding.agents']);
-    const summary = summaryOf(flow, { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none });
+    const summary = summaryOf(flow, {
+      hidden: none,
+      outcomes: {},
+      answered: none,
+      unaskedAnswered: none,
+      applied: none,
+    });
     expect(summary.filter(step => step.asked === false).map(step => `${step.plugin}.${step.id}`)).toEqual([
       'onboarding.permissions',
       'layouts.layout',
@@ -413,6 +436,7 @@ describe('the closing summary of steps the setup never asks (asked: false)', () 
       outcomes: { 'onboarding.permissions': 'done' },
       answered: none,
       unaskedAnswered: new Set(['layouts.layout']),
+      applied: none,
     });
     const state = (id: string) => summary.find(step => step.id === id)?.state;
     expect(state('permissions')).toBe('done');
@@ -436,7 +460,7 @@ describe('the closing summary on a device that never walked a set-up machine', (
             ],
           }),
         ]),
-        { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none },
+        { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none, applied: none },
       ),
     );
 

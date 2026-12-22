@@ -376,6 +376,8 @@ export interface SummaryInput {
   readonly answered: ReadonlySet<string>;
   /** The `asked: false` steps answered before the run (they are not pages, so `answered` does not hold them). */
   readonly unaskedAnswered: ReadonlySet<string>;
+  /** The defaulted steps whose registered save really ran and resolved in this run (and were not taken over since). */
+  readonly applied: ReadonlySet<string>;
 }
 
 /**
@@ -385,7 +387,7 @@ export interface SummaryInput {
  */
 export function summaryOf(
   flow: Flow,
-  { hidden, outcomes, answered, unaskedAnswered }: SummaryInput,
+  { hidden, outcomes, answered, unaskedAnswered, applied }: SummaryInput,
 ): readonly SummaryStep[] {
   // A step the machine recorded `skipped` (a page's own "not needed here", e.g. Claude Code already installed) was passed over,
   // exactly like one hidden in this run: a device that never walked it must not read it as left undone.
@@ -400,6 +402,8 @@ export function summaryOf(
         group: segment.group,
         phase: 'daemon' as const,
         ...(step.asked === false ? { asked: false as const } : {}),
+        ...(step.key in outcomes ? { ranHere: true as const } : {}),
+        ...(step.asked === false && applied.has(step.key) ? { appliedHere: true as const } : {}),
         state: outcomes[step.key] ?? step.state ?? 'pending',
       })),
   );
@@ -415,6 +419,7 @@ export function summaryOf(
         group: segment.group,
         phase: 'client' as const,
         ...(step.asked === false ? { asked: false as const } : {}),
+        ...(step.asked === false && applied.has(step.key) ? { appliedHere: true as const } : {}),
         state:
           outcomes[step.key] ??
           (step.skip === 'already-set'

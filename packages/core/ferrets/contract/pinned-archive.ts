@@ -1,5 +1,5 @@
 import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
-import { seconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 
 /** One release archive a plugin pins: the exact address, its size in bytes and its SHA-256 (hex). */
 export interface PinnedArchive {
@@ -14,6 +14,11 @@ export type PinnedArchiveOutcome =
 
 /** The unpacked member is far smaller than this; the cap only stops a runaway `tar` filling memory. */
 const MAX_MEMBER_BYTES = 1_073_741_824;
+/**
+ * The download is ended when NOTHING has arrived for this long (the answer and every byte restart the clock), never after a total
+ * time: a slow line that keeps delivering is never cut. The unpack and check steps after it keep their own total limits.
+ */
+const DOWNLOAD_IDLE_MS = 120_000;
 /** One matching entry prints one line; this only stops a listing that matches a huge folder filling memory. */
 const MAX_LISTING_BYTES = 65_536;
 
@@ -21,8 +26,13 @@ const MAX_LISTING_BYTES = 65_536;
  * GET the pinned URL and nothing else. The port never follows a redirect and a pinned address does not need one, so any
  * 3xx is refused rather than followed to a place no pin names.
  */
-async function get(kernel: Pick<KernelPorts, 'fetch'>, label: string, url: string): Promise<Response> {
-  const response = await kernel.fetch.request(url);
+async function get(
+  kernel: Pick<KernelPorts, 'fetch'>,
+  label: string,
+  url: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  const response = await kernel.fetch.request(url, { signal });
   if (response.status >= 300 && response.status < 400)
     throw new Error(`The ${label} download was redirected away from its pinned address, so it was stopped.`);
   return response;
@@ -40,23 +50,44 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * else is thrown away with one plain sentence and nothing is written.
  */
 async function downloadVerified(
-  kernel: Pick<KernelPorts, 'fetch'>,
+  kernel: Pick<KernelPorts, 'fetch'> & Partial<Pick<KernelPorts, 'clock'>>,
   label: string,
   pin: PinnedArchive,
+  idleMs: number = DOWNLOAD_IDLE_MS,
 ): Promise<Uint8Array> {
-  const response = await get(kernel, label, pin.url);
-  if (!response.ok || response.body === null)
-    throw new Error(`${label} could not be downloaded (the server said ${response.status}).`);
-  const refused = `The ${label} download is not the release this version expects, so it was thrown away.`;
-  const bytes = new Uint8Array(pin.bytes);
-  let received = 0;
-  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-    if (received + chunk.byteLength > pin.bytes) throw new Error(refused);
-    bytes.set(chunk, received);
-    received += chunk.byteLength;
+  // Every byte (and the answer itself) restarts the clock; when it runs out the request is really aborted, not abandoned.
+  const ended = new AbortController();
+  let cancel: (() => void) | undefined;
+  const watch = (): void => {
+    cancel?.();
+    cancel = kernel.clock?.after(milliseconds(idleMs), () => ended.abort());
+  };
+  try {
+    watch();
+    const response = await get(kernel, label, pin.url, ended.signal);
+    watch();
+    if (!response.ok || response.body === null)
+      throw new Error(`${label} could not be downloaded (the server said ${response.status}).`);
+    const refused = `The ${label} download is not the release this version expects, so it was thrown away.`;
+    const bytes = new Uint8Array(pin.bytes);
+    let received = 0;
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      watch();
+      if (received + chunk.byteLength > pin.bytes) throw new Error(refused);
+      bytes.set(chunk, received);
+      received += chunk.byteLength;
+    }
+    if (received !== pin.bytes || (await sha256Hex(bytes)) !== pin.sha256) throw new Error(refused);
+    return bytes;
+  } catch (error) {
+    if (ended.signal.aborted)
+      throw new Error(
+        `${label} could not be installed because the download stopped: nothing arrived for ${Math.round(idleMs / 1000)} seconds, so it was ended.`,
+      );
+    throw error;
+  } finally {
+    cancel?.();
   }
-  if (received !== pin.bytes || (await sha256Hex(bytes)) !== pin.sha256) throw new Error(refused);
-  return bytes;
 }
 
 /**
@@ -125,12 +156,14 @@ async function publishMember(
  * version it prints) before anything discovers the file.
  */
 export async function installPinnedArchive(
-  kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
+  kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'> & Partial<Pick<KernelPorts, 'clock'>>,
   options: {
     readonly label: string;
     readonly pin: PinnedArchive;
     readonly member: string;
     readonly destination: FencedPath;
+    /** How long without a byte ends the download (default two minutes). */
+    readonly idleMs?: number;
     readonly candidate?: {
       readonly path: FencedPath;
       readonly accept: (candidate: string) => Promise<boolean>;
@@ -141,7 +174,7 @@ export async function installPinnedArchive(
 ): Promise<PinnedArchiveOutcome> {
   const { label } = options;
   try {
-    const archive = await downloadVerified(kernel, label, options.pin);
+    const archive = await downloadVerified(kernel, label, options.pin, options.idleMs);
     if (!(await isOneRegularFile(kernel, archive, options.member)))
       return { installed: false, sentence: `The ${label} release could not be unpacked.` };
     const unpacked = await kernel.spawn.runBytes('tar', ['-xzOf', '-', options.member], {
@@ -286,7 +319,7 @@ function allowed(listed: readonly Listed[], members: readonly string[], limits: 
  * the caller gives it a folder nothing else uses yet and publishes that folder as a unit only once everything has been checked.
  */
 export async function unpackPinnedArchive(
-  kernel: Pick<KernelPorts, 'fetch' | 'spawn'>,
+  kernel: Pick<KernelPorts, 'fetch' | 'spawn'> & Partial<Pick<KernelPorts, 'clock'>>,
   options: {
     readonly label: string;
     readonly pin: PinnedArchive;
@@ -294,12 +327,14 @@ export async function unpackPinnedArchive(
     readonly destination: FencedPath;
     readonly limits: UnpackLimits;
     readonly strip?: number;
+    /** How long without a byte ends the download (default two minutes). */
+    readonly idleMs?: number;
   },
 ): Promise<PinnedArchiveOutcome> {
   const { label } = options;
   const refused = { installed: false, sentence: `The ${label} release could not be unpacked.` } as const;
   try {
-    const archive = await downloadVerified(kernel, label, options.pin);
+    const archive = await downloadVerified(kernel, label, options.pin, options.idleMs);
     const listed = await listTree(kernel, archive, options.members);
     if (listed === undefined || !allowed(listed, options.members, options.limits)) return refused;
     const unpacked = await kernel.spawn.runBytes(

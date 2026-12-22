@@ -59,6 +59,23 @@
   font-family: var(--font-body);
 }
 
+/* The ferret list keeps no flat ground of its own: its panel colour is a white block with square corners on the painted page.
+   Its rows draw on the page, the sky and the hills, which the palette tests read as flat colours at 4.5:1. */
+[data-style='paint'] .fy-sbar__ferrets:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background: transparent;
+}
+
+/* The message above Next on a phone lies OVER the page: in Paint it is a card like the choices above it (their ground, edge and
+   corners), its text starting where theirs does. It still grows upwards only, so Next never moves. A wide screen keeps its line. */
+@container fy-spf (max-width: 599.98px) {
+  [data-style='paint'] .fy-spf__note:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background: var(--surface-2);
+    border: var(--stroke-panel) solid var(--border-strong);
+    border-radius: var(--radius-panel);
+    padding: 10px max(14px, var(--pad-panel, 14px));
+  }
+}
+
 /* Hand-cut corners on the one filled button. */
 [data-style='paint'] .kt-btn[data-variant='primary']:where(:not([data-swatch]:not([data-style='paint']) *)) {
   border-radius: 12px 15px 11px 16px / 15px 11px 16px 12px;

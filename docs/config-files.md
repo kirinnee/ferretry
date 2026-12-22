@@ -181,7 +181,7 @@ that is not there). Three rules, in order:
    - The judge is not asked, so a passkey proof is not spent on a save that is held anyway.
    - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
    - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
-   - **A confirm does not move the etag** (it changes no text). A save that sends only the field the person changed puts back nothing they did not choose; a save that sends more than that can put an untouched value back. Budgets sends a login's whole entry (`docs/budgets.md`). Not all other saves were checked.
+   - **A confirm does not move the etag** (it changes no text). A save that sends only the field the person changed puts back nothing they did not choose; a save that sends more than that can put an untouched value back. Budgets sends a login's whole entry (`docs/budgets.md`). These change only what the person changed: permissions, security settings, a device's permissions and unlock, the accounts' defaults, a secret's limits. Other saves may still send more.
    - A removal never puts a waiting edit into effect (the file goes back to its defaults).
    - A held REMOVAL is confirmed or discarded by an etag of its own, made of the text it would end and the sentences shown.
      So a yes to one removal never confirms a later one that ends more. The disk etag, for `ifMatch`, stays `absent`.
@@ -351,6 +351,20 @@ grant's answer; what a read shows has no "raw" class. The owner at the machine r
   password and a URL's secret-named query parameter are cut, value only: the flag, the key, the URL's user and host
   and every `${secret:NAME}` pointer stay. The rule is the one the Runtimes screens follow for a component's flags
   ([secrets.md](secrets.md#secret-shaped-values-in-a-files-text)).
+- **The one settings rule decides the rest** (`hiddenValue`, `@ferretry/std/credential-words`; the Runtimes screens ask
+  it too). After the word cutter, a string it left whole is hidden when that rule says so: a value under a sealed
+  field's key (`iv`, `ciphertext`) and a key-like run (a long base64 or hex-looking run with enough variety). In a
+  text with blanks (an instruction, a note) only the run is cut and the words around it stay; a text with no blanks is
+  cut whole. **Still readable here, as before:** a bare 40/64-character hex (a commit id, a content hash), a kebab word
+  (words joined by `-` or `_`: `review-loop-manager-for-large-pull-requests`), a `/nix/store/<hash>-name` path (its name after the hash is judged too: a key-like tail glued to it is hidden), a
+  model name, a path and a URL with no credentials. **Newly hidden here, and said plainly:** a UUID (or a string that is
+  one), an id such as `fy_daemon_<32 characters>`, and any other long key-like run. A file with a value hidden whole
+  cannot be saved back as whole text (the mark is refused, below) or exported; edit that key at the machine, or
+  patch another key. A file that writes the same hidden value in two places, one of them a comment or a key, or that
+  holds more than 100 hidden parts, is withheld whole (`unmaskable`; it was shown before: the safe side). **Open gaps,
+  the same on every earlier version:** a key-like run in a comment, in a mapping
+  KEY, anywhere in a file that does not parse (the unparsed check does not ask the rule), and a sealed field's value
+  written as a block scalar (`iv: |`), as `iv: {value: …}` or with a blank in it are still shown. After 5.0.
 - **Comments, key order and layout stay.** Only the changed scalars are rewritten. The YAML library's round trip
   normalises the spacing of a flow list and the spacing before a trailing comment. A text with nothing to hide is
   returned byte for byte.

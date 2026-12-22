@@ -148,6 +148,66 @@ describe('SessionFilesystem.saveFile', () => {
     should(writer.calls).eql([]);
   });
 
+  // A ferret that only REWROTE the file must never make the save say it was deleted: a name that reaches another file (a
+  // rename) or the same file with a new change time (a write in place), after the first checks, is "changed" (409).
+  const rewrites: readonly [string, (tree: FakeTree) => void][] = [
+    [
+      'another file now (a rename over the name)',
+      tree => tree.set('a.txt', textFile(OLD, { identities: [{ dev: 9n, ino: 9n, ctimeNs: 1n, mode: 0o100644 }] })),
+    ],
+    [
+      'the same file with a new change time (a write in place)',
+      tree => tree.set('a.txt', textFile(OLD, { identities: [{ dev: 1n, ino: 1n, ctimeNs: 99n, mode: 0o100644 }] })),
+    ],
+  ];
+  for (const [name, rewrite] of rewrites)
+    it(`should answer 409 changed, not "not found", when ${name} after the first checks, and write nothing`, async () => {
+      const tree = treeOf([
+        'a.txt',
+        textFile(OLD, { identities: [{ dev: 1n, ino: 1n, ctimeNs: 1n, mode: 0o100644 }] }),
+      ]);
+      const { filesystem, writer } = saver(tree);
+      const hooks = hooksOf(false, { afterValidation: async () => rewrite(tree) });
+      const error = await refusal(SaveRefusal, async () => {
+        await filesystem.saveFile(CWD, 'a.txt', { content: 'mine', version: sha(OLD) }, hooks);
+      });
+      should(error.code).eql('changed');
+      should(writer.calls).eql([]);
+    });
+
+  it('should stay "not found" when the name is gone after the first checks (nothing is at it)', async () => {
+    const tree = treeOf(['a.txt', textFile(OLD, { identities: [{ dev: 1n, ino: 1n, ctimeNs: 1n, mode: 0o100644 }] })]);
+    const { filesystem, writer } = saver(tree);
+    const hooks = hooksOf(false, { afterValidation: async () => void tree.delete('a.txt') });
+    const error = await refusal(FsError, async () => {
+      await filesystem.saveFile(CWD, 'a.txt', { content: 'mine', version: sha(OLD) }, hooks);
+    });
+    should(error.code).eql('not_found');
+    should(writer.calls).eql([]);
+  });
+
+  it('should answer 409 changed when the write finds no leaf but a file is at the name again, and "not found" when none is', async () => {
+    for (const [fileThere, want] of [
+      [true, 'changed'],
+      [false, 'not_found'],
+    ] as const) {
+      const tree = treeOf(['a.txt', textFile(OLD)]);
+      const pinner = new FakeRootPinner({ tree });
+      const writer: SessionFileWriter = {
+        replace: async () => {
+          // The kernel could not find the leaf at the moment of the write (the ferret's own replace was in flight).
+          if (!fileThere) tree.delete('a.txt');
+          throw new FsError('not_found', 'a.txt is gone, and a save never makes a file');
+        },
+      };
+      const filesystem = new SessionFilesystem(pinner, new FakeSessionGit(), undefined, undefined, writer);
+      const error = await refusal(Error, async () => {
+        await filesystem.saveFile(CWD, 'a.txt', { content: 'mine', version: sha(OLD) }, hooksOf());
+      });
+      should(error instanceof SaveRefusal ? error.code : (error as FsError).code).eql(want);
+    }
+  });
+
   it('should refuse a file that holds a vault value before saying anything about versions', async () => {
     const { filesystem, writer } = saver(treeOf(['a.txt', textFile(OLD)]));
     const error = await refusal(SaveRefusal, async () => {
