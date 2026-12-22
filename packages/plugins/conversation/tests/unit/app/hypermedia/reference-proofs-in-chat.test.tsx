@@ -16,7 +16,7 @@ import {
   referenceProofProps,
 } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
-import { Profiler, type ReactNode } from 'react';
+import { type ComponentProps, Profiler, type ReactNode } from 'react';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { inShell } from './surface-fixture.tsx';
 
@@ -116,7 +116,10 @@ describe('a chat message and the owners’ proofs', () => {
     expect(durian.container.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/d1/agenda/f1/A3');
     await durian.unmount();
     const markdown = await mount(
-      withSurface(world.surface, <Markdown {...(world.surface as never)} text="see ^A3" />) as never,
+      withSurface(
+        world.surface,
+        <Markdown {...(world.surface as Omit<ComponentProps<typeof Markdown>, 'text'>)} text="see ^A3" />,
+      ) as never,
     );
     await interact(() => Promise.resolve());
     expect(markdown.container.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/d1/agenda/f1/A3');
