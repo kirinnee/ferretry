@@ -1,13 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApiRequest, CallContext, ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import { device, ferret, testHost } from '@ferretry/kernel/testing';
-import {
-  COMPACT_LAYOUT,
-  DEFAULT_LAYOUT,
-  LAYOUT_CODES,
-  LayoutListSchema,
-  CurrentLayoutSchema,
-} from '../../contract/index.ts';
+import { DEFAULT_LAYOUT, LAYOUT_CODES, LayoutListSchema, CurrentLayoutSchema } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { layoutsRoutes } from '../../daemon/lib/routes.ts';
 import { createLayoutsService } from '../../daemon/lib/service.ts';
@@ -32,15 +26,6 @@ describe('layouts routes', () => {
     const { routes: r } = routes();
     expect(LayoutListSchema.safeParse(json(await r['GET /v1/layouts']())).success).toBe(true);
     expect(CurrentLayoutSchema.safeParse(json(await r['GET /v1/layouts/current']())).success).toBe(true);
-  });
-
-  test('GET /v1/layouts/:layoutId serves an installed layout and answers 404 for another, or a bad id', async () => {
-    const { routes: r } = routes();
-    const route = r['GET /v1/layouts/:layoutId'];
-    expect(json(await route(call(undefined, { layoutId: 'compact' })))).toEqual(COMPACT_LAYOUT);
-    const gone = await route(call(undefined, { layoutId: 'nope' }));
-    expect([gone.status, json(gone).code]).toEqual([404, LAYOUT_CODES.unknown]);
-    expect((await route(call(undefined, { layoutId: '..%2Fetc' }))).status).toBe(404);
   });
 
   test('PATCH /v1/layouts/current applies the change and answers the layout now in force', async () => {
@@ -106,6 +91,7 @@ describe('layouts routes', () => {
     expect([builtIn.status, json(builtIn).code]).toEqual([409, LAYOUT_CODES.builtIn]);
     expect((await del(call(undefined, { layoutId: 'mine' }))).status).toBe(404);
     expect((await del(call(undefined, { layoutId: 'A..' }))).status).toBe(404);
+    expect((await del(call(undefined, { layoutId: '..%2Fetc' }))).status).toBe(404);
   });
 
   test('a write the kernel refuses is a 422, not a crash', async () => {

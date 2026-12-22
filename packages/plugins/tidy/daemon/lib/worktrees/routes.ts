@@ -47,7 +47,6 @@ export function worktreeRoutes(service: TidyWorktreesService, ferrets: Pick<Ferr
         throw new ApiError(400, 'This route takes no query parameters', 'unknown_parameter');
       return jsonResponse(TidyWorktreesSchema.parse(await service.list(project(call), await callerCwd(call))));
     },
-    'POST /v1/tidy/worktrees/:project/remove': remove,
     'POST /v1/tidy/worktrees/:project/clean-merged': remove,
   } satisfies Record<string, RouteHandler>;
 }

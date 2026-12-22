@@ -66,13 +66,6 @@ export function layoutsRoutes(service: LayoutsService) {
     'GET /v1/layouts': async () => jsonResponse(service.list()),
     'GET /v1/layouts/current': async () => jsonResponse(service.current()),
     'GET /v1/layouts/themes': async () => jsonResponse(service.themes()),
-    'GET /v1/layouts/:layoutId': async (call: CallContext) => {
-      const id = layoutIdOf(call);
-      const layout = id === undefined ? undefined : service.layout(id);
-      return layout === undefined
-        ? errorResponse(404, 'there is no such layout', LAYOUT_CODES.unknown)
-        : jsonResponse(layout);
-    },
     'PATCH /v1/layouts/current': async (call: CallContext) => {
       const { changes } = await bodyOf(call.request, LayoutSetRequestSchema);
       return answer(await service.set(changes), current => jsonResponse({ current }));

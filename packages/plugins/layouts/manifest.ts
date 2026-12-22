@@ -51,13 +51,6 @@ export default definePlugin({
         audit: { skip: 'a read' },
         guard: { none: 'theme ids only' },
       }),
-      route('GET /v1/layouts/:layoutId', {
-        minimum: 'authenticated',
-        caller: 'any',
-        noStore: true,
-        audit: { skip: 'a read' },
-        guard: { none: 'view names only' },
-      }),
       route('PATCH /v1/layouts/current', {
         minimum: 'operator',
         caller: 'person',

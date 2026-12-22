@@ -46,7 +46,6 @@ export interface LayoutsService {
   list(): LayoutList;
   themes(): ThemeList;
   current(): CurrentLayout;
-  layout(id: LayoutId): Layout | undefined;
   set(changes: readonly { readonly path: string; readonly value: unknown }[]): Promise<Outcome<Layout>>;
   use(id: LayoutId): Promise<Outcome<Layout>>;
   useTheme(id: ThemeId): Promise<Outcome<Theme>>;
@@ -125,8 +124,6 @@ export function createLayoutsService(config: ConfigPort): LayoutsService {
     },
 
     current,
-
-    layout: id => layouts().get(id),
 
     async set(changes) {
       const now = selection();

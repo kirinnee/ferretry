@@ -215,13 +215,6 @@ async function create(subsystem: TerminalSubsystem, context: CallContext): Promi
   return jsonResponse(opened, 201);
 }
 
-/** One terminal, as it stands now. */
-async function detail(subsystem: TerminalSubsystem, context: CallContext): Promise<ApiResponse> {
-  const sessionId = pathSessionId(context);
-  const terminalId = pathTerminalId(context);
-  return jsonResponse(await subsystem.get(sessionId, terminalId).catch(reraise));
-}
-
 /** Retitles one terminal. */
 async function rename(subsystem: TerminalSubsystem, context: CallContext): Promise<ApiResponse> {
   const sessionId = pathSessionId(context);
@@ -257,7 +250,6 @@ export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
     'POST /v1/terminals/close-finished': async () => await closeFinished(subsystem),
     'GET /v1/ferrets/:ferretId/terminals': async (call: CallContext) => await list(subsystem, call),
     'POST /v1/ferrets/:ferretId/terminals': async (call: CallContext) => await create(subsystem, call),
-    'GET /v1/ferrets/:ferretId/terminals/:terminalId': async (call: CallContext) => await detail(subsystem, call),
     'PATCH /v1/ferrets/:ferretId/terminals/:terminalId': async (call: CallContext) => await rename(subsystem, call),
     'DELETE /v1/ferrets/:ferretId/terminals/:terminalId': async (call: CallContext) => await close(subsystem, call),
   } as const satisfies Readonly<Record<string, RouteHandler>>;
@@ -267,7 +259,7 @@ export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
  * Terminal input and output, over the socket transport the protocol always described for them.
  *
  * AUTHORIZATION AND EXISTENCE ARE BOTH PROVEN BEFORE THE SWITCH. `accept` runs on the admitted call, and it reads the
- * terminal through `get` — the same lookup the detail route serves — so an upgrade aimed at a terminal that was never
+ * terminal through `get`, so an upgrade aimed at a terminal that was never
  * opened, or at a ferret this daemon does not hold, is refused with the 404 a viewer can act on.
  */
 export function terminalStreamAccept(subsystem: TerminalSubsystem): SocketAccept {

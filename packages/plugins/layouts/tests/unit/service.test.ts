@@ -195,7 +195,7 @@ describe('layouts service', () => {
 
   test('a saved layout cannot shadow a built-in one', () => {
     const { service } = make({ 'layouts/default': { ...DEFAULT_LAYOUT, density: 'compact' } });
-    expect(service.layout('default')?.density).toBe('comfortable');
+    expect(service.current().layout.density).toBe('comfortable');
   });
 
   /** Every way a layout is changed, so each kernel outcome is checked on all of them. */

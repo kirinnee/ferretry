@@ -13,8 +13,6 @@ import type { SettlingWorkerDb } from '../../worker-db/client.ts';
  * window (`until`) is dead weight the next begin removes, and the sweep removes the rest.
  */
 export const RECEIPT_FILE_NAME = 'state/kernel/receipts.db';
-/** The file of the model this replaces: never opened, converted or deleted by the daemon. */
-export const OLD_RECEIPT_FILE_NAME = 'state/kernel/receipts.sqlite';
 
 export const ReceiptsFile = defineState({ name: 'receipts', path: 'receipts.db', store: 'sqlite', format: 1 });
 
@@ -66,13 +64,6 @@ export function decodeHeld(text: string): Held {
   }
   return { s: 'unknown', until: NEVER };
 }
-
-/**
- * What the doctor and `fyd --check` say of the file the previous receipt model left: it is never opened, converted or
- * deleted by the daemon (there is no migration), so a request that was in flight when it was last written is unknown.
- */
-export const oldReceiptsSentence = (name: string): string =>
-  `${name} is from an older receipt model and is no longer used; delete it. A request that was in flight when this daemon was updated is unknown: read the route's reconcile read to see what it did.`;
 
 /** Where the worker program is (embedded beside the entry in a compiled binary, by its file stem). */
 export const RECEIPTS_WORKER_URL = new URL('../kernel-receipts.worker.ts', import.meta.url);
