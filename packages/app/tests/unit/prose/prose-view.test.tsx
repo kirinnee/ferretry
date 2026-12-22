@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { type ReactElement, type ReactNode, use } from 'react';
 import { PROSE_TAKERS, provideToShell, registeredProse } from '../../../src/connect/provides.ts';
-import { ProseView } from '../../../src/prose/prose-view.tsx';
+import { ProseView, STAND_IN_PARSE_LIMIT } from '../../../src/prose/prose-view.tsx';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import type { Standing } from '../../../src/client/inventory.ts';
 import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
@@ -75,6 +75,16 @@ describe('shell.prose', () => {
     expect(drawn?.getAttribute('data-mark')).toBe('conversation');
     expect(drawn?.className).toBe('fy-seg');
     expect(drawn?.textContent).toBe('hello');
+  });
+
+  test('a text over the parse limit is shown as it is, never parsed on the page', async () => {
+    const big = `**bold** ${'x '.repeat(STAND_IN_PARSE_LIMIT)}`;
+    view = await mount(<ProseView text={big} />);
+    expect(view.container.querySelector('strong')).toBeNull();
+    expect(view.container.querySelector('pre')?.textContent).toBe(big);
+    await view.unmount();
+    view = await mount(<ProseView text="**bold** words" />);
+    expect(view.container.querySelector('strong')?.textContent).toBe('bold');
   });
 
   test('draws the shell Markdown when nobody provides it, and outside a shell', async () => {

@@ -416,6 +416,13 @@ so one grammar, one proof before a link and one click behaviour. A surface that 
 the board has no renderer of its own. The engine arrives the way it does for the chat (Conversation's lazy view; the
 shell's Markdown is drawn until it loads). Four rules keep a Work surface from being a second chat:
 
+- **A Markdown file in the Files tab is a Work text too** (owner ask 2026-12-22). Every `.md`, `.mdx` and `.markdown` file is drawn by `WorkProse`
+  (`docKey` `file:<path>`), the same grammar and proof before a link as the chat, with no door, so a `fy-render` fence in a file is code. A file with
+  private values is drawn too, from the MASKED text the daemon sent, under the note "private values masked — this is not the file"; before it is read
+  every run of four or more `*` (a mask is at least eight) becomes U+2217, so a mask is never a rule, an emphasis or part of a link's words. The source
+  view (Raw, a line landing) shows the daemon's text as it came, stars included, and editing is unchanged. A text over 100,000 characters is never
+  parsed by the shell's stand-in while Durian loads (`STAND_IN_PARSE_LIMIT`; a 1 MiB file took 36 s on the page before): it is drawn as text, and
+  Durian's own 300,000-byte cap shows a larger one as text too. **Not measured:** a real browser's scroll on a ferret's change to a large file.
 - **No door, wherever it sits.** A fence that needs a door (`fy-render`, a chart, a diagram) stays code, because a Work
   surface lends none ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). `WorkProse` sets its OWN
   reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the

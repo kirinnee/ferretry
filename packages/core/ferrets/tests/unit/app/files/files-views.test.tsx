@@ -313,12 +313,43 @@ describe('the file body', () => {
     await view.unmount();
   });
 
-  it('shows a masked Markdown file as plain source, never as Markdown', async () => {
+  it('draws a masked Markdown file as Markdown from the masked text, says so, and lets no mask act as markup', async () => {
+    const text = '# Title\n\nkey: ********\n\n********\n\n**bold** [docs](https://example.test/********)\n';
+    const view = await mount(<FileBody file={file({ content: text, redacted: true })} path="README.md" />);
+    const body = must(view.container.querySelector('.kt-fs-md'), 'the rendered body');
+    expect(must(body.querySelector('h1'), 'the heading').textContent).toBe('Title');
+    expect(view.container.textContent).toContain('private values masked — this is not the file');
+    // A run of stars that stood where a value was is a mask: never a rule, an emphasis, or a part of a link's words.
+    expect(body.querySelector('hr')).toBeNull();
+    expect(body.textContent).toContain('key: ∗∗∗∗∗∗∗∗');
+    expect(body.textContent).not.toContain('********');
+    expect(body.querySelector('strong')?.textContent).toBe('bold');
+    expect(view.container.querySelector('pre')).toBeNull();
+    await view.unmount();
+  });
+
+  it('keeps an fy-render fence in a Markdown file as code: no door is lent to a file', async () => {
+    const text = '# T\n\n```fy-render\n{"kind":"svg","src":"<svg/>"}\n```\n';
+    const view = await mount(<FileBody file={file({ content: text })} path="NOTES.md" />);
+    expect(view.container.querySelector('.kt-fs-md img, .kt-fs-md iframe')).toBeNull();
+    expect(view.container.querySelector('.kt-fs-md')?.textContent).toContain('"kind":"svg"');
+    await view.unmount();
+  });
+
+  it('keeps the source view of a masked Markdown file exactly as the daemon sent it', async () => {
     const view = await mount(
-      <FileBody file={file({ content: 'key: ****\n****\n', redacted: true })} path="README.md" />,
+      <FileBody file={file({ content: 'key: ****\n****\n', redacted: true })} path="README.md" raw />,
     );
     expect(view.container.querySelector('.kt-fs-md')).toBeNull();
     expect(must(view.container.querySelector('pre'), 'the source').textContent).toBe('key: ****\n****\n');
+    await view.unmount();
+  });
+
+  it('draws a Markdown file over the parse limit as text the page never parses, and loses none of it', async () => {
+    const big = `# Big\n\n${'word *x* '.repeat(15_000)}\n`;
+    const view = await mount(<FileBody file={file({ content: big })} path="BIG.md" />);
+    expect(view.container.querySelector('.kt-fs-md em')).toBeNull();
+    expect(view.container.querySelector('.kt-fs-md')?.textContent).toContain(big.trim());
     await view.unmount();
   });
 

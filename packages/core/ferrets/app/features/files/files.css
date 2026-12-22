@@ -968,7 +968,7 @@ button.kt-fs-row:active {
    break the line box. This viewer's rule is stricter than WCAG, so it takes the
    transcript's own trick instead of the exemption: the visible link keeps its
    type size and an invisible, centred 44px hit area is laid over it. Nothing
-   moves; the finger gets its target. `.kt-fs-md .md a[href]` (0,3,1) outranks
+   moves; the finger gets its target. `.kt-fs-md :is(.md, .fy-hm) a[href]` (0,3,1) outranks
    the `.md a` exemption (0,1,1).
 
    The honest trade: on consecutive wrapped lines these overlays overlap, and the
@@ -976,13 +976,13 @@ button.kt-fs-row:active {
    takes for the transcript's tool rows and the composer's model chip. It is
    scoped to `.kt-fs-md`, which contains no other controls. */
 @media (pointer: coarse) {
-  .kt-fs-md .md a[href] {
+  .kt-fs-md :is(.md, .fy-hm) a[href] {
     position: relative;
     min-height: 0;
     min-width: 0;
   }
 
-  .kt-fs-md .md a[href]::after {
+  .kt-fs-md :is(.md, .fy-hm) a[href]::after {
     content: '';
     position: absolute;
     z-index: 0;
