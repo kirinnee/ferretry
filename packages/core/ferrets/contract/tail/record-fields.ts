@@ -1,3 +1,4 @@
+import { type Instant, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
 /**
@@ -94,6 +95,8 @@ export interface RecordFields {
   readonly clipped?: number;
   readonly images?: readonly string[];
   readonly failed?: true;
+  /** A tool-result only: when its command really began, as the harness wrote it (Claude's `call-started`), so a meter can find the command's own process. Never more than a time. */
+  readonly startedAt?: Instant;
   readonly app?: RecordApp;
   /** The send this row proves (set by the runtime from the same batch's proofs; never from a translator). */
   readonly sent?: RecordSent;
@@ -106,6 +109,7 @@ export const RecordFieldsSchema = z.object({
   clipped: count.optional(),
   images: z.array(RecordImageSchema).max(MAX_RECORD_IMAGES).optional(),
   failed: z.literal(true).optional(),
+  startedAt: InstantSchema.optional(),
   app: RecordAppSchema.optional(),
   sent: RecordSentSchema.optional(),
 });
@@ -127,6 +131,8 @@ export function recordFieldsOf(value: unknown): RecordFields {
   if (images.success && images.data !== undefined) fields.images = images.data;
   const failed = RecordFieldsSchema.shape.failed.safeParse(held.failed);
   if (failed.success && failed.data !== undefined) fields.failed = failed.data;
+  const startedAt = RecordFieldsSchema.shape.startedAt.safeParse(held.startedAt);
+  if (startedAt.success && startedAt.data !== undefined) fields.startedAt = startedAt.data;
   const app = RecordFieldsSchema.shape.app.safeParse(held.app);
   if (app.success && app.data !== undefined) fields.app = app.data;
   const sent = RecordFieldsSchema.shape.sent.safeParse(held.sent);
