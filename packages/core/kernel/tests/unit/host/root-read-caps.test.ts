@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { FencedPath } from '../../../contract/bound.ts';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
+import { withinDeadline } from '../../../host/root-reads.ts';
 import { ensureInternalRootBases, rootsPortFor } from '../../../host/roots.ts';
 
 /** CORE-1: every root read has a byte cap (default 1 MiB) and a deadline; a cut is an error unless allowed. */
@@ -91,5 +92,23 @@ describe('root reads are capped (CORE-1)', () => {
     const { root, names } = await rootWith({ f: 10 });
     const refusal = await failureOf(() => root.readBytes(names.f!, undefined, { timeout: 0 as never }));
     expect(refusal?.refusal).toBe('timed_out');
+  });
+});
+
+describe('a read deadline of 0 is decided, not raced', () => {
+  test('withinDeadline refuses a deadline of 0 before the read starts', async () => {
+    let started = false;
+    const refusal = await failureOf(() =>
+      withinDeadline({ timeout: 0 as never }, async () => {
+        started = true;
+        return 'done';
+      }),
+    );
+    expect(refusal?.refusal).toBe('timed_out');
+    expect(started).toBe(false);
+  });
+
+  test('a deadline above 0 still lets a read that finishes in time answer', async () => {
+    expect(await withinDeadline({ timeout: 60_000 as never }, async () => 'done')).toBe('done');
   });
 });
