@@ -1136,7 +1136,8 @@ export default definePlugin({
         ],
       }),
       verb('account run', {
-        summary: 'use an API-key account for npm queries or publish /absolute/prepared.tgz (docker unavailable)',
+        summary:
+          'use an API-key account for npm queries, npm publish of /absolute/prepared.tgz, or docker push and pull',
         args: [
           { name: 'tool', help: 'npm or docker' },
           { name: 'args', help: "the program's own arguments, after --", variadic: true },
