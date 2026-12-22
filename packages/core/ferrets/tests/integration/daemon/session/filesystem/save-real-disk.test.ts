@@ -49,6 +49,10 @@ async function layout() {
   await writeFile(`${home}/api-token`, SECRET_FILE);
   await writeFile(`${parent}/a.txt`, OLD);
   await writeFile(`${parent}/victim.txt`, 'victim\n');
+  await mkdir(`${parent}/src`);
+  await writeFile(`${parent}/src/config`, 'src config\n');
+  await mkdir(`${parent}/.git`);
+  await writeFile(`${parent}/.git/config`, '[core]\n');
   const work: WorkFolders = {
     folderOf: () => parent as FencedPath,
     check: (_ferret, path) => (path.startsWith(parent) ? ok(path as FencedPath) : err('outside')),
@@ -125,6 +129,29 @@ describe('SAVE on a real disk', () => {
     for (const name of ['linked.txt', 'missing.txt']) await expect(writer.replace(name, bytes)).rejects.toBeDefined();
     expect(await text(`${parent}/victim.txt`)).toBe('victim\n');
     expect((await readdir(parent)).includes('missing.txt')).toBe(false);
+  });
+
+  test('a ferret writing between the early look and the rename is 409, and its text survives, with no temp file left', async () => {
+    const { parent, save } = await layout();
+    const ferret = async () => {
+      await writeFile(`${parent}/a.txt`, 'the ferret wrote this\n');
+    };
+    expect(await outcome(save('a.txt', 'mine\n', sha(OLD), { afterEarlyLook: ferret }))).toBe('refused:changed');
+    expect(await text(`${parent}/a.txt`)).toBe('the ferret wrote this\n');
+    expect((await readdir(parent)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  test('a folder swapped for a link to .git between the early look and the rename writes nothing into .git', async () => {
+    const { parent, save } = await layout();
+    const swap = async () => {
+      await rm(`${parent}/src`, { recursive: true });
+      await symlink(`${parent}/.git`, `${parent}/src`);
+    };
+    expect(await outcome(save('src/config', 'x\n', sha('src config\n'), { afterEarlyLook: swap }))).toBe(
+      'refused:changed',
+    );
+    expect(await text(`${parent}/.git/config`)).toBe('[core]\n');
+    expect(await readdir(`${parent}/.git`)).toEqual(['config']);
   });
 
   test('a file with a second name is refused, and neither name changes', async () => {

@@ -18,11 +18,14 @@ export type WritableRoot = Pick<RootHandle, 'resolve' | 'writeBytes'>;
 export class KernelSessionFileWriter implements SessionFileWriter {
   constructor(private readonly root: WritableRoot) {}
 
-  async replace(rel: string, bytes: Uint8Array): Promise<void> {
+  async replace(rel: string, bytes: Uint8Array, lastLook?: () => Promise<void>): Promise<void> {
     const checked = this.root.resolve(rel);
     if (!checked.ok) throw new FsError('escapes_root', `${rel} is not inside the session folder`);
     try {
-      await this.root.writeBytes(checked.value, bytes, { replaceExisting: true });
+      await this.root.writeBytes(checked.value, bytes, {
+        replaceExisting: true,
+        ...(lastLook === undefined ? {} : { beforeReplace: lastLook }),
+      });
     } catch (error) {
       throw writeRefusal(error, rel);
     }
