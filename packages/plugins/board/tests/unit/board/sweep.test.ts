@@ -499,3 +499,113 @@ describe('the board sweep tick: stacked work', () => {
     should(warnings).eql([]);
   });
 });
+
+describe('the board sweep tick: a task reminder is one per task', () => {
+  const stale = (id: string, assignee: string) =>
+    view({ id, assignee, laneId: 'spec' }, { activity: 'stale', lastTouchedAt: ago(3 * HOUR) });
+
+  const reminderWorld = (swept: SweepBoard, memory: SweepMemory, failingWithdraw: ReadonlySet<string> = new Set()) => {
+    const calls: string[] = [];
+    const warnings: string[] = [];
+    const store = new MemoryStore(memory);
+    const sweep = new BoardSweep({
+      board: { sweepBoard: async () => swept, returnToLead: async () => false },
+      sessions: new FakeSessions(everyone),
+      guard: new FakeSessions(everyone),
+      memory: store,
+      nudges: {
+        send: async (ferret, _message, kind, card) => {
+          calls.push(`send ${kind} ${card} -> ${ferret}`);
+        },
+        withdraw: async (ferret, card) => {
+          if (failingWithdraw.has(card)) throw new Error('queue unreadable');
+          calls.push(`withdraw ${card} <- ${ferret}`);
+        },
+      },
+      clock: { now: () => NOW },
+      diagnostics: { warn: message => warnings.push(message) },
+    });
+    return { sweep, calls, warnings, store };
+  };
+  const remindedTo = (reminded: Record<string, string>): SweepMemory => ({ ...EMPTY_SWEEP_MEMORY, reminded });
+
+  it('should remember where a stale task’s reminder went, and take it back once the task closed', async () => {
+    // Arrange
+    const first = reminderWorld(board(leadTask, stale('F5', 'lead')), EMPTY_SWEEP_MEMORY);
+
+    // Act
+    await first.sweep.tick();
+    const closed = reminderWorld(board(leadTask, view({ id: 'F5', laneId: 'done' })), first.store.current);
+    await closed.sweep.tick();
+
+    // Assert
+    should(first.calls).eql(['send stale F5 -> lead']);
+    should(first.store.current.reminded).eql({ F5: 'lead' });
+    should(closed.calls).eql(['withdraw F5 <- lead']);
+    should(closed.store.current.reminded).eql({});
+  });
+
+  it('should take it back when the task is dropped, left the board, or moved again, and keep it while stale', async () => {
+    // Arrange
+    const dropped = view({
+      id: 'F5',
+      assignee: 'lead',
+      laneId: 'spec',
+      dropped: { at: NOW, by: ferret('lead'), reason: 'x' } as never,
+    });
+    // F8 was reminded a moment ago, so this tick sends it nothing.
+    const memory = { ...remindedTo({ F5: 'lead', F6: 'lead', F7: 'lead', F8: 'lead' }), nudged: { F8: NOW } };
+    const world = reminderWorld(
+      board(leadTask, dropped, view({ id: 'F7', laneId: 'spec' }, { activity: 'active' }), stale('F8', 'lead')),
+      memory,
+    );
+
+    // Act
+    await world.sweep.tick();
+
+    // Assert
+    should(world.calls.sort()).eql(['withdraw F5 <- lead', 'withdraw F6 <- lead', 'withdraw F7 <- lead']);
+    should(world.store.current.reminded).eql({ F8: 'lead' });
+  });
+
+  it('should keep a reminder it could not take back, say so, and try again next tick', async () => {
+    // Arrange
+    const memory = remindedTo({ F5: 'lead' });
+    const world = reminderWorld(board(leadTask), memory, new Set(['F5']));
+
+    // Act
+    await world.sweep.tick();
+
+    // Assert
+    should(world.warnings).eql(['could not take back the reminder of &F5 from lead: queue unreadable']);
+    should(world.store.current.reminded).eql({ F5: 'lead' });
+  });
+
+  it('should take the old recipient’s reminder back when a task’s reminder goes to another ferret', async () => {
+    // Arrange
+    const world = reminderWorld(board(leadTask, stale('F5', 'lead')), remindedTo({ F5: 'other' }));
+
+    // Act
+    await world.sweep.tick();
+
+    // Assert
+    should(world.calls).eql(['withdraw F5 <- other', 'send stale F5 -> lead']);
+    should(world.store.current.reminded).eql({ F5: 'lead' });
+  });
+
+  it('should not take a go-ahead back or record it as a reminder, and a board without a withdraw still ticks', async () => {
+    // Arrange
+    const child = view(childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] }), { blockedBy: [] });
+    const world = tickWorld(
+      board(leadTask, child, view({ id: 'F9', laneId: 'built' })),
+      sawChild({ blockedBy: ['/F9'] }),
+    );
+
+    // Act
+    await world.sweep.tick();
+
+    // Assert
+    should(world.sent).eql([{ ferret: 'child', message: '&F2 can go ahead: &F9 built.' }]);
+    should(world.store.current.reminded).eql({});
+  });
+});

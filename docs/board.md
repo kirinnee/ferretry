@@ -881,6 +881,14 @@ goes to a dependent's assignee. Quiet events ride the next message and never sta
 ([ferret-messages.md](ferret-messages.md#board-events-that-ride-the-next-message)). The first sight of a task is a
 baseline, not news.
 
+A stale nudge is a **reminder with one key per task** (`board-reminder:<task>:` at the start of its send id). A new reminder
+for a task whose earlier one is still **waiting** in the same ferret's queue replaces its words and queues nothing, so a
+stuck ferret holds at most one per task however many sweeps pass. The sweep records where each reminder went
+(`reminded` in `state/board/sweep.json`) and, once the task is merged, dropped, closed or no longer stale, **takes back**
+the one still waiting; a reminder already typed or delivered is never edited or cancelled, and no message without that
+id prefix is ever touched. A reminder that moves to another ferret takes the old one's back first. Declared gap: a
+reminder queued before this change carries no key, so it is not replaced.
+
 ### Who a board alert is for
 
 The board raises three alerts that ask a task's people to act: a **stale** task, a **red CI** on a linked PR, and a PR
