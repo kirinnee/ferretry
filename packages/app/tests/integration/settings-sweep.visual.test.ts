@@ -13,23 +13,21 @@
  *    no "UTC", no ISO instant, no time without a zone label; no literal backtick; no "Always on" / "Free" strip that is not a control;
  *    no second heading that repeats the shell's title; no value that scrolls inside a clipped box (it wraps); layer cards of one row
  *    are one height.
- * Set `FY_SETTINGS_SWEEP_SHOTS_DIR` to keep `<viewport>-<plugin>-<tab>.png`, and `FY_SETTINGS_SWEEP_REPORT` for the JSON report.
+ * Set `FY_SETTINGS_SWEEP_SHOTS_DIR` to keep `<width>-<scheme>-<plugin>-<tab>.png`, and `FY_SETTINGS_SWEEP_REPORT` for the JSON report.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { Browser } from 'playwright-core';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { generated } from '../../src/generated/surfaces.ts';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_SETTINGS_SWEEP_SHOTS_DIR ?? '';
 const reportPath = process.env.FY_SETTINGS_SWEEP_REPORT ?? '';
-/** `FY_SETTINGS_SWEEP_SCHEME=light` runs the same sweep in the light theme (dark is the default). */
-const scheme = process.env.FY_SETTINGS_SWEEP_SCHEME === 'light' ? 'light' : 'dark';
 /** The tabs that show a time: each must show at least one, on the viewer's clock with its zone named (the sweep scene feeds each one). */
 const TIMED_TABS = [
   'access/devices',
@@ -87,11 +85,19 @@ afterAll(async () => {
   if (reportPath !== '') await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
 });
 
+/**
+ * THE MATRIX: width x scheme. The riskiest rows come first, because the default run (`cells`) keeps the first phone-light row and the
+ * first desktop-dark row: 768 is where the settings panel is only ~212px, so it is the desktop row the default run draws; 1280 (the one
+ * width that measures a "stretched" field) and the dark phone and the light desktop run in the nightly grid (`FY_VISUAL_GRID=full`).
+ */
 const VIEWPORTS = [
-  { name: '1280', width: 1_280, height: 1_000, phone: false },
   { name: '768', width: 768, height: 1_000, phone: false },
+  { name: '1280', width: 1_280, height: 1_000, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+const MATRIX = VIEWPORTS.flatMap(viewport =>
+  (['dark', 'light'] as const).map(scheme => ({ ...viewport, scheme, label: `${viewport.name}-${scheme}` })),
+);
 
 const TABS = generated.surfaces
   .flatMap(entry =>
@@ -375,114 +381,153 @@ const measure = (allowed: string) => {
   };
 };
 
+/**
+ * ONE PAGE PER WIDTH, loaded once: every tab (and, in the nightly grid, the other scheme) is a LIVE switch on it, the way the app's own
+ * links and the theme setting work (`pushState` + `popstate`, `data-theme`), not a new context and `page.goto` per tab. The tab's own
+ * reads are awaited by `settled` (no loading mark, no DOM change for 100 ms, fonts, finished animations), which replaced a 1.2 s sleep.
+ */
+const live = new Map<
+  string,
+  { context: BrowserContext; page: Page; problems: string[]; logged: string[]; loaded: boolean }
+>();
+const pageFor = async (cell: (typeof MATRIX)[number]) => {
+  const known = live.get(cell.name);
+  if (known !== undefined) return known;
+  const context = await browser.newContext({
+    viewport: { width: cell.width, height: cell.height },
+    deviceScaleFactor: cell.phone ? 2 : 1,
+    hasTouch: cell.phone,
+    isMobile: cell.phone,
+    colorScheme: cell.scheme,
+    // The viewer is in Pacific time, as the owner is: every time they see is on this clock, with PST/PDT said.
+    timezoneId: 'America/Los_Angeles',
+    locale: 'en-US',
+  });
+  const origin = server?.url.origin ?? '';
+  await context.route('**/*', async route =>
+    new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+  );
+  const page = await context.newPage();
+  const made = { context, page, problems: [] as string[], logged: [] as string[], loaded: false };
+  page.on('pageerror', error => made.problems.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') made.logged.push(message.text().slice(0, 300));
+  });
+  live.set(cell.name, made);
+  return made;
+};
+
 describe('Settings sweep: every tab, real app half, real shell', () => {
-  for (const viewport of VIEWPORTS) {
+  afterAll(async () => {
+    for (const { context } of live.values()) await context.close();
+    live.clear();
+  });
+  for (const cell of cells(MATRIX)) {
     for (const { plugin, tab, label } of TABS) {
-      it(`${viewport.name}-${scheme}: ${plugin}/${tab} (${label})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          colorScheme: scheme,
-          // The viewer is in Pacific time, as the owner is: every time they see is on this clock, with PST/PDT said.
-          timezoneId: 'America/Los_Angeles',
-          locale: 'en-US',
-        });
+      it(`${cell.label}: ${plugin}/${tab} (${label})`, async () => {
+        const scheme = cell.scheme;
+        const made = await pageFor(cell);
+        const { page, problems, logged } = made;
+        const path = `/d/ws/settings/${plugin}/${tab}`;
         const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const page = await context.newPage();
-        const problems: string[] = [];
-        page.on('pageerror', error => problems.push(error.message));
-        const logged: string[] = [];
-        page.on('console', message => {
-          if (message.type() === 'error') logged.push(message.text().slice(0, 300));
-        });
-        try {
-          await page.goto(`${origin}/d/ws/settings/${plugin}/${tab}?theme=studio-${scheme}`);
-          await page.waitForSelector('.fy-settings-page', { timeout: 20_000 });
-          // The page draws, its reads settle, then it is measured and kept.
-          await page.waitForTimeout(1_200);
-          const measured = await page.evaluate(measure, ALLOWED_NESTED);
-          const requests = await page.evaluate(() => [
-            ...new Set((globalThis as { __fyRequests?: string[] }).__fyRequests ?? []),
-          ]);
-          if (shotsDir !== '')
-            await page.screenshot({
-              path: join(shotsDir, `${viewport.name}-${scheme}-${plugin}-${tab}.png`),
-              fullPage: true,
-            });
-          // The shell scrolls inside itself, so a page shot cannot reach a long page's lower rows: keep the pricing key's own row.
-          if (shotsDir !== '' && plugin === 'usage' && tab === 'model-pricing')
-            await page
-              .locator('[data-pricing-row]')
-              .filter({ hasText: 'anthropic:claude-fake-1' })
-              .first()
-              .screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${plugin}-${tab}-key.png`) });
-          const { full, ...kept } = measured;
-          report[`${viewport.name} ${plugin}/${tab}`] = { ...kept, requests, problems, logged };
-          expect(measured.sideways, 'scrolls sideways').toBeLessThanOrEqual(0);
-          expect(measured.headings, `the visible h1/h2 of ${plugin}/${tab}: exactly one, the tab's title`).toEqual([
-            label,
-          ]);
-          expect(measured.said, `${plugin}/${tab}: the title is said again by`).toEqual([]);
-          expect(measured.truncated, 'text cut off with no title to read it').toEqual([]);
-          expect(measured.nested, 'a bordered box inside a bordered box').toEqual([]);
-          expect(measured.placeholders, 'placeholder syntax in visible text').toEqual([]);
-          expect(measured.stretched, 'a segmented control wider than its options').toEqual([]);
-          expect(measured.stacked, 'a segmented control drawn as a stack, one option per line').toEqual([]);
-          expect(measured.footerMisaligned, 'cards in a row end on different lines').toEqual([]);
-          // Logins and Runtimes carry a visible word on every switch, arrow and menu button (g3-set-b item 2).
-          if (LABELLED_TABS.includes(`${plugin}/${tab}`))
-            expect(measured.unlabelled, 'a control with no visible word').toEqual([]);
-          expect(
-            measured.crashed,
-            `${plugin}/${tab}: the tab crashed while drawing (error boundary shown): ${JSON.stringify(logged)}`,
-          ).toBe(false);
-          if (TIMED_TABS.includes(`${plugin}/${tab}`))
-            expect(
-              measured.zoned,
-              `${plugin}/${tab}: shows its times on the viewer's clock with PST/PDT said`,
-            ).toBeGreaterThan(0);
-          if (`${plugin}/${tab}` === 'usage/budgets')
-            expect(full, 'the budget zone is said as a short label and the zone').toContain(
-              'counted in your zone (PST, America/Los_Angeles)',
-            );
-          if (`${plugin}/${tab}` === 'access/grants')
-            expect(measured.codeTexts, 'the command is drawn as code, not as backticks').toContain(
-              'fy daemon config set',
-            );
-          if (`${plugin}/${tab}` === 'usage/model-pricing') {
-            const keys = measured.wrappedPaths.filter(path => path.text.startsWith('anthropic:claude-fake-1'));
-            expect(keys.length, 'the long pricing key is on the page').toBeGreaterThan(0);
-            expect(
-              keys.filter(path => !path.fits),
-              'the long pricing key is shown whole (wrapped), never clipped',
-            ).toEqual([]);
-          }
-          if (`${plugin}/${tab}` === 'warden/warden') {
-            expect(measured.layerCount, 'the three layer cards').toBe(3);
-            expect(full, 'the Warden has no second title of its own').not.toContain('The Warden A supervisor');
-          }
-          expect(
-            measured.utc,
-            `${plugin}/${tab}: UTC or an ISO instant a person should see on their own clock`,
-          ).toEqual([]);
-          expect(measured.zoneless, `${plugin}/${tab}: a time with no zone label`).toEqual([]);
-          expect(measured.backticks, `${plugin}/${tab}: a literal backtick in visible text`).toEqual([]);
-          expect(measured.alwaysOn, `${plugin}/${tab}: an "Always on / free" statement with no control`).toEqual([]);
-          expect(measured.echoes, `${plugin}/${tab}: a heading that says the tab's title again`).toEqual([]);
-          expect(measured.uneven, `${plugin}/${tab}: layer cards of one row differ in height`).toEqual([]);
-          expect(
-            measured.scrolled,
-            `${plugin}/${tab}: a value that scrolls inside a clipped box instead of wrapping`,
-          ).toEqual([]);
-          expect(problems, 'page errors').toEqual([]);
-        } finally {
-          await context.close();
+        if (!made.loaded) {
+          // The app loads ONCE for this width: its first paint is the one real load.
+          await page.goto(`${origin}${path}?theme=studio-${scheme}`);
+          made.loaded = true;
+        } else {
+          await page.emulateMedia({ colorScheme: scheme });
+          await page.evaluate(
+            ({ next, theme }) => {
+              (globalThis as { __fyRequests?: string[] }).__fyRequests?.splice(0);
+              document.documentElement.dataset.theme = theme;
+              window.history.pushState({}, '', next);
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            },
+            { next: path, theme: `studio-${scheme}` },
+          );
+          problems.splice(0);
+          logged.splice(0);
         }
+        // The shell's title is the tab's own: a title that still says the tab before has not switched yet.
+        await page.waitForFunction(
+          wanted => document.querySelector('.fy-settings-title')?.textContent?.trim() === wanted,
+          label,
+          { timeout: 20_000 },
+        );
+        await page.waitForSelector('.fy-settings-page', { timeout: 20_000 });
+        // The page draws, its reads settle, then it is measured and kept.
+        await settled(page);
+        const measured = await page.evaluate(measure, ALLOWED_NESTED);
+        const requests = await page.evaluate(() => [
+          ...new Set((globalThis as { __fyRequests?: string[] }).__fyRequests ?? []),
+        ]);
+        if (shotsDir !== '')
+          await page.screenshot({ path: join(shotsDir, `${cell.label}-${plugin}-${tab}.png`), fullPage: true });
+        // The shell scrolls inside itself, so a page shot cannot reach a long page's lower rows: keep the pricing key's own row.
+        if (shotsDir !== '' && plugin === 'usage' && tab === 'model-pricing')
+          await page
+            .locator('[data-pricing-row]')
+            .filter({ hasText: 'anthropic:claude-fake-1' })
+            .first()
+            .screenshot({ path: join(shotsDir, `${cell.label}-${plugin}-${tab}-key.png`) });
+        const { full, ...kept } = measured;
+        report[`${cell.label} ${plugin}/${tab}`] = { ...kept, requests, problems, logged };
+        expect(measured.sideways, 'scrolls sideways').toBeLessThanOrEqual(0);
+        expect(measured.headings, `the visible h1/h2 of ${plugin}/${tab}: exactly one, the tab's title`).toEqual([
+          label,
+        ]);
+        expect(measured.said, `${plugin}/${tab}: the title is said again by`).toEqual([]);
+        expect(measured.truncated, 'text cut off with no title to read it').toEqual([]);
+        expect(measured.nested, 'a bordered box inside a bordered box').toEqual([]);
+        expect(measured.placeholders, 'placeholder syntax in visible text').toEqual([]);
+        expect(measured.stretched, 'a segmented control wider than its options').toEqual([]);
+        expect(measured.stacked, 'a segmented control drawn as a stack, one option per line').toEqual([]);
+        expect(measured.footerMisaligned, 'cards in a row end on different lines').toEqual([]);
+        // Logins and Runtimes carry a visible word on every switch, arrow and menu button (g3-set-b item 2).
+        if (LABELLED_TABS.includes(`${plugin}/${tab}`))
+          expect(measured.unlabelled, 'a control with no visible word').toEqual([]);
+        expect(
+          measured.crashed,
+          `${plugin}/${tab}: the tab crashed while drawing (error boundary shown): ${JSON.stringify(logged)}`,
+        ).toBe(false);
+        if (TIMED_TABS.includes(`${plugin}/${tab}`))
+          expect(
+            measured.zoned,
+            `${plugin}/${tab}: shows its times on the viewer's clock with PST/PDT said`,
+          ).toBeGreaterThan(0);
+        if (`${plugin}/${tab}` === 'usage/budgets')
+          expect(full, 'the budget zone is said as a short label and the zone').toContain(
+            'counted in your zone (PST, America/Los_Angeles)',
+          );
+        if (`${plugin}/${tab}` === 'access/grants')
+          expect(measured.codeTexts, 'the command is drawn as code, not as backticks').toContain(
+            'fy daemon config set',
+          );
+        if (`${plugin}/${tab}` === 'usage/model-pricing') {
+          const keys = measured.wrappedPaths.filter(path => path.text.startsWith('anthropic:claude-fake-1'));
+          expect(keys.length, 'the long pricing key is on the page').toBeGreaterThan(0);
+          expect(
+            keys.filter(path => !path.fits),
+            'the long pricing key is shown whole (wrapped), never clipped',
+          ).toEqual([]);
+        }
+        if (`${plugin}/${tab}` === 'warden/warden') {
+          expect(measured.layerCount, 'the three layer cards').toBe(3);
+          expect(full, 'the Warden has no second title of its own').not.toContain('The Warden A supervisor');
+        }
+        expect(measured.utc, `${plugin}/${tab}: UTC or an ISO instant a person should see on their own clock`).toEqual(
+          [],
+        );
+        expect(measured.zoneless, `${plugin}/${tab}: a time with no zone label`).toEqual([]);
+        expect(measured.backticks, `${plugin}/${tab}: a literal backtick in visible text`).toEqual([]);
+        expect(measured.alwaysOn, `${plugin}/${tab}: an "Always on / free" statement with no control`).toEqual([]);
+        expect(measured.echoes, `${plugin}/${tab}: a heading that says the tab's title again`).toEqual([]);
+        expect(measured.uneven, `${plugin}/${tab}: layer cards of one row differ in height`).toEqual([]);
+        expect(
+          measured.scrolled,
+          `${plugin}/${tab}: a value that scrolls inside a clipped box instead of wrapping`,
+        ).toEqual([]);
+        expect(problems, 'page errors').toEqual([]);
       });
     }
   }
@@ -556,8 +601,8 @@ describe('Settings list: scrolls and says so at 800px tall', () => {
           for (const group of document.querySelectorAll('nav[aria-label="Plugin settings"] details.fy-tab-group'))
             (group as HTMLDetailsElement).open = true;
         });
-        // The chevrons turn over 120ms: let the opened groups settle so the picture shows chevrons, not a half turn.
-        await page.waitForTimeout(400);
+        // The chevrons turn over 120ms: `settled` finishes that transition, so the picture shows chevrons, not a half turn.
+        await settled(page);
         const nav = page.locator('.fy-settings-nav');
         const facts = await nav.evaluate(el => {
           const style = getComputedStyle(el);
