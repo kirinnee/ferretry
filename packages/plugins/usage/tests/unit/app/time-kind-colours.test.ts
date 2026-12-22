@@ -10,7 +10,7 @@ import { PALETTE_IDS, STYLE_IDS } from '../../../../../app/src/theme/catalog.ts'
 import { readPaletteCss, readStyleFile, readStylePackCss } from '../../../../../app/src/testing/theme-css.ts';
 import { resolveColour, tokenMap, type Rgba, type ThemeMode } from '../../../../../app/tests/support/theme-tokens.ts';
 import type { TimeKind } from '../../../contract/index.ts';
-import { HOLLOW_KINDS, KIND_TONE } from '../../../app/features/time/time-model.ts';
+import { DASHED_KINDS, HOLLOW_KINDS, KIND_TONE } from '../../../app/features/time/time-model.ts';
 
 /** OKLab distance below which two colours count as "the same or nearly": twice the ~0.02 an eye can just tell apart. */
 const MIN_DISTANCE = 0.04;
@@ -20,6 +20,8 @@ const MIN_DISTANCE = 0.04;
  * (the owner's own complaint, in Paint with Watercolour colours) fails here.
  */
 const HOLLOW_DISTANCE = 0.08;
+/** The two hollow kinds are told apart by FORM (solid or dashed outline), so their colours may sit as close as an eye can just tell apart. */
+const HOLLOW_PAIR_DISTANCE = 0.02;
 const MODES: readonly ThemeMode[] = ['light', 'dark'];
 const KINDS = Object.keys(KIND_TONE) as TimeKind[];
 
@@ -97,8 +99,10 @@ describe('the colours of the kinds of time', () => {
           for (let j = i + 1; j < KINDS.length; j += 1) {
             const apart = distance(colours[i] as Rgba, colours[j] as Rgba);
             const hollow = HOLLOW_KINDS.has(KINDS[i] as TimeKind) !== HOLLOW_KINDS.has(KINDS[j] as TimeKind);
-            nearest.set(hollow ? 'hollow' : 'filled', Math.min(nearest.get(hollow ? 'hollow' : 'filled') ?? 1, apart));
-            if (apart < (hollow ? HOLLOW_DISTANCE : MIN_DISTANCE)) {
+            const bothHollow = HOLLOW_KINDS.has(KINDS[i] as TimeKind) && HOLLOW_KINDS.has(KINDS[j] as TimeKind);
+            const group = bothHollow ? 'two hollow' : hollow ? 'hollow' : 'filled';
+            nearest.set(group, Math.min(nearest.get(group) ?? 1, apart));
+            if (apart < (bothHollow ? HOLLOW_PAIR_DISTANCE : hollow ? HOLLOW_DISTANCE : MIN_DISTANCE)) {
               missed.add(`${palette} ${mode} ${String(KINDS[i])}|${String(KINDS[j])}`);
               worst.push(`${palette} ${mode} ${String(KINDS[i])}|${String(KINDS[j])} = ${apart.toFixed(3)}`);
             }
@@ -106,7 +110,7 @@ describe('the colours of the kinds of time', () => {
       }
     }
     console.log(
-      `nearest pair of kinds over every palette and mode: hollow against filled ${(nearest.get('hollow') ?? 0).toFixed(3)} (bar ${String(HOLLOW_DISTANCE)}), filled against filled ${(nearest.get('filled') ?? 0).toFixed(3)} (bar ${String(MIN_DISTANCE)})`,
+      `nearest pair of kinds over every palette and mode: hollow against filled ${(nearest.get('hollow') ?? 0).toFixed(3)} (bar ${String(HOLLOW_DISTANCE)}), filled against filled ${(nearest.get('filled') ?? 0).toFixed(3)} (bar ${String(MIN_DISTANCE)}), the two hollow kinds ${(nearest.get('two hollow') ?? 0).toFixed(3)} (bar ${String(HOLLOW_PAIR_DISTANCE)}, and told by form)`,
     );
     // Both ways: a miss nobody pinned fails, and a pin whose miss is gone fails.
     expect(
@@ -114,5 +118,12 @@ describe('the colours of the kinds of time', () => {
       worst.join('\n'),
     ).toEqual([]);
     expect([...KNOWN.keys()].filter(id => !missed.has(id))).toEqual([]);
+  });
+
+  it('tells the two hollow kinds apart by form: one outline is solid, the other dashed, and no kind of work is hollow', () => {
+    const hollow = KINDS.filter(kind => HOLLOW_KINDS.has(kind));
+    expect(hollow.sort()).toEqual(['idle', 'none']);
+    expect(hollow.map(kind => DASHED_KINDS.has(kind)).sort()).toEqual([false, true]);
+    for (const kind of KINDS) if (!HOLLOW_KINDS.has(kind)) expect(DASHED_KINDS.has(kind), kind).toBe(false);
   });
 });

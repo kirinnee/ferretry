@@ -66,10 +66,15 @@ export interface BreakdownRow {
   readonly share: number;
   /** Drawn as an outline only (idle and nothing recorded are not work): a different FORM, so no colour has to carry the difference. */
   readonly hollow?: boolean;
+  /** Hollow with a dashed outline: told from the other hollow kind by its form, since two quiet neutrals can sit close in a theme. */
+  readonly dashed?: boolean;
 }
 
 /** The kinds that are not work: idle and "Nothing recorded" are drawn hollow, in every theme. */
 export const HOLLOW_KINDS: ReadonlySet<TimeKind> = new Set<TimeKind>(['idle', 'none']);
+
+/** Of the two hollow kinds, "Nothing recorded" has a dashed outline and idle a solid one. */
+export const DASHED_KINDS: ReadonlySet<TimeKind> = new Set<TimeKind>(['none']);
 
 /**
  * Whole-percent shares that add up to exactly 100 (the largest remainders take the spare points), where a part that is not
@@ -148,6 +153,7 @@ export function timeRows(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT
       value: row.ms,
       failed: failures.get(kind) ?? 0,
       hollow: HOLLOW_KINDS.has(kind),
+      dashed: DASHED_KINDS.has(kind),
     }))
     .sort((a, b) => b.value - a.value);
   return withShares(rows);
@@ -164,6 +170,7 @@ export function leftOutRows(analysis: TimeAnalysis, leftOut: LeftOut): readonly 
     failed: 0,
     share: 0,
     hollow: HOLLOW_KINDS.has(each.kind),
+    dashed: DASHED_KINDS.has(each.kind),
   }));
 }
 

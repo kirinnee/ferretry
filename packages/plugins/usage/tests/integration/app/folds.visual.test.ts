@@ -62,6 +62,12 @@ for (const width of WIDTHS)
             expect(await sideways()).toBe(0);
             await crop();
             await run.shot(page, `${name}-${String(width)}-${look.name}-open`);
+            // The Show or hide menu, open: a tick for every section, and it fits too.
+            await page.locator('[data-fold-show]').click();
+            await page.waitForSelector('[data-fold-menu]');
+            await crop();
+            expect(await sideways()).toBe(0);
+            await run.shot(page, `${name}-${String(width)}-${look.name}-menu`);
             expect(run.errors).toEqual([]);
           }));
     });
