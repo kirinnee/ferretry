@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { conversationUnit, heldPath, slugOf, unitOf } from '../../../../daemon/lib/scratch/policy.ts';
+import { conversationUnit, heldPath, sessionNameOf, slugOf, unitOf } from '../../../../daemon/lib/scratch/policy.ts';
 
 const BASE = '/tmp/claude-1000';
 const UUID = '11111111-2222-3333-4444-555555555555';
@@ -58,4 +58,13 @@ test('the held name is a hidden sibling that the same owner always gets again', 
   expect(held).toMatch(/^\/tmp\/claude-1000\/s\/\.fy-remove-[0-9a-f]{64}$/u);
   expect(heldPath(`${BASE}/s/123456789012`, 'f1', UUID)).toBe(held);
   expect(heldPath(`${BASE}/s/123456789012`, 'f2', UUID)).not.toBe(held);
+});
+
+test("a session folder's name is Claude's own derivation, pinned to a real conversation and the folder Claude made for it", () => {
+  // A real Claude Code transcript on the build box (~/.claude/projects/<slug>/<id>.jsonl) and the /tmp/claude-1000/s/<id> it named.
+  expect(sessionNameOf('5a8704dc-6bfa-4459-a9fd-e6daec26802f')).toBe('212216195758');
+  // Zero-padded to twelve digits, and a different conversation never maps to the same one by accident.
+  expect(sessionNameOf('11111111-2222-3333-4444-555555555555')).toBe('673175399431');
+  expect(sessionNameOf('00000000-0000-0000-0000-000000000000')).toMatch(/^\d{12}$/);
+  expect(sessionNameOf('5a8704dc-6bfa-4459-a9fd-e6daec26802e')).not.toBe('212216195758');
 });
