@@ -5,6 +5,8 @@ export const SHARP_ECHO_MS = 15;
 export const SHARP_CONFIRM_MS = 1_000;
 /** A screenshot's redraw goes back to the native picture before it. One that has not by now may be a real change: look once more. */
 export const SHARP_RETURN_MS = 250;
+/** Chrome stamps a frame with the moment it is meant to be displayed, which may be a little ahead (measured on Chrome 156: 9 to 12 ms). Further ahead is no stamp. */
+const SHARP_AHEAD_MS = 100;
 /** Once the budget is spent a guarded page, which has no native picture to fall back on, is looked at at most once per this window (fixed deadline, never restarted). */
 export const SHARP_RECONCILE_MS = 2_000;
 /** The most a screenshot's redraw may be rendered after the shot ended and still be taken for ITS redraw. The window starts at SHARP_ECHO_MS and grows to what this machine shows. */
@@ -128,8 +130,10 @@ export class SharpSettle<T> {
     if (credit !== undefined && credit.hash === hash && now <= credit.until) this.verify(hash);
     this.fresh = !this.known.has(hash) && this.known.size < KNOWN_MAX;
     if (this.fresh && this.reconciled > 0) this.known.add(hash);
-    const at = typeof renderedAt === 'number' ? renderedAt * 1000 : Number.NaN;
-    const valid = Number.isFinite(at) && at >= this.since && at <= now + 1;
+    const stamp = typeof renderedAt === 'number' ? renderedAt * 1000 : Number.NaN;
+    // A frame that is here was rendered by now, whatever moment it is meant to be displayed at.
+    const at = stamp <= now + SHARP_AHEAD_MS ? Math.min(stamp, now) : Number.NaN;
+    const valid = Number.isFinite(at) && at >= this.since;
     const own = valid && this.exposures.some(shot => at >= shot.start && at <= (shot.end ?? now) + this.echoWindow);
     const last = this.exposures.at(-1);
     // Rendered before the shot ended, delivered after it: that shot was not of the state it began with, unless the page goes straight back.

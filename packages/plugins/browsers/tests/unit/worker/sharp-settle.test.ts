@@ -1247,6 +1247,34 @@ describe('a change that comes back after it was once mistaken for a redraw', () 
     expect(r.sends.filter(each => each.sharp).at(-1)?.pixels).toBe('sharp B');
   });
 
+  for (const guarded of [false, true]) {
+    it(`learns the redraws of a Chrome that stamps every frame a little ahead, so an idle ${guarded ? 'guarded' : 'ordinary'} page ends sharp after a few shots and never flickers`, async () => {
+      // Arrange: Chrome 156 stamps a frame with the moment it is meant to be displayed, 9 to 12 ms after it is here
+      const r = rig(guarded, guarded ? 1 : 2);
+      let answered = 0;
+      let heard = 0;
+      const ahead = () => (r.clock.now + 11) / 1000;
+      r.subject.arrived('A', 'A', ahead());
+      // Act: every shot is redrawn, first by a temporary picture inside it, then 5 ms after it by the one before
+      for (const end = r.clock.now + 5_000; r.clock.now < end; r.advance(1)) {
+        for (; heard < r.natives.length; heard += 1) r.natives[heard]?.resolve('native A');
+        await r.flush();
+        for (; answered < r.shots.length; answered += 1) {
+          r.advance(40);
+          r.subject.arrived('X', 'X', ahead());
+          await r.shot('sharp A');
+          r.advance(5);
+          r.subject.arrived('A', 'A', ahead());
+        }
+      }
+      // Assert: the picture and its confirmation, nothing else
+      expect(r.sends.filter(each => !each.sharp)).toHaveLength(guarded ? 0 : 1);
+      expect(r.sends.at(-1)?.pixels).toBe('sharp A');
+      expect(r.shots).toHaveLength(2);
+      expect(r.timers.size).toBe(0);
+    });
+  }
+
   for (const [late, what] of [
     [5, 'inside the window of the shot'],
     [17, 'just after the window of the shot'],
@@ -1299,6 +1327,7 @@ describe('a change that comes back after it was once mistaken for a redraw', () 
     const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)] as T;
     for (let n = 0; n < 5; n += 1) random();
     const slow = pick([0, 1, 3, 8]);
+    const ahead = pick([0, 11]);
     const r = rig(guarded, guarded ? 1 : 2);
     const due: Array<{ at: number; work: () => void }> = [];
     const later = (ms: number, work: () => void) => due.push({ at: r.clock.now + ms, work });
@@ -1306,7 +1335,7 @@ describe('a change that comes back after it was once mistaken for a redraw', () 
     let wire = 0;
     const render = (picture: string, lag: number) =>
       later(lag, () => {
-        const stamp = r.clock.now / 1000;
+        const stamp = (r.clock.now + ahead) / 1000;
         // Frames stay in order on their way here
         wire = Math.max(wire + 0.1, r.clock.now + random() * 20 * (1 + slow / 2));
         later(wire - r.clock.now, () => r.subject.arrived(picture, picture, stamp));
