@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readAgentControl, saveAgentControl } from '../../../app/lib/agent-control-file.ts';
+import { savePermissionMode } from '../../../app/lib/harness-permission-files.ts';
 import { scripted } from './support/client.ts';
 
 const SAVE = 'PATCH /v1/ferrets/agent-control';
@@ -58,5 +59,23 @@ describe('"What agents may control" is saved one switch at a time, from what is 
     expect(waiting).toEqual({ onDisk: { ...EFFECT, terminals: false }, waiting: true });
     const broken = await readAgentControl(scripted({ 'GET /v1/config/file': file('agentControl: nope\n', 'ok') }));
     expect(broken).toEqual({ onDisk: null, waiting: false });
+  });
+
+  test('Agent permissions: a mode that waits or sits in a file with a problem is never "applied" (the text-based saver)', async () => {
+    const file = (text: string, state: string) => ({
+      path: 'harness-claude-code.yaml',
+      exists: true,
+      text,
+      etag: 'e1',
+      state,
+    });
+    const saved = (state: string) =>
+      savePermissionMode(
+        scripted({ 'GET /v1/config/file': file('permissionMode: auto\n', state) }, [] as never),
+        'auto',
+      );
+    expect(await saved('invalid')).toBe('broken');
+    expect(await saved('pending')).toBe('held');
+    expect(await saved('ok')).toBe('applied');
   });
 });

@@ -199,6 +199,13 @@ describe('a value that is repeated where the mask does not look', () => {
     expect(result).toEqual({ kind: 'withheld', reason: 'unmaskable' });
   });
 
+  test('CFG-LEAK-R a hidden value that a quote or a backslash breaks up in the text is found where it is repeated', () => {
+    const hidden = { kind: 'withheld', reason: 'unmaskable' } as const;
+    expect(read("DB_PASSWORD: &x 'q7Zp''4xKw9'\nnote: *x\n", anyDef)).toEqual(hidden);
+    expect(read("DB_PASSWORD: 'q7Zp''4xKw9'\nnote: 'q7Zp''4xKw9'\n", anyDef)).toEqual(hidden);
+    expect(read('DB_PASSWORD: &x "q7Zp\\\\4xKw9"\nnote: [*x]\n', anyDef)).toEqual(hidden);
+  });
+
   test('CFG-LEAK-R a value repeated in a comment is never shown: unmaskable → withheld', () => {
     const result = read(`# was --token ${VALUE}\nargs:\n  - --token\n  - ${VALUE}\n`);
     expect(result).toEqual({ kind: 'withheld', reason: 'unmaskable' });

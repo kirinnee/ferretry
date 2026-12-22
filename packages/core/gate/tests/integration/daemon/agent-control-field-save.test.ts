@@ -474,26 +474,45 @@ describe('5) a raise alone, the host admin, and an old etag', () => {
   });
 });
 
-describe('6) a BROKEN limits.yaml on disk: the route refuses and writes nothing (it adds no door to the writer’s own gap, PR 4234)', () => {
-  test('a ferret’s INVALID text with a raise in it is never repaired into effect by the person’s patch of a key it got wrong', async () => {
+describe('6) a BROKEN limits.yaml on disk (the writer of PR 4234): OFF at once, no text lost, nothing of a ferret’s goes into effect', () => {
+  test('THE TRAP: a ferret’s INVALID text with a raise in it (agentControl: null beside tasksMax 5000): the switch is OFF at once, the raise stays waiting', async () => {
     const INVALID = 'enabled: true\nfleet:\n  tasksMax: 5000\nagentControl: null\n';
-    const m = await machine({ seed: 'enabled: true\nfleet:\n  tasksMax: 1000\n', ferret: INVALID, held: 0 });
     for (const who of ['host-admin', 'fresh-phone'] as const) {
+      const m = await machine({ seed: 'enabled: true\nfleet:\n  tasksMax: 1000\n', ferret: INVALID, held: 0 });
       if (who === 'fresh-phone') await m.prove();
       const answer = await m.patch(who, { browsers: false });
-      expect([who, answer.status, answer.json.code]).toEqual([who, 422, 'config_invalid']);
+      expect([who, answer.status, answer.json.outcome]).toEqual([who, 200, 'applied']);
+      // The person's switch is in effect; the ferret's raise is NOT: it waits, said in the answer, and its text is kept.
+      expect(m.inEffect().browsers).toBe(false);
+      expect(m.files.port('ferrets').file(LimitsConfigFile)?.fleet?.tasksMax).toBe(1000);
+      expect(answer.json.waiting).toEqual(['the processes all ferrets together may run was raised']);
+      expect(answer.json.problem).toBe(false);
+      expect(m.files.writer().held()).toHaveLength(1);
+      const text = (await m.disk()).text;
+      expect(text).toContain('tasksMax: 5000');
+      expect(text).toContain('browsers: false');
     }
-    expect((await m.disk()).text).toBe(INVALID);
-    expect(m.files.writer().held()).toEqual([]);
-    expect(m.files.port('ferrets').file(LimitsConfigFile)?.fleet?.tasksMax).toBe(1000);
   });
 
-  test('a plain unreadable text is refused the same way and left as it is', async () => {
+  test('a text that is no YAML: OFF in effect at once, the text stays byte for byte, and the answer says the file has a problem', async () => {
     const m = await machine({ ferret: 'enabled: [oops\n', held: 0 });
     await m.prove();
     const answer = await m.patch('fresh-phone', { browsers: false });
+    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
+    expect(m.inEffect()).toMatchObject({ browsers: false, terminals: true, ferretrySettings: false });
+    expect(answer.json.problem).toBe(true);
+    expect(answer.json.waiting).toEqual([]);
+    expect(JSON.stringify(answer.json)).not.toContain('oops');
+    expect((await m.disk()).text).toBe('enabled: [oops\n');
+    expect(m.files.writer().held()).toEqual([]);
+  });
+
+  test('a RAISE that must wait over a text that is no YAML is REFUSED (there is no text to hold it in): nothing written, text kept', async () => {
+    const m = await machine({ ferret: 'enabled: [oops\n', held: 0 });
+    await m.unlock();
+    const answer = await m.patch('unlocked-phone', { pageScripts: true });
     expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
-    expect(m.inEffect()).toMatchObject({ browsers: true, terminals: true, ferretrySettings: false });
+    expect(m.inEffect().pageScripts).toBe(false);
     expect((await m.disk()).text).toBe('enabled: [oops\n');
     expect(m.files.writer().held()).toEqual([]);
   });

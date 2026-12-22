@@ -434,6 +434,14 @@ describe('fy machine set (V-0316)', () => {
     }
   });
 
+  it('V-0316 agenda mode over an agenda.yaml with a problem is refused, never called set', async () => {
+    const { gateway } = fakeGateway();
+    const { deps } = depsOf({ ...gateway, setAgendaMode: async () => 'broken' });
+    let refused: unknown;
+    await setAgendaMode(deps, ['off'], false).catch(error => (refused = error));
+    should(String(refused)).containEql('config/agenda.yaml has a problem');
+  });
+
   it('V-0316 a newer word that REPLACED a waiting change of the same switch says so, first', async () => {
     const { gateway } = fakeGateway();
     const { deps, text } = depsOf({

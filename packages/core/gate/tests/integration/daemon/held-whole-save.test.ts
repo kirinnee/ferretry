@@ -37,6 +37,7 @@ import {
 import {
   DEFAULT_GATE_CONFIG,
   FULL_DEVICE_GRANTS,
+  GateConfigFile,
   type MachineSkippableStepUpAct,
   STEP_UP_ACTS,
 } from '../../../contract/index.ts';
@@ -44,6 +45,7 @@ import { FakeDeviceProvider, FakeFerretBearers, holder } from '../../../contract
 import { GateAdmission } from '../../../daemon/lib/api/admission.ts';
 import { FailClosedStepUps } from '../../../daemon/lib/step-up/witness.ts';
 import { ADMIN, carried, declaredRoute, local, request, WARDEN } from '../../unit/daemon/support.ts';
+import { bodyOf, boot, dispatch, GATE_YAML, HOME, seeded } from '../../support/build-world.ts';
 import { CLIENT_HEADER } from '../../../daemon/lib/api/admission.ts';
 
 const NOW_MS = Date.parse('2026-12-22T12:00:00.000Z');
@@ -563,7 +565,7 @@ describe('the lock covers every way a change can wait: an invalid edit with a nu
     expect(m.access.registry.freshlyHeld(phone, NOW_MS)).toBe(true);
   });
 
-  test('2) the real fy setter over `agentControl: null` beside a raise: the route REFUSES a file that does not check: nothing is repaired into effect', async () => {
+  test('2) the real fy setter over `agentControl: null` beside a raise: the switch is in effect at once, the raise stays waiting (PR 4234’s writer)', async () => {
     const m = await machine({
       defs: LIMITS.defs,
       seed: { [FILE]: CAPPED },
@@ -575,12 +577,12 @@ describe('the lock covers every way a change can wait: an invalid edit with a nu
       m.client('host-admin') as never,
       m.client('host-admin') as never,
     );
-    // The ferret's text is INVALID (never held, never in effect). A patch of the key it got wrong would repair it and put the
-    // raise in it (tasksMax) into effect with the person's yes: the route says "fix it first" and writes nothing.
-    await expect(gateway.setAgentControl('browsers', false)).rejects.toThrow();
-    expect(m.files.writer().held()).toEqual([]);
+    // The ferret's text is INVALID (never held, never in effect). The person's patch of the key it got wrong repairs the text,
+    // and the writer holds the raise in it: the switch is OFF at once, the raise waits.
+    expect((await gateway.setAgentControl('browsers', false)).outcome).toBe('applied');
+    expect(m.files.writer().held()).toHaveLength(1);
     const inEffect = m.files.port('ferrets').file(LimitsConfigFile);
-    expect(effectiveAgentControl(inEffect).browsers).toBe(true);
+    expect(effectiveAgentControl(inEffect).browsers).toBe(false);
     expect(inEffect?.fleet?.tasksMax).toBe(1000);
   });
 
@@ -698,5 +700,174 @@ describe('what `fy machine set agent-control` says is TRUE: the daemon’s own a
         }
       }
     }
+  });
+});
+
+/**
+ * A person's PATCH of a `gate.yaml` that does not check on disk never puts somebody else's line in it into effect.
+ *
+ * Something (a ferret, a program) writes a loosening straight onto the disk with an unrelated mistake beside it. The
+ * file does not check, so the last good version stays in effect and NOTHING is listed as held. A person then narrows a
+ * grant, and the key Gate writes replaces the very mistake: the text checks again, with the loosening in it.
+ *
+ * Real end to end: `PATCH /v1/grants` through Gate's BUILT daemon, Access's real unlock, Gate's own config writer, and
+ * the kernel's real config service over an in-memory disk.
+ */
+const GATE_NOW = '2026-11-07T12:00:00.000Z';
+const GATE_NOW_MS = Date.parse(GATE_NOW);
+const GOOD = 'grants:\n  fleet:\n    use: true\n';
+const REMOTE_WARDEN = 'warden:\n  remote: true\n';
+const NARROW = { terminal: { use: false } };
+
+/** Gate as the daemon builds it, `gate.yaml` in effect as GOOD and `onDisk` written over it by somebody else. */
+async function gateMachine(onDisk: string, seed: string | undefined = GOOD) {
+  const access = fixture({ nowMs: GATE_NOW_MS, settings: {} });
+  const fs = state.createMemoryHostFs();
+  const make = () =>
+    config.createConfigFiles({
+      home: HOME,
+      fs,
+      clock: fixedClock(GATE_NOW),
+      log: scopedLog(() => {}, 'test'),
+      binary: 'fy',
+      defs: [{ plugin: 'gate', def: GateConfigFile }],
+    });
+  const files = make();
+  if (seed !== undefined) fs.seed(GATE_YAML, seed);
+  await files.reload();
+  fs.seed(GATE_YAML, onDisk);
+  await files.reload();
+
+  const devices = new FakeDeviceProvider();
+  devices.enrol(holder(phone.deviceId), FULL_DEVICE_GRANTS, instantFromEpochMs(GATE_NOW_MS + 3_600_000));
+  const built = boot({
+    secrets: seeded,
+    realFiles: files,
+    credentials: { device: devices },
+    stepUp: stepUpProvider(() => access.service),
+  });
+  await built.jobs.get('gate.tokens')?.();
+
+  /** The normal UNLOCK on opening the app, over Access's real service: it holds the window and is no proof for one act. */
+  const unlock = async () => {
+    const authenticator = await es256Authenticator();
+    const caller = { device: phone, hostLocal: false };
+    expect((await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId)).ok).toBe(true);
+    expect((await access.service.registrationOptions(caller, ORIGIN)).ok).toBe(true);
+    const made = await registration(authenticator);
+    const enrolled = await access.service.register(caller, {
+      credentialId: toBase64Url(CREDENTIAL_ID),
+      clientDataJSON: toBase64Url(made.clientDataJSON),
+      attestationObject: toBase64Url(made.attestationObject),
+    });
+    expect(enrolled.ok).toBe(true);
+    expect((await access.service.unlockOptions(caller, ORIGIN)).ok).toBe(true);
+    const taken = await assertion(authenticator, { auth: { signCount: 1 } });
+    const opened = await access.service.unlock(caller, {
+      credentialId: toBase64Url(CREDENTIAL_ID),
+      clientDataJSON: toBase64Url(taken.clientDataJSON),
+      authenticatorData: toBase64Url(taken.authenticatorData),
+      signature: toBase64Url(taken.signature),
+    });
+    expect(opened.ok).toBe(true);
+  };
+  const fromPhone = (key: string, body: unknown) =>
+    dispatch(built, key, {
+      body,
+      from: request({ device: phone.deviceId, appSession: phone.appSession, arrival: carried() }),
+    });
+  const atMachine = (key: string, body: unknown) => dispatch(built, key, { bearer: ADMIN, body });
+  const inEffect = () => files.port('gate').file(GateConfigFile);
+  const disk = () => String(fs.snapshot().get(GATE_YAML));
+  return { access, files, make, unlock, fromPhone, atMachine, inEffect, disk };
+}
+
+describe('a grant narrowed over a gate.yaml that does not check on disk', () => {
+  /** The mistake sits in the very key the narrowing writes, so the patch repairs the file. */
+  const REPAIRED_BY_THE_PATCH = `grants: oops\n${REMOTE_WARDEN}`;
+
+  test('DEFAULT settings, a phone with only the normal unlock: the grant is narrow at once, the remote warden stays off', async () => {
+    const m = await gateMachine(REPAIRED_BY_THE_PATCH);
+    expect(m.files.held()).toEqual([]);
+    await m.unlock();
+    expect(m.access.registry.freshlyHeld(phone, GATE_NOW_MS)).toBe(false);
+    const answer = await m.fromPhone('PATCH /v1/grants', NARROW);
+    expect({ status: answer.status, body: bodyOf(answer) }).toMatchObject({ status: 200 });
+    expect(m.inEffect()?.grants.terminal.use).toBe(false);
+    expect(m.inEffect()?.warden.remote).toBe(false);
+    // What waits is named now: before the patch the broken file hid it.
+    expect(m.files.held().map(edit => edit.sentences)).toEqual([['a remote warden is now honoured']]);
+  });
+
+  test('the host admin at the machine: the same', async () => {
+    const m = await gateMachine(REPAIRED_BY_THE_PATCH);
+    expect((await m.atMachine('PATCH /v1/grants', NARROW)).status).toBe(200);
+    expect(m.inEffect()?.grants.terminal.use).toBe(false);
+    expect(m.inEffect()?.warden.remote).toBe(false);
+    expect(m.files.held()).toHaveLength(1);
+  });
+
+  test('a mistake the patch does NOT repair: the narrowing still takes effect at once, the file stays broken', async () => {
+    const m = await gateMachine(`${GOOD}security: oops\n${REMOTE_WARDEN}`);
+    expect((await m.atMachine('PATCH /v1/grants', NARROW)).status).toBe(200);
+    expect(m.inEffect()?.grants.terminal.use).toBe(false);
+    expect(m.inEffect()?.warden.remote).toBe(false);
+    // The narrowing is in the broken file too, so repairing it by hand later does not turn the grant back on.
+    expect(m.disk()).toMatch(/terminal:\n\s+use: false/u);
+    expect(m.disk()).toContain('security: oops');
+  });
+
+  test('a file that is not even YAML is left as it is, and the narrowing still takes effect at once', async () => {
+    const broken = `grants: [\n${REMOTE_WARDEN}`;
+    const m = await gateMachine(broken);
+    expect((await m.atMachine('PATCH /v1/grants', NARROW)).status).toBe(200);
+    expect(m.inEffect()?.grants.terminal.use).toBe(false);
+    expect(m.inEffect()?.warden.remote).toBe(false);
+    expect(m.disk()).toBe(broken);
+  });
+
+  /** Every value is its default, so nothing loosens and the file is in effect at once; `unlockOnOpen` IS the grant's node. */
+  const TIED =
+    'grants:\n  terminal:\n    use: &a true\nsecurity:\n  unlockOnOpen: *a\n  unlockValidityHours: 8\n  stepUpOnActions: false\n' +
+    '  stepUpWindowMinutes: 15\n  idleExpiryDays: 30\n  deviceKeyRotationDays: 30\n';
+  for (const [label, text] of [
+    ['a valid file', TIED],
+    ['a file with a problem', `${TIED}nope: 1\n`],
+  ] as const)
+    test(`${label} that ties the passkey unlock to the grant with a YAML alias: the narrowing leaves the unlock ON`, async () => {
+      const m = await gateMachine(text, TIED);
+      expect(m.files.held()).toEqual([]);
+      await m.unlock();
+      expect((await m.fromPhone('PATCH /v1/grants', NARROW)).status).toBe(200);
+      expect(m.inEffect()?.grants.terminal.use).toBe(false);
+      expect(m.inEffect()?.security.unlockOnOpen).toBe(true);
+    });
+
+  test('a restart after the narrowing changes nothing', async () => {
+    const m = await gateMachine(REPAIRED_BY_THE_PATCH);
+    await m.atMachine('PATCH /v1/grants', NARROW);
+    const again = m.make();
+    await again.reload();
+    expect(again.port('gate').file(GateConfigFile)).toMatchObject({
+      grants: { terminal: { use: false } },
+      warden: { remote: false },
+    });
+    expect(again.held()).toHaveLength(1);
+  });
+
+  test('PATCH /v1/security goes the same way', async () => {
+    const m = await gateMachine(`security: oops\n${REMOTE_WARDEN}`);
+    const answer = await m.atMachine('PATCH /v1/security', { unlockValidityHours: 4 });
+    expect(answer.status).toBe(200);
+    expect(m.inEffect()?.security.unlockValidityHours).toBe(4);
+    expect(m.inEffect()?.warden.remote).toBe(false);
+  });
+
+  test('a person at the machine still WIDENS a grant over a broken file: their own change only', async () => {
+    const m = await gateMachine(REPAIRED_BY_THE_PATCH, 'grants:\n  terminal:\n    use: false\n');
+    expect(m.inEffect()?.grants.terminal.use).toBe(false);
+    expect((await m.atMachine('PATCH /v1/grants', { terminal: { use: true } })).status).toBe(200);
+    expect(m.inEffect()?.grants.terminal.use).toBe(true);
+    expect(m.inEffect()?.warden.remote).toBe(false);
   });
 });

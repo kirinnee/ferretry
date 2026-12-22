@@ -117,7 +117,15 @@ describe('K-small #11 DELETE /v1/config/file removes one declared file', () => {
     const etag = await etagOf(w, 'updates.yaml');
     const body = json(await remove(w, 'updates.yaml', etag));
     expect(body.outcome).toBe('pending');
-    expect(body.pending).toEqual({ path: 'updates.yaml', etag: body.etag, changes: ['raises the limit from 5 to 10'] });
+    // The disk's etag is `absent`; what is confirmed is named by the held removal's own etag.
+    expect(body.etag).toBe('absent');
+    const [held] = w.files.held();
+    expect(held?.etag).not.toBe('absent');
+    expect(body.pending).toEqual({
+      path: 'updates.yaml',
+      etag: held?.etag,
+      changes: ['raises the limit from 5 to 10'],
+    });
     expect(w.files.port('updates').file(updatesDef)).toMatchObject({ limit: 5 });
     expect(w.files.writer().held()).toMatchObject([{ path: 'updates.yaml', removal: true }]);
   });
