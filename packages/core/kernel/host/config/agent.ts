@@ -27,7 +27,7 @@ import { checkConfigText, countProblems, MAX_CONFIG_ISSUES, moreIssues } from '.
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
 import { hiddenCountWords, shownConfigText, WITHHELD_WORDS } from './shown-text.ts';
-import type { HeldRequests } from './held-requests.ts';
+import { type HeldRequests, heldSentence } from './held-requests.ts';
 import type { ConfigStatus } from './service.ts';
 
 /** What the agent's door reads. */
@@ -211,7 +211,7 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
   ): Promise<AgentConfigAnswer> => {
     const found = target(path);
     // Who is writing comes from the credential; the held edit's etag binds the ferret to the Request the owner is shown.
-    const settle = ferret === undefined ? undefined : sources.held?.writing(ferret, path);
+    const settle = ferret === undefined ? undefined : sources.held?.writing({ ferret }, path);
     let outcome: Awaited<ReturnType<ConfigFilesWriter['write']>> | undefined;
     try {
       outcome = await writerOrFail().write(found, text, {
@@ -285,11 +285,9 @@ export function configStatusView(sources: AgentConfigSources): {
     readonly path: string;
     readonly etag: string;
     readonly changes: readonly string[];
-    /** The Request the owner was asked in, and the ferret whose credential made the edit, when the daemon knows them. */
+    /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
     readonly ask?: string;
-    readonly madeBy?: string;
-    /** The owner saved the file over the ferret's waiting edit, so the waiting version holds their own save too. */
-    readonly withOwnSave?: true;
+    readonly madeByLine?: string;
   }[];
   readonly checkedAt: string;
 } {
@@ -310,7 +308,8 @@ export function configStatusView(sources: AgentConfigSources): {
     pending: status.held.map(held => ({
       path: held.path,
       etag: held.etag,
-      changes: held.sentences,
+      // The same filter the Request's text goes through: bounded lines, and nothing that looks like a credential.
+      changes: held.sentences.map(heldSentence),
       ...sources.held?.about(held),
     })),
     checkedAt: sources.now(),

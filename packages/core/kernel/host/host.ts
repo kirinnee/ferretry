@@ -52,7 +52,7 @@ import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
-import { CORE_IDS, type PluginId } from '../contract/ids.ts';
+import { CORE_IDS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
 import { type HomeLockLease, StateHomeLockedError } from './state/home-lock.ts';
@@ -876,6 +876,7 @@ async function bootLocked(
     held: () => configWriter?.held() ?? [],
     onStateChange: listener => config.onStateChange?.(listener) ?? (() => undefined),
     asks: () => boundValue(HeldRequestAsksPort),
+    callsignOf: ferret => boundValue(AgentControlPort)?.callsignOf?.(ferret as FerretId),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
     log,
   });
@@ -1495,6 +1496,7 @@ async function bootLocked(
       admission: () => bound.admission,
       home,
       binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
+      held,
     },
     agentConfig: {
       writer: () => configWriter,

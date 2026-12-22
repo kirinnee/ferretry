@@ -13,8 +13,10 @@ import {
   HeldChangeSource,
   heldChangeCard,
   heldChangeKind,
-  madeByWords,
+  EDITED_WORDS,
+  UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
+import type { ConfigPending } from '../../../app/config-files/api.ts';
 import { recordingClient } from '../../support/app-client.ts';
 
 const pending = {
@@ -22,7 +24,7 @@ const pending = {
   etag: 'etag-1',
   changes: ['raises the limit from 5 to 50'],
   ask: 'A7',
-  madeBy: 'wren',
+  madeByLine: 'Made by the ferret :wren (named by its session credential).',
 };
 
 const status = (held: readonly object[]) => ({ directory: '/h/config', files: [], issues: [], pending: held });
@@ -33,13 +35,20 @@ const settle = async (): Promise<void> => {
   });
 };
 
-function card(reply: (route: string) => unknown, held = pending) {
+function card(
+  reply: (route: string) => unknown,
+  held: ConfigPending = pending,
+  extra: { readonly edited?: boolean; readonly reviewTo?: string } = {},
+) {
   const recorded = recordingClient(route => reply(route));
   const done: string[] = [];
   const element: ReactNode = (
     <HeldChangeCard
       client={recorded.client}
       pending={held}
+      {...(extra.edited === undefined ? {} : { edited: extra.edited })}
+      {...(extra.reviewTo === undefined ? {} : { reviewTo: extra.reviewTo })}
+      onLooked={etag => void done.push(`looked ${etag}`)}
       onDone={() => void done.push('done')}
       onRefresh={() => void done.push('refresh')}
     />
@@ -59,19 +68,26 @@ describe('the card of one held change', () => {
     const text = view.container.textContent ?? '';
     expect(text).toContain('voice.yaml');
     expect(text).toContain('raises the limit from 5 to 50');
-    expect(text).toContain('Made by the ferret :wren.');
+    expect(text).toContain('Made by the ferret :wren (named by its session credential).');
     expect(w.calls).toEqual([]);
     await view.unmount();
   });
 
-  it('says plainly when who made it is not known', () => {
-    expect(madeByWords(undefined)).toContain('not known');
-    expect(madeByWords(undefined)).toContain("outside Ferretry's agent door");
+  it('says plainly when who made it is not known (the daemon named nobody)', async () => {
+    const { madeByLine: _gone, ...bare } = pending;
+    const w = card(() => ({}), bare);
+    const view = await mount(w.element);
+    expect(view.container.querySelector('[data-held-change-author]')?.textContent).toBe(UNKNOWN_AUTHOR);
+    expect(UNKNOWN_AUTHOR).toContain('not known');
+    expect(UNKNOWN_AUTHOR).toContain("outside Ferretry's agent door");
+    await view.unmount();
   });
 
-  it('says the owner’s own save is in it too, when the daemon says so', () => {
-    expect(madeByWords('wren', true)).toBe('Made by the ferret :wren, and your own save.');
-    expect(madeByWords('wren')).toBe('Made by the ferret :wren.');
+  it('draws the daemon’s own sentence about the owner’s save or a later change nobody claimed, as it is', async () => {
+    const line = 'Made by the ferret :wren (named by its session credential), and a later change nobody claimed.';
+    const view = await mount(card(() => ({}), { ...pending, madeByLine: line }).element);
+    expect(view.container.querySelector('[data-held-change-author]')?.textContent).toBe(line);
+    await view.unmount();
   });
 
   it('Allow confirms through the confirm route with the path and the etag it read, then is done', async () => {
@@ -121,6 +137,74 @@ describe('the card of one held change', () => {
     );
     expect(w.done).toEqual(['refresh']);
     await view.unmount();
+  });
+});
+
+describe('an edit that moved under the card', () => {
+  it('says so, keeps Allow off, and Allow cannot be pressed through until the owner looked again', async () => {
+    const w = card(() => ({ path: 'voice.yaml', confirmed: true }), pending, { edited: true });
+    const view = await mount(w.element);
+    expect(view.container.querySelector('[data-held-change-edited]')?.textContent).toBe(EDITED_WORDS);
+    const allow = must(view.container.querySelector<HTMLButtonElement>('[data-held-change-allow]'), 'allow');
+    expect(allow.disabled).toBe(true);
+    await press(view.container, '[data-held-change-allow]');
+    expect(w.calls).toEqual([]);
+    // The owner looks again, on purpose: that etag is now the one they have seen.
+    await press(view.container, '[data-held-change-looked]');
+    expect(w.done).toEqual(['looked etag-1']);
+    expect(view.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled).toBe(false);
+    await press(view.container, '[data-held-change-allow]');
+    expect(w.calls).toEqual([
+      { route: 'POST /v1/config/confirm', init: { body: { path: 'voice.yaml', etag: 'etag-1' } } },
+    ]);
+    await view.unmount();
+  });
+
+  it('an unedited card has Allow on and no warning', async () => {
+    const view = await mount(card(() => ({})).element);
+    expect(view.container.querySelector('[data-held-change-edited]')).toBeNull();
+    expect(view.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled).toBe(false);
+    await view.unmount();
+  });
+
+  it('links the file in Settings › Files, and following the link counts as looking again', async () => {
+    const w = card(() => ({}), pending, { edited: true, reviewTo: '/d/m1/settings/kernel/files' });
+    const view = await mount(w.element);
+    const link = must(view.container.querySelector<HTMLAnchorElement>('[data-held-change-review]'), 'review');
+    expect(link.getAttribute('href')).toBe('/d/m1/settings/kernel/files');
+    await interact(() => link.click());
+    expect(w.done).toEqual(['looked etag-1']);
+    expect(view.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled).toBe(false);
+    await view.unmount();
+  });
+
+  it('the kind marks the second etag of one path as edited, and not a card first seen at that etag', async () => {
+    let etag = 'one';
+    const w = card(route =>
+      route === 'GET /v1/config/status' ? status([{ ...pending, path: 'moved.yaml', etag }]) : {},
+    );
+    const kind = heldChangeKind(w.client, 'm1');
+    const first = await kind.list();
+    etag = 'two';
+    const second = await kind.list();
+    const drawn = await mount(<>{first[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    expect(drawn.container.querySelector('[data-held-change-edited]')).toBeNull();
+    expect(drawn.container.querySelector('[data-held-change-review]')?.getAttribute('href')).toBe(
+      '/d/m1/settings/kernel/files',
+    );
+    await drawn.unmount();
+    const moved = await mount(<>{second[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    expect(moved.container.querySelector('[data-held-change-edited]')).not.toBeNull();
+    expect(moved.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled).toBe(true);
+    await moved.unmount();
+    // What is no longer held is forgotten: the path is a first sight again.
+    etag = 'three';
+    const gone = card(route => (route === 'GET /v1/config/status' ? status([]) : {}));
+    await heldChangeKind(gone.client, 'm1').list();
+    const after = await kind.list();
+    const fresh = await mount(<>{after[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    expect(fresh.container.querySelector('[data-held-change-edited]')).toBeNull();
+    await fresh.unmount();
   });
 });
 

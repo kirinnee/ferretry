@@ -393,11 +393,14 @@ describe('config_read / config_validate / config_write', () => {
       now: () => 'now',
       held: {
         writing: (ferret, path) => {
-          told.push(`writing ${ferret} ${path}`);
+          told.push(`writing ${'ferret' in ferret ? ferret.ferret : 'owner'} ${path}`);
           return etag => void told.push(`settled ${etag ?? 'none'}`);
         },
         live: () => true,
-        about: edit => (edit.path === 'voice.yaml' ? { ask: 'A7', madeBy: 'wren' } : {}),
+        about: edit =>
+          edit.path === 'voice.yaml'
+            ? { ask: 'A7', madeByLine: 'Made by the ferret :wren.' }
+            : { madeByLine: 'unknown' },
       },
     });
     await agent.run(call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 5\n' }), ferretStanding);
@@ -425,7 +428,11 @@ describe('config_read / config_validate / config_write', () => {
       home: HOME,
       binary: 'fy',
       now: () => 'now',
-      held: { writing: () => () => undefined, live: () => true, about: () => ({ ask: 'A7', madeBy: 'wren' }) },
+      held: {
+        writing: () => () => undefined,
+        live: () => true,
+        about: () => ({ ask: 'A7', madeByLine: 'Made by the ferret :wren.' }),
+      },
     });
     expect(view.pending).toEqual([
       {
@@ -433,7 +440,7 @@ describe('config_read / config_validate / config_write', () => {
         etag: answer.etag as string,
         changes: ['raises the limit from 5 to 50'],
         ask: 'A7',
-        madeBy: 'wren',
+        madeByLine: 'Made by the ferret :wren.',
       },
     ]);
   });
@@ -451,7 +458,7 @@ describe('config_read / config_validate / config_write', () => {
       held: {
         writing: () => (etag?: string) => void told.push(`settled ${etag ?? 'none'}`),
         live: () => false,
-        about: () => ({}),
+        about: () => ({ madeByLine: 'unknown' }),
       },
     };
     const agent = agentConfig(sources);
@@ -461,7 +468,9 @@ describe('config_read / config_validate / config_write', () => {
       call({ tool: 'config.write', path: 'voice.yaml', text: 'limit: 50\n' }),
       ferretStanding,
     );
-    expect(answer.summary).toContain('--confirms voice.yaml');
+    expect(answer.summary).toContain('Only the owner confirms it');
+    expect(answer.summary).toContain('agenda add "Please review the held change to voice.yaml"');
+    expect(answer.summary).not.toContain('--confirms');
     const throwing = agentConfig({
       ...sources,
       writer: () => ({ ...files.writer(), write: async () => Promise.reject(new Error('disk')) }),

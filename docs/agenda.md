@@ -874,30 +874,48 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
 (`packages/core/kernel/host/config/held-requests.ts`) at boot and each time a file's state moves to held:
 
 - **What the Request says.** "Held change to <file>", the daemon's own sentences for what it loosens ("raises the limit
-  from 5 to 50"), and who made it. Never file text and never a value a ferret chose; a sentence that looks like it carries
-  a credential is replaced by a line that names none.
-- **Who made it** is the ferret the session credential named when it wrote through `config_write`, never anything the
-  ferret said. An edit nobody claimed (a plugin's own write, a hand edit, one made before a restart) says its author is not
-  known.
+  from 5 to 50"), and who made it. Never file text. A sentence is bounded to one safe line and a sentence that looks like it
+  carries a credential is replaced by a line that names none; some sentences do carry a name a ferret chose (a proxy
+  address, a login or shell name), which is why the filter exists, not a promise that every word is fixed. Many sentences carry
+  no value at all ("agents now run changed Codex hooks"): the same words can stand for any text, so the words are never what
+  the owner's Allow rides on (see "A new etag is a new Request").
+- **Who made it** comes from what claimed the write, never from anything a ferret said. A ferret's `config_write` is claimed by
+  the agent door from its session credential; the person's own save (`PUT /v1/config/file`, `DELETE /v1/config/file`) claims
+  itself as the owner's. Every read of the author first waits for the writes in flight, because a file's state moves inside the
+  write, before the door reports the etag. **A ferret is named by its callsign** (`:callsign`, which proves and links:
+  [reference-standard.md](reference-standard.md)), from Ferrets' registry through the bound `AgentControlReader.callsignOf`;
+  one it cannot name is "a ferret (id …)" with no link. An edit nobody claimed (a hand edit on disk, a plugin's own write, one made before a
+  restart) says its author is not known, or, after a ferret's edit, "a later change nobody claimed": it is never called the
+  owner's own save.
 - **Where it lands.** The Requests (`place: request`), kind `loosened-limit`. It never expires and its only default is
   `wait-for-reset`: it stays until the edit is gone. A Request never defaults to a yes. The choice is **Allow** or
   **Refuse**, and Refuse is the recommended one.
-- **One per file.** The Request's key is a digest of the file and the edit's full etag, so the same edit is one Request
-  however often it is raised, and a restart finds it again. When the file is saved over (a new etag) and the waiting edit
-  gains nothing new (the same sentences, or fewer), the SAME Request now names the current edit: nothing is raised or pushed
-  again, the ferret stays named, and a save by the owner over a ferret's edit adds "and your own save". Only an edit that
-  gains a sentence the Request did not have ends it as changed and raises a new one.
+- **A new etag is a new Request.** The Request's key is a digest of the file and the edit's full etag. When the file's held
+  edit changes (a ferret rewrites it, a hand edit, another ferret overwrites it) the old Request ends `cleared` and a new one is
+  raised and pushed, so an Allow never rides from one text to another. The one exception is the OWNER's own save over the waiting
+  edit: they wrote that text, so it stays the same Request, now naming the current edit, the ferret kept and "and your own
+  save" said.
+- **The Requests entry refuses a swap too.** In the Requests screen, if the etag shown for a path differs from the one it first showed,
+  the entry says "This change was edited since you opened it", keeps Allow off until the owner has looked again (an explicit
+  press, or following its Review link to Settings › Files), and links the file.
 - **It ends by itself.** When the edit is confirmed, discarded, or saved so that it no longer loosens, the daemon ends the
-  Request as settled. A restart ends the
-  ones whose edit is gone. A Request the owner closed is not raised again for the same edit.
+  Request as settled. A restart ends the ones whose edit is gone.
+- **Asked again.** A Request the daemon ended is never reused: the same edit made again (after a Refuse, after an Allow and a
+  change back, a file's second removal, whose etag is always `absent`) raises a NEW Request under `<key>.<n>`. Only a
+  Request the OWNER closed while the edit stayed held is reused (they are not asked twice about what they dismissed), and the boot
+  sweep matches the key by its prefix and keeps the latest. The ferret is told "The owner has been asked" only when that is true.
 - **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
   the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
   exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
+  An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
-Declared gaps: the Request's own text keeps the sentences it was raised with (the Requests screen shows the change as it is now); several held edits by one ferret in a minute are several Requests (one line each is not built); a Request
-the owner dismissed is not raised again for that edit; after a restart, a Request raised for an edit that a later save kept
-with the same sentences (so the Request kept its old key) is ended and raised again once.
+Declared gaps: the Request's own text keeps the sentences and author it was raised with when the owner's own save keeps it (the
+Requests screen shows the change as it is now); several held edits by one ferret in a minute are several Requests (one line
+each is not built); a Request the owner answered or dismissed while the edit stayed held is not raised again for that edit, and
+one the owner answered that the daemon then ended before a restart is the one case a repeated edit is not asked about; a
+Request raised for an edit before a restart is not given its author again (the status says it is not known); the plugin switch
+(`POST /v1/plugins/switch`) does not claim itself as the owner's, so a held switch reads as made by nobody known.
 
 ## Verbs
 

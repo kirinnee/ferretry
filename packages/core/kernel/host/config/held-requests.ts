@@ -6,13 +6,24 @@
  * - THE ASK APPROVES NOTHING. Nothing here calls `confirm` or `discard`: the Request is the owner's prompt, and Allow /
  *   Refuse are acts of a person on `POST /v1/config/confirm` and `POST /v1/config/discard` (Gate and the passkey judge
  *   them, as in Settings › Files). Answering the agenda item itself changes nothing.
- * - WHO made the edit comes from the session credential, never from anything a ferret wrote: the agent door tells
- *   {@link HeldRequests.writing} which ferret is writing which path, and the outcome's etag binds the two. An edit
- *   nobody claimed (a plugin's own write, a hand edit, one made before a restart) says its author is not known.
+ * - WHO made the edit comes from what claimed the write, never from anything a ferret wrote: the agent door tells
+ *   {@link HeldRequests.writing} which ferret (its session credential) is writing which path, and the person's own save
+ *   (`PUT /v1/config/file`) claims itself as the owner's. The outcome's etag binds the claim to the edit, and EVERY read of
+ *   the author first waits for the writes in flight, because a file's state moves inside the write, before the door reports
+ *   its etag. An edit nobody claimed (a plugin's own write, a hand edit, one made before a restart) is never called the
+ *   owner's: it says so ("a later change nobody claimed").
+ * - A NEW ETAG IS A NEW REQUEST. Many sentences carry no value ("changed Codex hooks"), so the same words can stand for
+ *   another text, and an Allow must never ride from one text to another. Only the owner's OWN save over a waiting edit keeps
+ *   the Request (the owner wrote the text); every other change ends it `cleared` and raises another.
+ * - A Request the daemon ended is not reused: the same edit made again raises a NEW one (raise key `<key>.<n>`). A Request is
+ *   reused only when the OWNER closed it while the edit stayed held, so they are not asked twice about what they dismissed.
  * - WHAT changed is the daemon's own sentences, one line each and bounded; a sentence that looks like it carries a
- *   credential is replaced by a line that names no value. Never file text, never a value a ferret chose.
+ *   credential is replaced by a line that names no value. Never file text. A sentence can carry a name a ferret chose
+ *   (a proxy address, a login or shell name), which is why each is bounded and filtered, not claimed to be fixed words.
  * - ONE Request per edit: its problem key is a digest of `<path>@<etag>`, and it is the Request's raise key too, so the
  *   edit is found again after a restart (the boot sweep) and a second raise of it makes nothing new.
+ * - The ferret is named by CALLSIGN (`:callsign` proves and links, docs/reference-standard.md), from the Ferrets-provided
+ *   `callsignOf`; one it cannot name is "a ferret (id …)" with no link.
  * - The Asks port is the structural subset this needs ({@link HeldRequestAsks}); the kernel is a leaf and imports no
  *   plugin. A test in Asks parses what is built here with Asks' own schema, so the two cannot drift.
  */
@@ -72,7 +83,7 @@ export interface HeldRequestAsks {
     readonly limit: number;
     readonly cursor?: string;
   }): Promise<{ readonly rows: readonly { readonly id: string }[]; readonly next: string | null }>;
-  show(ref: string): Promise<{ readonly raiseKey?: string } | undefined>;
+  show(ref: string): Promise<{ readonly raiseKey?: string; readonly closeReason?: string } | undefined>;
 }
 
 /** Asks as the kernel binds it (the same name Asks provides under; the kernel is the needer `kernel`). */
@@ -80,6 +91,18 @@ export const HeldRequestAsksPort = definePort<HeldRequestAsks>('asks.v2');
 
 /** Every held-edit Request's key starts with this. */
 export const HELD_KEY_PREFIX = 'config-held:';
+
+/** The part of a raise key that names the edit: a later Request for the same edit is `<key>.<n>`. */
+export const baseKeyOf = (raiseKey: string): string => raiseKey.split('.')[0] ?? raiseKey;
+
+/** Which Request for an edit a raise key is (0 is the first). */
+const reissueOf = (raiseKey: string): number => Number(raiseKey.split('.')[1] ?? 0);
+
+/** The raise key of the n-th Request for one edit (0 is the first). */
+export const raiseKeyOf = (key: string, n: number): string => (n === 0 ? key : `${key}.${String(n)}`);
+
+/** How many Requests one edit can have had before nothing more is raised for it (the daemon never loops on it). */
+const MAX_REISSUE = 20;
 
 /** The key of ONE held edit: a digest of its path and full etag, so a changed edit is another Request. */
 export const heldKeyOf = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string =>
@@ -90,8 +113,8 @@ const MAX_SENTENCE = 240;
 const MAX_PAGES = 25;
 /** How long after a failed raise, end or sweep the next try is made (Asks may still be opening at boot). */
 export const RETRY_MS = 30_000;
-/** The authors kept at once (a path and an etag each); the oldest goes first. */
-const MAX_AUTHORS = 200;
+/** The claims kept at once (a path and an etag each); the oldest goes first. */
+const MAX_CLAIMS = 200;
 
 /** What a sentence that might carry a credential is replaced by: the fact that something did, never the value. */
 export const HIDDEN_SENTENCE = 'a change that involves a credential (its value is not shown)';
@@ -111,25 +134,48 @@ export function heldChanges(sentences: readonly string[]): readonly string[] {
   return left > 0 ? [...shown, `- and ${String(left)} more`] : shown;
 }
 
-/** Who made the edit: the ferret its credential named, and whether the owner saved over it afterwards. */
+/** Who made the edit: the ferret its credential named (by id), and what else went into the waiting version. */
 export interface HeldAuthor {
   readonly ferret?: string;
-  /** The owner saved the file after the ferret's edit was waiting, so the waiting version holds their own save too. */
+  /** The owner saved the file after the edit was waiting, so the waiting version holds their own save too. */
   readonly withOwnSave?: true;
+  /** The file moved again with nobody claiming the change (a hand edit, a plugin's own write). */
+  readonly laterUnclaimed?: true;
 }
+
+/** What claimed one write: a ferret (its id, from the session credential) or the owner's own save. */
+export type HeldWriter = { readonly ferret: string } | { readonly owner: true };
+
+/** How a ferret is named when its callsign is not known: the id, cut, and no link. */
+const shortId = (ferret: string): string => ferret.slice(0, 8);
+
+/** The words that name a ferret to the owner: its callsign (a reference that proves and links), else the id with no link. */
+export const heldFerretWords = (ferret: string, callsign: string | undefined): string =>
+  callsign === undefined ? `a ferret (id ${shortId(ferret)})` : `the ferret :${callsign}`;
 
 /** Who made the edit, in the Request's words. */
-export function heldAuthorLine(author: HeldAuthor): string {
+export function heldAuthorLine(author: HeldAuthor, callsign?: string): string {
+  const extras = [
+    ...(author.withOwnSave === true ? ['your own save'] : []),
+    ...(author.laterUnclaimed === true
+      ? ["a later change nobody claimed (a hand edit, or a write outside Ferretry's agent door)"]
+      : []),
+  ];
   if (author.ferret === undefined)
-    return "Who made it is not known: it was made outside Ferretry's agent door, or before this daemon last started.";
-  return author.withOwnSave === true
-    ? `Made by the ferret :${author.ferret}, and your own save (the ferret's credential named it).`
-    : `Made by the ferret :${author.ferret} (named by its session credential).`;
+    return author.withOwnSave === true
+      ? 'Made by your own save.'
+      : "Who made it is not known: it was made outside Ferretry's agent door, or before this daemon last started.";
+  const named = `Made by ${heldFerretWords(author.ferret, callsign)} (named by its session credential)`;
+  return extras.length === 0 ? `${named}.` : `${named}, and ${extras.join(', and ')}.`;
 }
 
-/** The Request for one held edit, in the daemon's words only. */
-export function heldRequestOf(edit: HeldConfigEdit, author: HeldAuthor = {}): HeldRequestInput {
-  const key = heldKeyOf(edit);
+/** The Request for one held edit, in the daemon's words only. `key` is the raise key this Request is made under. */
+export function heldRequestOf(
+  edit: HeldConfigEdit,
+  author: HeldAuthor = {},
+  key: string = heldKeyOf(edit),
+  callsign?: string,
+): HeldRequestInput {
   const changes = heldChanges(edit.sentences);
   const what = edit.removal ? `the removal of ${edit.path}` : `a change to ${edit.path}`;
   return {
@@ -139,7 +185,7 @@ export function heldRequestOf(edit: HeldConfigEdit, author: HeldAuthor = {}): He
       'What it changes:',
       ...changes,
       '',
-      heldAuthorLine(author),
+      heldAuthorLine(author, callsign),
       '',
       'Allow and Refuse act only from the Requests screen and from Settings › Files, which show the change as it is now. Answering this item anywhere else changes nothing.',
     ].join('\n'),
@@ -177,17 +223,17 @@ export function heldRequestOf(edit: HeldConfigEdit, author: HeldAuthor = {}): He
 /** What the rest of the daemon holds of this raiser. */
 export interface HeldRequests {
   /**
-   * The agent door is writing `path` as `ferret` (from its session credential). Answers the settle to call when the write
-   * returns, with the etag when it was held: the Request for a new edit of `path` waits for it, so it names its author.
+   * `by` is writing `path`: the agent door for a ferret (from its session credential), the person's own save for the owner.
+   * Answers the settle to call when the write returns, with the etag when it was held: every read of who made an edit of
+   * `path` waits for it, because the file's state moves inside the write, before the etag is known.
    */
-  writing(ferret: string, path: string): (heldEtag?: string) => void;
+  writing(by: HeldWriter, path: string): (heldEtag?: string) => void;
   /** Whether the owner can be told: Asks is bound and takes Requests. */
   live(): boolean;
-  /** The Request and the ferret of one held edit, for the status view. */
+  /** The Request and who made one held edit, for the status view (the author is one sentence the card draws as it is). */
   about(edit: Pick<HeldConfigEdit, 'path' | 'etag'>): {
     readonly ask?: string;
-    readonly madeBy?: string;
-    readonly withOwnSave?: true;
+    readonly madeByLine: string;
   };
   /** Starts listening and reconciles once (the edits already held at boot). Answers the stop. */
   start(): () => void;
@@ -200,6 +246,8 @@ export interface HeldRequestsOptions {
   onStateChange(listener: (plugin: string, move: ConfigFileMove) => void): () => void;
   /** Asks as bound now; absent while it is not serving. */
   asks(): HeldRequestAsks | undefined;
+  /** The callsign of a ferret (Ferrets' registry, through the bound reader); absent or undefined: the id is named, no link. */
+  callsignOf?(ferret: string): string | undefined;
   /** Calls `fn` once after `ms`; answers the cancel. Absent: a failed try waits for the next move or boot. */
   after?(ms: number, fn: () => void): () => void;
   readonly log: Log;
@@ -207,44 +255,54 @@ export interface HeldRequestsOptions {
 
 interface Tracked {
   readonly id: string;
+  /** The raise key this Request was made under (`<key>` or `<key>.<n>`). */
+  readonly raiseKey: string;
   readonly path: string;
-  /** The daemon's sentences the Request was raised for: a new etag that adds none of its own is the same change. */
-  readonly sentences: readonly string[];
   readonly author: HeldAuthor;
 }
 
 /** Builds the raiser. Nothing runs until {@link HeldRequests.start}. */
 export function heldRequests(options: HeldRequestsOptions): HeldRequests {
+  /** By the edit's key ({@link heldKeyOf}). */
   const tracked = new Map<string, Tracked>();
-  const authors = new Map<string, string>();
+  /** Who claimed the write that made each held etag (`<path>@<etag>`). */
+  const claims = new Map<string, HeldWriter>();
   const writes = new Map<string, Set<Promise<void>>>();
+  /** The Requests this daemon ended: the same edit made again is a NEW Request, never one of these. */
+  const ended = new Set<string>();
   let swept = false;
+  let stopped = true;
   let tail: Promise<void> = Promise.resolve();
   let said = false;
   /** Set by any try that failed since the last reconcile began: another is made after {@link RETRY_MS}. */
   let trouble = false;
   let cancelRetry: (() => void) | undefined;
 
-  const authorKey = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string => `${edit.path}@${edit.etag}`;
-  const entryOf = (id: string, edit: Pick<HeldConfigEdit, 'path' | 'sentences'>, author: HeldAuthor): Tracked => ({
-    id,
-    path: edit.path,
-    sentences: edit.sentences,
-    author,
-  });
-  /** The ferret the agent door recorded for this very edit. */
-  const authorOf = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): HeldAuthor => {
-    const ferret = authors.get(authorKey(edit));
-    return ferret === undefined ? {} : { ferret };
+  const claimKey = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string => `${edit.path}@${edit.etag}`;
+  const callsignOf = (ferret: string | undefined): string | undefined =>
+    ferret === undefined ? undefined : options.callsignOf?.(ferret);
+  /** Who made an edit nobody replaced: the writer that claimed it. */
+  const claimedAuthor = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): HeldAuthor => {
+    const claim = claims.get(claimKey(edit));
+    if (claim === undefined) return {};
+    return 'ferret' in claim ? { ferret: claim.ferret } : { withOwnSave: true };
   };
   /**
-   * Who made a waiting edit that replaced an earlier one of the same file: the ferret the door recorded for it, else the earlier
-   * edit's ferret and the owner's own save over it (no door outcome fires for a save made by a person).
+   * Who made a waiting edit that replaced an earlier one of the same file. The writer that claimed it is named; the owner's own
+   * save keeps the earlier ferret (their text is in it); a change nobody claimed keeps the earlier ferret and SAYS it was
+   * followed by one nobody claimed, never "your own save".
    */
   const carried = (edit: HeldConfigEdit, before: HeldAuthor | undefined): HeldAuthor => {
-    const own = authorOf(edit);
-    if (own.ferret !== undefined || before?.ferret === undefined) return own;
-    return { ferret: before.ferret, withOwnSave: true };
+    const claim = claims.get(claimKey(edit));
+    if (claim !== undefined && 'ferret' in claim) return { ferret: claim.ferret };
+    if (claim !== undefined)
+      return { ...(before?.ferret === undefined ? {} : { ferret: before.ferret }), withOwnSave: true };
+    if (before?.ferret === undefined) return {};
+    return {
+      ferret: before.ferret,
+      ...(before.withOwnSave === true ? { withOwnSave: true as const } : {}),
+      laterUnclaimed: true,
+    };
   };
 
   const usable = (): (HeldRequestAsks & Required<Pick<HeldRequestAsks, 'raiseRequest' | 'endRequest'>>) | undefined => {
@@ -255,13 +313,14 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
 
   const end = async (
     asks: NonNullable<ReturnType<typeof usable>>,
-    key: string,
     entry: Tracked,
     reason: 'resolved' | 'cleared',
   ): Promise<void> => {
+    // Whatever the answer, this Request's edit is gone: the same edit made again is never covered by it.
+    ended.add(entry.id);
     try {
       await asks.endRequest(entry.id, reason, { requestId: `kernel.held.end:${entry.id}:${reason}` });
-      tracked.delete(key);
+      for (const [key, held] of tracked) if (held.id === entry.id) tracked.delete(key);
     } catch {
       // Kept: the retry, the next move, or the next boot ends it. Only the path is named.
       trouble = true;
@@ -283,16 +342,33 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
         ...(cursor === undefined ? {} : { cursor }),
       });
       for (const row of page.rows) {
-        const key = (await asks.show(row.id))?.raiseKey;
-        if (key === undefined) continue;
+        const raiseKey = (await asks.show(row.id))?.raiseKey;
+        if (raiseKey === undefined) continue;
+        const key = baseKeyOf(raiseKey);
         const edit = wanted.get(key);
-        if (edit !== undefined) tracked.set(key, entryOf(row.id, edit, authorOf(edit)));
-        else await end(asks, key, entryOf(row.id, { path: '', sentences: [] }, {}), 'cleared');
+        const entry: Tracked = {
+          id: row.id,
+          raiseKey,
+          path: edit?.path ?? '',
+          author: edit === undefined ? {} : claimedAuthor(edit),
+        };
+        const kept = tracked.get(key);
+        if (kept?.id === row.id) continue;
+        if (edit === undefined) await end(asks, entry, 'cleared');
+        // Two open Requests for one edit (the later one is the one the daemon raised after ending the earlier): the later stays.
+        else if (kept === undefined || reissueOf(kept.raiseKey) < reissueOf(raiseKey)) {
+          if (kept !== undefined) await end(asks, kept, 'cleared');
+          tracked.set(key, entry);
+        } else await end(asks, entry, 'cleared');
       }
       if (page.next === null) return;
       cursor = page.next;
     }
   };
+
+  /** Whether a Request this daemon did not end in this run was ended by an earlier run (its cause was gone). */
+  const endedByDaemon = async (asks: NonNullable<ReturnType<typeof usable>>, id: string): Promise<boolean> =>
+    ended.has(id) || (await asks.show(id))?.closeReason === 'source-gone';
 
   const raise = async (
     asks: NonNullable<ReturnType<typeof usable>>,
@@ -300,25 +376,30 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     edit: HeldConfigEdit,
     before: HeldAuthor | undefined,
   ): Promise<void> => {
-    // The agent door may still be writing this path: its outcome says which ferret made this edit.
-    await Promise.all([...(writes.get(edit.path) ?? [])]);
     try {
-      // A Request already made for this edit (open or closed) is not made again; the key names it for life.
-      const found = await asks.find({
-        key,
-        state: ['open', 'answered', 'dismissed', 'archived'],
-        limit: 1,
-      });
-      const made = found.rows[0]?.id;
       const author = carried(edit, before);
-      const id =
-        made ??
-        (
-          await asks.raiseRequest(heldRequestOf(edit, author), {
-            requestId: `kernel.held.raise:${key}`,
-          })
-        ).id;
-      tracked.set(key, entryOf(id, edit, author));
+      for (let n = 0; n <= MAX_REISSUE; n += 1) {
+        const raiseKey = raiseKeyOf(key, n);
+        const found = await asks.find({
+          key: raiseKey,
+          state: ['open', 'answered', 'dismissed', 'archived'],
+          limit: 1,
+        });
+        const made = found.rows[0]?.id;
+        // Closed by the OWNER while the edit stayed held: not asked twice. Ended by the daemon (decided, replaced): a new one.
+        if (made !== undefined && !(await endedByDaemon(asks, made))) {
+          tracked.set(key, { id: made, raiseKey, path: edit.path, author });
+          return;
+        }
+        if (made === undefined) {
+          const raised = await asks.raiseRequest(heldRequestOf(edit, author, raiseKey, callsignOf(author.ferret)), {
+            requestId: `kernel.held.raise:${raiseKey}`,
+          });
+          tracked.set(key, { id: raised.id, raiseKey, path: edit.path, author });
+          return;
+        }
+      }
+      throw new Error('too many requests for one edit');
     } catch {
       // Raised again by the retry, the next move or boot. Only the path is named, never a sentence.
       trouble = true;
@@ -335,6 +416,8 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     }
     said = false;
     trouble = false;
+    // Who made an edit is read only after every write in flight reported its etag: a state change fires INSIDE the write.
+    await Promise.all([...writes.values()].flatMap(set => [...set]));
     const wanted = new Map(options.held().map(edit => [heldKeyOf(edit), edit] as const));
     if (!swept) {
       try {
@@ -352,21 +435,22 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       const next = [...wanted].find(([nextKey, edit]) => edit.path === entry.path && !tracked.has(nextKey));
       if (next === undefined) {
         // Confirmed, discarded, or saved so it no longer loosens: its cause ended. Settled, never refused.
-        await end(asks, key, entry, 'resolved');
-      } else if (next[1].sentences.every(sentence => entry.sentences.includes(sentence))) {
-        // The same change, or part of it (a save beside it, or over part of it), at a new etag: ONE Request, now naming the
-        // current edit. Nothing is raised or pushed again.
+        await end(asks, entry, 'resolved');
+      } else if (claims.get(claimKey(next[1])) !== undefined && 'owner' in (claims.get(claimKey(next[1])) ?? {})) {
+        // The OWNER's own save over the waiting edit: they wrote that text, so it is the same Request, now naming the current edit.
         tracked.delete(key);
-        tracked.set(next[0], entryOf(entry.id, next[1], carried(next[1], entry.author)));
+        tracked.set(next[0], { ...entry, path: next[1].path, author: carried(next[1], entry.author) });
       } else {
+        // Any other change (a ferret's rewrite, a hand edit, a plugin's write) is another edit: a new Request, never an Allow that
+        // rides from one text to the next.
         replaced.set(next[0], entry);
-        await end(asks, key, entry, 'cleared');
+        await end(asks, entry, 'cleared');
       }
     }
     for (const [key, edit] of wanted) if (!tracked.has(key)) await raise(asks, key, edit, replaced.get(key)?.author);
-    // An author is kept only while its edit is held.
-    const keep = new Set([...wanted.values()].map(authorKey));
-    for (const key of [...authors.keys()]) if (!keep.has(key)) authors.delete(key);
+    // A claim is kept only while its edit is held.
+    const keep = new Set([...wanted.values()].map(claimKey));
+    for (const key of [...claims.keys()]) if (!keep.has(key)) claims.delete(key);
   };
 
   const schedule = (): void => {
@@ -379,22 +463,22 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
         options.log.warn('held-change requests could not be reconciled');
       })
       .then(() => {
-        if (trouble) cancelRetry = options.after?.(RETRY_MS, schedule);
+        if (trouble && !stopped) cancelRetry = options.after?.(RETRY_MS, schedule);
       });
   };
 
   return {
-    writing: (ferret, path) => {
+    writing: (by, path) => {
       const { promise: open, resolve: settle } = Promise.withResolvers<void>();
       const set = writes.get(path) ?? new Set<Promise<void>>();
       set.add(open);
       writes.set(path, set);
       return heldEtag => {
         if (heldEtag !== undefined) {
-          authors.set(`${path}@${heldEtag}`, ferret);
-          for (const key of authors.keys()) {
-            if (authors.size <= MAX_AUTHORS) break;
-            authors.delete(key);
+          claims.set(`${path}@${heldEtag}`, by);
+          for (const key of claims.keys()) {
+            if (claims.size <= MAX_CLAIMS) break;
+            claims.delete(key);
           }
         }
         set.delete(open);
@@ -405,20 +489,21 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     live: () => usable() !== undefined,
     about: edit => {
       const entry = tracked.get(heldKeyOf(edit));
-      const madeBy = entry?.author.ferret ?? authors.get(authorKey(edit));
+      const author = entry?.author ?? claimedAuthor(edit);
       return {
         ...(entry === undefined ? {} : { ask: entry.id }),
-        ...(madeBy === undefined ? {} : { madeBy }),
-        ...(entry?.author.withOwnSave === true ? { withOwnSave: true as const } : {}),
+        madeByLine: heldAuthorLine(author, callsignOf(author.ferret)),
       };
     },
     start: () => {
+      stopped = false;
       const stop = options.onStateChange((_plugin, move) => {
         // Any move of a file that is held, or that holds a Request, can change what is wanted.
         if (move.change.state === 'held' || [...tracked.values()].some(entry => entry.path === move.path)) schedule();
       });
       schedule();
       return () => {
+        stopped = true;
         stop();
         cancelRetry?.();
         cancelRetry = undefined;

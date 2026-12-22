@@ -1280,7 +1280,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           }),
       })),
       workFolders,
-      agentControl: agentControlReader(ferret => service.agentControl(ferret)),
+      agentControl: agentControlReader(
+        ferret => service.agentControl(ferret),
+        ferret => registry.get(ferret)?.name,
+      ),
     },
     tools: {
       // Today's `instructions`: answered for the ferret the session credential names, from what ITS launch told it.

@@ -27,10 +27,9 @@ const ConfigPendingSchema = z.looseObject({
   path: NonEmpty,
   etag: NonEmpty,
   changes: z.array(NonEmpty).min(1),
-  /** The Request the daemon raised for it, and the ferret whose credential made the edit, when it knows them. */
+  /** The Request the daemon raised for it, and one sentence on who made the edit (the ferret by callsign), when it knows them. */
   ask: NonEmpty.optional(),
-  madeBy: NonEmpty.optional(),
-  withOwnSave: z.literal(true).optional(),
+  madeByLine: NonEmpty.optional(),
 });
 export type ConfigPending = z.infer<typeof ConfigPendingSchema>;
 

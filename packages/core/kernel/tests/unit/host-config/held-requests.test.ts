@@ -6,7 +6,9 @@ import {
   HIDDEN_SENTENCE,
   type HeldRequestAsks,
   type HeldRequestInput,
+  type HeldWriter,
   heldChanges,
+  heldFerretWords,
   heldKeyOf,
   heldRequestOf,
   heldRequests,
@@ -43,6 +45,7 @@ interface Ask {
   readonly key: string;
   readonly input: HeldRequestInput;
   state: 'open' | 'dismissed';
+  closeReason?: string;
   ended?: string;
 }
 
@@ -71,9 +74,10 @@ function fakeAsks(): HeldRequestAsks & {
     },
     endRequest: async (ref: string, reason: 'resolved' | 'cleared') => {
       const found = asks.find(ask => ask.id === ref);
-      if (found === undefined || found.ended !== undefined) return { ended: false };
+      if (found === undefined || found.ended !== undefined || found.state !== 'open') return { ended: false };
       found.ended = reason;
       found.state = 'dismissed';
+      found.closeReason = 'source-gone';
       return { ended: true };
     },
     find: async (query: { readonly key?: string; readonly keyPrefix?: string; readonly state: readonly string[] }) => {
@@ -86,13 +90,22 @@ function fakeAsks(): HeldRequestAsks & {
     },
     show: async (ref: string) => {
       const found = asks.find(ask => ask.id === ref);
-      return found === undefined ? undefined : { raiseKey: found.key };
+      return found === undefined
+        ? undefined
+        : { raiseKey: found.key, ...(found.closeReason === undefined ? {} : { closeReason: found.closeReason }) };
     },
   };
   return self as unknown as HeldRequestAsks & { asks: Ask[]; raised: HeldRequestInput[]; failRaises: number };
 }
 
-function harness(options: { asks?: () => HeldRequestAsks | undefined; held?: HeldConfig[] } = {}) {
+function harness(
+  options: {
+    asks?: () => HeldRequestAsks | undefined;
+    held?: HeldConfig[];
+    /** Ferret id -> callsign; the default names `f-<callsign>` as `<callsign>`. */
+    callsigns?: Readonly<Record<string, string>>;
+  } = {},
+) {
   const held: HeldConfig[] = options.held ?? [];
   const asks = fakeAsks();
   const lines: string[] = [];
@@ -114,6 +127,12 @@ function harness(options: { asks?: () => HeldRequestAsks | undefined; held?: Hel
       };
     },
     asks: options.asks ?? (() => asks),
+    callsignOf: ferret =>
+      options.callsigns === undefined
+        ? ferret.startsWith('f-')
+          ? ferret.slice(2)
+          : undefined
+        : options.callsigns[ferret],
     after: (ms, fn) => {
       const timer = { ms, fn, cancelled: false };
       timers.push(timer);
@@ -173,7 +192,9 @@ describe('the Request for one held edit', () => {
   });
 
   test('says who made it when the credential named a ferret, and that it is not known otherwise', () => {
-    expect(heldRequestOf(edit('v.yaml', 'e'), { ferret: 'wren' }).context).toContain('Made by the ferret :wren');
+    expect(heldRequestOf(edit('v.yaml', 'e'), { ferret: 'f-wren' }, undefined, 'wren').context).toContain(
+      'Made by the ferret :wren',
+    );
     const unknown = heldRequestOf(edit('v.yaml', 'e')).context;
     expect(unknown).toContain('Who made it is not known');
     expect(unknown).toContain("outside Ferretry's agent door");
@@ -256,7 +277,10 @@ describe('raising', () => {
     h.raiser.start();
     await settle();
     const first = h.asks.asks[0];
-    if (first !== undefined) first.state = 'dismissed';
+    if (first !== undefined) {
+      first.state = 'dismissed';
+      first.closeReason = 'dismissed';
+    }
     h.move('voice.yaml', 'held');
     await settle();
     expect(h.asks.raised).toHaveLength(1);
@@ -336,11 +360,14 @@ describe('raising', () => {
 });
 
 describe('who made it', () => {
-  test('names the ferret the credential gave, once the agent door says the edit was held', async () => {
+  const claimed = (h: ReturnType<typeof harness>, by: HeldWriter, path: string, etag: string | undefined): void =>
+    h.raiser.writing(by, path)(etag);
+
+  test('names the ferret by callsign, once the agent door says the edit was held', async () => {
     const h = harness();
     h.raiser.start();
     await settle();
-    const settleWrite = h.raiser.writing('wren', 'voice.yaml');
+    const settleWrite = h.raiser.writing({ ferret: 'f-wren' }, 'voice.yaml');
     h.held.push(edit('voice.yaml', 'e1'));
     h.move('voice.yaml', 'held');
     await settle();
@@ -348,29 +375,45 @@ describe('who made it', () => {
     expect(h.asks.raised).toHaveLength(0);
     settleWrite('e1');
     await settle();
-    expect(h.asks.raised[0]?.context).toContain('Made by the ferret :wren');
-    expect(h.raiser.about(edit('voice.yaml', 'e1'))).toEqual({ ask: 'A1', madeBy: 'wren' });
+    expect(h.asks.raised[0]?.context).toContain('Made by the ferret :wren (named by its session credential).');
+    expect(h.raiser.about(edit('voice.yaml', 'e1'))).toEqual({
+      ask: 'A1',
+      madeByLine: 'Made by the ferret :wren (named by its session credential).',
+    });
+  });
+
+  test('a ferret with no callsign is named by id and never as a link', async () => {
+    const h = harness({ callsigns: {} });
+    h.raiser.start();
+    await settle();
+    claimed(h, { ferret: 'f-1234567890' }, 'voice.yaml', 'e1');
+    h.held.push(edit('voice.yaml', 'e1'));
+    h.move('voice.yaml', 'held');
+    await settle();
+    const context = h.asks.raised[0]?.context ?? '';
+    expect(context).toContain('Made by a ferret (id f-123456)');
+    expect(context).not.toContain(':f-');
+    expect(heldFerretWords('abcdefghij', undefined)).toBe('a ferret (id abcdefgh)');
   });
 
   test('a write that was not held names nobody, and an edit nobody claimed has no author', async () => {
     const h = harness();
     h.raiser.start();
     await settle();
-    const done = h.raiser.writing('wren', 'voice.yaml');
-    done(undefined);
+    claimed(h, { ferret: 'f-wren' }, 'voice.yaml', undefined);
     h.held.push(edit('voice.yaml', 'e9'));
     h.move('voice.yaml', 'held');
     await settle();
     expect(h.asks.raised[0]?.context).toContain('Who made it is not known');
-    expect(h.raiser.about(edit('voice.yaml', 'e9')).madeBy).toBeUndefined();
+    expect(h.raiser.about(edit('voice.yaml', 'e9')).madeByLine).toContain('not known');
   });
 
   test('another ferret writing the same path does not take the first one’s edit', async () => {
     const h = harness();
     h.raiser.start();
     await settle();
-    h.raiser.writing('wren', 'voice.yaml')('e1');
-    h.raiser.writing('otter', 'voice.yaml')('e2');
+    claimed(h, { ferret: 'f-wren' }, 'voice.yaml', 'e1');
+    claimed(h, { ferret: 'f-otter' }, 'voice.yaml', 'e2');
     h.held.push(edit('voice.yaml', 'e1'));
     h.move('voice.yaml', 'held');
     await settle();
@@ -378,11 +421,45 @@ describe('who made it', () => {
     expect(h.asks.raised[0]?.context).not.toContain(':otter');
   });
 
-  test('keeps a bounded number of authors', async () => {
+  test('keeps a bounded number of claims', async () => {
     const h = harness();
-    for (let index = 0; index < 250; index += 1) h.raiser.writing('wren', 'voice.yaml')(`e${String(index)}`);
-    expect(h.raiser.about(edit('voice.yaml', 'e0')).madeBy).toBeUndefined();
-    expect(h.raiser.about(edit('voice.yaml', 'e249')).madeBy).toBe('wren');
+    for (let index = 0; index < 250; index += 1) claimed(h, { ferret: 'f-wren' }, 'voice.yaml', `e${String(index)}`);
+    expect(h.raiser.about(edit('voice.yaml', 'e0')).madeByLine).toContain('not known');
+    expect(h.raiser.about(edit('voice.yaml', 'e249')).madeByLine).toContain(':wren');
+  });
+
+  test('the person’s own held save is said as theirs', async () => {
+    const h = harness();
+    h.raiser.start();
+    await settle();
+    claimed(h, { owner: true }, 'voice.yaml', 'e1');
+    h.held.push(edit('voice.yaml', 'e1'));
+    h.move('voice.yaml', 'held');
+    await settle();
+    expect(h.asks.raised[0]?.context).toContain('Made by your own save.');
+  });
+
+  test('reads every claim only after the writes in flight settled: the state moves inside the write', async () => {
+    const h = harness();
+    h.raiser.start();
+    await settle();
+    // The edit is first held by wren; the Request exists and names wren.
+    claimed(h, { ferret: 'f-wren' }, 'voice.yaml', 'e1');
+    h.held.push(edit('voice.yaml', 'e1'));
+    h.move('voice.yaml', 'held');
+    await settle();
+    // mallory overwrites it: the state change fires INSIDE her write, before the door knows the etag.
+    const mallory = h.raiser.writing({ ferret: 'f-mallory' }, 'voice.yaml');
+    h.held.splice(0, 1, edit('voice.yaml', 'e2'));
+    h.move('voice.yaml', 'held');
+    await settle();
+    expect(h.asks.raised).toHaveLength(1);
+    mallory('e2');
+    await settle();
+    expect(h.asks.raised).toHaveLength(2);
+    expect(h.asks.raised[1]?.context).toContain('Made by the ferret :mallory');
+    expect(h.asks.raised[1]?.context).not.toContain(':wren');
+    expect(h.asks.raised[1]?.context).not.toContain('your own save');
   });
 });
 
@@ -541,78 +618,69 @@ describe('the boot sweep and the reconcile fail soft', () => {
   });
 });
 
-describe('a waiting edit that is saved over (the same file, another etag)', () => {
-  test('a patch beside it that leaves the same sentences keeps ONE Request, now for the current edit, and tells nobody twice', async () => {
+describe('a waiting edit that is changed (the same file, another etag): a new etag is a new Request', () => {
+  const heldBy = async (h: ReturnType<typeof harness>, by: HeldWriter, etag: string, sentences?: readonly string[]) => {
+    h.raiser.writing(by, 'voice.yaml')(etag);
+    h.held.splice(0, h.held.length, edit('voice.yaml', etag, sentences));
+    h.move('voice.yaml', 'held');
+    await settle();
+  };
+
+  test('the same words at another etag (a value-free sentence) is another Request: an Allow never rides to a new text', async () => {
     const h = harness();
     h.raiser.start();
     await settle();
-    h.raiser.writing('wren', 'voice.yaml')('e1');
-    h.held.push(edit('voice.yaml', 'e1'));
-    h.move('voice.yaml', 'held');
+    await heldBy(h, { ferret: 'f-wren' }, 'e1', ['agents now run changed Codex hooks']);
+    await heldBy(h, { ferret: 'f-wren' }, 'e2', ['agents now run changed Codex hooks']);
+    expect(h.asks.raised).toHaveLength(2);
+    expect(h.asks.asks.map(ask => ask.ended)).toEqual(['cleared', undefined]);
+    expect(h.raiser.about(edit('voice.yaml', 'e1')).ask).toBeUndefined();
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).ask).toBe('A2');
+  });
+
+  test('ferret B overwriting ferret A’s held edit is named, A is not', async () => {
+    const h = harness();
+    h.raiser.start();
     await settle();
-    expect(h.asks.raised).toHaveLength(1);
-    // The owner patches another field: a new etag, the same loosening.
-    h.held.splice(0, 1, edit('voice.yaml', 'e2'));
-    h.move('voice.yaml', 'held');
+    await heldBy(h, { ferret: 'f-wren' }, 'e1');
+    await heldBy(h, { ferret: 'f-mallory' }, 'e2');
+    expect(h.asks.raised[1]?.context).toContain('Made by the ferret :mallory (named by its session credential).');
+    expect(h.asks.raised[1]?.context).not.toContain(':wren');
+  });
+
+  test('the owner’s own save over a ferret’s edit keeps the ONE Request, names the ferret and your own save', async () => {
+    const h = harness();
+    h.raiser.start();
     await settle();
+    await heldBy(h, { ferret: 'f-wren' }, 'e1', ['raises the limit from 5 to 50', 'turns voice on']);
+    await heldBy(h, { owner: true }, 'e2', ['raises the limit from 5 to 50']);
     expect(h.asks.raised).toHaveLength(1);
     expect(h.asks.asks[0]?.ended).toBeUndefined();
-    // Allow now names the current edit, and the card still says who made it.
-    expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({ ask: 'A1', madeBy: 'wren', withOwnSave: true });
+    expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({
+      ask: 'A1',
+      madeByLine: 'Made by the ferret :wren (named by its session credential), and your own save.',
+    });
     expect(h.raiser.about(edit('voice.yaml', 'e1')).ask).toBeUndefined();
-    // When that edit is confirmed, the one Request ends, once.
+    // Settled once when it is decided.
     h.held.length = 0;
     h.move('voice.yaml', 'valid');
     await settle();
     expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved']);
   });
 
-  test('the same sentences from a ferret’s own new write keep the one Request and name that ferret alone', async () => {
+  test('a change nobody claimed keeps the earlier ferret and says "a later change nobody claimed", never "your own save"', async () => {
     const h = harness();
     h.raiser.start();
     await settle();
-    h.raiser.writing('wren', 'voice.yaml')('e1');
-    h.held.push(edit('voice.yaml', 'e1'));
-    h.move('voice.yaml', 'held');
-    await settle();
-    h.raiser.writing('otter', 'voice.yaml')('e2');
-    h.held.splice(0, 1, edit('voice.yaml', 'e2'));
-    h.move('voice.yaml', 'held');
-    await settle();
-    expect(h.asks.raised).toHaveLength(1);
-    expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({ ask: 'A1', madeBy: 'otter' });
-  });
-
-  test('after the person saved over a ferret’s edit with other sentences, the new Request says the ferret, and your own save', async () => {
-    const h = harness();
-    h.raiser.start();
-    await settle();
-    h.raiser.writing('wren', 'voice.yaml')('e1');
-    h.held.push(edit('voice.yaml', 'e1'));
-    h.move('voice.yaml', 'held');
-    await settle();
-    h.held.splice(0, 1, edit('voice.yaml', 'e2', ['raises the limit from 5 to 50', 'turns voice on']));
+    await heldBy(h, { ferret: 'f-wren' }, 'e1');
+    // A hand edit on disk: no write was claimed.
+    h.held.splice(0, 1, edit('voice.yaml', 'e2', ['raises the limit from 5 to 90']));
     h.move('voice.yaml', 'held');
     await settle();
     expect(h.asks.asks.map(ask => ask.ended)).toEqual(['cleared', undefined]);
-    expect(h.asks.raised[1]?.context).toContain('Made by the ferret :wren, and your own save');
-    expect(h.asks.raised[1]?.context).toContain('- turns voice on');
-    expect(h.raiser.about(edit('voice.yaml', 'e2', ['raises the limit from 5 to 50', 'turns voice on']))).toMatchObject(
-      {
-        madeBy: 'wren',
-        withOwnSave: true,
-      },
-    );
-    // A third save by the person that only narrows it keeps that Request and keeps saying so.
-    h.held.splice(0, 1, edit('voice.yaml', 'e3', ['turns voice on']));
-    h.move('voice.yaml', 'held');
-    await settle();
-    expect(h.asks.raised).toHaveLength(2);
-    expect(h.raiser.about(edit('voice.yaml', 'e3', ['turns voice on']))).toMatchObject({
-      ask: 'A2',
-      madeBy: 'wren',
-      withOwnSave: true,
-    });
+    const context = h.asks.raised[1]?.context ?? '';
+    expect(context).toContain('and a later change nobody claimed');
+    expect(context).not.toContain('your own save');
   });
 
   test('where the first edit’s author was not known, the new one does not guess', async () => {
@@ -624,17 +692,14 @@ describe('a waiting edit that is saved over (the same file, another etag)', () =
     await settle();
     expect(h.asks.raised[1]?.context).toContain('Who made it is not known');
     expect(h.asks.raised[1]?.context).not.toContain('your own save');
+    expect(h.asks.raised[1]?.context).not.toContain('nobody claimed');
   });
 
   test('a save that no longer loosens ends the waiting as settled, not refused', async () => {
     const h = harness();
     h.raiser.start();
     await settle();
-    h.raiser.writing('wren', 'voice.yaml')('e1');
-    h.held.push(edit('voice.yaml', 'e1'));
-    h.move('voice.yaml', 'held');
-    await settle();
-    // The person saved a whole text that drops the loosening: nothing is held any more, the file is valid.
+    await heldBy(h, { ferret: 'f-wren' }, 'e1');
     h.held.length = 0;
     h.move('voice.yaml', 'valid');
     await settle();
@@ -642,14 +707,13 @@ describe('a waiting edit that is saved over (the same file, another etag)', () =
     expect(h.asks.asks).toHaveLength(1);
   });
 
-  test('a same-sentence re-key survives a failed end elsewhere and names the current edit on the next boot only by its own key', async () => {
+  test('the owner’s own save, kept across restarts, is ended and raised again once (the old key is not the edit’s)', async () => {
     const h = harness({ held: [edit('voice.yaml', 'e1')] });
     h.raiser.start();
     await settle();
     h.held.splice(0, 1, edit('voice.yaml', 'e2'));
     h.move('voice.yaml', 'held');
     await settle();
-    // A restart: the Request carries the first key, the edit holds the second: the old Request is ended and a new one is raised.
     const again = heldRequests({
       held: () => h.held,
       onStateChange: () => () => undefined,
@@ -662,63 +726,154 @@ describe('a waiting edit that is saved over (the same file, another etag)', () =
   });
 });
 
-describe('one Request per file: a save over part of a waiting edit', () => {
-  const two = ['raises the limit from 5 to 50', 'turns voice on'];
+describe('the same edit made again', () => {
+  const owner = (h: ReturnType<typeof harness>): void => {
+    const first = h.asks.asks.at(-1);
+    if (first !== undefined) {
+      first.state = 'dismissed';
+      first.closeReason = 'dismissed';
+    }
+  };
 
-  test('fewer sentences at a new etag update the SAME Request in place: ferret kept, your own save said, no second push', async () => {
-    const h = harness();
+  test('after a Refuse (the edit discarded) it raises a NEW Request with its own key and request id', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1')] });
     h.raiser.start();
     await settle();
-    h.raiser.writing('wren', 'voice.yaml')('e1');
-    h.held.push(edit('voice.yaml', 'e1', two));
-    h.move('voice.yaml', 'held');
-    await settle();
-    // The person's field save replaced the second sentence: one sentence of the ferret's remains.
-    h.held.splice(0, 1, edit('voice.yaml', 'e2', ['raises the limit from 5 to 50']));
-    h.move('voice.yaml', 'held');
-    await settle();
-    expect(h.asks.raised).toHaveLength(1);
-    expect(h.asks.asks[0]?.ended).toBeUndefined();
-    expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({ ask: 'A1', madeBy: 'wren', withOwnSave: true });
-    // And once more, down to nothing waiting: settled, once.
     h.held.length = 0;
     h.move('voice.yaml', 'valid');
     await settle();
-    expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved']);
-  });
-
-  test('a sentence that gains something new is a new Request, with the old one ended as changed', async () => {
-    const h = harness();
-    h.raiser.start();
-    await settle();
-    h.held.push(edit('voice.yaml', 'e1', two));
+    expect(h.asks.asks[0]?.ended).toBe('resolved');
+    h.held.push(edit('voice.yaml', 'e1'));
     h.move('voice.yaml', 'held');
     await settle();
-    h.held.splice(0, 1, edit('voice.yaml', 'e2', ['raises the limit from 5 to 80']));
-    h.move('voice.yaml', 'held');
-    await settle();
-    expect(h.asks.asks.map(ask => ask.ended)).toEqual(['cleared', undefined]);
     expect(h.asks.raised).toHaveLength(2);
+    expect(h.asks.raised[1]?.raiseKey).toBe(`${heldKeyOf(edit('voice.yaml', 'e1'))}.1`);
+    expect(h.raiser.about(edit('voice.yaml', 'e1')).ask).toBe('A2');
   });
 
-  test('re-keyed more than once, the Request stays one and keeps its first ferret', async () => {
-    const h = harness();
+  test('after an Allow and back to the old value, then again: a third Request, not the closed ones', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1')] });
     h.raiser.start();
     await settle();
-    h.raiser.writing('wren', 'voice.yaml')('e1');
-    h.held.push(edit('voice.yaml', 'e1', two));
-    h.move('voice.yaml', 'held');
-    await settle();
-    for (const [etag, sentences] of [
-      ['e2', two],
-      ['e3', [two[0] as string]],
-      ['e4', [two[0] as string]],
-    ] as const) {
-      h.held.splice(0, 1, edit('voice.yaml', etag, sentences));
+    for (let round = 0; round < 2; round += 1) {
+      h.held.length = 0;
+      h.move('voice.yaml', 'valid');
+      await settle();
+      h.held.push(edit('voice.yaml', 'e1'));
       h.move('voice.yaml', 'held');
       await settle();
     }
+    expect(h.asks.raised.map(input => input.raiseKey.split('.')[1])).toEqual([undefined, '1', '2']);
+    expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved', 'resolved', undefined]);
+  });
+
+  test('a file’s second held removal (its etag is always the same) raises too', async () => {
+    const removal = (): HeldConfig => ({ ...edit('voice.yaml', 'absent'), removal: true });
+    const h = harness({ held: [removal()] });
+    h.raiser.start();
+    await settle();
+    h.held.length = 0;
+    h.move('voice.yaml', 'valid');
+    await settle();
+    h.held.push(removal());
+    h.move('voice.yaml', 'held');
+    await settle();
+    expect(h.asks.raised).toHaveLength(2);
+  });
+
+  test('ended by an earlier run of the daemon (closeReason source-gone): still a new Request, after a restart', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1')] });
+    h.raiser.start();
+    await settle();
+    h.held.length = 0;
+    h.move('voice.yaml', 'valid');
+    await settle();
+    const after = heldRequests({
+      held: () => [edit('voice.yaml', 'e1')],
+      onStateChange: () => () => undefined,
+      asks: () => h.asks,
+      log: quiet,
+    });
+    after.start();
+    await settle();
+    expect(h.asks.raised).toHaveLength(2);
+  });
+
+  test('a Request the OWNER closed while the edit stayed held is not raised again, even after a restart', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1')] });
+    h.raiser.start();
+    await settle();
+    owner(h);
+    h.move('voice.yaml', 'held');
+    await settle();
+    const after = heldRequests({
+      held: () => h.held,
+      onStateChange: () => () => undefined,
+      asks: () => h.asks,
+      log: quiet,
+    });
+    after.start();
+    await settle();
     expect(h.asks.raised).toHaveLength(1);
-    expect(h.raiser.about(edit('voice.yaml', 'e4'))).toEqual({ ask: 'A1', madeBy: 'wren', withOwnSave: true });
+  });
+
+  test('gives up after a bounded number of Requests for one edit and says so by path only', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1')] });
+    h.raiser.start();
+    await settle();
+    for (let round = 0; round < 25; round += 1) {
+      h.held.length = 0;
+      h.move('voice.yaml', 'valid');
+      await settle();
+      h.held.push(edit('voice.yaml', 'e1'));
+      h.move('voice.yaml', 'held');
+      await settle();
+    }
+    expect(h.asks.raised.length).toBeLessThanOrEqual(22);
+    expect(h.lines.join('\n')).toContain('could not be raised');
+  });
+});
+
+describe('the boot sweep with two open Requests for one edit', () => {
+  const seed = (keys: readonly string[]): ReturnType<typeof harness> => {
+    const h = harness();
+    const base = heldKeyOf(edit('voice.yaml', 'e1'));
+    for (const [index, suffix] of keys.entries())
+      h.asks.asks.push({
+        id: `A${String(index + 1)}`,
+        key: `${base}${suffix}`,
+        input: heldRequestOf(edit('voice.yaml', 'e1')),
+        state: 'open',
+      });
+    h.held.push(edit('voice.yaml', 'e1'));
+    return h;
+  };
+
+  test('the later one stays whichever the sweep reads first (numerically: .10 is after .2)', async () => {
+    for (const keys of [
+      ['', '.2', '.10'],
+      ['.10', '.2', ''],
+      ['.2', '', '.10'],
+    ]) {
+      const h = seed(keys);
+      h.raiser.start();
+      await settle();
+      const open = h.asks.asks
+        .filter(ask => ask.ended === undefined)
+        .map(ask => ask.key.slice(HELD_KEY_PREFIX.length + 24));
+      expect(open).toEqual(['.10']);
+      expect(h.asks.raised).toHaveLength(0);
+    }
+  });
+});
+
+describe('after stopping', () => {
+  test('a reconcile already running that fails arms no timer', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1')] });
+    h.asks.failRaises = 1;
+    const stop = h.raiser.start();
+    stop();
+    await settle();
+    expect(h.timers).toHaveLength(0);
   });
 });

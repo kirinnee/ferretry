@@ -91,3 +91,32 @@ test('the kernel raises one Request per held edit, finds it after a restart and 
   await Bun.sleep(100);
   expect((await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows).toHaveLength(0);
 });
+
+test('an edit that was decided and is made again is a NEW Request: the one the daemon ended reads source-gone, the new key is `<key>.1`', async () => {
+  const view = host.provided(AsksPortV2, kernel);
+  const log = { debug() {}, info() {}, warn() {}, error() {}, child: () => undefined as never };
+  const make = (edits: ReturnType<typeof held>[]) =>
+    config.heldRequests({ held: () => edits, onStateChange: () => () => undefined, asks: () => view, log });
+  await view.find({ state: ['open'], limit: 1 });
+  const edit = held('again');
+  const first = make([edit]);
+  first.start();
+  await Bun.sleep(100);
+  const firstId = first.about(edit).ask as string;
+  expect(firstId).toBeDefined();
+  // Decided elsewhere: the next run's sweep ends it (the daemon ended it, its cause gone).
+  make([]).start();
+  await Bun.sleep(100);
+  expect(await view.show(firstId as never)).toMatchObject({ state: 'dismissed', closeReason: 'source-gone' });
+  // The same edit again: a NEW Request under the next key, never the closed one.
+  const second = make([edit]);
+  second.start();
+  await Bun.sleep(100);
+  const secondId = second.about(edit).ask as string;
+  expect(secondId).toBeDefined();
+  expect(secondId).not.toBe(firstId);
+  expect(await view.show(secondId as never)).toMatchObject({
+    state: 'open',
+    raiseKey: expect.stringMatching(/^config-held:[0-9a-f]{24}\.1$/u),
+  });
+});

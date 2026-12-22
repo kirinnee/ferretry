@@ -122,13 +122,13 @@ const post = (host: RunningHost, path: string, body: unknown) =>
   host.dispatch(request('POST', path, { body: JSON.stringify(body) }));
 
 describe('a held edit asks the owner', () => {
-  test('is raised once when it is written, says nobody is known to have made it, and ends when it is discarded', async () => {
+  test('is raised once when the person saves it, says it is their own save, and ends when it is discarded', async () => {
     const { host, asks } = await boot(ownerJudge());
     const etag = await putHeld(host);
     await settle();
     expect(asks.raised).toHaveLength(1);
     expect(asks.raised[0]?.input.title).toBe('Held change to plugins.yaml');
-    expect(asks.raised[0]?.input.context).toContain('Who made it is not known');
+    expect(asks.raised[0]?.input.context).toContain('Made by your own save.');
     expect(asks.raised[0]?.input.context).toContain('turns work on');
 
     // The status shows the Request beside the edit, so the app's card can name its ask.

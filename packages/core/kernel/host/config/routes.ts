@@ -20,6 +20,7 @@ import type { RouteHandler } from '../../contract/route.ts';
 import { currentActor, currentStanding } from '../call-scope.ts';
 import { countProblems } from './check.ts';
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
+import type { HeldRequests } from './held-requests.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
 import { hiddenValueIssues, shownConfigText, withheldComment, withheldIssue } from './shown-text.ts';
 
@@ -44,6 +45,8 @@ export interface ConfigRouteSources {
   readonly home: string;
   /** The binary's name, for the sentences that name a command. */
   readonly binary: string;
+  /** The raiser of the owner's Requests for held edits: the person's own save claims itself, so it is never "nobody's". */
+  readonly held?: Pick<HeldRequests, 'writing'>;
 }
 
 const PathSchema = z.string().min(1);
@@ -182,12 +185,19 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       if (!verdict.allowed) return verdict.response;
       const ifMatch = headerValue(call.request, IF_MATCH) ?? request.etag;
       const claim = verdict.claimLoosening;
-      const outcome = await writerOrFail().write(target, request.text, {
-        confirmedLoosening: verdict.mayLoosen === true,
-        // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
-        ...(claim === undefined ? {} : { judge: () => claim() }),
-        ...(ifMatch === undefined ? {} : { ifMatch }),
-      });
+      // The person's own save: claimed before the write, because the file's state moves inside it.
+      const settle = sources.held?.writing({ owner: true }, request.path);
+      let outcome: Awaited<ReturnType<ConfigFilesWriter['write']>> | undefined;
+      try {
+        outcome = await writerOrFail().write(target, request.text, {
+          confirmedLoosening: verdict.mayLoosen === true,
+          // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
+          ...(claim === undefined ? {} : { judge: () => claim() }),
+          ...(ifMatch === undefined ? {} : { ifMatch }),
+        });
+      } finally {
+        settle?.(outcome?.kind === 'held' ? outcome.etag : undefined);
+      }
       switch (outcome.kind) {
         case 'written':
           return jsonResponse({ path: request.path, etag: outcome.etag, outcome: 'applied' });
@@ -244,7 +254,13 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
         );
       const verdict = judge(target, 'write');
       if (!verdict.allowed) return verdict.response;
-      const outcome = await writerOrFail().remove(target, { confirmedLoosening: verdict.mayLoosen === true, ifMatch });
+      const settle = sources.held?.writing({ owner: true }, path.data);
+      let outcome: Awaited<ReturnType<ConfigFilesWriter['remove']>> | undefined;
+      try {
+        outcome = await writerOrFail().remove(target, { confirmedLoosening: verdict.mayLoosen === true, ifMatch });
+      } finally {
+        settle?.(outcome?.kind === 'held' ? outcome.etag : undefined);
+      }
       switch (outcome.kind) {
         case 'written':
           return jsonResponse({ path: path.data, etag: outcome.etag, outcome: 'removed' });
