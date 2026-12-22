@@ -424,7 +424,7 @@ describe('Settings sweep: every tab, real app half, real shell', () => {
   });
   for (const cell of cells(MATRIX)) {
     for (const { plugin, tab, label } of TABS) {
-      it(`${cell.label}: ${plugin}/${tab} (${label})`, async () => {
+      it.serial(`${cell.label}: ${plugin}/${tab} (${label})`, async () => {
         const scheme = cell.scheme;
         const made = await pageFor(cell);
         const { page, problems, logged } = made;

@@ -15,7 +15,7 @@
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
-import { cells, settled, walkFocusRings } from '../support/browser/index.ts';
+import { cells, fullGrid, settled, walkFocusRings } from '../support/browser/index.ts';
 import { livePages, sweepScene } from './fixtures/live-settings-pages.ts';
 
 setDefaultTimeout(90_000);
@@ -38,7 +38,12 @@ const TALL = [
 ] as const;
 /** A short window: every tab's last control sits below the fold, so a native Tab has to scroll it into view. */
 const SHORT = [{ name: '1280x560', width: 1_280, height: 560, phone: false }] as const;
-const VARIANT_ROWS = [...cells(expandSchemes(TALL)), ...cells(expandSchemes(SHORT))];
+/**
+ * The short window is ONE state drawn in two schemes, and a Tab walk of the Layout tab alone costs ~15 s: the default run keeps its
+ * dark row (the nearest the sample has to a desktop-dark), the nightly grid both.
+ */
+const SHORT_ROWS = cells(expandSchemes(SHORT)).filter(row => fullGrid() || row.scheme === 'dark');
+const VARIANT_ROWS = [...cells(expandSchemes(TALL)), ...SHORT_ROWS];
 /** The three tabs whose last control sat flush on the scroller's bottom edge: the route, what proves the real controls drew, and the stops the gate saw cut. */
 const TABS = [
   {
@@ -72,79 +77,84 @@ describe('the last control of a settings tab has its whole focus ring inside the
   for (const tab of TABS)
     for (const variant of VARIANT_ROWS) {
       const scheme = variant.scheme;
-      it(`${tab.name} at ${variant.name} ${scheme}: a complete Tab walk, 0px of any ring past the scroller`, async () => {
-        const { page } = await pages.show(variant, tab.path);
-        {
-          await page.waitForSelector(tab.ready, { state: 'visible', timeout: 15_000 });
-          await settled(page);
-          // The last focusable control inside the panel, held by IDENTITY. A focus listener records every element the real keyboard
-          // reaches, so "the walk visited it" is a fact about that element, never a guess from a label.
-          const last = await page.evaluate(() => {
-            const focusable = [
-              ...document.querySelectorAll<HTMLElement>(
-                '.fy-settings-page :is(a[href], button, input, select, textarea, [tabindex]):not([tabindex="-1"]):not(:disabled)',
-              ),
-            ].filter(el => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== 'hidden');
-            const el = focusable.at(-1);
-            if (el === undefined) return null;
-            const holder = window as unknown as { __last: Element; __reached: boolean };
-            holder.__last = el;
-            holder.__reached = false;
-            document.addEventListener(
-              'focusin',
-              event => {
-                if (event.target === holder.__last) holder.__reached = true;
-              },
-              true,
-            );
-            const label = el.closest('label');
-            return {
-              tag: el.tagName.toLowerCase(),
-              text: ((label ?? el).textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 24),
-            };
-          });
-          expect(last, 'the panel has a last focusable control').not.toBeNull();
-          const walk = await walkFocusRings(page, WALK_CAP);
-          const reached = await page.evaluate(() => (window as unknown as { __reached: boolean }).__reached);
-          if (shotsDir !== '') {
-            // The picture is of the AFFECTED control (the one the gate saw cut), reached by the real Tab from the top of the page, where the
-            // browser leaves it: the last one of the tab's `shot` selector.
-            const found = await page.evaluate(selector => {
-              const all = [...document.querySelectorAll<HTMLElement>(selector)];
-              const target = all.at(-1);
-              if (target === undefined) return false;
-              (window as unknown as { __shot: Element }).__shot = target;
-              (document.activeElement as HTMLElement | null)?.blur();
-              document.body.setAttribute('tabindex', '-1');
-              document.body.focus();
-              document.body.removeAttribute('tabindex');
-              return true;
-            }, tab.shot);
-            expect(found, `the shot target ${tab.shot} exists`).toBe(true);
-            for (let press = 0; press < WALK_CAP; press += 1) {
-              await page.keyboard.press('Tab');
-              if (
-                await page.evaluate(() => document.activeElement === (window as unknown as { __shot: Element }).__shot)
-              )
-                break;
+      it.serial(
+        `${tab.name} at ${variant.name} ${scheme}: a complete Tab walk, 0px of any ring past the scroller`,
+        async () => {
+          const { page } = await pages.show(variant, tab.path);
+          {
+            await page.waitForSelector(tab.ready, { state: 'visible', timeout: 15_000 });
+            await settled(page);
+            // The last focusable control inside the panel, held by IDENTITY. A focus listener records every element the real keyboard
+            // reaches, so "the walk visited it" is a fact about that element, never a guess from a label.
+            const last = await page.evaluate(() => {
+              const focusable = [
+                ...document.querySelectorAll<HTMLElement>(
+                  '.fy-settings-page :is(a[href], button, input, select, textarea, [tabindex]):not([tabindex="-1"]):not(:disabled)',
+                ),
+              ].filter(el => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== 'hidden');
+              const el = focusable.at(-1);
+              if (el === undefined) return null;
+              const holder = window as unknown as { __last: Element; __reached: boolean };
+              holder.__last = el;
+              holder.__reached = false;
+              document.addEventListener(
+                'focusin',
+                event => {
+                  if (event.target === holder.__last) holder.__reached = true;
+                },
+                true,
+              );
+              const label = el.closest('label');
+              return {
+                tag: el.tagName.toLowerCase(),
+                text: ((label ?? el).textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 24),
+              };
+            });
+            expect(last, 'the panel has a last focusable control').not.toBeNull();
+            const walk = await walkFocusRings(page, WALK_CAP);
+            const reached = await page.evaluate(() => (window as unknown as { __reached: boolean }).__reached);
+            if (shotsDir !== '') {
+              // The picture is of the AFFECTED control (the one the gate saw cut), reached by the real Tab from the top of the page, where the
+              // browser leaves it: the last one of the tab's `shot` selector.
+              const found = await page.evaluate(selector => {
+                const all = [...document.querySelectorAll<HTMLElement>(selector)];
+                const target = all.at(-1);
+                if (target === undefined) return false;
+                (window as unknown as { __shot: Element }).__shot = target;
+                (document.activeElement as HTMLElement | null)?.blur();
+                document.body.setAttribute('tabindex', '-1');
+                document.body.focus();
+                document.body.removeAttribute('tabindex');
+                return true;
+              }, tab.shot);
+              expect(found, `the shot target ${tab.shot} exists`).toBe(true);
+              for (let press = 0; press < WALK_CAP; press += 1) {
+                await page.keyboard.press('Tab');
+                if (
+                  await page.evaluate(
+                    () => document.activeElement === (window as unknown as { __shot: Element }).__shot,
+                  )
+                )
+                  break;
+              }
+              await page.screenshot({ path: join(shotsDir, `${variant.name}-${scheme}-${tab.name}.png`) });
             }
-            await page.screenshot({ path: join(shotsDir, `${variant.name}-${scheme}-${tab.name}.png`) });
+            // A COMPLETE native traversal: the Tab order left the page (or came back to its start), it did not stop at a cap or a trap.
+            expect(
+              walk.ended === 'left-page' || walk.ended === 'wrapped',
+              `walk ended by ${walk.ended} after ${walk.stops.length} stops`,
+            ).toBe(true);
+            expect(walk.stops.length).toBeGreaterThan(1);
+            // The marked last control was visited by the keyboard (element identity), and its own stop is judged below with the rest.
+            expect(reached, `the last control (${last?.tag} "${last?.text}") was visited`).toBe(true);
+            // The exact stops the gate saw cut (Layout's chips, Voice's range, Warden's segmented radio) were measured, one by one.
+            const own = walk.stops.filter(stop => tab.affected.test(stop.label));
+            expect(own.length, `the affected stops of ${tab.name} were measured`).toBeGreaterThan(0);
+            // Every stop's painted ring (the label's outline included, for a visually hidden radio) is inside every clipping ancestor.
+            expect(walk.violations).toEqual([]);
+            expect(own.flatMap(stop => stop.violations)).toEqual([]);
           }
-          // A COMPLETE native traversal: the Tab order left the page (or came back to its start), it did not stop at a cap or a trap.
-          expect(
-            walk.ended === 'left-page' || walk.ended === 'wrapped',
-            `walk ended by ${walk.ended} after ${walk.stops.length} stops`,
-          ).toBe(true);
-          expect(walk.stops.length).toBeGreaterThan(1);
-          // The marked last control was visited by the keyboard (element identity), and its own stop is judged below with the rest.
-          expect(reached, `the last control (${last?.tag} "${last?.text}") was visited`).toBe(true);
-          // The exact stops the gate saw cut (Layout's chips, Voice's range, Warden's segmented radio) were measured, one by one.
-          const own = walk.stops.filter(stop => tab.affected.test(stop.label));
-          expect(own.length, `the affected stops of ${tab.name} were measured`).toBeGreaterThan(0);
-          // Every stop's painted ring (the label's outline included, for a visually hidden radio) is inside every clipping ancestor.
-          expect(walk.violations).toEqual([]);
-          expect(own.flatMap(stop => stop.violations)).toEqual([]);
-        }
-      });
+        },
+      );
     }
 });

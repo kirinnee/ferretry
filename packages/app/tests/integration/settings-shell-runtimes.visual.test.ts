@@ -46,7 +46,7 @@ const TABS = [
 describe('Settings shell: the Runtimes tabs (S11)', () => {
   for (const variant of VARIANTS)
     for (const tabInfo of TABS)
-      it(`${variant.name}: ${tabInfo.id} draws in the panel and does not scroll sideways`, async () => {
+      it.serial(`${variant.name}: ${tabInfo.id} draws in the panel and does not scroll sideways`, async () => {
         const { page: tab, problems } = await pages.show(variant, `/d/ws/settings/${tabInfo.path}`);
         tab.setDefaultTimeout(8_000);
         {
@@ -106,7 +106,7 @@ const DETAILS = [
 describe('Settings shell: the Runtimes pages a row opens (S11)', () => {
   for (const variant of VARIANTS)
     for (const detail of DETAILS)
-      it(`${variant.name}: ${detail.id} fits the panel`, async () => {
+      it.serial(`${variant.name}: ${detail.id} fits the panel`, async () => {
         const { page: tab } = await pages.show(variant, `/d/ws/settings/${detail.path}`);
         tab.setDefaultTimeout(8_000);
         {

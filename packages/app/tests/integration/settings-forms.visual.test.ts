@@ -157,7 +157,7 @@ const writes = async (page: Page, prefix: string): Promise<number> =>
 describe('Settings forms: one save model, said out loud', () => {
   for (const cell of cells(MATRIX)) {
     for (const [plugin, tab] of PAGES) {
-      it(`${cell.name}-${cell.scheme}: ${plugin}/${tab} keeps the save model`, async () => {
+      it.serial(`${cell.name}-${cell.scheme}: ${plugin}/${tab} keeps the save model`, async () => {
         // One page per width: the first load is real, every page and scheme after it is a live switch.
         const { page, problems } = await pages.show(cell, `/d/ws/settings/${plugin}/${tab}`);
         {

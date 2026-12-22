@@ -243,7 +243,7 @@ describe('Settings at a mid-width window', () => {
   }
 
   for (const scheme of ['light', 'dark'] as const) {
-    it(`768 ${scheme}: shots of three tabs`, async () => {
+    it.serial(`768 ${scheme}: shots of three tabs`, async () => {
       for (const name of SHOT_TABS) {
         // One page per scheme: the first tab is the real load, the others are live switches.
         const { page: tab } = await pages.show(at768(scheme), `/d/ws/settings/${name}`);
@@ -258,66 +258,69 @@ describe('Settings at a mid-width window', () => {
   }
 
   for (const scheme of ['light', 'dark'] as const) {
-    it(`768 ${scheme}: the open picker is a popover under the button with the page rows grouped (mouse) and a centred dialog (touch)`, async () => {
-      {
-        const { page: mouse } = await pages.show(at768(scheme), '/d/ws/settings/logins');
-        mouse.setDefaultTimeout(8_000);
-        await mouse.waitForSelector('.fy-settings-picker__select');
-        await settled(mouse);
-        await mouse.locator('.fy-settings-picker__select').click();
-        const popover = await mouse.evaluate(() => {
-          const box = document.querySelector('[data-select-popover]')?.getBoundingClientRect();
-          const trigger = document.querySelector('.fy-settings-picker__select')?.getBoundingClientRect();
-          return box === undefined || trigger === undefined
-            ? null
-            : { gap: box.top - trigger.bottom, inside: box.right <= innerWidth };
+    it.serial(
+      `768 ${scheme}: the open picker is a popover under the button with the page rows grouped (mouse) and a centred dialog (touch)`,
+      async () => {
+        {
+          const { page: mouse } = await pages.show(at768(scheme), '/d/ws/settings/logins');
+          mouse.setDefaultTimeout(8_000);
+          await mouse.waitForSelector('.fy-settings-picker__select');
+          await settled(mouse);
+          await mouse.locator('.fy-settings-picker__select').click();
+          const popover = await mouse.evaluate(() => {
+            const box = document.querySelector('[data-select-popover]')?.getBoundingClientRect();
+            const trigger = document.querySelector('.fy-settings-picker__select')?.getBoundingClientRect();
+            return box === undefined || trigger === undefined
+              ? null
+              : { gap: box.top - trigger.bottom, inside: box.right <= innerWidth };
+          });
+          expect(popover?.inside).toBe(true);
+          expect(popover?.gap).toBeGreaterThanOrEqual(0);
+          expect(popover?.gap).toBeLessThanOrEqual(12);
+          // The popover fades in: `settled` finishes the fade before it is looked at.
+          await settled(mouse);
+          if (shotsDir !== '') await mouse.screenshot({ path: join(shotsDir, `768-${scheme}-picker-open.png`) });
+          // Closed again, so the next tab on this page starts without a popover.
+          await mouse.keyboard.press('Escape');
+        }
+        const context = await scene.browser().newContext({
+          viewport: { width: 768, height: 1_024 },
+          colorScheme: scheme,
+          hasTouch: true,
+          isMobile: true,
         });
-        expect(popover?.inside).toBe(true);
-        expect(popover?.gap).toBeGreaterThanOrEqual(0);
-        expect(popover?.gap).toBeLessThanOrEqual(12);
-        // The popover fades in: `settled` finishes the fade before it is looked at.
-        await settled(mouse);
-        if (shotsDir !== '') await mouse.screenshot({ path: join(shotsDir, `768-${scheme}-picker-open.png`) });
-        // Closed again, so the next tab on this page starts without a popover.
-        await mouse.keyboard.press('Escape');
-      }
-      const context = await scene.browser().newContext({
-        viewport: { width: 768, height: 1_024 },
-        colorScheme: scheme,
-        hasTouch: true,
-        isMobile: true,
-      });
-      try {
-        const origin = scene.origin();
-        const tab = await context.newPage();
-        await tab.goto(`${origin}/d/ws/settings/logins?theme=studio-${scheme}`);
-        await tab.waitForSelector('.fy-settings-picker__select');
-        await tab.locator('.fy-settings-picker__select').tap();
-        await tab.waitForSelector('[role="dialog"]');
-        const centre = await tab.evaluate(() => {
-          const box = (document.querySelector('[role="dialog"]') as HTMLElement).getBoundingClientRect();
-          return {
-            dx: Math.abs(box.left + box.width / 2 - innerWidth / 2),
-            dy: Math.abs(box.top + box.height / 2 - innerHeight / 2),
-            searchFocused: document.activeElement?.getAttribute('type') === 'search',
-          };
-        });
-        expect(centre.dx).toBeLessThanOrEqual(8);
-        expect(centre.dy).toBeLessThanOrEqual(8);
-        expect(centre.searchFocused).toBe(true);
-        await settled(tab);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `768-${scheme}-picker-dialog.png`) });
-        // Touch picks the way a mouse does: a word typed, the unrelated rows gone, the match tapped, the page followed.
-        const pages = await navPages(tab);
-        const target = pages.find(page => page.label === 'Agenda') ?? pages[1];
-        expect(target, 'a page other than the open one to go to').toBeDefined();
-        if (target === undefined) return;
-        expect(await filterThenPick(tab, '[role="dialog"]', target, 'tap')).toEqual([]);
-        await tab.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
-        expect(new URL(tab.url()).pathname).toBe(target.href);
-      } finally {
-        await context.close();
-      }
-    });
+        try {
+          const origin = scene.origin();
+          const tab = await context.newPage();
+          await tab.goto(`${origin}/d/ws/settings/logins?theme=studio-${scheme}`);
+          await tab.waitForSelector('.fy-settings-picker__select');
+          await tab.locator('.fy-settings-picker__select').tap();
+          await tab.waitForSelector('[role="dialog"]');
+          const centre = await tab.evaluate(() => {
+            const box = (document.querySelector('[role="dialog"]') as HTMLElement).getBoundingClientRect();
+            return {
+              dx: Math.abs(box.left + box.width / 2 - innerWidth / 2),
+              dy: Math.abs(box.top + box.height / 2 - innerHeight / 2),
+              searchFocused: document.activeElement?.getAttribute('type') === 'search',
+            };
+          });
+          expect(centre.dx).toBeLessThanOrEqual(8);
+          expect(centre.dy).toBeLessThanOrEqual(8);
+          expect(centre.searchFocused).toBe(true);
+          await settled(tab);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `768-${scheme}-picker-dialog.png`) });
+          // Touch picks the way a mouse does: a word typed, the unrelated rows gone, the match tapped, the page followed.
+          const pages = await navPages(tab);
+          const target = pages.find(page => page.label === 'Agenda') ?? pages[1];
+          expect(target, 'a page other than the open one to go to').toBeDefined();
+          if (target === undefined) return;
+          expect(await filterThenPick(tab, '[role="dialog"]', target, 'tap')).toEqual([]);
+          await tab.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
+          expect(new URL(tab.url()).pathname).toBe(target.href);
+        } finally {
+          await context.close();
+        }
+      },
+    );
   }
 });

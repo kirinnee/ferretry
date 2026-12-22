@@ -284,7 +284,7 @@ describe('Access settings, in the real Settings shell, over a fake machine', () 
     const viewport = cell;
     const theme = cell.theme;
     for (const tab of TABS) {
-      it(`lays out ${tab} (${viewport.name}, ${theme})`, async () => {
+      it.serial(`lays out ${tab} (${viewport.name}, ${theme})`, async () => {
         const { page, problems } = await pages.show(cell, `/d/ws/settings/access/${tab}`);
         // A phone opens the list first; a tab link opens the page.
         await page.waitForSelector(`${READY[tab]}, .fy-settings-page`, { timeout: 15_000 });
@@ -364,7 +364,9 @@ describe('Access settings, in the real Settings shell, over a fake machine', () 
 
   // The code is on the screen until Done, and then it is nowhere: not in a message, a request, a frame, the address, the title,
   // the history, an attribute or a store, and not in the words on the page either.
-  for (const viewport of VIEWPORTS) {
+  // The leak and Done checks do not depend on the width: the sample keeps a phone and a desktop (all three in the nightly grid). Every
+  // behaviour case in the body stays.
+  for (const viewport of cells(VIEWPORTS.map(row => ({ ...row, scheme: 'light' as const })))) {
     it(`devices: the pairing code is in nothing the page says or keeps, and not on the page after Done (${viewport.name})`, async () => {
       const { page, context, leaks } = await open(viewport, 'studio-light', 'devices', 'long');
       try {
@@ -482,8 +484,18 @@ describe('Access settings, in the real Settings shell, over a fake machine', () 
     });
   }
 
-  for (const viewport of [VIEWPORTS[1], VIEWPORTS[2]]) {
-    for (const theme of THEMES) {
+  // The confirm strip is judged in the panel's own layout: width x scheme, sampled; every step of the confirm stays.
+  const REVOKE_ROWS = [VIEWPORTS[1], VIEWPORTS[2]].flatMap(viewport =>
+    THEMES.map(theme => ({
+      ...viewport,
+      theme,
+      scheme: theme.endsWith('dark') ? ('dark' as const) : ('light' as const),
+    })),
+  );
+  for (const cell of cells(REVOKE_ROWS)) {
+    const viewport = cell;
+    {
+      const theme = cell.theme;
       it(`devices: a revoke asks first, in the panel's own layout (${viewport.name}, ${theme})`, async () => {
         const { page, context, problems } = await open(viewport, theme, 'devices');
         try {

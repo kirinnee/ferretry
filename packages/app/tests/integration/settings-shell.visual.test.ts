@@ -102,73 +102,80 @@ const tall = async (tab: Page, variant: Variant, height: number): Promise<void> 
 
 describe('Settings shell', () => {
   for (const variant of cells(VARIANTS)) {
-    it(`${variant.name}: Settings lists its tabs under titled groups, with This device one click away`, async () => {
-      const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
-      try {
-        // The list has two blocks: the device block first, then the machine's. The machine block keeps the group order;
-        // Agenda (this browser's notification filter) sits in the device block, so it is asserted there on its own.
-        const machineHeadings = await tab
-          .locator('nav[aria-label="Plugin settings"] section[aria-labelledby="fy-settings-block-machine"] summary')
-          .allInnerTexts();
-        // Layout is device-first now, so Appearance has no machine tabs left: it shows in the device block only (asserted
-        // below) and the machine block starts at Audio. Six groups in all (owner, 2026-12-10: not too many); one that also
-        // has device tabs says "· machine".
-        expect(machineHeadings).toEqual([
-          'Audio · machine',
-          'Speed-up keys · machine',
-          'Agents and tools · machine',
-          'This machine',
-        ]);
+    it.serial(
+      `${variant.name}: Settings lists its tabs under titled groups, with This device one click away`,
+      async () => {
+        const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
+        try {
+          // The list has two blocks: the device block first, then the machine's. The machine block keeps the group order;
+          // Agenda (this browser's notification filter) sits in the device block, so it is asserted there on its own.
+          const machineHeadings = await tab
+            .locator('nav[aria-label="Plugin settings"] section[aria-labelledby="fy-settings-block-machine"] summary')
+            .allInnerTexts();
+          // Layout is device-first now, so Appearance has no machine tabs left: it shows in the device block only (asserted
+          // below) and the machine block starts at Audio. Six groups in all (owner, 2026-12-10: not too many); one that also
+          // has device tabs says "· machine".
+          expect(machineHeadings).toEqual([
+            'Audio · machine',
+            'Speed-up keys · machine',
+            'Agents and tools · machine',
+            'This machine',
+          ]);
 
-        // L274: a heading is never repeated across the two blocks (the machine's copy says so).
-        const everyHeading = await tab.locator('nav[aria-label="Plugin settings"] summary').allInnerTexts();
-        expect(new Set(everyHeading).size, `no group heading twice: ${everyHeading.join(' | ')}`).toBe(
-          everyHeading.length,
-        );
-        expect(machineHeadings).not.toContain('More');
-        const deviceBlock = tab.locator(
-          'nav[aria-label="Plugin settings"] section[aria-labelledby="fy-settings-block-device"]',
-        );
-        expect(await deviceBlock.locator('a', { hasText: /^Agenda$/ }).count(), 'Agenda is a device-block tab').toBe(1);
-        expect(
-          await deviceBlock.locator('summary', { hasText: /^Appearance$/ }).count(),
-          'Appearance is a device-block group',
-        ).toBe(1);
-        expect(machineHeadings.join(' | '), 'no Appearance group in the machine block').not.toMatch(/Appearance/);
-        expect(
-          await tab.locator('section[aria-labelledby="fy-settings-block-machine"] a', { hasText: /^Agenda$/ }).count(),
-          'and not in the machine block',
-        ).toBe(0);
-        expect(await tab.getByRole('link', { name: 'This device', exact: true }).getAttribute('href')).toBe(
-          '/d/ws/settings/device',
-        );
-        // The list paints no scroll fade: neither the list, its blocks nor the first label carries a background image (the old
-        // fade was a `var(--bg)` gradient layer, white over a tinted page, that read as a bar behind "Just this device").
-        const painted = await tab.evaluate(() => {
-          const nav = document.querySelector('nav[aria-label="Plugin settings"]') as HTMLElement;
-          const label = document.getElementById('fy-settings-block-device') as HTMLElement;
-          const layers: string[] = [];
-          for (
-            let node: HTMLElement | null = label;
-            node !== null;
-            node = node.parentElement === nav.parentElement ? null : node.parentElement
-          ) {
-            for (const pseudo of [null, '::before', '::after'] as const) {
-              const style = getComputedStyle(node, pseudo);
-              if (style.backgroundImage !== 'none')
-                layers.push(`${node.className || node.tagName}${pseudo ?? ''}: ${style.backgroundImage}`);
+          // L274: a heading is never repeated across the two blocks (the machine's copy says so).
+          const everyHeading = await tab.locator('nav[aria-label="Plugin settings"] summary').allInnerTexts();
+          expect(new Set(everyHeading).size, `no group heading twice: ${everyHeading.join(' | ')}`).toBe(
+            everyHeading.length,
+          );
+          expect(machineHeadings).not.toContain('More');
+          const deviceBlock = tab.locator(
+            'nav[aria-label="Plugin settings"] section[aria-labelledby="fy-settings-block-device"]',
+          );
+          expect(await deviceBlock.locator('a', { hasText: /^Agenda$/ }).count(), 'Agenda is a device-block tab').toBe(
+            1,
+          );
+          expect(
+            await deviceBlock.locator('summary', { hasText: /^Appearance$/ }).count(),
+            'Appearance is a device-block group',
+          ).toBe(1);
+          expect(machineHeadings.join(' | '), 'no Appearance group in the machine block').not.toMatch(/Appearance/);
+          expect(
+            await tab
+              .locator('section[aria-labelledby="fy-settings-block-machine"] a', { hasText: /^Agenda$/ })
+              .count(),
+            'and not in the machine block',
+          ).toBe(0);
+          expect(await tab.getByRole('link', { name: 'This device', exact: true }).getAttribute('href')).toBe(
+            '/d/ws/settings/device',
+          );
+          // The list paints no scroll fade: neither the list, its blocks nor the first label carries a background image (the old
+          // fade was a `var(--bg)` gradient layer, white over a tinted page, that read as a bar behind "Just this device").
+          const painted = await tab.evaluate(() => {
+            const nav = document.querySelector('nav[aria-label="Plugin settings"]') as HTMLElement;
+            const label = document.getElementById('fy-settings-block-device') as HTMLElement;
+            const layers: string[] = [];
+            for (
+              let node: HTMLElement | null = label;
+              node !== null;
+              node = node.parentElement === nav.parentElement ? null : node.parentElement
+            ) {
+              for (const pseudo of [null, '::before', '::after'] as const) {
+                const style = getComputedStyle(node, pseudo);
+                if (style.backgroundImage !== 'none')
+                  layers.push(`${node.className || node.tagName}${pseudo ?? ''}: ${style.backgroundImage}`);
+              }
             }
-          }
-          return { layers, navCue: getComputedStyle(nav).getPropertyValue('--fy-scroll-cue').trim() };
-        });
-        expect(painted.layers, 'no gradient or fade layer behind the nav label').toEqual([]);
-        expect(painted.navCue, 'the scroll-cue layer is gone').toBe('');
-        await tall(tab, variant, 2_300);
-        await shotOf(tab, variant, 'settings-groups');
-      } finally {
-        await close();
-      }
-    });
+            return { layers, navCue: getComputedStyle(nav).getPropertyValue('--fy-scroll-cue').trim() };
+          });
+          expect(painted.layers, 'no gradient or fade layer behind the nav label').toEqual([]);
+          expect(painted.navCue, 'the scroll-cue layer is gone').toBe('');
+          await tall(tab, variant, 2_300);
+          await shotOf(tab, variant, 'settings-groups');
+        } finally {
+          await close();
+        }
+      },
+    );
 
     it(`${variant.name}: selecting This device stays inside Settings and opens that section there`, async () => {
       const { tab, close } = await open(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"]');
@@ -226,35 +233,38 @@ const pick = async (tab: Page, label: string): Promise<void> => {
 
 describe('Settings shell: a picked tab is on screen', () => {
   for (const variant of cells(PICKED)) {
-    it(`${variant.name}: clicking Budgets scrolls its page into sight and focuses it; reading it is not blocked`, async () => {
-      const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
-      try {
-        const page = tab.locator('.fy-settings-page');
-        await shotOf(tab, variant, 'picked-0-before');
-        await pick(tab, 'Budgets');
-        await tab.waitForSelector('text=Budgets settings (fake data)');
-        await tab.waitForFunction(() => document.activeElement?.classList.contains('fy-settings-page') === true);
-        expect(await page.getAttribute('aria-label')).toBe('Budgets');
-        const box = await page.boundingBox();
-        expect(box).not.toBeNull();
-        // The page starts at the top of the screen (beside the list, or full-screen on a phone).
-        expect(box?.y ?? 9_999).toBeLessThan(400);
-        expect(await tab.getByText('Budgets settings (fake data)').isVisible()).toBe(true);
-        const sideways = await tab.evaluate(
-          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        );
-        expect(sideways).toBeLessThanOrEqual(0);
-        await shotOf(tab, variant, 'picked-1-budgets');
-        // And another tab can be picked from the list (a phone goes back to it first).
-        await pick(tab, 'Logins');
-        await tab.waitForSelector('text=Logins settings (fake data)');
-        expect(await page.getAttribute('aria-label')).toBe('Logins');
-        expect((await page.boundingBox())?.y ?? 9_999).toBeLessThan(400);
-        await shotOf(tab, variant, 'picked-2-logins');
-      } finally {
-        await close();
-      }
-    });
+    it.serial(
+      `${variant.name}: clicking Budgets scrolls its page into sight and focuses it; reading it is not blocked`,
+      async () => {
+        const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
+        try {
+          const page = tab.locator('.fy-settings-page');
+          await shotOf(tab, variant, 'picked-0-before');
+          await pick(tab, 'Budgets');
+          await tab.waitForSelector('text=Budgets settings (fake data)');
+          await tab.waitForFunction(() => document.activeElement?.classList.contains('fy-settings-page') === true);
+          expect(await page.getAttribute('aria-label')).toBe('Budgets');
+          const box = await page.boundingBox();
+          expect(box).not.toBeNull();
+          // The page starts at the top of the screen (beside the list, or full-screen on a phone).
+          expect(box?.y ?? 9_999).toBeLessThan(400);
+          expect(await tab.getByText('Budgets settings (fake data)').isVisible()).toBe(true);
+          const sideways = await tab.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(sideways).toBeLessThanOrEqual(0);
+          await shotOf(tab, variant, 'picked-1-budgets');
+          // And another tab can be picked from the list (a phone goes back to it first).
+          await pick(tab, 'Logins');
+          await tab.waitForSelector('text=Logins settings (fake data)');
+          expect(await page.getAttribute('aria-label')).toBe('Logins');
+          expect((await page.boundingBox())?.y ?? 9_999).toBeLessThan(400);
+          await shotOf(tab, variant, 'picked-2-logins');
+        } finally {
+          await close();
+        }
+      },
+    );
   }
 
   it('390x844: a deep link to a tab opens with the page in sight', async () => {
@@ -277,7 +287,7 @@ describe('Settings shell: a picked tab is on screen', () => {
  */
 describe('Settings shell: the frame rules (S1)', () => {
   for (const variant of cells(VARIANTS)) {
-    it(`${variant.name}: labels, nav colour, content width and the two list blocks`, async () => {
+    it.serial(`${variant.name}: labels, nav colour, content width and the two list blocks`, async () => {
       const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
       try {
         const facts = await tab.evaluate(() => {
