@@ -22,6 +22,7 @@ interface Waiting {
 /** A daemon with waiting changes by file. A confirm is answered true only for the etag waiting at that moment. */
 class WaitingDaemon extends RecordingTransport {
   confirmed: string[] = [];
+  issues: unknown[] = [];
   constructor(readonly waiting: Record<string, Waiting>) {
     super();
   }
@@ -35,7 +36,7 @@ class WaitingDaemon extends RecordingTransport {
         body: {
           directory: '/fake-home/config',
           files: [],
-          issues: [],
+          issues: this.issues,
           pending: Object.entries(this.waiting).map(([path, held]) => ({
             path,
             etag: held.etag,
@@ -276,6 +277,29 @@ describe('control and bidi characters never reach the terminal raw', () => {
     const list = rig({ 'warden.yaml': { etag: ETAG_A, changes: [evil] } }, { answers: 'none' });
     await runFy(['config', 'confirm'], list.world);
     should(rawOf(list.io.stdout())).eql([]);
+  });
+});
+
+describe('every text of the list and of `config check` is made safe too', () => {
+  it('the list under `config confirm`, `config check` and an issue naming a bad key never print ESC, CR or a bidi mark', async () => {
+    const evil = 'bad key \u001b[31mred\u001b[0m\r\u202Eevil';
+    const t = rig({ 'warden.yaml': { etag: ETAG_A, changes: [evil] } }, { answers: 'none' });
+    t.daemon.issues = [
+      {
+        path: `caps.${evil}`,
+        line: 3,
+        column: 2,
+        severity: 'error',
+        message: `unknown key "${evil}"`,
+        fix: `remove ${evil}`,
+      },
+    ];
+    await runFy(['config', 'check'], t.world);
+    await runFy(['config', 'confirm'], t.world);
+    const everything = `${t.io.stdout()}${t.io.stderr()}`;
+    should(rawOf(everything)).eql([]);
+    should(everything).containEql('bad key');
+    should(everything).containEql('unknown key');
   });
 });
 

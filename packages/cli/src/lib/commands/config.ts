@@ -92,9 +92,10 @@ const plural = (count: number, word: string): string => `${String(count)} ${word
 
 /** One issue as a line a person (or an agent) can jump to: `path:line:col severity: message`, then the fix. */
 function renderIssue(issue: Issue): string {
-  const where =
-    issue.line === undefined ? issue.path : `${issue.path}:${String(issue.line)}:${String(issue.column ?? 1)}`;
-  return `${where} ${issue.severity}: ${issue.message}${issue.fix === undefined ? '' : `\n  fix: ${issue.fix}`}`;
+  // A bad key's own name is repeated in the message, and a file or a ferret wrote it: made safe for one line first.
+  const path = terminalLine(issue.path);
+  const where = issue.line === undefined ? path : `${path}:${String(issue.line)}:${String(issue.column ?? 1)}`;
+  return `${where} ${issue.severity}: ${terminalLine(issue.message)}${issue.fix === undefined ? '' : `\n  fix: ${terminalLine(issue.fix)}`}`;
 }
 
 /**
@@ -316,7 +317,7 @@ export const configWriteVerb: ShellVerb = async ctx => {
   } catch (error) {
     const invalid = error instanceof DaemonRefusal ? InvalidBodySchema.safeParse(error.body) : undefined;
     if (invalid?.success !== true) throw error;
-    ctx.world.io.err(`${[...invalid.data.issues.map(renderIssue), invalid.data.error].join('\n')}\n`);
+    ctx.world.io.err(`${[...invalid.data.issues.map(renderIssue), terminalLine(invalid.data.error)].join('\n')}\n`);
     return EXIT.failure;
   }
 };
