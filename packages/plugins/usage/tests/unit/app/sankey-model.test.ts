@@ -460,6 +460,8 @@ describe('the words on the picture', () => {
         },
       ],
       all,
+      new Set(),
+      new Set(['/k:build/w:build:c:test']),
     );
     expect(rows.filter(each => each.floor === true).map(each => each.name)).toEqual(['Tests', 'bun']);
     // an "Other names" cell that is left out makes nothing a floor

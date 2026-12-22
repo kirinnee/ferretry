@@ -369,7 +369,7 @@ export function buildSankey(
     columns: drawnColumns.map(entry => entry.column),
     words: drawnColumns.map(entry => COLUMN_WORDS[entry.index] as string),
     links: [...merged.values()].sort((a, b) => b.ms - a.ms || a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
-    cells: [...cells.values()],
+    cells: [...cells.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, cell]) => cell),
     total,
     leftOut: leftOutOf(out),
     closable,

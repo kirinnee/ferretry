@@ -31,35 +31,39 @@ describe('Time Sankey', () => {
               await run.goto(`/?${look.query}&scene=${name}`);
               const prefix = `${name}-${String(width)}-${look.name}`;
               const scale = width >= 1_000 ? 1.5 : 2;
-              // the section's own box on the page, cut into pieces no taller than a reviewer can open
-              const shot = async (step: string): Promise<void> => {
-                const box = await page.locator(SECTION).evaluate(element => {
+              // the section's own box on the page, cut into pieces no taller than a reviewer can open; the window is made as tall as the
+              // page first, so nothing below the first screen is left unpainted
+              const measure = () =>
+                page.locator(SECTION).evaluate(element => {
                   const rect = element.getBoundingClientRect();
                   return { x: rect.x + scrollX, y: rect.y + scrollY, width: rect.width, height: rect.height };
                 });
+              const shot = async (step: string): Promise<void> => {
+                const size = page.viewportSize();
+                let box = await measure();
+                if (size !== null) {
+                  await page.setViewportSize({
+                    width: size.width,
+                    height: Math.min(8_000, Math.ceil(box.y + box.height) + 16),
+                  });
+                  await settled(page);
+                  box = await measure();
+                }
                 const piece = Math.floor(MAX_SIDE_PX / scale);
                 // a sliver of a pixel is not a piece: the last one takes it
                 const count = Math.max(1, Math.ceil((box.height - 2) / piece));
                 for (let at = 0; at < count; at += 1) {
                   const top = at * piece;
-                  await (async () => {
-                    try {
-                      await run.shot(page, `${prefix}-${step}${count > 1 ? `-${String(at + 1)}` : ''}`, {
-                        fullPage: true,
-                        clip: {
-                          x: box.x,
-                          y: box.y + top,
-                          width: Math.min(box.width, MAX_SIDE_PX / scale),
-                          height: at === count - 1 ? box.height - top : piece,
-                        },
-                      } as never);
-                    } catch (error) {
-                      throw new Error(
-                        `${step} piece ${String(at + 1)} of ${String(count)} box ${JSON.stringify(box)}: ${String(error)}`,
-                      );
-                    }
-                  })();
+                  await run.shot(page, `${prefix}-${step}${count > 1 ? `-${String(at + 1)}` : ''}`, {
+                    clip: {
+                      x: box.x,
+                      y: box.y + top,
+                      width: Math.min(box.width, MAX_SIDE_PX / scale),
+                      height: at === count - 1 ? box.height - top : piece,
+                    },
+                  } as never);
                 }
+                if (size !== null) await page.setViewportSize(size);
               };
               await page.waitForSelector(SECTION);
               // closed: nothing is drawn
