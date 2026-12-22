@@ -733,7 +733,7 @@ an overlay with split devices and `xino` off (a container, some CI runners) the 
 ### A group that fails leaks (`leakGuard`)
 
 Every unit test is cleaned up after: roots that `mount` / `render` made are unmounted and `document.body` is swept
-(`packages/app/tests/support/dom-leak-guard.ts`, preloaded by `bunfig.unit.toml`), and the network globals happy-dom replaces (`fetch`, `Request`, `Response`, `Headers`, `WebSocket`, `AbortController`, `AbortSignal`) are put back, because the whole tier runs in ONE process and a
+(`packages/app/tests/support/dom-leak-guard.ts`, preloaded by `bunfig.unit.toml` and `bunfig.perf.toml`), and the network globals happy-dom replaces (`fetch`, `Request`, `Response`, `Headers`, `WebSocket`, `AbortController`, `AbortSignal`) are put back, because the whole tier runs in ONE process and a
 leftover screen fails some later file. The same guard stops every `DaemonClient` an earlier file left running the moment the next file's first test begins (a client that is never stopped redials its event feed for as long as the process lives, and its wait fires inside whatever file runs then), and prints one line naming the file that left it; that is a notice, never a failure. A group that sets `"leakGuard": true` in `config/test-groups.json` also
 **fails** the test that still leaves nodes in the body or an interval of ours running. `pwa-features` has it; turn
 it on for another group once its leaks are fixed. Outside `test.sh` set `FY_DOM_LEAK_GUARD=enforce`.
