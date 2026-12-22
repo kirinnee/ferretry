@@ -10,6 +10,15 @@ import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 
 const noSubscription = (): (() => void) => () => {};
 
+/**
+ * THE MOST TEXT THE SHELL'S OWN MARKDOWN WILL PARSE ON THE PAGE. The stand-in below is parsed on the main thread, and a
+ * large text costs seconds there (measured: a 1 MiB file took 36 s to draw under load 49; its parse alone, 14 s), while the
+ * Durian view reads the same text in a worker and draws any text over its own cap as plain text. Over this size the stand-in
+ * is the text as it is (escaped, wrapped), never parsed, so a large file or a pasted log cannot freeze the page while Durian
+ * loads or where it may not draw. Ordinary prose is far under it.
+ */
+export const STAND_IN_PARSE_LIMIT = 100_000;
+
 /** What a surface hands the prose view: the text, and the few ways a surface may shape how it is drawn. */
 export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' | 'demoteHeadings'> & {
   /**
@@ -23,6 +32,12 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * that view loads or where it may not draw, shows none, and a task's Terms table lists every term either way.
    */
   readonly terms?: readonly ProseTerm[];
+  /**
+   * The text is a FILE's, named by this key (`file:<path>`, with `:masked` for a masked file): Conversation's view reads it without the
+   * pre-parse limits of a chat message, says why a file over the cap is plain, and keeps the last drawing of the SAME key while a rewrite
+   * is read (a ferret changing the file does not flash it). Another key starts fresh. Absent: a message or a Work text, as before.
+   */
+  readonly fileKey?: string;
 };
 
 /** One term of a task's glossary: the words, and what they mean. */
@@ -75,14 +90,16 @@ export function ProseView(props: ProseProps) {
 }
 
 function PlainProse({ text, className, copyable, demoteHeadings }: ProseProps) {
+  const surface = useReferenceSurface();
+  // Text over the limit is shown as it is: an escaped text child, never parsed (see STAND_IN_PARSE_LIMIT).
+  if (text.length > STAND_IN_PARSE_LIMIT)
+    return (
+      <pre className={`md ${className ?? ''}`.trim()} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+        {text}
+      </pre>
+    );
   // The plain stand-in (while Conversation's view loads) never goes to a plugin: the text is the original until the view draws.
   return (
-    <Markdown
-      text={text}
-      className={className}
-      copyable={copyable}
-      demoteHeadings={demoteHeadings}
-      {...useReferenceSurface()}
-    />
+    <Markdown text={text} className={className} copyable={copyable} demoteHeadings={demoteHeadings} {...surface} />
   );
 }

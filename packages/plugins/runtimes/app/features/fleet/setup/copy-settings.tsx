@@ -421,6 +421,9 @@ export function CopySettings({
         )}
         {review.items.length === 0 ? null : (
           <SetupSection title={review.mode === 'first' ? 'What would be copied' : 'What changed'} name="copy-items">
+            <p className="m-0 text-meta leading-base text-muted" data-copy-as-written="">
+              The text here is shown as it is in the file.
+            </p>
             {running.length === 0 ? null : (
               <p className="m-0 text-meta leading-base text-muted">
                 What is marked “Copy this” starts or runs what is shown, in full, on {machineName}. Untick any you don’t

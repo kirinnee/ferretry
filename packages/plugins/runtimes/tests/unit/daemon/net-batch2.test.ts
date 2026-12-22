@@ -1,13 +1,14 @@
 /**
  * CFG-LEAK (ii) batch 2: every place a value of ANY shape is shown beside its name goes through the one rule
- * (`valueWithheld`, `valueSaid`): a conflict sentence, a non-scalar settings value, a fixed-layer overridden row, a
+ * (`hiddenValue`, `valueSaid`): a conflict sentence, a non-scalar settings value, a fixed-layer overridden row, a
  * Resolved MCP url, and a command whose last word is a flag (`srv --token` beside its arguments). Fake values only.
  *
  * How it grows at 256 KiB is tests/perf/daemon/net-batch2.test.ts.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { NOT_SHOWN_VALUE, valueSaid, valueWithheld } from '../../../daemon/lib/service/command-line.ts';
+import { hiddenValue } from '@ferretry/std/credential-words';
+import { NOT_SHOWN_VALUE, valueSaid } from '../../../daemon/lib/service/command-line.ts';
 import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import {
@@ -157,7 +158,7 @@ describe('(B) a non-scalar settings value is judged as the parsed value', () => 
     should(valueSaid('servers', [{ name: 'docs', url: 'https://example.com/mcp' }])).equal(
       '[{"name":"docs","url":"https://example.com/mcp"}]',
     );
-    should(valueWithheld('x', ['--flag', 'plain'])).be.false();
+    should(hiddenValue('x', ['--flag', 'plain'])).be.false();
   });
 });
 
@@ -254,7 +255,7 @@ describe('controls: what the write rule accepts stays shown', () => {
       ['model', 'claude-opus-5-5'],
       ['GREETING', 'hello there'],
     ] as const) {
-      should(valueWithheld(key, value)).be.false();
+      should(hiddenValue(key, value)).be.false();
       should(valueSaid(key, value)).equal(value);
     }
   });
