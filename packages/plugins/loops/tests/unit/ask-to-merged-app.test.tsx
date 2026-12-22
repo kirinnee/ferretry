@@ -2,58 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createAskToMergedPanel } from '../../app/features/ask-to-merged/view.tsx';
-import { CardViewSchema } from '@ferretry/plugin-board/contract';
-
-const AT = '2026-12-20T09:00:00.000Z';
-const LEAD = 'mvudnuly-ec442385';
-const actor = { kind: 'ferret', name: LEAD, ferret: LEAD } as const;
-/** A valid task as a daemon serves it. */
-const boardTask = (id: string) =>
-  CardViewSchema.parse({
-    format: 1,
-    id,
-    machineId: 'box',
-    projectId: '00000000-0000-4000-8000-000000000001',
-    laneId: 'doing',
-    lane: 'doing',
-    work: { kind: 'make', stage: 'work' },
-    badges: [],
-    kind: 'feature',
-    title: id,
-    summary: '',
-    ask: { text: 'do it', source: `session:${LEAD}` },
-    clarifications: [],
-    premise: '',
-    context: '',
-    terms: [],
-    brief: '',
-    owner: LEAD,
-    assignee: null,
-    parent: null,
-    dependsOn: [],
-    blocked: null,
-    dropped: null,
-    links: { prs: [], branch: null, commits: [], docs: [] },
-    files: [],
-    order: null,
-    createdAt: AT,
-    createdBy: actor,
-    history: [{ seq: 1, at: AT, actor, type: 'created', laneId: 'new' }],
-    lastTouchedAt: AT,
-    touchedBy: LEAD,
-    activity: 'active',
-    rollup: {
-      children: 0,
-      byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
-      active: 0,
-      lastTouchedAt: null,
-    },
-    openAsks: [],
-    blockedBy: [],
-    blocks: [],
-    shippedIn: null,
-    askedBy: 'person',
-  });
+import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
+import { taskView as boardTask } from '../support/task-view.ts';
 
 ensureDom();
 let mounted: Mounted | null = null;
@@ -121,5 +71,39 @@ describe('the Ask to merged section', () => {
     mounted = await mount(<Panel subject="F7" />);
     await open(mounted.container);
     expect(mounted.container.textContent).toContain('Not available to you.');
+  });
+  test('a ferret held the task with no assigned event: its REAL summary (every field a daemon serves) is read and it is drawn', async () => {
+    const actor = { kind: 'owner' } as const;
+    const events = [
+      { seq: 1, at: '2026-12-20T09:00:00.000Z', actor, type: 'created', laneId: 'new' },
+      {
+        seq: 2,
+        at: '2026-12-20T10:00:00.000Z',
+        actor,
+        type: 'staged',
+        from: 'triage',
+        to: 'work',
+        reason: null,
+        lane: 'doing',
+      },
+    ];
+    const client: Pick<PluginClient, 'call'> = {
+      call: async <T,>(route: string) => {
+        if (route === 'GET /v1/board/tasks/:taskId')
+          return {
+            card: boardTask('F7', { assignee: 'mara', history: events, work: { kind: 'make', stage: 'work' } }),
+          } as T;
+        if (route === 'GET /v1/board/tasks/:taskId/history') return { events, before: null } as T;
+        if (route === 'GET /v1/ferrets/:ferretId')
+          return ferretSummary({ id: 'mara', name: 'Mara', createdAt: '2026-12-20T09:55:00.000Z' }) as T;
+        throw refused(404);
+      },
+    };
+    const Panel = createAskToMergedPanel(client);
+    mounted = await mount(<Panel subject="F7" />);
+    await open(mounted.container);
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain("Helpers are in each ferret's Pack.");
+    expect(text).toContain('Mara');
   });
 });

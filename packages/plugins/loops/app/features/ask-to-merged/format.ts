@@ -3,7 +3,8 @@
 /** `40 s`, `8.6 min`, `37 min`, `1 h 37 min`, `1 day 4 h`. Never `60 s` or `1 h 60 min`. */
 export function durationText(ms: number): string {
   const whole = Math.max(0, Math.round(ms));
-  if (whole < 60_000) return `${String(Math.round(whole / 1_000))} s`;
+  const seconds = Math.round(whole / 1_000);
+  if (seconds < 60) return `${String(seconds)} s`;
   const minutes = whole / 60_000;
   if (minutes < 10) {
     const tenths = Math.round(minutes * 10) / 10;

@@ -10,16 +10,10 @@ import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { durationText } from './format.ts';
 import { type View, buildView } from './model.ts';
 import { readFacts } from './read.ts';
+import { inMachine } from '../../views/round-detail.tsx';
 import './ask-to-merged.css';
 
 type Client = Pick<PluginClient, 'call'>;
-
-/** `/d/<daemon>/…` for the machine the address bar is under (the page this section is drawn on). */
-const inMachine = (path: string): string => {
-  const pathname = (globalThis as { readonly location?: { readonly pathname?: string } }).location?.pathname ?? '';
-  const match = /^\/d\/([^/]+)(?:\/|$)/u.exec(pathname);
-  return match === null ? path : `/d/${match[1]}${path}`;
-};
 
 const MIN_SPAN_MS = 1_000;
 
@@ -47,7 +41,7 @@ function WhereItWent({ view }: { readonly view: View }): ReactNode {
               />
             </span>
             <span className="fy-a2m__n">{durationText(row.ms)}</span>
-            <span className="fy-a2m__p">{String(row.share)}%</span>
+            <span className="fy-a2m__p">{row.share === 0 ? 'under 1%' : `${String(row.share)}%`}</span>
           </li>
         ))}
       </ul>
@@ -106,7 +100,6 @@ function Body({ view }: { readonly view: View }): ReactNode {
         </section>
       )}
       {view.missing === '' ? null : <p className="fy-a2m__cap">{view.missing}</p>}
-      {view.cutNote === null ? null : <p className="fy-a2m__cap">{view.cutNote}</p>}
       {view.waits.length === 0 ? null : (
         <section aria-label="Longest waits">
           <h4>Longest waits</h4>

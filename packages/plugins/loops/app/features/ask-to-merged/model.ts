@@ -3,10 +3,10 @@
  * network. Every figure is a recorded one: a read that was refused is "not available to you", one that failed "could not be
  * read", one nobody recorded "none recorded" or "not known". Nothing is guessed to fill a gap.
  */
-import { type TaskEvent, type WorkLaneId, workLaneCategory, workLaneName } from '@ferretry/plugin-board/contract';
 import type { TimelineBar, TimelineLane } from '@ferretry/app/ui';
+import { type TaskEvent, type WorkLaneId, workLaneCategory, workLaneName } from '@ferretry/plugin-board/contract';
 import { clockText, durationText, sharesOf } from './format.ts';
-import { type LaneSegment, assignedSpans, replayLanes } from './lanes.ts';
+import { assignedSpans, type LaneSegment, replayLanes } from './lanes.ts';
 
 /** What one read brought back. */
 export type Got<T> =
@@ -16,9 +16,10 @@ export type Got<T> =
 
 export interface FerretFact {
   readonly id: string;
-  /** `null`: its record was not readable by this device. */
+  /** `null`: its record was not readable (a refused or failed read). */
   readonly name: string | null;
-  /** When it ended (`finishedAt`, else the time it stopped); `null` while it runs or when unknown. */
+  readonly startedAt: number | null;
+  /** When it ended (`finishedAt`, else the time it stopped); `null` while it runs. */
   readonly endedAt: number | null;
 }
 export interface PrFact {
@@ -37,22 +38,31 @@ export interface SpanFact {
   readonly key: string;
   readonly label: string;
   readonly from: number;
+  /** `null`: still open (only when `endUnknown` is not set). */
   readonly to: number | null;
+  /** It ended but nobody read when: left out of the chart, said in the line under it. */
+  readonly endUnknown?: true;
 }
 
 export interface Facts {
   readonly now: number;
   readonly createdAt: number;
+  /** The lane the Board stores for the task now, and the ferret it is assigned to now. */
+  readonly laneId: WorkLaneId;
+  readonly assignee: string | null;
   /** Whether the history was read to its first event (at most ten pages are read). */
   readonly history: Got<{ readonly events: readonly TaskEvent[]; readonly complete: boolean }>;
+  /** The newest ferrets that held the task (at most ten). */
   readonly ferrets: Got<readonly FerretFact[]>;
   readonly prs: readonly PrFact[];
   readonly ci: Got<readonly CheckFact[]>;
   readonly rounds: Got<readonly SpanFact[]>;
   readonly asks: Got<readonly SpanFact[]>;
+  /** "3 older review rounds are not shown." — what the read limits left out. */
+  readonly older: readonly string[];
 }
 
-export interface Row {
+interface Row {
   readonly key: string;
   readonly word: string;
   readonly ms: number;
@@ -60,7 +70,7 @@ export interface Row {
   readonly striped: boolean;
   readonly tone: string;
 }
-export interface Wait {
+interface Wait {
   readonly key: string;
   readonly title: string;
   readonly detail: string;
@@ -72,14 +82,11 @@ export interface View {
   readonly rows: readonly Row[];
   readonly lanes: readonly TimelineLane[];
   readonly length: number;
-  readonly startMs: number;
   readonly waits: readonly Wait[];
-  /** One plain line under the chart: what is not drawn and why. */
+  /** Plain lines under the chart: what is not drawn and why. */
   readonly missing: string;
   /** Bar key → the ferret it is the bar of (a tap offers a link to it). */
   readonly ferretOf: ReadonlyMap<string, string>;
-  /** The older moves that were not read, said once. */
-  readonly cutNote: string | null;
   readonly formatAxis: (offset: number) => string;
 }
 
@@ -95,244 +102,224 @@ const LANE_TONE: Readonly<Record<WorkLaneId, string>> = {
   parked: 'var(--pend)',
 };
 const UNKNOWN_TONE = 'var(--pend)';
-const FERRET_TONE = 'var(--viz-1)';
-const PR_TONE = 'var(--viz-2)';
-const CI_TONE = 'var(--viz-4)';
-const ROUND_TONE = 'var(--viz-5)';
-const ASK_TONE = 'var(--viz-6)';
-
-/** A lane is a wait unless a ferret is working in it: only the active lanes are solid. */
+const laneTone = (lane: WorkLaneId | null): string => (lane === null ? UNKNOWN_TONE : LANE_TONE[lane]);
+/** A lane is a wait unless a ferret is working in it (only the active lanes are solid). Done is where waiting stops. */
 const isWait = (lane: WorkLaneId | null): boolean => lane === null || workLaneCategory(lane) !== 'active';
 const laneWord = (lane: WorkLaneId | null): string => (lane === null ? 'Not known' : workLaneName(lane));
 
-/** When the task ended: the merge of its last PR when every PR merged, else now. */
-export const endOf = (facts: Pick<Facts, 'now' | 'prs'>): { readonly end: number; readonly merged: boolean } => {
-  const merges = facts.prs.map(pr => pr.mergedAt);
-  const merged = merges.length > 0 && merges.every(at => at !== null);
-  return merged ? { end: Math.max(...(merges as number[])), merged } : { end: facts.now, merged };
-};
+type Ending = 'merged' | 'done' | 'dropped' | 'open';
 
-const bar = (
-  key: string,
-  from: number,
-  to: number,
-  label: string,
-  tone: string,
-  readout: string,
-  more: Partial<TimelineBar> = {},
-): TimelineBar => ({ key, from, to: Math.max(to, from), label, tone, readout, ...more });
+/**
+ * When the task ended and how. MERGED: it has pull requests (one closed without a merge does not count), all merged, and no
+ * work after the last merge. DONE or DROPPED: it entered Done (a drop is the way in for a dropped one). Else it is still open.
+ */
+export function endOf(facts: Pick<Facts, 'now' | 'createdAt' | 'history' | 'prs'>): {
+  readonly end: number;
+  readonly kind: Ending;
+} {
+  const events = facts.history.state === 'ok' ? facts.history.value.events : [];
+  const segments = replayLanes(events, { start: facts.createdAt, end: facts.now });
+  const live = facts.prs.filter(pr => !(pr.state === 'closed' && pr.mergedAt === null));
+  const merges = live.map(pr => pr.mergedAt);
+  if (live.length > 0 && merges.every(at => at !== null)) {
+    const last = Math.max(...(merges as number[]));
+    const worked = segments.some(
+      segment => segment.lane !== null && workLaneCategory(segment.lane) === 'active' && segment.to > last,
+    );
+    if (!worked) return { end: last, kind: 'merged' };
+  }
+  const tail = segments.at(-1);
+  if (tail?.lane === 'done' && tail.to === facts.now)
+    return { end: tail.from, kind: events.some(event => event.type === 'dropped') ? 'dropped' : 'done' };
+  return { end: facts.now, kind: 'open' };
+}
 
-const GONE = {
-  denied: 'not available to you',
-  failed: 'could not be read',
-} as const;
+const GONE = { denied: 'not available to you', failed: 'could not be read' } as const;
+const plural = (n: number, one: string, many: string): string => `${String(n)} ${n === 1 ? one : many}`;
 
 export function buildView(facts: Facts): View {
-  const { end, merged } = endOf(facts);
+  const { end, kind } = endOf(facts);
   const start = Math.min(facts.createdAt, end);
   const length = Math.max(1, end - start);
   const across = new Date(start).toDateString() !== new Date(end).toDateString();
   const clock = (ms: number): string => clockText(ms, across);
   const clamp = (ms: number): number => Math.min(Math.max(ms, start), end) - start;
-  const range = (from: number, to: number): string => `${clock(from)} to ${clock(to)}`;
   const gaps: string[] = [];
   const lanes: TimelineLane[] = [];
   const ferretOf = new Map<string, string>();
-  const waits: Wait[] = [];
+  /** Bars that are not a wait however they are drawn (a stretch nobody recorded). */
+  const notWaits = new Set<string>();
   const note = (name: string, got: Got<unknown> | undefined, empty: string): void => {
     gaps.push(`${name}: ${got === undefined || got.state === 'ok' ? empty : GONE[got.state]}.`);
   };
 
+  /** THE ONE BAR BUILDER: every lane draws through it, so a length and a readout are always cut to the task's own span. */
+  const make = (
+    key: string,
+    label: string,
+    tone: string,
+    from: number,
+    to: number,
+    more: Partial<TimelineBar> = {},
+  ): TimelineBar | undefined => {
+    const a = clamp(from);
+    const b = clamp(to);
+    if (b <= a) return undefined;
+    return {
+      key,
+      from: a,
+      to: b,
+      label,
+      tone,
+      readout: `${label} · ${durationText(b - a)} · ${clock(start + a)} to ${clock(start + b)}`,
+      ...more,
+    };
+  };
+  const lane = (
+    key: string,
+    label: string,
+    bars: readonly (TimelineBar | undefined)[],
+    more: Partial<TimelineLane> = {},
+  ) => {
+    const drawn = bars.filter((bar): bar is TimelineBar => bar !== undefined);
+    if (drawn.length > 0) lanes.push({ key, label, bars: drawn, ...more });
+    return drawn.length > 0;
+  };
+
   // Stage ---------------------------------------------------------------------------------------------------------
   let segments: readonly LaneSegment[] = [];
-  let cutNote: string | null = null;
   if (facts.history.state === 'ok') {
-    const { events, complete } = facts.history.value;
-    segments = replayLanes(events, { start, end });
-    if (!complete) cutNote = 'Older moves are not shown: only the newest ten pages of history were read.';
-    if (segments.length > 0)
-      lanes.push({
-        key: 'stage',
-        label: 'Stage',
-        bars: segments.map((segment, index) =>
-          bar(
-            `stage:${String(index)}`,
-            segment.from - start,
-            segment.to - start,
-            laneWord(segment.lane),
-            segment.lane === null ? UNKNOWN_TONE : LANE_TONE[segment.lane],
-            `${laneWord(segment.lane)} · ${durationText(segment.to - segment.from)} · ${range(segment.from, segment.to)}`,
-            { striped: isWait(segment.lane), ...(segment.lane === null ? { whole: true } : {}) },
-          ),
-        ),
+    segments = replayLanes(facts.history.value.events, { start, end, current: facts.laneId });
+    const bars = segments.map((segment, index) => {
+      const key = `stage:${String(index)}`;
+      if (segment.lane === null) notWaits.add(key);
+      return make(key, laneWord(segment.lane), laneTone(segment.lane), segment.from, segment.to, {
+        striped: isWait(segment.lane),
+        ...(segment.lane === null ? { whole: true } : {}),
       });
-    else note('Stage', facts.history, 'none recorded');
-    if (segments.length > 0)
-      for (const [index, segment] of segments.entries())
-        if (isWait(segment.lane) && segment.lane !== null)
-          waits.push({
-            key: `stage:${String(index)}`,
-            title: laneWord(segment.lane),
-            detail: `Waiting in ${laneWord(segment.lane)} · ${clock(segment.from)}`,
-            ms: segment.to - segment.from,
-            tone: LANE_TONE[segment.lane],
-          });
+    });
+    if (!lane('stage', 'Stage', bars)) note('Stage', facts.history, 'none recorded');
+    if (!facts.history.value.complete)
+      gaps.push('Older moves are not shown: only the newest ten pages of history were read.');
   } else note('Stage', facts.history, 'none recorded');
 
   // Ferrets -------------------------------------------------------------------------------------------------------
   if (facts.ferrets.state === 'ok' && facts.history.state === 'ok') {
     const byId = new Map(facts.ferrets.value.map(ferret => [ferret.id, ferret] as const));
-    const bars: TimelineBar[] = [];
-    for (const [index, span] of assignedSpans(facts.history.value.events).entries()) {
+    let unread = 0;
+    const bars = assignedSpans(facts.history.value.events, facts.assignee).flatMap((span, index) => {
       const ferret = byId.get(span.ferret);
-      // A ferret that was on several tasks is cut to the time it held THIS one, and to the time it lived.
-      const to = Math.min(span.to ?? end, ferret?.endedAt ?? end, end);
-      if (to <= start || span.from >= end) continue;
-      const name = ferret?.name ?? span.ferret;
+      if (ferret === undefined) return []; // an older ferret: counted in `older`
+      const alive = ferret.name !== null;
+      // A ferret whose record could not be read has no known start or end: it is not drawn as running.
+      const from = Math.max(span.from ?? ferret.startedAt ?? Number.NaN, ferret.startedAt ?? Number.NEGATIVE_INFINITY);
+      const to = Math.min(span.to ?? Number.POSITIVE_INFINITY, ferret.endedAt ?? Number.POSITIVE_INFINITY);
+      const open = to === Number.POSITIVE_INFINITY;
+      if (Number.isNaN(from) || (open && !alive)) {
+        unread += 1;
+        return [];
+      }
       const key = `ferret:${span.ferret}:${String(index)}`;
       ferretOf.set(key, span.ferret);
-      bars.push(
-        bar(
-          key,
-          clamp(span.from),
-          to - start,
-          name,
-          FERRET_TONE,
-          `${name} · ${durationText(to - Math.max(span.from, start))} · ${range(Math.max(span.from, start), to)}`,
-        ),
-      );
-    }
-    if (bars.length > 0) lanes.push({ key: 'ferrets', label: 'Ferrets', bars });
+      return [make(key, ferret.name ?? span.ferret, 'var(--viz-1)', from, open ? end : to)];
+    });
+    if (lane('ferrets', 'Ferrets', bars)) gaps.push("Helpers are in each ferret's Pack.");
     else note('Ferrets', undefined, 'none recorded');
+    if (unread > 0)
+      gaps.push(
+        `Ferrets: ${plural(unread, 'ferret is', 'ferrets are')} not drawn, because ${unread === 1 ? 'its' : 'their'} record could not be read.`,
+      );
   } else note('Ferrets', facts.ferrets.state === 'ok' ? facts.history : facts.ferrets, 'none recorded');
 
   // Pull request --------------------------------------------------------------------------------------------------
-  const prBars: TimelineBar[] = [];
-  let unopened = 0;
-  for (const pr of facts.prs) {
-    const opened = pr.openedAt;
-    const closedEarly = pr.state === 'closed' && pr.mergedAt === null;
-    if (opened === null || closedEarly) {
-      unopened += 1;
-      continue;
-    }
-    const to = pr.mergedAt ?? facts.now;
+  const unopened = facts.prs.filter(
+    pr => pr.openedAt === null || (pr.state === 'closed' && pr.mergedAt === null),
+  ).length;
+  const prBars = facts.prs.flatMap(pr => {
+    if (pr.openedAt === null || (pr.state === 'closed' && pr.mergedAt === null)) return [];
     const label = `PR ${String(pr.number)}${pr.mergedAt === null ? ' (open)' : ''}`;
-    prBars.push(
-      bar(
-        `pr:${String(pr.number)}`,
-        clamp(opened),
-        clamp(to),
-        label,
-        PR_TONE,
-        `${label} · ${durationText(to - opened)} · ${range(Math.max(opened, start), Math.min(to, end))}`,
-      ),
-    );
-  }
-  if (prBars.length > 0) lanes.push({ key: 'pr', label: 'Pull request', short: 'PR', bars: prBars });
-  else note('Pull request', undefined, facts.prs.length === 0 ? 'none linked' : 'opening time not known');
-  if (unopened > 0 && prBars.length > 0) gaps.push('Pull request: some opening or closing times are not known.');
+    return [make(`pr:${String(pr.number)}`, label, 'var(--viz-2)', pr.openedAt, pr.mergedAt ?? facts.now)];
+  });
+  if (!lane('pr', 'Pull request', prBars, { short: 'PR' }))
+    note('Pull request', undefined, facts.prs.length === 0 ? 'none linked' : 'opening time not known');
+  else if (unopened > 0) gaps.push('Pull request: some opening or closing times are not known.');
 
   // CI ------------------------------------------------------------------------------------------------------------
   if (facts.ci.state === 'ok' && facts.ci.value.length > 0) {
-    const checks = facts.ci.value.filter(check => check.to > check.from);
-    lanes.push({
-      key: 'ci',
-      label: 'CI',
-      title: 'CI (last version)',
-      bars: checks.map(check =>
-        bar(
-          `ci:${check.name}`,
-          clamp(check.from),
-          clamp(check.to),
-          check.failed ? `✕ ${check.name}` : check.name,
-          CI_TONE,
-          `${check.name}${check.failed ? ' (failed)' : ''} · ${durationText(check.to - check.from)} · ${range(check.from, check.to)}`,
-          { striped: true, failed: check.failed },
-        ),
-      ),
-    });
-    gaps.push('CI shows the last version only. Earlier runs are not kept.');
+    const bars = facts.ci.value.map(check =>
+      make(`ci:${check.name}`, check.failed ? `✕ ${check.name}` : check.name, 'var(--viz-4)', check.from, check.to, {
+        striped: true,
+        failed: check.failed,
+      }),
+    );
+    if (lane('ci', 'CI', bars, { title: 'CI (last version)' }))
+      gaps.push('CI shows the last version only. Earlier runs are not kept.');
   } else note('CI', facts.ci, 'none recorded');
 
   // Reviews and questions ----------------------------------------------------------------------------------------
-  const spans = (
-    name: string,
-    key: string,
-    label: string,
-    got: Got<readonly SpanFact[]>,
-    tone: string,
-    empty: string,
-  ): void => {
-    if (got.state !== 'ok' || got.value.length === 0) {
-      note(name, got, empty);
-      return;
-    }
-    lanes.push({
-      key,
-      label,
-      bars: got.value.map(span => {
-        const to = span.to ?? end;
-        return bar(
-          span.key,
-          clamp(span.from),
-          clamp(to),
-          span.label,
-          tone,
-          `${span.label} · ${durationText(to - span.from)} · ${range(Math.max(span.from, start), Math.min(to, end))}`,
-          { striped: true },
-        );
-      }),
-    });
-    for (const span of got.value)
-      waits.push({
-        key: span.key,
-        title: span.label,
-        detail: `${name} · ${clock(span.from)}`,
-        ms: (span.to ?? end) - span.from,
-        tone,
-      });
+  const spans = (name: string, key: string, got: Got<readonly SpanFact[]>, tone: string): void => {
+    const known = got.state === 'ok' ? got.value.filter(span => span.endUnknown !== true) : [];
+    if (got.state === 'ok' && known.length < got.value.length) gaps.push(`${name}: some end times are not known.`);
+    const bars = known.map(span => make(span.key, span.label, tone, span.from, span.to ?? end, { striped: true }));
+    if (!lane(key, name, bars) && (got.state !== 'ok' || got.value.length === 0)) note(name, got, 'none recorded');
   };
-  spans('Reviews', 'rounds', 'Reviews', facts.rounds, ROUND_TONE, 'none recorded');
-  spans('Waiting for you', 'asks', 'Waiting for you', facts.asks, ASK_TONE, 'none recorded');
+  spans('Reviews', 'rounds', facts.rounds, 'var(--viz-5)');
+  spans('Waiting for you', 'asks', facts.asks, 'var(--viz-6)');
+  gaps.push(...facts.older);
 
-  // Where it went -------------------------------------------------------------------------------------------------
+  // Longest waits: every striped bar that is a recorded wait, cut to the task's span ----------------------------
+  const waits = lanes
+    .flatMap(each => each.bars.map(bar => ({ each, bar })))
+    .filter(({ bar }) => bar.striped === true && !notWaits.has(bar.key))
+    .map(
+      ({ each, bar }): Wait => ({
+        key: bar.key,
+        title: bar.label,
+        detail: `${each.key === 'stage' ? `Waiting in ${bar.label}` : each.label} · ${clock(start + bar.from)}`,
+        ms: bar.to - bar.from,
+        tone: bar.tone,
+      }),
+    )
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 3);
+
+  // Where it went: one row per lane it was in; they add up to the whole (Done is where it ended, so it is never in them) ---
   const totals = new Map<WorkLaneId | null, number>();
   for (const segment of segments)
-    totals.set(segment.lane, (totals.get(segment.lane) ?? 0) + (segment.to - segment.from));
-  const ordered = [...totals].sort((a, b) => b[1] - a[1]);
+    totals.set(segment.lane, (totals.get(segment.lane) ?? 0) + (Math.min(segment.to, end) - segment.from));
+  const ordered = [...totals].filter(([, ms]) => ms > 0).sort((a, b) => b[1] - a[1]);
   const shares = sharesOf(ordered.map(([, ms]) => ms));
   const rows = ordered.map(
-    ([lane, ms], index): Row => ({
-      key: lane ?? 'unknown',
-      word: laneWord(lane),
+    ([id, ms], index): Row => ({
+      key: id ?? 'unknown',
+      word: laneWord(id),
       ms,
       share: shares[index] ?? 0,
-      striped: isWait(lane),
-      tone: lane === null ? UNKNOWN_TONE : LANE_TONE[lane],
+      striped: isWait(id),
+      tone: laneTone(id),
     }),
   );
 
   const age = durationText(end - start);
-  const longest = ordered[0];
-  const headline =
+  const longest = ordered.find(([id]) => id !== null);
+  const tail =
     longest === undefined
-      ? `${merged ? `${age} from task to merged.` : `Open for ${age}.`}`
-      : merged
-        ? `${age} from task to merged. Longest: ${durationText(longest[1])} in ${laneWord(longest[0])}.`
-        : `Open for ${age}. Longest so far: ${durationText(longest[1])} in ${laneWord(longest[0])}.`;
-
-  const top = waits.sort((a, b) => b.ms - a.ms).slice(0, 3);
+      ? ''
+      : ` Longest${kind === 'open' ? ' so far' : ''}: ${durationText(longest[1])} in ${laneWord(longest[0])}.`;
+  const lead = {
+    merged: `${age} from task to merged.`,
+    done: `${age} from task to done.`,
+    dropped: `Dropped after ${age}.`,
+    open: `Open for ${age}.`,
+  }[kind];
   return {
-    headline,
+    headline: lead + tail,
     rows,
     lanes,
     length,
-    startMs: start,
-    waits: top,
+    waits,
     missing: gaps.join(' '),
     ferretOf,
-    cutNote,
     formatAxis: offset => clockText(start + offset, across),
   };
 }
