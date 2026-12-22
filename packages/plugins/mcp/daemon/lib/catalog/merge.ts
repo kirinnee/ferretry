@@ -43,6 +43,8 @@ export interface CatalogEntry {
   readonly item?: McpItem;
   /** A repository entry: the server as its file declares it. */
   readonly repoServer?: RepoServer;
+  /** Approval is independent of switches, transport eligibility and arbitration. Absent for machine entries. */
+  readonly approved?: boolean;
   readonly state: CatalogState;
   /** Said when the entry is off, waiting or hidden. */
   readonly reason?: string;
@@ -57,6 +59,8 @@ export interface CatalogInput {
    * one file that does (`null`: several do). An entry may carry such a name only if it IS that declaration.
    */
   readonly codex?: ReadonlyMap<string, string | null>;
+  /** A transport the harness cannot use stays listed but can claim neither a name nor a duplicate identity. */
+  ineligible?(entry: Pick<CatalogEntry, 'item' | 'repoServer'>): string | undefined;
   /** Whether a repository server's definition, as it reads now, is approved. */
   approved(server: RepoServer): boolean;
   /** Whether the row with this switch key is switched off for this ferret (its own switch, else its project's). */
@@ -99,6 +103,7 @@ interface Working {
   readonly same: string;
   readonly item?: McpItem;
   readonly repoServer?: RepoServer;
+  readonly approved?: boolean;
   state: CatalogState;
   reason?: string;
 }
@@ -120,6 +125,7 @@ export function mergeCatalog(input: CatalogInput): readonly CatalogEntry[] {
       origin: { layer: 'repo', repo: server.repo.name },
       same: declarationKey(server.declaration),
       repoServer: server,
+      approved: input.approved(server),
       state: 'live',
     });
   }
@@ -154,14 +160,19 @@ export function mergeCatalog(input: CatalogInput): readonly CatalogEntry[] {
     entry.reason = reason;
   };
   for (const entry of working) {
+    const ineligible = input.ineligible?.(entry);
     if (input.off(entry.key)) {
       entry.state = 'off';
-      entry.reason = 'switched off';
+      entry.reason = ineligible ?? 'switched off';
       continue;
     }
-    if (entry.repoServer !== undefined && !input.approved(entry.repoServer)) {
+    if (entry.repoServer !== undefined && entry.approved !== true) {
       entry.state = 'pending';
-      entry.reason = 'waiting for your approval';
+      entry.reason = ineligible ?? 'waiting for your approval';
+      continue;
+    }
+    if (ineligible !== undefined) {
+      hide(entry, ineligible);
       continue;
     }
     if (!mayCarry(entry)) {

@@ -43,8 +43,14 @@ const providerOfId = (id: GitAccountId): GitProvider => {
 };
 
 export class GitAccountsService {
-  /** Accounts GitHub answered 401 to since they were last connected: read live, never stored. */
+  /** Accounts GitHub answered 401 to since they last worked: read live; {@link restore} brings back a recorded one. */
   readonly #refused = new Set<GitAccountId>();
+  /**
+   * Which token an account is on, as a count: a new token or a removal moves it. A request notes the count BEFORE it
+   * reads the token, and its answer is ignored when the count moved since: the answer is about a credential that is gone.
+   */
+  readonly #epochs = new Map<GitAccountId, number>();
+  #signInChanged: (id: GitAccountId, refused: boolean) => void = () => undefined;
 
   constructor(
     private readonly book: AccountBook,
@@ -65,18 +71,50 @@ export class GitAccountsService {
 
   async list(): Promise<readonly GitAccount[]> {
     return (await this.book.list()).map(account =>
-      this.#refused.has(account.id) ? { ...account, needsReconnect: true as const } : account,
+      this.#refused.has(account.id) || account.signedOut !== undefined
+        ? { ...account, needsReconnect: true as const }
+        : account,
     );
+  }
+
+  /** Hears EVERY 401 and every good answer for the account's current token, so a notice that failed is tried again. */
+  watchSignIn(heard: (id: GitAccountId, refused: boolean) => void): void {
+    this.#signInChanged = heard;
+  }
+
+  /** At start: the accounts recorded as signed out are still refused until GitHub says otherwise. */
+  async restore(): Promise<void> {
+    for (const account of await this.book.list()) if (account.signedOut !== undefined) this.#refused.add(account.id);
   }
 
   /** A new token or sign-in was stored for this account: forget that GitHub refused the old one. */
   accepted(id: GitAccountId): void {
+    this.#newEpoch(id);
     this.#refused.delete(id);
+    this.#signInChanged(id, false);
   }
 
-  #noteStatus(id: GitAccountId, status: number): void {
-    if (status === 401) this.#refused.add(id);
-    else if (status < 400) this.#refused.delete(id);
+  #epochOf(id: GitAccountId): number {
+    return this.#epochs.get(id) ?? 0;
+  }
+
+  #newEpoch(id: GitAccountId): void {
+    this.#epochs.set(id, this.#epochOf(id) + 1);
+  }
+
+  /**
+   * Only a 401 from `api.github.com` is a refusal of the credential, and only a good answer takes it back. `epoch` is
+   * the token's count when the request began: a delayed answer for a token since replaced or removed says nothing now.
+   */
+  #noteStatus(id: GitAccountId, status: number, epoch: number): void {
+    if (epoch !== this.#epochOf(id)) return;
+    if (status === 401) {
+      this.#refused.add(id);
+      this.#signInChanged(id, true);
+    } else if (status < 400) {
+      this.#refused.delete(id);
+      this.#signInChanged(id, false);
+    }
   }
 
   find(id: GitAccountId): Promise<GitAccount | undefined> {
@@ -112,15 +150,16 @@ export class GitAccountsService {
       throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
     if (call.body !== undefined && JSON.stringify(call.body).length > MAX_BODY_BYTES)
       throw new ApiError(413, 'that request body is too large', GIT_ACCOUNT_CODES.invalidRequest);
+    const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const response = await this.http.request({
       method: call.method,
       url: `${forge.apiBase}${path}${query}`,
       bearer: token,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
       ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
       ...(call.body === undefined ? {} : { json: call.body }),
     });
-    this.#noteStatus(id, response.status);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
@@ -141,13 +180,17 @@ export class GitAccountsService {
       Math.max(Math.floor(Number.isFinite(asked) ? asked : GIT_JOB_LOG_DEFAULT_BYTES), 1024),
       GIT_JOB_LOG_MAX_BYTES,
     );
+    const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const answer = await this.http.logText({
       url: `https://api.github.com/repos/${job.owner}/${job.repo}/actions/jobs/${job.jobId}/logs`,
       bearer: token,
       maxBytes,
+      // Only what `api.github.com` answered counts (its 401 is a refusal, its 302 a good answer), and it counts the moment it
+      // arrives: the blob host's status never does, and a slow or failing download can neither erase a newer sign-out
+      // nor keep a recovery from being noticed.
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
     });
-    this.#noteStatus(id, answer.status);
     if (answer.status === 200 && answer.log !== undefined) return answer.log;
     if (answer.status === 404 || answer.status === 410)
       throw new ApiError(
@@ -177,11 +220,13 @@ export class GitAccountsService {
       !MergeMethodSchema.safeParse(merge.method).success
     )
       throw new ApiError(403, 'that is not a merge Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const response = await this.http.request({
       method: 'PUT',
       url: `${forge.apiBase}/repos/${merge.owner}/${merge.name}/pulls/${merge.number}/merge`,
       bearer: token,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
       json: { merge_method: merge.method, sha: merge.sha },
     });
     return { status: response.status, body: response.body, headers: response.headers };
@@ -192,14 +237,15 @@ export class GitAccountsService {
     const forge = forgeFor((await this.#accountOf(id)).provider);
     if (!/^[A-Za-z0-9_=-]{4,100}$/u.test(enqueue.pullRequestId) || !/^[0-9a-f]{7,64}$/u.test(enqueue.sha))
       throw new ApiError(403, 'that is not a queue join Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const response = await this.http.request({
       method: 'POST',
       url: `${forge.apiBase}/graphql`,
       bearer: token,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
       json: { query: ENQUEUE_MUTATION, variables: { id: enqueue.pullRequestId, sha: enqueue.sha } },
     });
-    this.#noteStatus(id, response.status);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
@@ -385,6 +431,7 @@ export class GitAccountsService {
       };
     }
     const left: string[] = [...projectKeys];
+    this.#newEpoch(id);
     this.#refused.delete(id);
     const gpgUploadsToCheck: string[] = [];
     const forge = forgeFor(account.provider);

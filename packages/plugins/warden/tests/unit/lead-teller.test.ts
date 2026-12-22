@@ -852,6 +852,22 @@ describe('a message that cannot be typed', () => {
     }
   });
 
+  it('should keep a lead-only report for the lead when nobody leads, and never write an owner note for it', async () => {
+    // Arrange: no live lead, and the caller says the owner is told elsewhere (the mover's own notice).
+    const h = harness([view({ id: 'child', status: 'failed' })]);
+
+    // Act
+    const outcome = await h.tell(request({ ownerFallback: false, leadOnly: true }));
+    h.advance(6 * 60_000);
+    await h.teller.reconcile();
+
+    // Assert
+    should(outcome).equal('unsent');
+    should(h.notes).have.length(0);
+    should(h.nudges).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+  });
+
   it('should quietly fall back after a failed lead send even if the caller claimed owner coverage', async () => {
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
       nudgeFails: true,
