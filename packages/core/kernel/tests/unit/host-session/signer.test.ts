@@ -334,10 +334,13 @@ describe('kernel.signer: the plugin list (Plugin Host)', () => {
 
 describe('identity signer: secret-import offers (Vault)', () => {
   const request = {
-    v: 1,
+    v: 2,
     importId: 'imp_abc',
     publicKey: toBase64Url(new Uint8Array(32).fill(7)),
     expiresAt: '2026-11-07T10:00:00.000Z',
+    sourceDaemonId: 'fy_daemon_source',
+    scope: 'machine',
+    names: ['OPENAI_API_KEY', 'STRIPE_KEY'],
   };
 
   it('signs today’s offerSignedBytes: every field length-prefixed, the label first', async () => {
@@ -347,13 +350,17 @@ describe('identity signer: secret-import offers (Vault)', () => {
     expect(signed.identityKey).toBe(toBase64Url(identity.publicKeySpki));
     const expected = concatBytes(
       [
-        'ferretry-secret-import-offer-v1',
-        '1',
+        'ferretry-secret-import-offer-v2',
+        '2',
         request.importId,
         identity.daemonId,
         signed.identityKey,
         request.publicKey,
         request.expiresAt,
+        request.sourceDaemonId,
+        request.scope,
+        '2',
+        ...request.names,
       ].map(field => lengthPrefixed(utf8Bytes(field))),
     );
     const signature = fromBase64UrlFixed(signed.signature, 64) as Uint8Array;
@@ -365,6 +372,15 @@ describe('identity signer: secret-import offers (Vault)', () => {
     );
     const other = await newDaemonIdentity();
     expect(await verifySecretOfferSignature(relayCrypto, { ...offer, daemonId: other.daemonId })).toBe(false);
+    // The whole offer is signed: another source, another selection (fewer, more, reordered) or another scope is another offer.
+    for (const moved of [
+      { sourceDaemonId: 'fy_daemon_other' },
+      { names: ['OPENAI_API_KEY'] },
+      { names: ['STRIPE_KEY', 'OPENAI_API_KEY'] },
+      { names: [...request.names, 'EXTRA'] },
+      { scope: 'project' },
+    ])
+      expect(await verifySecretOfferSignature(relayCrypto, { ...offer, ...moved })).toBe(false);
   });
 
   it('an offer signature verifies as no catalog signature and no claim; only Vault may ask for one', async () => {
@@ -377,6 +393,8 @@ describe('identity signer: secret-import offers (Vault)', () => {
     await expect(signerFor('connections', signer).signSecretOffer(request)).rejects.toThrow(TypeError);
     expect((await signerFor('vault', signer).signSecretOffer(request)).signature).toBe(signed.signature);
     await expect(signer.signSecretOffer({ ...request, importId: '' })).rejects.toThrow(TypeError);
+    await expect(signer.signSecretOffer({ ...request, sourceDaemonId: '' })).rejects.toThrow(TypeError);
+    await expect(signer.signSecretOffer({ ...request, names: [] })).rejects.toThrow(TypeError);
   });
 });
 
@@ -406,9 +424,16 @@ describe('identity signer: move offers (Relocate)', () => {
     );
     const signature = fromBase64UrlFixed(signed.signature, 64) as Uint8Array;
     expect(await relayCrypto.verifyEd25519(identity.publicKeySpki, signature, expected)).toBe(true);
-    expect(await verifySecretOfferSignature(relayCrypto, { ...request, importId: request.offerId, ...signed })).toBe(
-      false,
-    );
+    expect(
+      await verifySecretOfferSignature(relayCrypto, {
+        ...request,
+        importId: request.offerId,
+        sourceDaemonId: 'fy_daemon_source',
+        scope: 'machine',
+        names: ['KEY'],
+        ...signed,
+      }),
+    ).toBe(false);
   });
 
   it('only Relocate may ask, and a blank field is refused', async () => {
