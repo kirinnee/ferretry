@@ -697,6 +697,9 @@ describe('the session move mount, replayed', () => {
     async askToStopJobs(sessionId: string) {
       return await this.#views.askToStopJobs(sessionId);
     }
+    async blockingJobs() {
+      return await this.#views.blockingJobs();
+    }
   }
 
   const mounted = (subsystem: CountingMove) => dispatcherOf(subsystem);
