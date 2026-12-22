@@ -38,18 +38,25 @@ const pack3: readonly SankeyInput[] = [
 ];
 const graphOf = (left = startFilters()) => buildSankey(inputs, left);
 
-// the window of a test file is made by its first mount, so the real measure is taken when a width is first set
-let realRect: typeof Element.prototype.getBoundingClientRect | undefined;
+// Both prototypes, put back from their own descriptor: a file that ran before this one may have left a property on HTMLElement,
+// which would hide a fake set on Element; where there was none, it is deleted again.
+type Proto = typeof Element.prototype | typeof HTMLElement.prototype;
+const saved = new Map<Proto, PropertyDescriptor | undefined>();
 const widthOf = (px: number): void => {
-  realRect ??= Element.prototype.getBoundingClientRect;
-  Element.prototype.getBoundingClientRect = function () {
+  const fake = function () {
     return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
   };
+  for (const proto of [Element.prototype, HTMLElement.prototype]) {
+    if (!saved.has(proto)) saved.set(proto, Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect'));
+    Object.defineProperty(proto, 'getBoundingClientRect', { configurable: true, writable: true, value: fake });
+  }
 };
 beforeEach(() => globalThis.localStorage?.clear());
 afterEach(() => {
-  if (realRect !== undefined) Element.prototype.getBoundingClientRect = realRect;
-  realRect = undefined;
+  for (const [proto, descriptor] of saved)
+    if (descriptor === undefined) Reflect.deleteProperty(proto, 'getBoundingClientRect');
+    else Object.defineProperty(proto, 'getBoundingClientRect', descriptor);
+  saved.clear();
 });
 
 const render = async (
