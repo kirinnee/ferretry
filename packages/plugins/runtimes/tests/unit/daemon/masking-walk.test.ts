@@ -426,7 +426,10 @@ function sourcesUnder(root: string): readonly string[] {
 
 describe('the settings masking rule: a place cannot be added without being walked', () => {
   const repo = join(import.meta.dir, '../../../../../..');
-  const ASKS = /\b(?:hiddenValue|valueSaid|shownWords|shownLine|writtenWithheld|commandWithheld)\(/u;
+  const ASKS_ANYWHERE = /\b(?:hiddenValue|valueSaid|shownLine|writtenWithheld|commandWithheld)\(/u;
+  /** `shownWords` is also the name of std's cutter and of one unrelated helper: it asks the rule only through command-line.ts. */
+  const asksRule = (source: string): boolean =>
+    ASKS_ANYWHERE.test(source) || (/\bshownWords\(/u.test(source) && source.includes("/command-line.ts'"));
   /** The owners of the rule and of its command-line wrappers: they define it, they are not places that show text. */
   const OWNERS = new Set([
     `${SERVICE}/command-line.ts`,
@@ -448,7 +451,7 @@ describe('the settings masking rule: a place cannot be added without being walke
 
     // Act
     const asking = productionFiles()
-      .filter(path => !OWNERS.has(path) && ASKS.test(readFileSync(join(repo, path), 'utf8')))
+      .filter(path => !OWNERS.has(path) && asksRule(readFileSync(join(repo, path), 'utf8')))
       .toSorted();
 
     // Assert — a file that asks the rule and is not registered, or one registered that no longer asks it.

@@ -231,7 +231,8 @@ describe('credentialEnvironmentView hides what the old logins rule hid', () => {
   it('hides a value under a name that ends in a credential word, and a private key header under a plain name', () => {
     // Act
     const actual = credentialEnvironmentView(
-      login({
+      CredentialSchema.parseOnDisk({
+        store: 'environment',
         harness: 'claude',
         env: {
           DBPASSWORD: '84719302',
