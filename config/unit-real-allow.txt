@@ -7,12 +7,6 @@ wait	packages/core/asks/tests/unit/daemon/topics/closed-at.test.ts
 wait	packages/plugins/agenda/tests/unit/app/agenda-screens.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/features/places-page.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
-wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
-wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
 server	packages/plugins/browsers/tests/unit/worker/host.test.ts
 wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts
-wait	packages/plugins/lessons/tests/unit/app/panel.test.tsx
-wait	packages/plugins/onboarding/tests/unit/app/agents-page.test.tsx
-wait	packages/plugins/onboarding/tests/unit/app/setup-flow.test.tsx
-wait	packages/plugins/warden/tests/unit/app/use-warden-statuses.test.tsx
 wait	packages/plugins/warden/tests/unit/app/warden-lib.test.tsx
