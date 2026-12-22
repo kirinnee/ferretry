@@ -1,0 +1,140 @@
+/**
+ * Settings › Web search, drawn over a scripted client (no daemon): a pasted key is write-only (it goes to the Vault route
+ * once and is then in no DOM, no storage and no console line), reordering and removing send the WHOLE ordered list of
+ * names, Test is the person's own press on one provider, and a change held for the owner says it is waiting.
+ */
+import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { SearchSettings } from '../../../app/settings.tsx';
+import type { SearchView } from '../../../contract/index.ts';
+
+const FAKE_KEY = 'srp-fake-key-0123456789abcdef';
+const TESTED = {
+  provider: 'serper',
+  ok: true,
+  code: 'ok',
+  message: 'The provider answered.',
+  at: '2026-12-21T00:00:00Z',
+};
+
+const view = (providers: readonly string[], held: readonly string[] = []): SearchView =>
+  ({
+    providers: providers.map(provider => ({ provider })),
+    dailyCap: 200,
+    usedToday: 3,
+    held,
+  }) as SearchView;
+
+interface Call {
+  readonly route: string;
+  readonly body?: unknown;
+}
+
+/** A client that records what is asked and answers `GET /v1/web-search` from `current`. */
+const scripted = (current: SearchView) => {
+  const calls: Call[] = [];
+  const client = {
+    call: async (route: string, init?: { body?: unknown }): Promise<unknown> => {
+      calls.push({ route, body: init?.body });
+      if (route === 'GET /v1/web-search') return current;
+      if (route === 'PUT /v1/web-search/setup') return { outcome: 'applied', held: [] };
+      if (route === 'POST /v1/web-search/test') return TESTED;
+      return { name: 'named' };
+    },
+  };
+  return { calls, client: client as never };
+};
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    await new Promise<void>(done => setTimeout(done, 0));
+  });
+};
+const press = async (element: Element | null): Promise<void> => {
+  await interact(() =>
+    must(element, 'the button').dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })),
+  );
+  await settle();
+};
+const typeInto = async (element: Element | null, value: string): Promise<void> => {
+  const field = must(element as HTMLInputElement | null, 'the field');
+  await interact(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+};
+const byLabel = (label: string): Element | null => mounted?.container.querySelector(`[aria-label="${label}"]`) ?? null;
+const order = (): string[] =>
+  [...(mounted?.container.querySelectorAll('[data-search-provider]') ?? [])].map(
+    row => row.getAttribute('data-search-provider') ?? '',
+  );
+
+describe('Settings › Web search', () => {
+  it('sends a replaced key to the Vault once under its own name, and the key is in no DOM, storage or console line', async () => {
+    const { calls, client } = scripted(view(['serper', 'brave']));
+    const logged = [spyOn(console, 'log'), spyOn(console, 'warn'), spyOn(console, 'error'), spyOn(console, 'info')];
+    try {
+      mounted = await mount(<SearchSettings client={client} />);
+      await settle();
+      await press(byLabel('Replace the Brave Search key'));
+      const field = must(mounted.container.querySelector('input[type=password]'), 'the key field');
+      await typeInto(field, FAKE_KEY);
+      await press(mounted.container.querySelector('button[type=submit][data-variant=primary]'));
+      expect(calls.filter(call => call.route === 'POST /v1/secrets')).toEqual([
+        { route: 'POST /v1/secrets', body: { name: 'BRAVE_API_KEY', value: FAKE_KEY } },
+      ]);
+      // The field cleared, and the value is nowhere a page, a store or a log could keep it.
+      expect(mounted.container.querySelector('input[type=password]')).toBeNull();
+      expect(document.documentElement.outerHTML).not.toContain(FAKE_KEY);
+      expect(JSON.stringify({ ...localStorage })).not.toContain(FAKE_KEY);
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain(FAKE_KEY);
+      expect(JSON.stringify(logged.map(spy => spy.mock.calls))).not.toContain(FAKE_KEY);
+      // A replaced key changes no list.
+      expect(calls.some(call => call.route === 'PUT /v1/web-search/setup')).toBe(false);
+    } finally {
+      for (const spy of logged) spy.mockRestore();
+    }
+  });
+
+  it('reorders and removes by sending the whole ordered list of names, never a value', async () => {
+    const { calls, client } = scripted(view(['serper', 'brave', 'exa']));
+    mounted = await mount(<SearchSettings client={client} />);
+    await settle();
+    expect(order()).toEqual(['serper', 'brave', 'exa']);
+    // The first cannot go up and the last cannot go down.
+    expect((byLabel('Move Serper up') as HTMLButtonElement).disabled).toBe(true);
+    expect((byLabel('Move Exa down') as HTMLButtonElement).disabled).toBe(true);
+    await press(byLabel('Move Exa up'));
+    await press(byLabel('Remove Brave Search'));
+    expect(calls.filter(call => call.route === 'PUT /v1/web-search/setup').map(call => call.body)).toEqual([
+      { providers: ['serper', 'exa', 'brave'] },
+      { providers: ['serper', 'exa'] },
+    ]);
+  });
+
+  it('Test is the press of one provider alone', async () => {
+    const { calls, client } = scripted(view(['serper', 'brave']));
+    mounted = await mount(<SearchSettings client={client} />);
+    await settle();
+    await press(byLabel('Test Serper'));
+    expect(calls.filter(call => call.route === 'POST /v1/web-search/test')).toEqual([
+      { route: 'POST /v1/web-search/test', body: { provider: 'serper' } },
+    ]);
+  });
+
+  it('a change held for the owner says it is waiting', async () => {
+    const { client } = scripted(view(['serper'], ['the provider list gains Tavily']));
+    mounted = await mount(<SearchSettings client={client} />);
+    await settle();
+    expect(mounted.container.querySelector('[data-search-held]')?.textContent).toContain(
+      'Waiting for your approval: the provider list gains Tavily.',
+    );
+  });
+});
