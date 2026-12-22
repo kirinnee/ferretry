@@ -259,6 +259,46 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     expect(notice()).toBeNull();
   });
 
+  it('while Try again reads it says so, the button is busy, a second press reads nothing, and it comes back when no answer came', async () => {
+    const b = machineClient(B, 'fails');
+    const { harness } = await open([], '/', false, 150);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    b.answer('silent');
+    const retry = (): HTMLButtonElement =>
+      must(notice(), 'the notice').querySelector<HTMLButtonElement>('[data-setup-unread-retry]') as HTMLButtonElement;
+    await interact(() => retry().click());
+    expect(notice()?.querySelector('[data-setup-unread-trying]')?.textContent).toBe('Trying again…');
+    expect(notice()?.getAttribute('aria-busy')).toBe('true');
+    expect(retry().textContent).toBe('Trying again…');
+    expect(retry().disabled).toBe(true);
+    await interact(() => retry().click());
+    expect(b.calls).toEqual(['GET /v1/onboarding', 'GET /v1/onboarding']);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    expect(notice()?.querySelector('[data-setup-unread-trying]')).toBeNull();
+    expect(retry().textContent).toBe('Try again');
+    expect(retry().disabled).toBe(false);
+  });
+
+  for (const [why, row] of [
+    ['offline', { online: false }],
+    ['locked', { locked: true }],
+  ] as const)
+    it(`when the machine is ${why} now, Try again says so in the line and reads nothing`, async () => {
+      const b = machineClient(B, 'fails');
+      const { harness, went } = await open([], '/', false, 30);
+      await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+      await interact(() => harness.setRows([fakeReachRow({ daemon: B, client: b.client, ...row })]));
+      await interact(() =>
+        must(notice(), 'the notice').querySelector<HTMLButtonElement>('[data-setup-unread-retry]')?.click(),
+      );
+      const said = must(notice(), 'the notice');
+      expect(said.querySelector(`[data-setup-unread-blocked="${why}"]`)?.textContent ?? '').toContain(
+        why === 'offline' ? 'is offline right now' : 'is locked to this device',
+      );
+      expect(b.calls).toEqual(['GET /v1/onboarding']);
+      expect(went).toEqual([]);
+    });
+
   it('a machine that reads fine says nothing', async () => {
     const b = machineClient(B, 'done');
     const { harness } = await open([]);

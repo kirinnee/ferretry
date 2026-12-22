@@ -2209,6 +2209,19 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
 });
 
 describe('steps the setup never asks (asked: false)', () => {
+  /** The accessible name of a row's link, computed as a browser does: the labelledby parts, in their order, joined by a space. */
+  const nameOf = (key: string): string => {
+    const link = must(view?.container.querySelector(`[data-defaults-change="${key}"]`), `${key} link`);
+    const ids = (link.getAttribute('aria-labelledby') ?? '').split(' ').filter(id => id !== '');
+    return ids
+      .map(id => {
+        // Parts marked aria-hidden (the chevron) are left out of a name, as the accessible-name computation does.
+        const part = view?.container.querySelector(`[id="${id}"]`)?.cloneNode(true) as HTMLElement | undefined;
+        for (const hidden of part?.querySelectorAll('[aria-hidden="true"]') ?? []) hidden.remove();
+        return (part?.textContent ?? '').trim();
+      })
+      .join(' ');
+  };
   const unasked = (plugin: string, id: string, title: string, order: number, side: 'daemon' | 'client' = 'daemon') => ({
     plugin,
     id,
@@ -2292,16 +2305,19 @@ describe('steps the setup never asks (asked: false)', () => {
       const key = String(row.getAttribute('data-defaults-row'));
       // One link per row, and it holds the row's own words: the tap target is the row, not the two words at its end.
       const links = row.querySelectorAll('a');
-      expect(links, key + ': one link per row').toHaveLength(1);
-      const link = must(links[0], key + ' link');
+      expect(links, `${key}: one link per row`).toHaveLength(1);
+      const link = must(links[0], `${key} link`);
       expect(link.getAttribute('data-defaults-change'), key).toBe(key);
-      expect(link.contains(row.querySelector('.fy-end__name')), key + ': the name is inside the link').toBe(true);
-      expect(link.contains(row.querySelector('.fy-end__mark')), key + ': the mark is inside the link').toBe(true);
+      expect(link.contains(row.querySelector('.fy-end__name')), `${key}: the name is inside the link`).toBe(true);
+      expect(link.contains(row.querySelector('.fy-end__mark')), `${key}: the mark is inside the link`).toBe(true);
     }
-    const label = (key: string) =>
-      view?.container.querySelector('[data-defaults-change="' + key + '"]')?.getAttribute('aria-label');
-    expect(label('onboarding.permissions')).toBe('Change Permissions');
-    expect(label('onboarding.appearance')).toBe('Change Look');
+    // The link's accessible NAME is the row's name, its note and its action, in that order: an aria-label would replace the note,
+    // and "Ferrets act without asking"-style notes are safety sentences a screen reader must still hear.
+    expect(nameOf('onboarding.permissions')).toBe(
+      "Permissions Your ferrets work on their own, inside Ferretry's autonomous defaults. Change",
+    );
+    expect(nameOf('onboarding.appearance')).toMatch(/^Look .+ Change$/u);
+    expect(view?.container.querySelector('[data-defaults-change]')?.hasAttribute('aria-label')).toBe(false);
   });
 
   it('sends the Look row to the Look and feel page, which holds the look now, not to This device', async () => {
@@ -2379,5 +2395,7 @@ describe('steps the setup never asks (asked: false)', () => {
     const row = view?.container.querySelector('[data-defaults-row="onboarding.permissions"]');
     expect(row?.getAttribute('data-defaults-state')).toBe('later');
     expect(row?.textContent).toContain('Set up');
+    // A row left for later says so in its accessible name too, then its action.
+    expect(nameOf('onboarding.permissions')).toBe('Permissions Left for later Set up');
   });
 });

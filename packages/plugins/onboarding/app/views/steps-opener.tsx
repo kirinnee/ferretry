@@ -26,7 +26,7 @@ import { OnboardingEndpoints, sideOf } from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
 import { unfinishedProjectSetup } from '../features/setup-flow/project-resume.ts';
 import { browserLedgerStorage } from '../features/setup-flow/use-setup-flow.ts';
-import { UnreadNotice } from './unread-notice.tsx';
+import { UnreadNotice, type UnreadBlock } from './unread-notice.tsx';
 
 /** How long a machine counts as just paired after its pairing page handed over to a new document (the passkey offer can take minutes). */
 const JUST_PAIRED_MS = 10 * 60 * 1000;
@@ -84,6 +84,11 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
     }, [onFlow]);
     // The machines whose steps could not be read (and the name to say), until a Try again reads them or the person lets go.
     const [unread, setUnread] = useState<readonly { readonly daemon: string; readonly name: string }[]>([]);
+    // The machine a Try again is reading now (one read at a time: a second press does nothing), and why one could not start.
+    const [trying, setTrying] = useState<string | undefined>(undefined);
+    const [blocked, setBlocked] = useState<{ readonly daemon: string; readonly why: UnreadBlock } | undefined>(
+      undefined,
+    );
     const alive = useRef(true);
     useEffect(() => {
       alive.current = true;
@@ -93,6 +98,9 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
     }, []);
     /** Reads one machine's steps (an answer, a wrong shape and no answer in time are all a failed read) and opens its setup if something waits. */
     const read = useCallback((daemon: string, name: string, client: Parameters<typeof endpointsClient>[1]): void => {
+      const settled = (): void => {
+        if (alive.current) setTrying(now => (now === daemon ? undefined : now));
+      };
       const answer = new Promise<
         Awaited<ReturnType<ReturnType<typeof endpointsClient<typeof OnboardingEndpoints>>['view']>>
       >((resolve, reject) => {
@@ -112,6 +120,7 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
       });
       answer.then(
         view => {
+          settled();
           if (!alive.current) return;
           setUnread(now => now.filter(entry => entry.daemon !== daemon));
           const waiting = view.steps.filter(step => sideOf(step) === 'daemon' && step.state === 'pending');
@@ -122,6 +131,7 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
         },
         () => {
           // A machine that cannot say what is left opens nothing, and says so: the person is never left guessing.
+          settled();
           if (!alive.current) return;
           setUnread(now => (now.some(entry => entry.daemon === daemon) ? now : [...now, { daemon, name }]));
         },
@@ -140,13 +150,22 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
     const first = unread[0];
     if (first === undefined) return null;
     const retry = (): void => {
+      if (trying !== undefined) return;
       const row = rows.find(candidate => candidate.daemon === first.daemon);
-      if (row === undefined || row.locked || !row.online) return;
+      // A machine that cannot be reached now is said so in the line, never a press that does nothing.
+      if (row === undefined || row.locked || !row.online) {
+        setBlocked({ daemon: first.daemon, why: row?.locked === true ? 'locked' : 'offline' });
+        return;
+      }
+      setBlocked(undefined);
+      setTrying(first.daemon);
       read(first.daemon, first.name, row.client);
     };
     return (
       <UnreadNotice
         machine={first.name}
+        trying={trying === first.daemon}
+        {...(blocked?.daemon === first.daemon ? { blocked: blocked.why } : {})}
         onRetry={retry}
         onDismiss={() => setUnread(now => now.filter(entry => entry.daemon !== first.daemon))}
       />

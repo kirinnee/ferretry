@@ -103,24 +103,29 @@ function Row({ daemon, step }: { readonly daemon: string; readonly step: Summary
   if (words === undefined) return null;
   const set = step.state === 'done' || step.state === 'found';
   const Mark = set ? Check : Minus;
+  const ids = { name: `dr-${key}-name`, note: `dr-${key}-note`, go: `dr-${key}-go` };
   return (
     <li className="fy-end__row" data-defaults-row={key} data-defaults-state={set ? 'set' : 'later'}>
-      {/* The WHOLE row is the one link (a 44px+ target, one per row), named "Change Permissions"; the words at its end only say so. */}
+      {/* The WHOLE row is the one link (a 44px+ target, one per row). Its accessible name is the row's name, then its note, then the action
+          (aria-labelledby, never an aria-label: that would replace the note, and a note like "Your ferrets work on their own" is a safety sentence). */}
       <RouterLink
         href={words.href(daemon)}
         className="fy-end__rowlink"
-        aria-label={`${set ? 'Change' : 'Set up'} ${words.name}`}
+        aria-labelledby={`${ids.name} ${ids.note} ${ids.go}`}
         data-defaults-change={key}
       >
         <span className="fy-end__mark" data-mark={set ? 'done' : 'none'} aria-hidden="true">
           <Mark size={14} strokeWidth={3} />
         </span>
         <span className="fy-end__name">
-          {words.name}
-          <span className="fy-end__note">{set ? words.words : 'Left for later'}</span>
+          <span id={ids.name}>{words.name}</span>
+          <span className="fy-end__note" id={ids.note}>
+            {set ? words.words : 'Left for later'}
+          </span>
         </span>
-        <span className="fy-end__go" aria-hidden="true">
-          {set ? 'Change ›' : 'Set up ›'}
+        <span className="fy-end__go" id={ids.go}>
+          {set ? 'Change' : 'Set up'}
+          <span aria-hidden="true"> ›</span>
         </span>
       </RouterLink>
     </li>
