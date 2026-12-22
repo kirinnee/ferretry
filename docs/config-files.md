@@ -115,7 +115,10 @@ that is not there). Three rules, in order:
    does not yet tell the owner that an edit is held: a declared GAP there. The owner DISCARDS a held edit (the file goes
    back to the version in effect, or is removed when it never was in effect) with `fy config discard <file>`, the
    **Discard** button beside Confirm in Settings › Files, or `POST /v1/config/discard`: a person's only (an agent
-   credential is refused), and it asks no passkey of its own, because it only tightens.
+   credential is refused), and it asks no passkey of its own, because it only tightens. A discard drops the whole
+   waiting version, so it **also drops everything else saved in the file since then** (the person's own save that waits
+   with it, a hand edit), and both say so before: the button asks once more, and `fy config discard` shows what it drops
+   (and says it again after) and discards exactly that etag — asked y/N at a terminal, and without one only with `--etag <etag>`.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
