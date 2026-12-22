@@ -31,3 +31,4 @@ export function requestPrincipal(credential: CallerCredential | undefined): stri
       return `ferret:${credential.ferret}`;
   }
 }
+// smoke
