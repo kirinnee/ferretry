@@ -7,7 +7,7 @@ import { proofScenario, proofTest } from '../proof-kit.ts';
 
 /**
  * Case lifecycle-5, "Done, never said so" (site-warden lifecycle.mdx). Test: "a merged PR and an idle ferret. Stopped
- * within 15 min." The ferret has sat idle for 15 minutes and its task's PR is merged: it is asked once whether it is done,
+ * within 15 min." The ferret went idle and its task's PR is merged: it is asked once whether it is done,
  * and when it does not answer within the reply window (10 minutes) it is stopped through Ferrets' conditional stop and its
  * lead is told once. The owner hears nothing: the check has no owner port.
  * Mirrors `done-check-service.test.ts` (which keeps the full set of refusals).
