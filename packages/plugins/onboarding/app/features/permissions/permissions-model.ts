@@ -141,6 +141,8 @@ export const outcomeOf = (after: Standing, pick: Mode): Outcome =>
 export interface Item {
   readonly label: string;
   readonly before: Standing;
+  /** This press's own write was held, the read before was in effect, and the file read afterwards is that held write: only then is `before` still what applies while the change waits. */
+  readonly oldStands?: boolean | undefined;
   readonly after: Standing;
   readonly outcome: Outcome;
   /** Why the write was refused (the daemon's sentence), when it was. */
@@ -163,19 +165,56 @@ const reasonOf = (reason: string | undefined): string => {
 };
 const names = (labels: readonly string[]): string => labels.join(' and ');
 
-/** The words after an attempt, per tool and only from the read that followed it. `held` is the shared sentence of the kernel. */
+const are = (n: number, one: string, many: string): string => (n === 1 ? one : many);
+
+/** The setting a tool stays under while a change waits: named only when it is certain (`oldStands`), else the old setting is not named. */
+const oldSetting = (item: Item): string | undefined =>
+  item.oldStands === true && item.before.state === 'ok'
+    ? item.before.mode === 'auto'
+      ? 'within limits'
+      : 'acting without asking'
+    : undefined;
+
+/** Things that would say the same share one sentence: the key is the sentence with the names left out. */
+const grouped = <T>(things: readonly T[], keyOf: (thing: T) => string): readonly (readonly T[])[] => {
+  const groups = new Map<string, T[]>();
+  for (const thing of things) groups.set(keyOf(thing), [...(groups.get(keyOf(thing)) ?? []), thing]);
+  return [...groups.values()];
+};
+
+/** The words after an attempt, per tool and only from the read that followed it; tools with the same words share a sentence. `heldWords` is the kernel's shared sentence. */
 export function wordsOf(items: readonly Item[], verdict: Verdict, heldWords: string): string {
-  const parts = items.map(item =>
-    item.outcome === 'applied'
-      ? `${item.label} is set.`
-      : item.outcome === 'held'
-        ? `${item.label} waits for your OK.`
-        : item.outcome === 'unchanged'
-          ? item.unanswered === true
-            ? `No answer for ${item.label}.`
-            : `${item.label} was not changed${reasonOf(item.reason)}.`
-          : `Could not read what applies for ${item.label}.`,
-  );
+  const kindOf = (item: Item): string =>
+    item.outcome === 'held'
+      ? `held:${oldSetting(item) ?? ''}`
+      : item.outcome === 'unchanged'
+        ? item.unanswered === true
+          ? 'silent'
+          : `refused:${reasonOf(item.reason)}`
+        : item.outcome;
+  const parts = grouped(items, kindOf).map(group => {
+    const first = group[0] as Item;
+    const who = names(group.map(item => item.label));
+    const count = group.length;
+    if (first.outcome === 'applied') return `${who} ${are(count, 'is', 'are')} set.`;
+    if (first.outcome === 'held') {
+      const old = oldSetting(first);
+      const until =
+        old === undefined
+          ? `the old ${are(count, 'setting applies', 'settings apply')}`
+          : `${count === 1 ? who : 'both'} ${
+              old === 'within limits'
+                ? `${are(count, 'stays', 'stay')} within limits`
+                : `${are(count, 'keeps', 'keep')} acting without asking`
+            }`;
+      return `The change for ${who} waits for your OK. Until then ${until}.`;
+    }
+    if (first.outcome === 'unchanged')
+      return first.unanswered === true
+        ? `No answer for ${who}.`
+        : `${who} ${are(count, 'was', 'were')} not changed${reasonOf(first.reason)}.`;
+    return `Could not read what applies for ${who}.`;
+  });
   if (items.some(item => item.outcome === 'held')) parts.push(heldWords);
   // CHANGED = a setting in effect moved (a held change or a file that did not check moved nothing).
   const changed = items.some(
@@ -183,11 +222,15 @@ export function wordsOf(items: readonly Item[], verdict: Verdict, heldWords: str
   );
   const unread = items.some(item => item.outcome === 'unknown');
   if (verdict === 'note') {
-    const left = items.filter(item => item.outcome !== 'applied').map(item => item.label);
+    const notApplied = items.filter(item => item.outcome !== 'applied');
+    const left = notApplied.map(item => item.label);
+    // Every tool left is held: each already said "Until then …", so this sentence only says what Next does.
     parts.push(
-      changed
-        ? `Next goes on; until then ${names(left)} ${left.length === 1 ? 'keeps its old setting' : 'keep their old settings'}.`
-        : 'Next goes on; until then nothing changes for your ferrets.',
+      notApplied.every(item => item.outcome === 'held')
+        ? 'Next goes on.'
+        : changed
+          ? `Next goes on; until then ${names(left)} ${left.length === 1 ? 'keeps its old setting' : 'keep their old settings'}.`
+          : 'Next goes on; until then nothing changes for your ferrets.',
     );
   }
   const silent = items.some(item => item.unanswered === true);
@@ -197,20 +240,20 @@ export function wordsOf(items: readonly Item[], verdict: Verdict, heldWords: str
 }
 
 /** One tool on the closing page: what its file says now. */
-export const standingLine = (label: string, standing: Standing): string =>
+export const standingLine = (label: string, standing: Standing, count = 1): string =>
   standing.state === 'ok'
     ? standing.mode === 'auto'
-      ? `${label} stays within limits.`
-      : `${label} acts without asking.`
+      ? `${label} ${are(count, 'stays', 'stay')} within limits.`
+      : `${label} ${are(count, 'acts', 'act')} without asking.`
     : standing.state === 'pending'
-      ? `${label} waits for your OK.`
+      ? `The change for ${label} waits for your OK.`
       : `Could not read what applies for ${label}.`;
 
 /** What the closing page says about one tool; a change that waits adds what applies meanwhile (the file route gives no mode for it). */
-export const rowLine = (label: string, standing: Standing): string =>
+export const rowLine = (label: string, standing: Standing, count = 1): string =>
   standing.state === 'pending'
-    ? `${label} waits for your OK. Until then the old setting applies.`
-    : standingLine(label, standing);
+    ? `The change for ${label} waits for your OK. Until then the old ${are(count, 'setting applies', 'settings apply')}.`
+    : standingLine(label, standing, count);
 
 /** The closing row of a step left for later: its words, and whether EVERY tool is in effect (only then it carries a tick). */
 export interface StandingRow {
@@ -221,7 +264,11 @@ export interface StandingRow {
 export const CHECKING: StandingRow = { words: 'Checking what applies…', inEffect: false };
 export const UNREADABLE: StandingRow = { words: 'Could not read what applies.', inEffect: false };
 export const rowOf = (lines: readonly { readonly label: string; readonly standing: Standing }[]): StandingRow => ({
-  words: lines.map(line => rowLine(line.label, line.standing)).join(' '),
+  words: grouped(lines, line => rowLine('', line.standing))
+    .map(group =>
+      rowLine(names(group.map(line => line.label)), (group[0] as (typeof lines)[number]).standing, group.length),
+    )
+    .join(' '),
   inEffect: lines.length > 0 && lines.every(line => line.standing.state === 'ok'),
 });
 
@@ -230,3 +277,10 @@ export const factsPending = (listed: readonly { readonly key: string; readonly i
   coveredBy(listed.map(entry => entry.key)).some(
     tool => listed.find(entry => entry.key === tool.key)?.install === undefined,
   );
+
+/** The shell's bare "The daemon answered 500." (no sentence of the machine's own) in plain words; any other sentence stays as it is. */
+export const plainWords = (said: string): string => {
+  const bare = /^The daemon answered (\d{3})\.?$/u.exec(said.trim());
+  if (bare === null) return said;
+  return Number(bare[1]) >= 500 ? 'The machine had a problem on its side.' : `The machine refused it (${bare[1]}).`;
+};

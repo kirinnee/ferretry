@@ -5,6 +5,7 @@ import { type CommandGroup } from '../../../contract/index.ts';
 import { groupOf } from '../context/command-cost.ts';
 import { isQuestionTool } from '../context/tool-kind.ts';
 import { ownRun } from '../run-rule.ts';
+import { type Breakdown, addStretch } from './breakdown.ts';
 import { emptyRuns, recordRun, type RunsFold } from './calls.ts';
 import { boundSpans, isWaitingKind, type Span } from './spans.ts';
 
@@ -101,6 +102,8 @@ export interface TimeFold {
   spans: Span[];
   /** Milliseconds by `kind|waiting`: kept apart from the spans, so folding spans never changes a total. */
   totals: Record<string, number>;
+  /** The same milliseconds by what the ferret did (kind, command word, tool, target), exact and bounded (breakdown.ts); never folded. */
+  breakdown: Breakdown;
   /** The longest finished waiting spans, longest first. */
   longest: Span[];
   /** The runs, for the Calls view: the slowest and a table by tool, bounded (calls.ts). */
@@ -139,6 +142,7 @@ export const emptyTime = (): TimeFold => ({
   besideTotal: 0,
   spans: [],
   totals: {},
+  breakdown: new Map(),
   longest: [],
   runs: emptyRuns(),
 });
@@ -192,15 +196,16 @@ function put(fold: TimeFold, span: Span): void {
   const key = totalKey(span.kind, span.waiting);
   fold.totals[key] = (fold.totals[key] ?? 0) + (span.to - span.from);
   const last = fold.spans.at(-1);
-  if (
+  const continued =
     last !== undefined &&
     span.id !== undefined &&
     last.id === span.id &&
     last.kind === span.kind &&
     last.waiting === span.waiting &&
-    last.to === span.from
-  ) {
-    last.to = span.to;
+    last.to === span.from;
+  addStretch(fold.breakdown, span, continued);
+  if (continued) {
+    (last as Span).to = span.to;
     return;
   }
   if (last !== undefined) consider(fold, last);

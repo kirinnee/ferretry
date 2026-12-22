@@ -45,6 +45,15 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
 - The table's `self` is the asked ferret itself (depth 0), read like a row but outside `rows` (and inside the 64-row bound),
   so the Pack view can draw the tree's root and total the pack. It is bound like the rest: its report and its bytes
   count against the same 64 rows and 8 MiB.
+- The table's `ancestors` are the ferrets ABOVE the asked one, oldest first: its parent (`above: 1`), that one's parent (`2`), up to
+  the first ferret nobody started (owner, 22 Dec: "auto ferrets should be able to see their parents too"). Each is a row like the
+  rest — name, model, state, task, PR, spend and context — but it is not a member of the pack: it is not in `rows`, and the pack's
+  totals leave it out. **What a ferret above said is never sent** (no `last`): names, ids, states and figures only. A caller sees an
+  ancestor only under the very test that let it ask for the pack (it may touch the ancestor, or the ancestor may touch it); the
+  line is cut at the first ferret it may not see, so it is always one unbroken chain down to the asked ferret. Its spend (cost, turns, tokens) follows
+  Usage's own per-ferret rule like every member's, so a ferret reading its parent sees the parent's name and state and
+  "Not shown to this device." for those; its context fullness is read like every member's context and is shown (a ferret may already
+  read its lead's own pack, context and last report included). The walk stops at a parent no longer held and at a loop. Absent when there are none.
 - **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens
   from "+" and the ferret menu's "Open Pack", never from a fixed tab. It makes the two reads above for the whole pack, never one per
   ferret. In a column of 560 px or more it draws a pannable, zoomable tree, a ledger, "Last reported" and "State changes"; in a
@@ -54,12 +63,43 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   button in every side tab's row (wide screens, "Back to chat" / Esc to return, never remembered) gives the column the whole row, and
   with it the 900 px desktop layout. Hiding and showing the panel never puts a second request out beside one still in flight.
   Nothing in it is estimated: a figure the daemon did not measure is a dash whose reason is on screen.
+  **Parent and child are drawn, not implied** (owner, 22 Dec). The tree runs left to right and the ferrets above the asked one hang to
+  its LEFT as a chain, so every line is an arrow from the ferret that started a ferret to the one it started; the asked ferret says
+  "You are here". Each node shows four lines: who (name, model, state), its task, PR and price, its turns and tokens (in and out), and
+  its context (a number and the underline); a node that says "started by <name>" says it in words. A figure that was not measured says
+  "not measured" and its reason is the node’s tooltip. A narrow column lists the same ferrets indented, each with a "started by <name>"
+  line. In a ferret's own header a helper says "started by <name>" as a link (and "Auto ferret" first when nobody typed to it), and in the
+  ferret list a nested helper says "helper of <name>" (or "auto helper of <name>") beside the rail that joins it to its starter.
 - `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
   log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR
   numbers, never a ferret's own words. Every event is dated by ITS OWN source: a ferret's birth, end and prompt by the
   Ferrets record's times, a PR's opening and merge by the times GitHub gave the board's PR cache (`openedAt`, `mergedAt` on
   the row's `pr`). What has no time of its own — a failing check, a question waiting on you, a PR whose opening time was never
   cached — is `status` ("Right now"): a present-tense line with no time, never an event dated by another clock.
+- **Who wrote to whom** (`GET /v1/ferrets/:ferretId/pack/messages?limit=&ferretry=`, `operator`, default 200, at most 500) is the
+  Pack view's message sequence diagram: newest first, each message two names, a time and what became of it (`delivered`,
+  `waiting` to be typed, `unsure` — typed but not proven, so it may have landed — or `not-delivered`), with `total` so the app
+  can say how many a limit left out. **It never carries a message's words**, not even a masked excerpt. Sibling messages are in it:
+  a helper may write to another helper with `fy send <name>` (it cannot stop or read one), and the message is recorded at the
+  receiver like any other. It reads each member's **delivery queue** (every message, one row per sender) and then the **send
+  ledger** for rows the queue lacks (a direct send to an interactive ferret); the ledger alone would keep only the first sender
+  of a combined delivery. The pack is its whole **lineage**: ended helpers count however long ago they stopped (a helper that finished three hours ago
+  is still drawn, and what it wrote is shown under its name). A member's two stores are read once for the pack (four members at a
+  time, at most 64 members — the live ones first, the longest-ended left out and counted in `notRead` — shared by concurrent
+  viewers and kept for 30 s, as rows of id, time, sender and outcome only: no message text is ever kept), so a pack of dozens
+  costs a whole store per member, not per refresh. The senders are a
+  ferret of the pack, **You** (a person writing in a ferret's chat) and **Ferretry** (the daemon's own notices: the Warden,
+  Agenda, Board…), which are left out unless `ferretry=1` and counted in `ferretryTotal`. The answer states what it cannot see:
+  `unreadable` (a member whose store would not open), `notRead` (members past the 64) and `fromOutsideTotal` (sent to the pack by
+  a ferret the registry does not list as part of it — from outside, or archived — not drawn). It does **not** count messages from a pack member to someone outside the pack — they sit in
+  that other ferret's store, which is never opened — and a send refused at the route (a name nobody has, a ferret out of reach)
+  was never accepted, so it has no record at all. The page says both in words. The diagram (`MessagesSection` in `packages/plugins/packs/app/features/pack-messages/`, one self-contained element
+  the Pack page hosts: it owns its read, its styles (`fy-pm-*`) and its state, **closed until opened and remembered on this device**;
+  nothing is read while it is closed) has a lifeline per ferret (the lead first,
+  then helpers in tree order, then You and Ferretry), time running down, an arrow per message (dashed when it did not arrive or
+  may not have, with the outcome in words beside it), a filter by ferret and "only between these two", zoom and a scrolling
+  board, and says "Showing the newest N of M messages". In a narrow column it is a list: "A → B, 10:42" and the outcome. No
+  `fy pack messages` verb: `fy pack` is the table only, and the diagram is a page for a person.
 - Switching the machine off makes every `fy new` refuse `pack_off` at once; ferrets already running keep
   their instruction until their next launch. The sub-ferret **limits** hold either way.
 
@@ -469,7 +509,7 @@ to report back. Enforced by the daemon from the caller's session identity, not b
   `fy notify`, every task verb except the three below, and editing a project's lanes. The message reads
   `You are a sub-ferret, so you can't <this>. You may <what it may>. For anything else ask your lead: fy send <lead-callsign> "…"`.
   For a `move`, `focus` or commit/doc `link` on a task its lead holds the last sentence is "Your lead holds this task: claim it first: fy task claim <id>": `fy task claim` takes the task (only from an ancestor, never a sibling's or cousin's), and the holder may then do exactly those, not `drop` or re-plan it ([board.md](board.md#claiming-a-task-your-lead-holds)). A sub-ferret that leads a subtree may still `drop` and `assign` tasks in it ([board.md](board.md#authority)).
-- **Allowed:** `fy send` to the lead (and peers it names); `fy task note`, and `fy task link --pr` / `--branch`, on a task;
+- **Allowed:** `fy send` to the lead and to a sibling (and peers it names); `fy task note`, and `fy task link --pr` / `--branch`, on a task;
   `fy task edit <id>` naming only the status (`--status-now|--status-done|--status-next|--status-file`) and How to test
   (`--how-to-test`), on the task it holds;
   reading the board and the agenda. `fy new` still makes the sub-ferret's task where it makes one at all.
@@ -486,7 +526,7 @@ to report back. Enforced by the daemon from the caller's session identity, not b
   on the sub-ferret.
 - **Prompt:** a sub-ferret's fixed layer is the tools and settings rules plus one line (`SUB_FERRET_INSTRUCTION`):
   never raise agenda items or notify the owner, report to your lead with `fy send` and label every send (`--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); and, while Board is on, Board's own helper line (`plugins/board/instructions/board-helper.md`): at each step it reads its task and rewrites the stale parts of its status and How to test (`fy task edit`), routine progress goes on its task (`fy task note`), and its lead is messaged only for a result, a blocker or a decision; if it has a task, link its PR to it, and the task moves itself (the daemon enters its working lane when the session starts); with none, make none. The Notify, Board and Agenda mode paragraphs are left
-  out. Sizes with the default binary name: **lead 2910 characters** (4292 with Agenda mode on), **sub-ferret 2631**.
+  out. Sizes with the default binary name: **lead 2910 characters** (4292 with Agenda mode on), **sub-ferret 2744** (it now also says a sub-ferret may `fy send <name>` a sibling, never stop or read one).
   `FY_SUB_FERRET=1` is derived from the record's `role` (a helper) at each launch; a running ferret is told the changed always-on section on the
   owner's next message like any other ([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
 - **Nudges** about a sub-ferret's task (the turn-check, a reopen, a go-ahead) go to its lead. The board's alerts (a stale
