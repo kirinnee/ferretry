@@ -247,7 +247,7 @@ export function TimePanel({
           </button>
         </div>
       ) : analysis === undefined || headline === undefined ? (
-        <Loading kind="panel" label="Reading the transcript…" />
+        <Loading kind="panel" label="Reading the time…" />
       ) : sentence !== undefined ? (
         <p className="tm-cap" data-time-state="">
           {sentence}

@@ -30,6 +30,7 @@ const Content = ({ lines }: { readonly lines: number }) => (
 /** The shown panel of the ferret's side column: `.fy-panel` is a column that fills the tab, its root a plain section. */
 const Side = () => (
   <div
+    className="fy-panel"
     data-box=""
     style={{ display: 'flex', flexDirection: 'column', height: '70vh', minHeight: 0, overflow: 'auto', padding: 8 }}
   >
@@ -59,7 +60,11 @@ const Part = ({ name }: { readonly name: string }) =>
 
 /** Three parts of one panel waiting at once: one loader for the panel, never three. */
 const Group = () => (
-  <div data-box="" style={{ display: 'flex', flexDirection: 'column', height: '70vh', padding: 8 }}>
+  <div
+    className="fy-panel"
+    data-box=""
+    style={{ display: 'flex', flexDirection: 'column', height: '70vh', padding: 8 }}
+  >
     <section aria-label="Info" data-panel-root="">
       <LoadingGroup>
         <Part name="usage" />

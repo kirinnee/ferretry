@@ -257,7 +257,7 @@ describe('usage#0 Context panel (ferret.side)', () => {
     );
     try {
       const loader = waiting.container.querySelector('[data-loading="panel"]');
-      expect(loader?.textContent).toContain('Reading the transcripts…');
+      expect(loader?.textContent).toContain('Reading the context…');
       // The scope switch above it stays put: the loader is the panel's own part, not a replacement of the panel.
       expect(loader?.parentElement?.hasAttribute('data-context-panel')).toBe(true);
     } finally {

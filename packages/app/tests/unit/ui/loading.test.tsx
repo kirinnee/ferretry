@@ -153,7 +153,7 @@ describe('Loading kind="panel"', () => {
     expect(loader?.getAttribute('role')).toBe('status');
     expect(loader?.classList.contains('fy-loading--panel')).toBe(true);
     expect(loader?.textContent).toContain('Reading helpers…');
-    // One wait, one loader: the loader in place is the indicator, so the shell's top bar stays down.
+    // A panel loader is not a background wait: it raises no bar.
     expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(0);
   });
 
@@ -169,18 +169,31 @@ describe('Loading kind="panel"', () => {
     expect(second?.style.getPropertyValue('--loading-delay')).toBe('120ms');
   });
 
-  test('the outer loader wins: under a page loader a panel draws nothing of its own', async () => {
+  test('it counts for nothing outside its own part: a page loader elsewhere does not silence it, and it does not silence the bar', async () => {
     view = await mount(
       <>
         <Loading kind="page" label="Reading the page…" />
         <Loading kind="panel" label="Reading the panel…" />
-        <Loading kind="panel" label="Reading the other panel…" />
+        <Loading kind="bar" label="Refreshing…" />
+        <LoadingBarHost />
       </>,
     );
+    // The panel beside the page draws its own loader (it is not inside the page's part).
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
     expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(1);
-    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
-    // Still announced to a screen reader, as a background wait.
-    expect(view.container.querySelectorAll('[data-loading="background"]').length).toBe(2);
+  });
+
+  test('a panel loader never raises or lowers the shell bar, hidden or shown', async () => {
+    view = await mount(
+      <>
+        <div hidden>
+          <Loading kind="panel" label="Reading the hidden panel…" />
+        </div>
+        <Loading kind="bar" label="Refreshing…" />
+        <LoadingBarHost />
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(1);
   });
 
   test('a refresh behind content that stands is the bar, never a loader in place', async () => {
@@ -231,6 +244,9 @@ describe('LoadingGroup: the parts of one panel that wait together', () => {
     // Three parts wait: ONE wheel, never three in a column.
     expect(words()).toEqual(['Reading usage…']);
     expect(view.container.querySelector('.fy-loading--compact')).toBeNull();
+    // The parts that wait their turn keep only their words for a screen reader, and raise no bar.
+    expect(view.container.querySelectorAll('[data-loading="queued"]').length).toBe(2);
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(0);
     // The lead part is shown: the ones still waiting each draw a small loader of their own.
     await interact(() => setters.usage?.(false));
     expect(words()).toEqual(['Reading context…', 'Reading turns…']);

@@ -60,17 +60,18 @@
   padding: 12px;
 }
 /* The part that holds a panel loader is a column, so the loader's `flex: 1` has a box to fill: a plugin's panel root is a plain
-   `<section>` or `<div>`, and asking each of them to be a column would be one invention per panel. A part that already lays itself
-   out (a grid, a flex row) is left as it is. */
-:where(section, div, article, aside, form, ul):not([class*='grid'], [class*='flex-row'], [class*='inline']):has(
+   `<section>` or `<div>`, and asking each of them to be a column would be one invention per panel. Only the ROOT of a shell panel
+   (`.fy-panel > root`) and the Info body are asked, never every div of the app: the rule only looks at the children of `.fy-panel`, so a long
+   chat (which sits in no `.fy-panel`) costs nothing for it. A root that already lays itself out (a grid, a flex row) is left as it is. */
+.fy-panel
+> :where(section, div, article, aside, form):not([class*='grid'], [class*='flex-row'], [class*='inline']):has(
   > .fy-loading--panel
-) {
+),
+.fy-info__body:has(> .fy-loading--panel) {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-}
-:where(section, div, article, aside, form):has(> .fy-loading--panel) {
-  flex: 1 1 auto;
 }
 
 /* The shell's own loader, drawn straight in the page area (nothing above it): it fills that area so the mark sits in its vertical

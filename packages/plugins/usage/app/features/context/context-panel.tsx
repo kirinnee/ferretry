@@ -134,7 +134,7 @@ export function ContextPanel({
           </button>
         </div>
       ) : analysis === undefined ? (
-        <Loading kind="panel" label="Reading the transcripts…" />
+        <Loading kind="panel" label="Reading the context…" />
       ) : (
         <>
           <Header analysis={analysis} now={now()} busy={read.kind === 'loading'} onReload={() => reload(true)} />
