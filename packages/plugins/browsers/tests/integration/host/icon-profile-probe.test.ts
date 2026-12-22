@@ -112,22 +112,29 @@ function dump(label: string): void {
 
 describe('icon profile probe', () => {
   it('runs', async () => {
-    let context = await launch();
-    console.log('PROBE chrome', context.browser()?.version());
-    for (const [tag, x, y] of [['cached', '/a', '/b'], ['no-store', '/n1', '/n2']] as const) {
-      console.log('PROBE ---', tag);
-      await visit(context, `${tag} 1 first visit`, x);
-      await new Promise(r => setTimeout(r, 6000));
-      dump(`after first ${tag} visit (Chrome running)`);
-      await visit(context, `${tag} 2 second visit, same run`, x);
-      await visit(context, `${tag} 3 reload`, x, true);
-      await visit(context, `${tag} 4 other page same origin`, y);
+    const context = await launch();
+    const file = join(profile, 'Default', 'Favicons');
+    const t0 = Date.now();
+    await visit(context, 'first visit /a', '/a');
+    const rows = (copyTo?: string): string => {
+      try {
+        let path = file;
+        if (copyTo !== undefined) { copyFileSync(file, copyTo); path = copyTo; }
+        const db = new Database(path, { readonly: true });
+        const n = db.query('select count(*) c from icon_mapping').get() as { c: number };
+        db.close();
+        return String(n.c);
+      } catch (e) { return 'FAIL ' + String(e).slice(0, 60); }
+    };
+    let appeared = -1;
+    for (let i = 0; i < 60; i += 1) {
+      const direct = rows();
+      const copy = rows(join(profile, 'c-' + i));
+      console.log(`PROBE t=${Date.now() - t0}ms direct-open=${direct} copy-open=${copy}`);
+      if (copy === '1' || Number(copy) > 0) { appeared = Date.now() - t0; break; }
+      await new Promise(r => setTimeout(r, 500));
     }
-    await stop(context);
-    dump('after close');
-    context = await launch();
-    for (const path of ['/a', '/b', '/c', '/n1', '/n2', '/n3']) await visit(context, `5 after restart ${path}`, path);
-    dump('end');
+    console.log('PROBE mapping row visible after ms:', appeared);
     await stop(context);
   });
 });
