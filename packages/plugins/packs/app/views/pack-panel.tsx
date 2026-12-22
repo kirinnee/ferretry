@@ -12,6 +12,7 @@ import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
 import { type PacksClient, refusalSentence } from '../lib/client.ts';
 import {
+  ancestorsOf,
   CANVAS_NODE_LIMIT,
   defaultHideEnded,
   depthsOf,
@@ -22,7 +23,7 @@ import {
   membersOf,
   totalIsFloor,
   totalsOf,
-  treeOf,
+  treeWithAbove,
   type ViewMode,
   visibleMembers,
 } from '../lib/pack-model.ts';
@@ -140,7 +141,9 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const members = useMemo(() => (table === undefined ? [] : membersOf(table)), [table]);
     const hide = hideEnded ?? (table === undefined ? false : defaultHideEnded(table));
     const { shown, hidden } = useMemo(() => visibleMembers(members, hide), [members, hide]);
-    const tree = useMemo(() => treeOf(shown), [shown]);
+    // The ferrets above the asked one hang above it as a chain; they are drawn and listed, never counted in the pack's totals.
+    const above = useMemo(() => (table === undefined ? [] : ancestorsOf(table)), [table]);
+    const tree = useMemo(() => treeWithAbove(above, shown), [above, shown]);
     const depths = useMemo(() => depthsOf(shown), [shown]);
     const totals = useMemo(() => totalsOf(shown), [shown]);
     const cost = formatTotalCost(totals);
@@ -148,7 +151,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const canDrawTree = width >= TREE_MIN_WIDTH;
     const chosen: ViewMode = mode ?? (shown.length <= TREE_DEFAULT_MAX ? 'tree' : 'list');
     const asTree = canDrawTree && chosen === 'tree';
-    const reported = report === undefined ? undefined : members.find(member => member.id === report);
+    const reported = report === undefined ? undefined : [...above, ...members].find(member => member.id === report);
 
     if (subject === undefined) return null;
     return (
@@ -245,17 +248,18 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
             <div className="fy-pk-cols">
               <div className="fy-pk-main">
                 <div className="fy-pk-overview">
-                  {table.rows.length === 0 ? null : asTree ? (
+                  {table.rows.length === 0 && above.length === 0 ? null : asTree ? (
                     <TreeCanvas
                       height={shown.length > MANY_MEMBERS ? 520 : 340}
                       limit={CANVAS_NODE_LIMIT}
                       nodes={tree.nodes}
+                      here={tree.here}
                       nowMs={nowMs}
                       onOpen={openChat}
                       root={tree.root}
                     />
                   ) : (
-                    <PhoneList depths={depths} members={shown} onOpen={openChat} onReport={setReport} />
+                    <PhoneList above={above} depths={depths} members={shown} onOpen={openChat} onReport={setReport} />
                   )}
                 </div>
                 <section className="fy-pk-sec fy-pk-sec-ledger">

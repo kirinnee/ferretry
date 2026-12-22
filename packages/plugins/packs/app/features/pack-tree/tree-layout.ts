@@ -5,8 +5,9 @@
  */
 import type { PackNode } from '../../lib/pack-model.ts';
 
-export const NODE_W = 224;
-export const NODE_H = 56;
+export const NODE_W = 248;
+/** Four lines: who, card and price, turns and tokens, context. */
+export const NODE_H = 96;
 export const COL_GAP = 48;
 const ROW_GAP = 10;
 export const PAD = 12;
@@ -96,7 +97,8 @@ export function layoutTree(
       const y1 = parent.y + NODE_H / 2;
       const y2 = to.y + NODE_H / 2;
       const mid = (x1 + to.x) / 2;
-      return [{ from: parent.id, to: child, d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${to.x} ${y2}` }];
+      // The line stops at the child's edge, where its arrowhead points: the direction is parent → child.
+      return [{ from: parent.id, to: child, d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${to.x - 1} ${y2}` }];
     }),
   );
   const maxDepth = Math.max(...laid.map(node => node.depth));

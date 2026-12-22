@@ -11,14 +11,31 @@ import { FerretLifecycle, FerretStatus } from '../features/header/status-panel.t
 import '../features/header/ferret-actions.css';
 import type { LiveFerretsClient } from '../lib/client.ts';
 import { useFerret } from '../lib/ferret-read.ts';
+import { StartedBy } from '../features/header/started-by.tsx';
+import { ferretChatHref } from '../features/new-ferret/hrefs.ts';
+import { ferretLabel } from '../lib/ferret-title.ts';
+import { daemonOfClient } from '@ferretry/app';
 import { useLayoutMode } from '../ui.ts';
 
 export const createNamePanel =
   (client: LiveFerretsClient): AppComponent<PanelProps> =>
   ({ subject }) => {
     const { read } = useFerret(client, subject);
+    // The parent is read by its own id (an archived one too); a parent that cannot be read draws no line rather than a broken link.
+    const parentId = read.kind === 'ready' ? read.ferret.parent : undefined;
+    const parent = useFerret(client, parentId).read;
     const compact = useLayoutMode() === 'drawer';
-    return read.kind === 'ready' ? <FerretName compact={compact} ferret={read.ferret} /> : null;
+    if (read.kind !== 'ready') return null;
+    const daemon = daemonOfClient(client);
+    const startedBy =
+      parentId !== undefined && daemon !== undefined && parent.kind === 'ready' ? (
+        <StartedBy
+          auto={read.ferret.mode === 'auto'}
+          href={ferretChatHref(daemon, parentId)}
+          name={ferretLabel(parent.ferret)}
+        />
+      ) : undefined;
+    return <FerretName compact={compact} ferret={read.ferret} startedBy={startedBy} />;
   };
 
 export const createStatusPanel =

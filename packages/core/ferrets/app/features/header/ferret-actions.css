@@ -646,3 +646,25 @@
   font-size: var(--text-sm);
   white-space: normal;
 }
+
+/* "Started by <parent>" under a helper's title: always readable, never colour alone (the words say it). */
+.fy-ferret-startedby {
+  align-items: baseline;
+  color: var(--muted);
+  display: inline-flex;
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  gap: 4px;
+  white-space: nowrap;
+}
+.fy-ferret-startedby__auto {
+  color: var(--fg);
+  font-weight: 600;
+}
+.fy-ferret-startedby__link {
+  color: var(--accent);
+  max-width: 16ch;
+  overflow: hidden;
+  text-decoration: underline;
+  text-overflow: ellipsis;
+}

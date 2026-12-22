@@ -19,6 +19,7 @@ import {
   type FerretListRowMarkSlotProps,
   type FerretNeedsYou,
   type ListedFerret,
+  modeOf,
 } from '../../../contract/index.ts';
 import { ferretTitles } from '../../lib/ferret-title.ts';
 import { StatusMark } from '../../lib/status-mark.tsx';
@@ -35,6 +36,8 @@ export interface FerretRowProps {
   readonly active: boolean;
   /** The folder of the group this row sits under: the row names its own folder only when it differs (`folderSuffix`). */
   readonly groupPath?: string;
+  /** The title of the ferret this row is nested under: the row says it is that one's helper, in words (the indent alone is easy to miss). */
+  readonly helperOf?: string;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
   readonly needsYou?: FerretNeedsYou;
   readonly onNavigate?: (to: string) => void;
@@ -56,6 +59,7 @@ function FerretRowView({
   daemon,
   active,
   groupPath,
+  helperOf,
   needsYou,
   onNavigate,
   overlayKey,
@@ -171,6 +175,13 @@ function FerretRowView({
               </span>
             )}
           </span>
+          {helperOf === undefined ? null : (
+            <span className="fy-sbar__detail" data-sbar-detail="">
+              <span className="fy-sbar__sub" data-sbar-helper-of="">
+                {modeOf(ferret) === 'auto' ? 'auto helper' : 'helper'} of {helperOf}
+              </span>
+            </span>
+          )}
           {/* A machine that cannot be reached is the one thing a row says on a second line: it is rare, and it is why the row's
               ferret does nothing. */}
           {unreachable === undefined ? null : (
@@ -242,6 +253,7 @@ export function sameRow(before: FerretRowProps, after: FerretRowProps): boolean 
     before.daemon === after.daemon &&
     before.active === after.active &&
     before.groupPath === after.groupPath &&
+    before.helperOf === after.helperOf &&
     before.needsYou === after.needsYou &&
     before.overlayKey === after.overlayKey &&
     (before.onPin === undefined) === (after.onPin === undefined) &&

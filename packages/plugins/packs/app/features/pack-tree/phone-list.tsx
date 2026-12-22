@@ -16,11 +16,17 @@ type Member = PackRow | PackSelfRow;
 function ListRow({
   member,
   depth,
+  startedBy,
+  here,
   onOpen,
   onReport,
 }: {
   readonly member: Member;
   readonly depth: number;
+  /** The name of the ferret that started this one, when the table names it. */
+  readonly startedBy?: string | undefined;
+  /** This is the ferret the pack was opened for. */
+  readonly here?: boolean;
   readonly onOpen: (id: string) => void;
   readonly onReport: (id: string) => void;
 }) {
@@ -56,6 +62,12 @@ function ListRow({
             <Cost member={member} />
           </span>
         </span>
+        {startedBy === undefined ? null : (
+          <span className="fy-pk-by-line" data-pack-started-by="">
+            started by {startedBy}
+            {here === true ? ' · you are here' : ''}
+          </span>
+        )}
         <span className="fy-pk-prow-m">
           <StateWord member={member} />
           <TaskRef member={member} />
@@ -75,11 +87,14 @@ function ListRow({
 }
 
 export function PhoneList({
+  above = [],
   members,
   depths,
   onOpen,
   onReport,
 }: {
+  /** The ferrets above the asked one, oldest first: listed first and not counted in the pack. */
+  readonly above?: readonly Member[];
   readonly members: readonly Member[];
   readonly depths: ReadonlyMap<string, number>;
   readonly onOpen: (id: string) => void;
@@ -90,16 +105,31 @@ export function PhoneList({
   // A dash is never unexplained, and a phone has no hover: the reason a price is missing is one line under the list.
   const drawn = members.slice(0, shown);
   const totals = totalsOf(drawn);
+  const names = new Map([...above, ...members].map(member => [member.id, member.name] as const));
+  const startedBy = (member: Member): string | undefined =>
+    member.parent === undefined ? undefined : names.get(member.parent);
   return (
     <div data-pack-list="">
       <ul className="fy-pk-plist">
-        {members.slice(0, shown).map(member => (
+        {above.map((member, index) => (
           <ListRow
-            depth={depths.get(member.id) ?? 0}
+            depth={index}
             key={member.id}
             member={member}
             onOpen={onOpen}
             onReport={onReport}
+            startedBy={startedBy(member)}
+          />
+        ))}
+        {members.slice(0, shown).map(member => (
+          <ListRow
+            depth={above.length + (depths.get(member.id) ?? 0)}
+            here={member.id === members[0]?.id && above.length > 0}
+            key={member.id}
+            member={member}
+            onOpen={onOpen}
+            onReport={onReport}
+            startedBy={startedBy(member)}
           />
         ))}
       </ul>

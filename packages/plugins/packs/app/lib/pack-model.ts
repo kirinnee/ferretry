@@ -7,7 +7,7 @@
  * sentence (`spendWhy`, `costWhy`, `contextWhy`) says why. The one thing marked as not final is a cost: `~` for a ferret
  * still at work (its cost so far), `≥` for a floor (some calls could not be priced, or only part of the session is read).
  */
-import type { PackRow, PackSelfRow, PackTable } from '../../contract/index.ts';
+import type { PackAncestorRow, PackRow, PackSelfRow, PackTable } from '../../contract/index.ts';
 
 /** The two ways to read a pack: the tree on a canvas, or the indented list. */
 export type ViewMode = 'tree' | 'list';
@@ -341,4 +341,79 @@ export function sinceWords(at: string, nowMs: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, '0')}m`;
   return `${Math.floor(hours / 24)}d`;
+}
+
+/**
+ * A ferret above the asked one as a member the tree can draw. It sits at depth 0 like the asked ferret: how far above it is
+ * is its place in the chain, which the tree reads from the chain itself.
+ */
+export const aboveMember = (row: PackAncestorRow): PackSelfRow => {
+  const { above: _above, ...rest } = row;
+  return { ...rest, depth: 0 };
+};
+
+/** The ferrets above the asked one, oldest first, as members. Empty when the table names none. */
+export const ancestorsOf = (table: PackTable): readonly PackSelfRow[] => (table.ancestors ?? []).map(aboveMember);
+
+/**
+ * The tree over `members` with the ferrets above it hung as a chain from the oldest down to the asked ferret. `root` is where
+ * the drawing starts (the oldest ferret above, else the asked ferret); `here` is the asked ferret, the one "you are here" marks.
+ * A ferret above that is also a member (a malformed table) is not drawn twice.
+ */
+export function treeWithAbove(
+  above: readonly PackSelfRow[],
+  members: readonly Member[],
+): {
+  readonly root: string | undefined;
+  readonly here: string | undefined;
+  readonly nodes: ReadonlyMap<string, PackNode>;
+} {
+  const base = treeOf(members);
+  const chain = above.filter(member => !base.nodes.has(member.id));
+  if (base.root === undefined || chain.length === 0) return { root: base.root, here: base.root, nodes: base.nodes };
+  const nodes = new Map(base.nodes);
+  chain.forEach((member, index) => {
+    nodes.set(member.id, { member, children: [chain[index + 1]?.id ?? base.root] as string[] });
+  });
+  return { root: chain[0]?.id, here: base.root, nodes };
+}
+
+/** What one card or row says of a member's work, in plain words: each field is a sentence part, never a bare number. */
+export interface MemberFigures {
+  /** `12 turns`, or `not measured`. */
+  readonly turns: string;
+  /** `1.2M in · 34k out`, or `tokens not measured`. */
+  readonly tokens: string;
+  /** `80% of input from cache`, or `undefined` when there is nothing to divide. */
+  readonly cached: string | undefined;
+  /** `context 42% now`, `context 42% at the end`, or `context not measured`. */
+  readonly context: string;
+  /** Why a figure is missing, in the daemon's own sentence; `undefined` when everything was measured. */
+  readonly why: string | undefined;
+}
+
+export function figuresOf(member: Member): MemberFigures {
+  const spend = member.spend;
+  const floor = spend?.partial === undefined ? '' : '≥';
+  const why =
+    member.spendHidden === true
+      ? (member.spendWhy ?? 'Not shown to this device.')
+      : spend === undefined
+        ? (member.spendWhy ?? 'No spend was read for this ferret.')
+        : spend.partial;
+  const context = member.context;
+  const cachedShare = cachePercent(member);
+  return {
+    turns: spend === undefined ? 'not measured' : `${floor}${spend.turns} ${spend.turns === 1 ? 'turn' : 'turns'}`,
+    tokens:
+      spend === undefined
+        ? 'tokens not measured'
+        : `${floor}${formatTokens(spend.inputTokens)} in · ${formatTokens(spend.outputTokens)} out`,
+    cached: cachedShare === undefined ? undefined : `${cachedShare}% of input from cache`,
+    context:
+      context === undefined
+        ? 'context not measured'
+        : `context ${Math.round(context.percent)}% ${context.basis === 'now' ? 'now' : 'at the end'}`,
+    why: context === undefined && why === undefined ? member.contextWhy : why,
+  };
 }

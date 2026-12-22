@@ -451,6 +451,23 @@
 .fy-sbar__list .fy-sbar__children {
   padding: 0 0 0 14px;
 }
+/* A helper hangs from its starter by a line you can see: a rail down the group and a tick into each helper's row. The colour is
+   the theme's strong border, the width its own hairline, so a theme with thick borders draws a thick one. */
+.fy-sbar__list .fy-sbar__children {
+  border-left: var(--stroke, 2px) solid var(--border-strong);
+  margin-left: 9px;
+}
+.fy-sbar__list .fy-sbar__children > .fy-sbar__row {
+  position: relative;
+}
+.fy-sbar__list .fy-sbar__children > .fy-sbar__row::before {
+  border-top: var(--stroke, 2px) solid var(--border-strong);
+  content: '';
+  left: -14px;
+  position: absolute;
+  top: 1.2em;
+  width: 10px;
+}
 @media (pointer: coarse) {
   .fy-sbar__line {
     --w-more: var(--target-floor, 44px);
