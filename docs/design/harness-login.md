@@ -834,12 +834,14 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
 - **Order of groups**: agent logins first, then **tools** (part B, below), then **MCP servers** (later, behind the Warden gateway). The
   groups run in that order in the same pass (`LoginHealthOptions.groups`, `RenewalGroup`); agent logins and tools exist today, and the
   slot is there so MCP servers join this loop. One group failing stops no other.
-- **Tools renewed ahead (part B, Registry REG-W4c)**: the second group walks the INSTALLED tools (`ToolsApi.list`, the `tools` port Logins
-  `uses`; a machine without Tools has none). Each tool's Registry entry (`packages/plugins/tools/contract/package.ts`) says how, and the
+- **Tools renewed ahead (part B, Registry REG-W4c)**: the second group walks the INSTALLED tools. They come from a slot Logins DECLARES, not a port it uses (Tools needs Logins, so a port would close a loop):
+  `logins.tool-renewals` (`contract/renewal-sources.ts`), which only Tools may fill and Logins looks up on every pass; a machine without Tools has an
+  empty slot and no tool to renew. What crosses is plain data (names, ids, instants, the rule, a number of seconds), parsed at Logins' boundary; a source that
+  throws, hangs or answers the wrong shape costs the tools group of that pass and nothing else, and a warning names it, never its answer. Each tool's Registry entry (`packages/plugins/tools/contract/package.ts`) says how, and the
   rules are pure (`daemon/lib/health/tool-renewal.ts`): a sign-in that is not `ok`, a `selfMaintaining` tool and `expiry: never` are
-  walked past, in that order. A tool with a `timeLeft` command runs it through the Registry's ONE shared runner
-  (`ToolsApi.runCommand`, REG-W4b: argv only, no shell, that one install's secrets in that child alone, masked output, `quiet`, 20 s, never a
-  ferret): there is no second runner. Its output is read **strictly** (one run of digits, at most ten years): anything else, a refusal, a
+  walked past, in that order. A tool with a `timeLeft` command is run by Tools through the Registry's ONE shared runner
+  (`ToolsApi.runCommand`, REG-W4b; revision, rule and deadline are checked there: argv only, no shell, that one install's secrets in that child alone, masked output, `quiet`, 20 s, never a
+  ferret): there is no second runner. Tools reads its output **strictly** (one run of digits, at most ten years; the output never leaves Tools, only the seconds): anything else, a refusal, a
   non-zero exit, a cut stream or a timeout is **unknown, never fine**. A tool with no command but an `every` rule is estimated from its
   last sign-in; one with neither has no entry to go by and is not renewed early (Warden catches its failure). The due time is the same rule
   as agent logins (80 % of the life or 10 minutes before the end; the issue time is the end minus `every`). **One run per installed tool per

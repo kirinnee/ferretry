@@ -6,7 +6,6 @@ import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FeedPort } from '@ferretry/plugin-feed/contract';
-import { ToolsPort } from '@ferretry/plugin-tools/contract';
 import { PRESET_ENV_NAMES } from './contract/preset-env-names.ts';
 import {
   ENDPOINTS_CONFIG,
@@ -53,9 +52,9 @@ export default definePlugin({
   // `asks` (P5's "a login ended" notice) and `ferrets` (`markLoginEnded`, which P1 calls) are `uses`, not `needs`: a hard need
   // would make every host that boots Logins supply both, and the one-time notice and mark must never stop a boot.
   // `feed`: the signed model feed's ids, read for a login's picker; a build without Feed behaves as before.
-  // `tools`: the refresher's second group lists the installed tools and runs each one's time-left command through the Registry's
-  // shared runner (W1-20 part B); a build without Tools has no tool to renew.
-  uses: { browsers: BrowsersPort, ferrets: FerretsPort, asks: AsksPortV2, feed: FeedPort, tools: ToolsPort },
+  // Tools is NOT used: the refresher's second group (W1-20 part B) looks up the renewal source Tools fills (`LoginsToolRenewals`,
+  // offered in manifest/actions/02-hooks.actions.ts), so the direction is Tools → Logins; a build without Tools has no tool to renew.
+  uses: { browsers: BrowsersPort, ferrets: FerretsPort, asks: AsksPortV2, feed: FeedPort },
   provides: { logins: LoginsPort, loginChanges: LoginChangesPort, loginEnvImport: LoginEnvImportPort },
 
   actions: { ...actions },

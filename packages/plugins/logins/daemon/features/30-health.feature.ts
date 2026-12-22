@@ -1,3 +1,4 @@
+import { LoginsToolRenewals } from '../../contract/index.ts';
 import { StateLoginHealth } from '../adapters/credentials/state-login-health.ts';
 import { registerHealth } from '../lib/health/index.ts';
 import { ToolRenewals } from '../lib/health/tools.ts';
@@ -21,7 +22,11 @@ export default {
       // After the agent logins, in the same pass: the installed tools (W1-20 part B). MCP servers join here later.
       groups: [
         new ToolRenewals({
-          tools: () => f.uses.tools.current(),
+          // Looked up on every pass: with nothing in the slot (no Tools) there is no tool to renew.
+          tools: () => {
+            const source = f.hooks.provider(LoginsToolRenewals, 'tools');
+            return source === 'unavailable' ? undefined : source;
+          },
           clock: f.kernel.clock,
           warn: (message, fields) => f.kernel.log.warn(message, fields),
         }),

@@ -3,26 +3,34 @@
  * parsed time left (ok, garbage, a refusal, a timeout), the estimate from the last sign-in, "renewal needs you" at 80 % / 10
  * minutes, one run per tool per minute and one at a time, the order after the agent logins, and nothing of an answer in any
  * log. Nothing here starts a program, opens a secret or touches a disk.
+ *
+ * The tools come from the renewal source Tools fills (`LoginsToolRenewals`): the fake contributor below answers in the contract's
+ * plain data, and the stand-in for Tools' own run turns a time-left run's output into seconds exactly as the real one does, so the
+ * old fixtures (what a command printed, a refusal, a signal, a cut stream) keep their meaning.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
+import type { Log } from '@ferretry/kernel/contract';
+import { HookEngine } from '@ferretry/kernel/host';
+import { definePlugin } from '@ferretry/kernel/manifest';
 import { fixedClock } from '@ferretry/kernel/testing';
-import type { ToolCommand, ToolCommandResult, ToolListAnswer } from '@ferretry/plugin-tools/contract';
-import { type HealthLogin, LoginHealth, type LoginHealthPorts } from '../../../daemon/lib/health/health.ts';
-import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
 import {
+  LoginsToolRenewals,
   MAX_SECONDS_LEFT,
   parseSecondsLeft,
-  toolDueAt,
-  toolSkip,
-  expiresAtOf,
-} from '../../../daemon/lib/health/tool-renewal.ts';
+  type ToolRenewalList,
+  type ToolRenewalSource,
+  type ToolTimeLeftAnswer,
+} from '../../../contract/index.ts';
+import manifest from '../../../manifest.ts';
+import { type HealthLogin, LoginHealth, type LoginHealthPorts } from '../../../daemon/lib/health/health.ts';
+import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
+import { toolDueAt, toolSkip, expiresAtOf } from '../../../daemon/lib/health/tool-renewal.ts';
 import {
   TIME_LEFT_MIN_GAP_MS,
   TIME_LEFT_RUN_MS,
   TOOLS_BUDGET_MS,
   ToolRenewals,
-  type ToolsRunner,
 } from '../../../daemon/lib/health/tools.ts';
 
 const SEC = 1_000;
@@ -105,66 +113,96 @@ interface Install {
   readonly packageRevision?: string;
 }
 
-const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
-  packages: [...new Set(installs.map(install => install.tool))].map(name => {
-    const first = installs.find(install => install.tool === name) as Install;
+const lifeOf = (every: string): number =>
+  Number(every.slice(0, -1)) * ({ m: MIN, h: HOUR, d: 24 * HOUR }[every.slice(-1) as 'm' | 'h' | 'd'] as number);
+
+const answerOf = (installs: readonly Install[]): ToolRenewalList => ({
+  installs: installs.map(install => {
+    const expiry = install.expiry ?? { every: '12h' };
     return {
-      name,
-      flake: { ref: `github:example/${name}`, lock: `sha256-${'A'.repeat(43)}=` },
-      setup: { kind: 'token' as const },
-      secrets: [],
-      expiry: first.expiry ?? { every: '12h' },
-      ...(first.timeLeft === undefined ? {} : { timeLeft: { command: [...first.timeLeft] } }),
-      selfMaintaining: first.selfMaintaining ?? false,
-      skillFiles: 1,
-      installs: installs.filter(install => install.tool === name).length,
-      pending: false,
+      project: install.project ?? 'p1',
+      tool: install.tool,
+      install: install.install ?? 'work',
+      label: `${install.tool} · ${install.install ?? 'work'}`,
+      signIn: install.signIn ?? 'ok',
+      ...(install.signedInAt === undefined ? {} : { signedInAt: install.signedInAt }),
+      expiry: expiry === 'never' ? 'never' : { every: expiry.every, everyMs: lifeOf(expiry.every) },
+      ...(install.timeLeft === undefined ? {} : { timeLeft: [...install.timeLeft] }),
+      ...(install.packageRevision === undefined ? {} : { packageRevision: install.packageRevision }),
+      selfMaintaining: install.selfMaintaining ?? false,
     };
   }),
-  installs: installs.map(install => ({
-    project: { id: install.project ?? 'p1', name: 'proj' },
-    tool: install.tool,
-    install: install.install ?? 'work',
-    label: `${install.tool} · ${install.install ?? 'work'}`,
-    default: true,
-    signIn: install.signIn ?? 'ok',
-    addedAt: START as never,
-    ...(install.signedInAt === undefined ? {} : { signedInAt: new Date(install.signedInAt).toISOString() as never }),
-    setup: 'token' as const,
-    expiry: install.expiry ?? { every: '12h' },
-    ...(install.timeLeft === undefined ? {} : { timeLeft: { command: [...install.timeLeft] } }),
-    ...(install.packageRevision === undefined ? {} : { packageRevision: install.packageRevision }),
-    selfMaintaining: install.selfMaintaining ?? false,
-    secrets: [],
-  })),
 });
+
+/** What Tools' own run came to (the real one is `toolRenewalSource`): the shape `runCommand` answers, kept so the fixtures read as before. */
+type ToolCommandResult =
+  | {
+      readonly ran: true;
+      readonly exitCode: number | null;
+      readonly signal: string | null;
+      readonly stdout: string;
+      readonly stderr: string;
+      readonly truncated: boolean;
+    }
+  | { readonly ran: false; readonly refused: string };
+
+/** The same strict reading Tools gives the output: only a clean, whole run's digits become seconds; nothing else leaves. */
+const readRun = (result: ToolCommandResult): ToolTimeLeftAnswer => {
+  const seconds =
+    result.ran && result.exitCode === 0 && !result.truncated ? parseSecondsLeft(result.stdout) : undefined;
+  return seconds === undefined ? {} : { secondsLeft: seconds };
+};
+
+/** One time-left run as the fake saw it. */
+interface Run {
+  readonly project: string;
+  readonly tool: string;
+  readonly install: string;
+  readonly argv: readonly string[];
+  readonly timeoutMs: number;
+  readonly deadlineMs: number;
+  readonly packageRevision?: string;
+  readonly expiry: unknown;
+  readonly selfMaintaining: boolean;
+}
 
 type Answer = string | ToolCommandResult | Error | 'hang';
 
 function build(installs: readonly Install[]) {
   const clock = fixedClock(START);
-  const runs: ToolCommand[] = [];
+  const runs: Run[] = [];
   const warns: string[] = [];
   const answers = new Map<string, Answer>();
-  let listed: ToolListAnswer | Error | 'hang' = answerOf(installs);
+  let listed: ToolRenewalList | Error | 'hang' = answerOf(installs);
   const open: Array<(result: ToolCommandResult) => void> = [];
-  const runner: ToolsRunner = {
+  const runner: ToolRenewalSource = {
     list: async () => {
-      if (listed === 'hang') return await new Promise<ToolListAnswer>(() => undefined);
+      if (listed === 'hang') return await new Promise<ToolRenewalList>(() => undefined);
       if (listed instanceof Error) throw listed;
       return listed;
     },
-    runCommand: async command => {
-      runs.push(command);
-      const answer = answers.get(command.tool) ?? String(6 * 3600);
-      if (answer === 'hang') return await new Promise<ToolCommandResult>(resolve => open.push(resolve));
+    timeLeft: async ({ install, timeoutMs, deadlineMs }) => {
+      runs.push({
+        project: install.project,
+        tool: install.tool,
+        install: install.install,
+        argv: install.timeLeft ?? [],
+        timeoutMs,
+        deadlineMs,
+        ...(install.packageRevision === undefined ? {} : { packageRevision: install.packageRevision }),
+        expiry: install.expiry,
+        selfMaintaining: install.selfMaintaining,
+      });
+      const answer = answers.get(install.tool) ?? String(6 * 3600);
+      if (answer === 'hang')
+        return await new Promise<ToolTimeLeftAnswer>(resolve => open.push(result => resolve(readRun(result))));
       if (answer instanceof Error) throw answer;
       if (typeof answer === 'string')
-        return { ran: true, exitCode: 0, signal: null, stdout: answer, stderr: '', truncated: false };
-      return answer;
+        return readRun({ ran: true, exitCode: 0, signal: null, stdout: answer, stderr: '', truncated: false });
+      return readRun(answer);
     },
   };
-  let held: ToolsRunner | undefined = runner;
+  let held: ToolRenewalSource | undefined = runner;
   const group = new ToolRenewals({
     tools: () => held,
     clock,
@@ -182,7 +220,7 @@ function build(installs: readonly Install[]) {
     open,
     pass: async () => await group.pass(live.signal),
     abort: () => live.abort(),
-    list: (next: ToolListAnswer | Error | 'hang') => {
+    list: (next: ToolRenewalList | Error | 'hang') => {
       listed = next;
     },
     away: () => {
@@ -245,7 +283,9 @@ describe('a time-left command, through the Registry’s shared runner', () => {
     should(h.runs[0]).containDeep({
       project: 'p2',
       argv: ['old-time-left'],
-      renewal: { packageRevision: revision, expiry: { every: '12h' }, selfMaintaining: false },
+      packageRevision: revision,
+      expiry: { every: '12h', everyMs: 12 * HOUR },
+      selfMaintaining: false,
     });
   });
 
@@ -288,7 +328,7 @@ describe('a time-left command, through the Registry’s shared runner', () => {
     should(h.state()?.state).equal('unknown');
   });
 
-  it('runs argv only, for ONE install, quiet, with a timeout and no ferret', async () => {
+  it('asks for ONE install’s time left, with its own timeout and the instant it must end by', async () => {
     const h = build([{ tool: 'aws', install: 'work', project: 'p9', timeLeft: ['aws-time-left', '--seconds'] }]);
     await h.pass();
     should(h.runs).eql([
@@ -298,11 +338,11 @@ describe('a time-left command, through the Registry’s shared runner', () => {
         install: 'work',
         argv: ['aws-time-left', '--seconds'],
         timeoutMs: TIME_LEFT_RUN_MS,
-        quiet: true,
-        renewal: { expiry: { every: '12h' }, selfMaintaining: false, deadlineMs: START_MS + TIME_LEFT_RUN_MS },
+        deadlineMs: START_MS + TIME_LEFT_RUN_MS,
+        expiry: { every: '12h', everyMs: 12 * HOUR },
+        selfMaintaining: false,
       },
     ]);
-    should(Object.hasOwn(h.runs[0] as object, 'ferret')).be.false();
   });
 
   it('plenty left: ok, with the end and the due time from the reading', async () => {
@@ -529,7 +569,7 @@ describe('a pass that cannot finish', () => {
     }
     should(h.runs).have.length(3);
     should(h.runs[2]?.timeoutMs).equal(2 * SEC);
-    should(h.runs[2]?.renewal?.deadlineMs).equal(START_MS + TOOLS_BUDGET_MS);
+    should(h.runs[2]?.deadlineMs).equal(START_MS + TOOLS_BUDGET_MS);
     await h.clock.advance(2 * SEC);
     await tick();
     should(finished).be.true();
@@ -598,15 +638,6 @@ describe('a pass that cannot finish', () => {
     await h.pass();
     should(h.runs).have.length(2);
   });
-
-  it('an install’s selected facts suffice even without a global package summary', async () => {
-    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
-    const answer = answerOf([{ tool: 'aws', timeLeft: ['t'] }]);
-    h.list({ ...answer, packages: [] });
-    await h.pass();
-    should(h.runs).have.length(1);
-    should(h.state()?.state).equal('ok');
-  });
 });
 
 describe('a walk that throws', () => {
@@ -622,7 +653,8 @@ describe('a walk that throws', () => {
             { tool: 'gcp', signedInAt: START_MS },
           ]),
         // not readable: the group then warns, and the first warning throws (a port that fell over)
-        runCommand: async () => ({ ran: true, exitCode: 1, signal: null, stdout: '', stderr: '', truncated: false }),
+        timeLeft: async () =>
+          readRun({ ran: true, exitCode: 1, signal: null, stdout: '', stderr: '', truncated: false }),
       }),
       clock,
       warn: message => {
@@ -665,9 +697,9 @@ describe('the order: after the agent logins, in the same pass', () => {
           order.push('tools');
           return answerOf([{ tool: 'aws', timeLeft: ['t'] }]);
         },
-        runCommand: async () => {
+        timeLeft: async () => {
           order.push('time-left');
-          return { ran: true, exitCode: 0, signal: null, stdout: '3600', stderr: '', truncated: false };
+          return { secondsLeft: 3600 };
         },
       }),
       clock,
@@ -676,5 +708,217 @@ describe('the order: after the agent logins, in the same pass', () => {
     const health = new LoginHealth(ports, { clock, leases: new RefreshLeases(clock), groups: [group] });
     await health.pass(new AbortController().signal);
     should(order).eql(['logins', 'read', 'tools', 'time-left']);
+  });
+});
+
+/** A health service with the tools group after one agent login, and the order things happened in. */
+function healthWith(source: () => ToolRenewalSource | undefined) {
+  const order: string[] = [];
+  const warns: string[] = [];
+  const clock = fixedClock(START);
+  const ports: LoginHealthPorts = {
+    logins: async () => [{ id: 'cx', harness: 'claude' } satisfies HealthLogin],
+    read: async () => {
+      order.push('read');
+      return undefined;
+    },
+    liveFerrets: async () => 0,
+    refresh: async () => 'advanced',
+    store: { load: async () => ({}), save: async () => undefined },
+    changed: () => undefined,
+    warn: message => {
+      warns.push(message);
+    },
+  };
+  const group = new ToolRenewals({ tools: source, clock, warn: message => void warns.push(message) });
+  const health = new LoginHealth(ports, { clock, leases: new RefreshLeases(clock), groups: [group] });
+  return { order, warns, clock, group, pass: async () => await health.pass(new AbortController().signal) };
+}
+
+describe('what the renewal source hands over is checked at this boundary', () => {
+  const good = (): ToolRenewalList => answerOf([{ tool: 'aws', timeLeft: ['t'] }]);
+  const withExtra = (extra: Record<string, unknown>) => {
+    const list = good();
+    return { installs: [{ ...list.installs[0], ...extra }] };
+  };
+  const source = (list: () => unknown, timeLeft: () => unknown = () => ({ secondsLeft: 3600 })): ToolRenewalSource => ({
+    list: async () => await list(),
+    timeLeft: async () => await timeLeft(),
+  });
+  const walk = async (held: ToolRenewalSource | undefined) => {
+    const warns: string[] = [];
+    const group = new ToolRenewals({ tools: () => held, clock: fixedClock(START), warn: m => void warns.push(m) });
+    await group.pass(new AbortController().signal);
+    return { group, warns };
+  };
+
+  it('nothing in the slot: nothing to renew, nothing said', async () => {
+    const { group, warns } = await walk(undefined);
+    should(group.snapshot()).eql([]);
+    should(warns).eql([]);
+  });
+
+  it('a list that carries anything beside the named facts is refused whole, by the contributor’s name and never its content', async () => {
+    const leak = 'sk-ant-THE-TOKEN-VALUE';
+    for (const extra of [{ accessToken: leak }, { env: { TOKEN: leak } }, { label: `aws ${leak}\n` }]) {
+      const warns: string[] = [];
+      const group = new ToolRenewals({
+        tools: () => source(() => withExtra(extra)),
+        clock: fixedClock(START),
+        warn: (m, fields) => void warns.push(`${m} ${JSON.stringify(fields ?? {})}`),
+      });
+      await group.pass(new AbortController().signal);
+      should(group.snapshot()).eql([]);
+      should(warns).have.length(1);
+      should(warns[0]).containEql('"source":"tools"');
+      should(warns.join('\n')).not.containEql(leak);
+    }
+  });
+
+  it('a list of the wrong kind, or too long, checks nothing', async () => {
+    for (const bad of [null, 'tools', [], { installs: 'aws' }, { installs: [{}] }]) {
+      const { group, warns } = await walk(source(() => bad));
+      should(group.snapshot()).eql([]);
+      should(warns).have.length(1);
+    }
+  });
+
+  it('a time left that is not a plain number of seconds is unknown, never fine, and nothing of it is said', async () => {
+    const leak = 'THE-ANSWER-VALUE';
+    for (const bad of [
+      { secondsLeft: -1 },
+      { secondsLeft: 1.5 },
+      { secondsLeft: MAX_SECONDS_LEFT + 1 },
+      { secondsLeft: '3600' },
+      { secondsLeft: 3600, stdout: leak },
+      { output: leak },
+      leak,
+      null,
+    ]) {
+      const { group, warns } = await walk(source(good, () => bad));
+      should(group.snapshot().map(status => status.state)).eql(['unknown']);
+      should(warns.join('\n')).not.containEql(leak);
+    }
+  });
+
+  it('a source that throws where it is called, not in a promise, is contained like one that rejects', async () => {
+    const sync: ToolRenewalSource = {
+      list: () => {
+        throw new Error('fell over');
+      },
+      timeLeft: () => {
+        throw new Error('fell over');
+      },
+    };
+    const { group, warns } = await walk(sync);
+    should(group.snapshot()).eql([]);
+    should(warns.some(m => m.includes('did not answer in time'))).be.true();
+    const half: ToolRenewalSource = { ...sync, list: async () => good() };
+    const next = await walk(half);
+    should(next.group.snapshot().map(status => status.state)).eql(['unknown']);
+  });
+});
+
+describe('a contributor in trouble never stops the agent logins', () => {
+  it('one whose list throws: the login is still read, this pass and the next', async () => {
+    const h = healthWith(() => ({
+      list: async () => {
+        throw new Error('Tools fell over');
+      },
+      timeLeft: async () => ({}),
+    }));
+    await h.pass();
+    await h.clock.advance(MIN);
+    await h.pass();
+    should(h.order).eql(['read', 'read']);
+    should(h.warns.filter(m => m.includes('did not answer in time'))).have.length(2);
+  });
+
+  it('one whose list never answers: the login is read first, the group gives up at its deadline, the next pass goes on', async () => {
+    const h = healthWith(() => ({
+      list: async () => await new Promise<never>(() => undefined),
+      timeLeft: async () => ({}),
+    }));
+    const first = h.pass();
+    await tick();
+    should(h.order).eql(['read']);
+    await h.clock.advance(6 * SEC);
+    await first;
+    await h.clock.advance(MIN);
+    const second = h.pass();
+    await tick();
+    await h.clock.advance(6 * SEC);
+    await second;
+    should(h.order).eql(['read', 'read']);
+  });
+
+  it('one whose time-left run never answers: the login is read first and the pass ends at the run’s deadline', async () => {
+    const h = healthWith(() => ({
+      list: async () => answerOf([{ tool: 'aws', timeLeft: ['t'] }]),
+      timeLeft: async () => await new Promise<never>(() => undefined),
+    }));
+    let done = false;
+    const pass = h.pass().then(() => {
+      done = true;
+    });
+    await tick();
+    should(h.order).eql(['read']);
+    await h.clock.advance(TIME_LEFT_RUN_MS);
+    await tick();
+    should(done).be.true();
+    await pass;
+    should(h.group.snapshot().map(status => status.state)).eql(['unknown']);
+  });
+});
+
+describe('only Tools may fill the renewal slot', () => {
+  const silent: Log = {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+    child: () => silent,
+  };
+  const never = () => ({ promise: new Promise<'timeout'>(() => undefined), cancel: () => undefined });
+  const taker = (id: string, key = 'tools') =>
+    definePlugin({
+      id,
+      title: id,
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: LoginsToolRenewals, key: key as 'tools' }] },
+    });
+
+  it('names one key and one taker', () => {
+    should(LoginsToolRenewals.name).equal('logins.tool-renewals');
+    should(LoginsToolRenewals.takers).eql(['tools']);
+    should(LoginsToolRenewals.key.safeParse('tools').success).be.true();
+    should(LoginsToolRenewals.key.safeParse('agenda').success).be.false();
+  });
+
+  it('the kernel’s own rule refuses every other plugin by name, so none can pose as Tools', () => {
+    for (const id of ['agenda', 'usage', 'runtimes', 'registry']) {
+      const { refusals } = HookEngine.plan([manifest, taker(id)], silent, never);
+      should(refusals).have.length(1);
+      should(refusals[0]?.sentence).containEql(`${id} may not take`);
+      should(refusals[0]?.sentence).containEql('only tools may');
+    }
+  });
+
+  it('refuses a key the hook does not define, even from Tools', () => {
+    const { refusals } = HookEngine.plan([manifest, taker('tools', 'agenda')], silent, never);
+    should(refusals).have.length(1);
+    should(refusals[0]?.sentence).containEql('which the hook does not define');
+  });
+
+  it('lets Tools take it', () => {
+    should(HookEngine.plan([manifest, taker('tools')], silent, never).refusals).eql([]);
+  });
+
+  it('Logins itself holds no port to Tools', () => {
+    should(Object.keys(manifest.uses ?? {})).not.containEql('tools');
+    should(Object.keys(manifest.needs ?? {})).not.containEql('tools');
   });
 });
