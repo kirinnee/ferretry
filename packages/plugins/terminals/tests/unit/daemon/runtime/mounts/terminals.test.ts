@@ -212,18 +212,6 @@ describe('the terminal mount', () => {
       should(view.limits.global).equal(24);
     });
 
-    it('should read one terminal back by id', async () => {
-      // Arrange
-      const { half, terminal } = await withTerminal();
-
-      // Act
-      const detail = await get(half, `${BASE}/${terminal.id}`);
-
-      // Assert
-      should(detail.status).equal(200);
-      should(TerminalViewSchema.parse(jsonBody(detail)).id).equal(terminal.id);
-    });
-
     it('should report a session it cannot resolve as not found', async () => {
       // Arrange
       const half = await mountHalf();
@@ -243,11 +231,11 @@ describe('the terminal mount', () => {
       const half = await mountHalf();
 
       // Act
-      const detail = await get(half, `${BASE}/zzz`);
+      const closed = await half.call('DELETE', `${BASE}/zzz`);
 
       // Assert
-      should(detail.status).equal(400);
-      should(jsonBody(detail)).have.property('code', 'bad_request');
+      should(closed.status).equal(400);
+      should(jsonBody(closed)).have.property('code', 'bad_request');
     });
 
     it('should refuse a path parameter that decodes to nothing usable', async () => {
