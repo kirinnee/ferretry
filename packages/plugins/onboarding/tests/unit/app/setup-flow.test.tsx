@@ -1655,6 +1655,55 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     });
   }
 
+  it('while a Retry runs Next is off; when the Retry fails Next is on again, nothing is said above it, and the next press works', async () => {
+    let calls = 0;
+    let end: (() => void) | undefined;
+    const run = setup({
+      scan: 'plans',
+      machines: [machine()],
+      installAnswer: () => {
+        calls += 1;
+        if (calls === 1)
+          return {
+            outcomes: [
+              {
+                harness: 'codex',
+                outcome: 'failed',
+                cause: 'needs-admin',
+                reason: 'It needs admin rights.',
+                manualCommand: 'sudo install codex',
+                output: [],
+              },
+            ],
+          };
+        // The Retry hangs until the test lets it fail.
+        if (calls === 2)
+          return new Promise((_, reject) => {
+            end = () => reject(Object.assign(new Error('The connection to this machine was lost.'), { status: 500 }));
+          });
+        return { outcomes: [{ harness: 'codex', outcome: 'installed', command: 'install codex', output: [] }] };
+      },
+    });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('codex')?.click());
+    await next();
+    await later(300);
+    const nextButton = (): HTMLButtonElement | null | undefined =>
+      view?.container.querySelector<HTMLButtonElement>('[data-step-next]');
+    expect(nextButton()?.disabled).not.toBe(true);
+    await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
+    await later(100);
+    expect(nextButton()?.disabled, 'Next is off while the Retry runs').toBe(true);
+    end?.();
+    await later(300);
+    expect(nextButton()?.disabled, 'Next is on again after the Retry failed').not.toBe(true);
+    expect(view?.container.querySelector('[data-flow-commit-error]')).toBeNull();
+    await next();
+    await later(300);
+    expect(calls).toBe(3);
+  });
+
   it('an install refused because the command changed: the first press says so and shows the new command, the second press installs it', async () => {
     let command = 'install codex';
     const sent: string[] = [];

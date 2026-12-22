@@ -308,6 +308,8 @@ export function AgentsPage({
   const installedNow = useRef(installed);
   installedNow.current = installed;
   const [retryWords, setRetryWords] = useState<string | undefined>(undefined);
+  /** A Retry started here is out: Next is held until it ends, however it ends (Next's own install keeps the frame's "Saving…"). */
+  const [retrying, setRetrying] = useState(false);
   /** Every event goes through the one model (`install-watch.ts`); the page only feeds it and draws what it says. */
   const fire = useCallback((event: Event): void => {
     const out = advance(watchNow.current, event);
@@ -354,11 +356,12 @@ export function AgentsPage({
   }, [watch.found, watch.deferred, watch.seen]);
   // Next waits while an install that is not this page's own runs, and is the page's own again when it ends (or has been slow, or unseen, for a while).
   const nextWaits = foreign(watch) && nextAction(watch, slowMs) === 'wait';
+  const holdNext = nextWaits || retrying;
   useEffect(() => {
-    if (!nextWaits) return;
+    if (!holdNext) return;
     host.current?.act?.({ label: 'Next', disabled: true, onClick: () => undefined });
     return () => host.current?.act?.(null);
-  }, [nextWaits]);
+  }, [holdNext]);
   /** The one re-read is spent once it has been asked (Try again gives it back). */
   const rechecked = useRef(false);
   const load = useCallback((): void => {
@@ -499,13 +502,17 @@ export function AgentsPage({
     const target = wanted.current.find(candidate => candidate.harness.key === key);
     if (target === undefined) return;
     setRetryWords(undefined);
-    void runInstall([target]).then(done => {
-      // A failed install has its own card and words. Anything else the daemon or the connection said is said here, above the list.
-      if (done.kind === 'error')
-        setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
-      else if (done.kind === 'busy' && watchNow.current.found.size === 0)
-        setRetryWords('Another install was running when you pressed Retry. Press Retry again.');
-    });
+    setRetrying(true);
+    void runInstall([target])
+      .then(done => {
+        // A failed install has its own card and words. Anything else the daemon or the connection said is said here, above the list.
+        if (done.kind === 'error')
+          setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
+        else if (done.kind === 'busy' && watchNow.current.found.size === 0)
+          setRetryWords('Another install was running when you pressed Retry. Press Retry again.');
+      })
+      // Every end lets Next go (a found install, if there is one, holds it by the foreign rule).
+      .finally(() => setRetrying(false));
   };
   // A failed tool can be left out only while another ticked tool is already on this machine (then there is something to go on with).
   const installing = running(watch);
