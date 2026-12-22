@@ -31,6 +31,7 @@ import {
   terminalsLoosens,
   PlacementPort,
   HeldPipesPort,
+  CallMeterStore,
   TerminalsPort,
   TerminalsStateSchema,
   TerminalWaitInputSchema,
@@ -87,6 +88,8 @@ export default definePlugin({
   api: 5,
   core: false,
   chatSet: true,
+  /** The call meter's own thread (docs/call-meter.md): it reads /proc and keeps the rows off the daemon's main thread; `fyd --check` starts and stops it. */
+  workers: ['call-meter'],
   simpleModeUi: 'hidden',
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
@@ -651,6 +654,8 @@ export default definePlugin({
       JobAttachments,
       /** A held child's folder: its pipe, its output file, its pid and its exit. */
       HeldPipeFolders,
+      /** The call meter's rows: numbers only, 30 days (docs/call-meter.md). */
+      CallMeterStore,
     ],
     config: [
       defineConfig({
