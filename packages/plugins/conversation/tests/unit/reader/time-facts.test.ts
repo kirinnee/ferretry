@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
-import { messageFrom, polledHandles, scriptOutcome } from '../../../daemon/reader/lib/time-facts.ts';
+import { messageFrom, polledHandles, scriptOutcome, shellCommandOf } from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -107,6 +107,16 @@ const readerOver = (format: 'claude' | 'codex', lines: readonly string[]) => {
     now: () => 0,
   }).contextEvents;
 };
+
+describe('the command of a shell call, whatever shape its input has', () => {
+  test('is nothing for an input that is no object, no string and no argv, and for a script literal that is no JSON', () => {
+    expect(shellCommandOf('Bash', null)).toBeUndefined();
+    expect(shellCommandOf('Bash', [1, 2])).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: 5 })).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: ['bun', 'test'] })).toBe('bun test');
+    expect(shellCommandOf('exec', 'await tools.exec_command({"cmd": "echo \\x41"});')).toBeUndefined();
+  });
+});
 
 describe('through the real reader', () => {
   test('Claude: a command left running, its end report and a ferret’s message', async () => {

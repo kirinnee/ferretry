@@ -354,10 +354,17 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
   } else if (call.polls === undefined) {
     // A command that handed back with processes still running (Codex): its time in the main lane ends here, and it goes on as
     // ONE row beside holding every handle. Where nothing is left running it is simply over.
-    if (live.length > 0) {
+    // A handle a row already holds that comes back in the result of a call naming no poll (a script polling through a variable) is
+    // the SAME command: that row goes on, spoken of again, and nothing is overwritten. Only handles nobody holds start a row.
+    for (const handle of live) {
+      const held = fold.openBeside[handle];
+      if (held !== undefined) held.to = Math.max(held.to, at);
+    }
+    const fresh = live.filter(handle => fold.openBeside[handle] === undefined);
+    if (fresh.length > 0) {
       const row = { ...rowOf(call, at), lost: true as const };
       if (failed) row.failed = true;
-      placeBeside(fold, live, row);
+      placeBeside(fold, fresh, row);
     }
   } else {
     // A poll of one or more handles (a script can poll several): each is judged by the same rule, what the result says deciding

@@ -501,6 +501,41 @@ describe('the main lane, over many made-up orders of events', () => {
   });
 });
 
+describe('what the fold keeps and what it ignores', () => {
+  test('keeps the longest of more than 1,200 closed background commands, counting all of them', () => {
+    const s = new Scenario().person(0);
+    for (let n = 0; n < 1_210; n += 1)
+      s.call(n, `c${String(n)}`, 'exec', { command: 'build' })
+        .result(n, `c${String(n)}`, { running: `h${String(n)}` })
+        .call(n, `p${String(n)}`, 'write_stdin', { polls: `h${String(n)}` })
+        .result(n + (n % 7) + 1, `p${String(n)}`, { ended: { failed: false } });
+    const state = fold(s.events);
+    expect(state.besideTotal).toBe(1_210);
+    expect(state.closedBeside.length).toBeLessThanOrEqual(1_200);
+  });
+
+  test('a request seen twice with the same running total opens one turn; a changed total is a new request', () => {
+    const state = fold(
+      new Scenario()
+        .person(0)
+        .reply(2, { sessionTotal: 100 })
+        .reply(3, { sessionTotal: 100 })
+        .reply(4, { sessionTotal: 200 }).events,
+    );
+    expect(state.sessionTotal).toBe(200);
+  });
+
+  test('a compaction opens a turn when none is open, and a settings record changes nothing', () => {
+    const events = [
+      { kind: 'compaction', at: new Date(T0 + 1_000).toISOString(), offset: 100, length: 10 },
+      { kind: 'settings', at: new Date(T0 + 2_000).toISOString(), offset: 200, length: 10, settings: {} },
+    ] as unknown as ContextEvent[];
+    const state = fold(events);
+    expect(state.turn).toBe(1);
+    expect(state.spans).toHaveLength(0);
+  });
+});
+
 describe('a Codex command left running goes beside, followed by all its handles', () => {
   /** A script that starts a build and hands it back, running under the given handles. */
   const started = (running: string, alsoRunning?: string[]): Scenario =>
@@ -634,6 +669,23 @@ describe('a Codex command left running goes beside, followed by all its handles'
     );
     expect(handedBack.closedBeside).toEqual([expect.objectContaining({ failed: true })]);
     expect(handedBack.spans.filter(span => span.failed === true)).toHaveLength(0);
+  });
+
+  test('a live handle that comes back in the result of a call naming no poll is the same command: its row goes on, nothing is overwritten', () => {
+    const base = started('s1')
+      .call(10, 'c2', 'exec', { command: 'git' })
+      .result(12, 'c2', { running: 's1', alsoRunning: ['s5'] });
+    const state = finish(fold(base.events));
+    // s1 stays the first call's build row (from 2 s, spoken of again at 12 s); only s5, which nobody held, is a row of the new call
+    expect(state.closedBeside).toHaveLength(2);
+    expect(state.closedBeside).toContainEqual(
+      expect.objectContaining({ kind: 'build', from: T0 + 2_000, to: T0 + 12_000 }),
+    );
+    expect(state.closedBeside).toContainEqual(expect.objectContaining({ kind: 'command', from: T0 + 10_000 }));
+    const ended = finish(fold(poll(base, 20, 'p1', 's1', { ended: { failed: false } }).events));
+    expect(ended.closedBeside).toContainEqual(
+      expect.objectContaining({ kind: 'build', endKnown: true, to: T0 + 21_000 }),
+    );
   });
 
   test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
