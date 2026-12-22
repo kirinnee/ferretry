@@ -66,8 +66,10 @@ export type ParsedRequest =
   | { readonly verb: 'list' | 'store' | 'erase' };
 
 /** One line, `get <server>` or a bare `list`, `store`, `erase`; anything else is not a request. */
-export function parseRequest(_line: string): ParsedRequest | undefined {
-  return { verb: 'list' };
+export function parseRequest(line: string): ParsedRequest | undefined {
+  if (line === 'list' || line === 'store' || line === 'erase') return { verb: line };
+  const match = /^get (\S+)$/u.exec(line);
+  return match?.[1] === undefined ? undefined : { verb: 'get', server: match[1] };
 }
 
 /** What the channel's own state is when a request arrives. */
@@ -83,6 +85,10 @@ export type RequestVerdict =
   | { readonly kind: 'empty' }
   | { readonly kind: 'refuse'; readonly reason: HelperRefusal };
 
-export function judgeRequest(_request: ParsedRequest | undefined, _state: RequestState): RequestVerdict {
-  return { kind: 'empty' };
+export function judgeRequest(request: ParsedRequest | undefined, state: RequestState): RequestVerdict {
+  // 6. Exactly one well-formed request; only `get` for the approved server can ever carry bytes.
+  if (request === undefined) return { kind: 'refuse', reason: 'request' };
+  if (request.verb !== 'get') return { kind: 'empty' };
+  if (request.server !== state.server) return { kind: 'refuse', reason: 'server' };
+  return { kind: 'serve', server: request.server };
 }

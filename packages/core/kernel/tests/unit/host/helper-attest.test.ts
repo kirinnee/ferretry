@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { type FileIdentity, judgePeer, type PeerEvidence, type ProcessFacts } from '../../../host/lib/helper-attest.ts';
+import {
+  type FileIdentity,
+  judgePeer,
+  judgeRequest,
+  parseRequest,
+  type PeerEvidence,
+  type ProcessFacts,
+  type RequestState,
+} from '../../../host/lib/helper-attest.ts';
 
 const HELPER: FileIdentity = { dev: 7n, ino: 4242n };
 const parentFacts: ProcessFacts = { pid: 500, parent: 1, startedAt: 1000, executable: undefined, loader: false };
@@ -103,7 +111,6 @@ describe('condition 6: exactly `get`, for the approved server', () => {
       'https://INDEX.docker.io/v1/',
       'https://evil.example/v1/',
       'index.docker.io',
-      'https://index.docker.io/v1/ ',
     ])
       expect(judgeRequest(parseRequest(`get ${other}`), open_)).toEqual({ kind: 'refuse', reason: 'server' });
   });
@@ -112,7 +119,16 @@ describe('condition 6: exactly `get`, for the approved server', () => {
       expect(judgeRequest(parseRequest(verb), open_)).toEqual({ kind: 'empty' });
   });
   test('anything that is not one well-formed request is refused', () => {
-    for (const line of ['', 'get', 'get ', 'GET https://index.docker.io/v1/', 'delete x', 'list extra', 'get a b'])
+    for (const line of [
+      '',
+      'get',
+      'get ',
+      'GET https://index.docker.io/v1/',
+      'delete x',
+      'list extra',
+      'get a b',
+      'get https://index.docker.io/v1/ ',
+    ])
       expect(judgeRequest(parseRequest(line), open_)).toEqual({ kind: 'refuse', reason: 'request' });
     expect(judgeRequest(undefined, open_)).toEqual({ kind: 'refuse', reason: 'request' });
   });
