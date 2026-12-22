@@ -137,6 +137,7 @@ function Fold({ branch }: { readonly branch: Branch }) {
 const sameBranch = (a: Branch, b: Branch): boolean =>
   a.open === b.open &&
   a.count === b.count &&
+  a.below === b.below &&
   a.needsBelow === b.needsBelow &&
   stampOf(a.member) === stampOf(b.member) &&
   a.kids.length === b.kids.length &&

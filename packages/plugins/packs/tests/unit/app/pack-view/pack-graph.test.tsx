@@ -207,6 +207,24 @@ describe('folding', () => {
     expect(drew).not.toContain('f-odo');
     expect(text('.fy-pg-card[data-node="f-tobi"] [data-pack-figures]')).toContain('turns 10');
   });
+  it('a new ferret deep under a folded card changes its number', async () => {
+    const deep = (id: string, parent: string): PackRow => ({
+      id,
+      name: id,
+      depth: 1,
+      parent,
+      model: 'claude-haiku-5-5',
+      state: 'running',
+      ferretState: 'working',
+    });
+    const rows = [deep('a', 'f-mara'), deep('b', 'a')];
+    state.table = { ...mockupPack(), rows };
+    await page();
+    expect(view?.container.querySelector('[data-pack-fold="a"]')?.textContent).toContain('1 more below');
+    state.table = { ...mockupPack(), rows: [...rows, deep('c', 'b'), deep('d', 'b')] };
+    await reread();
+    expect(view?.container.querySelector('[data-pack-fold="a"]')?.textContent).toContain('3 more below');
+  });
   it('a third level folds the same way inside the small card', async () => {
     const deep = (id: string, parent: string): PackRow => ({
       id,
