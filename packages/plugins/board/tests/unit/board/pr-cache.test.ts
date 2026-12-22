@@ -12,6 +12,7 @@ import {
   type PrObservation,
   type PrUpdate,
 } from '../../../daemon/lib/board/index.ts';
+import { cachedElsewhere } from '../../../daemon/lib/board/task-actions.ts';
 import { boardTask, MemoryBoardStore, NOW, PROJECT, world } from './support.ts';
 
 const URL = 'https://github.com/kirinnee/ferretry/pull/940';
@@ -258,6 +259,41 @@ describe('a link a rule found that is not a pull request URL', () => {
     const outcome = apply(boardTask({ laneId: 'implement' }), found);
     should(outcome.task?.links.prs ?? []).be.empty();
     should(notes(outcome.task).filter(text => text.includes('linked automatically'))).be.empty();
+  });
+});
+
+describe('cachedElsewhere: what a newly linked PR is seeded from', () => {
+  const holding = (id: string, pr: Partial<PrLink>): Task =>
+    boardTask({
+      id,
+      links: {
+        prs: [link({ state: 'merged', mergedAt: MERGED_AT, mergeSha: SHA, ...pr })],
+        branch: null,
+        commits: [],
+        docs: [],
+      },
+    });
+  const seed = (...cards: readonly Task[]) => cachedElsewhere(URL, new BoardIndex(cards, 'machine-1'));
+
+  it('should take a look that knows the release over a fresher one that does not', () => {
+    // Arrange — a shipped PR is no longer relabelled, so the look holding its release can be the older one
+    const released = holding('F2', { releasedIn: RELEASE, polledAt: '2026-10-30T08:00:00.000Z' });
+    const fresher = holding('F3', { releasedIn: null, polledAt: '2026-10-30T09:59:00.000Z' });
+
+    // Act
+    const seeded = seed(released, fresher);
+
+    // Assert
+    should(seeded?.releasedIn).eql(RELEASE);
+  });
+
+  it('should take a merged look over a fresher open one, and the freshest of two equally far along', () => {
+    const open = holding('F2', { state: 'open', mergedAt: null, mergeSha: null, polledAt: '2026-10-30T09:59:00.000Z' });
+    const older = holding('F3', { polledAt: '2026-10-30T08:00:00.000Z' });
+    const newer = holding('F4', { polledAt: '2026-10-30T09:00:00.000Z' });
+
+    should(seed(open, older)?.state).equal('merged');
+    should(seed(older, newer)?.polledAt).equal('2026-10-30T09:00:00.000Z');
   });
 });
 

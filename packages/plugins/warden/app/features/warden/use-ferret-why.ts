@@ -7,11 +7,19 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
-import { FerretSummarySchema } from '@ferretry/core-ferrets/contract';
+import { endedWhy, FerretSummarySchema } from '@ferretry/core-ferrets/contract';
 import { every as repeatEvery } from '../../lib/every.ts';
 import { wardenClientOf } from '../../lib/warden-client.ts';
 import type { FerretWhy } from './ferret-why.tsx';
-import { CausesAnswerSchema, latestStop, ladderStepOf, stepChip, stoppedBy, stoppedChip } from './ferret-why-model.ts';
+import {
+  CausesAnswerSchema,
+  endedChip,
+  latestStop,
+  ladderStepOf,
+  stepChip,
+  stoppedBy,
+  stoppedChip,
+} from './ferret-why-model.ts';
 
 const FERRETS_ROUTE = 'GET /v1/ferrets' as const;
 const CAUSES_ROUTE = 'GET /v1/ferrets/:ferretId/causes' as const;
@@ -29,6 +37,10 @@ export async function readFerretWhy(client: PluginClient, ferret: string): Promi
   if (row === undefined) return null;
   if (row.state === 'stopped') {
     const answer = CausesAnswerSchema.parse(await client.call<unknown>(CAUSES_ROUTE, { params: { ferretId: ferret } }));
+    // A stop that is the NEWEST line still holds (it can follow a clean exit, or a stop that threw): it is the answer. Otherwise an
+    // end nobody chose (a crash, a signal) is the ferret's latest end and outranks an older stop from before a revive.
+    const ended = answer.causes.at(-1)?.act === 'stop' ? undefined : endedWhy(row.cause);
+    if (ended !== undefined) return { kind: 'stopped', actor: 'ended', chip: endedChip(ended) };
     const stop = latestStop(answer.causes);
     if (stop === undefined) return null;
     const subject = { ferret, parent: row.parent };

@@ -99,10 +99,12 @@ function deviceGrantsOver(
     devices: {
       deviceGrants: id => devices.get(id),
       isWorker: () => false,
-      setDeviceGrants: async (id, next) => {
-        if (!devices.has(id)) return false;
-        devices.set(id, next);
-        return true;
+      changeDeviceGrants: async (id, make) => {
+        const before = devices.get(id);
+        if (before === undefined) return undefined;
+        const after = make(before, other => devices.get(other));
+        devices.set(id, after);
+        return { before, after };
       },
     },
     daemonWide: () => grants.enforced(),
@@ -513,12 +515,37 @@ describe('the device-grant service on its own', () => {
     // Arrange
     const grants = grantSubsystem({ broken: true });
     await grants.refresh().catch(() => undefined);
-    const service = deviceGrantsOver(grants, new Map([[targetId, LIMITED_DEVICE_GRANTS]]));
+    const service = deviceGrantsOver(
+      grants,
+      new Map([
+        [targetId, LIMITED_DEVICE_GRANTS],
+        [callerId, MANAGER],
+      ]),
+    );
 
     // Act + Assert
     await should(service.change(targetId, { terminal: { use: true } }, presentation())).be.rejectedWith({
       failure: 'unavailable',
     });
+  });
+
+  it('a governed caller that carries device grants but is not a device holds nothing to give', async () => {
+    // Arrange
+    const grants = grantSubsystem();
+    await grants.refresh();
+    const devices = new Map([[targetId, LIMITED_DEVICE_GRANTS]]);
+    const service = deviceGrantsOver(grants, devices);
+
+    // Act + Assert
+    await should(
+      service.change(
+        targetId,
+        { terminal: { use: true } },
+        presentation({ actor: 'ferret:F1', freshStepUp: true }),
+        () => true,
+      ),
+    ).be.rejectedWith({ failure: 'forbidden' });
+    should(devices.get(targetId)).deepEqual(LIMITED_DEVICE_GRANTS);
   });
 
   it('G140 should give nothing to widen to a governed caller that is not a device, and refuse its change', async () => {
@@ -541,7 +568,10 @@ describe('the device-grant service on its own', () => {
     // Arrange
     const grants = grantSubsystem();
     await grants.refresh();
-    const devices = new Map([[targetId, LIMITED_DEVICE_GRANTS]]);
+    const devices = new Map([
+      [targetId, LIMITED_DEVICE_GRANTS],
+      [callerId, MANAGER],
+    ]);
     const service = deviceGrantsOver(grants, devices);
 
     // Act
@@ -559,6 +589,7 @@ describe('the device-grant service on its own', () => {
     const devices = new Map([
       [targetId, LIMITED_DEVICE_GRANTS],
       [otherId, LIMITED_DEVICE_GRANTS],
+      [callerId, MANAGER],
     ]);
     const service = deviceGrantsOver(grants, devices);
     let proofs = 1;
@@ -588,7 +619,13 @@ describe('the device-grant service on its own', () => {
     // Arrange
     const grants = grantSubsystem();
     await grants.refresh();
-    const service = deviceGrantsOver(grants, new Map([[targetId, LIMITED_DEVICE_GRANTS]]));
+    const service = deviceGrantsOver(
+      grants,
+      new Map([
+        [targetId, LIMITED_DEVICE_GRANTS],
+        [callerId, MANAGER],
+      ]),
+    );
     let claimed = 0;
 
     // Act + Assert
@@ -606,7 +643,11 @@ describe('the device-grant service on its own', () => {
     const grants = grantSubsystem();
     await grants.refresh();
     const racing = new DeviceGrantService({
-      devices: { deviceGrants: () => LIMITED_DEVICE_GRANTS, setDeviceGrants: async () => false, isWorker: () => false },
+      devices: {
+        deviceGrants: () => LIMITED_DEVICE_GRANTS,
+        changeDeviceGrants: async () => undefined,
+        isWorker: () => false,
+      },
       daemonWide: () => grants.enforced(),
       audit: { record: async () => undefined, recent: async () => ({ entries: [], unreadable: 0, truncated: false }) },
       clock: { nowMs: () => 0 },

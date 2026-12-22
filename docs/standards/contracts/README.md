@@ -163,12 +163,15 @@ the contracts it described could report the disagreement.
 
 It compares each registry in both directions and checks the human-facing numeric count:
 
-| Set                 | File set                                                                                 | Extraction pattern                                                                                        | Unit                   |
-| ------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------- |
-| CLI contracts       | `scripts/validate/cli-contracts.sh` and the Workspace/CLI/release table in this document | `cli-contracts.sh list`, column-zero case arms, first backticked table cells, and the numeric prose count | one contract name      |
-| validator inventory | top-level `scripts/validate/*.sh` and the Validators table above                         | top-level shell basenames and first backticked cells                                                      | one script basename    |
-| execution wiring    | `nix/pre-commit.nix` plus `scripts/ci/test.sh`                                           | `scripts/validate/<name>.sh` command paths                                                                | one wired script path  |
-| hook inventory      | hook attributes in `nix/pre-commit.nix` and the Linting standard's inventory table       | four-space Nix attributes and first backticked cells                                                      | one pre-commit hook id |
+| Set                 | File set                                                                                               | Extraction pattern                                                                                        | Unit                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | ---------------------- |
+| CLI contracts       | `scripts/validate/cli-contracts.sh` and the Workspace/CLI/release table in this document               | `cli-contracts.sh list`, column-zero case arms, first backticked table cells, and the numeric prose count | one contract name      |
+| validator inventory | top-level `scripts/validate/*.sh` and the Validators table above                                       | top-level shell basenames and first backticked cells                                                      | one script basename    |
+| execution wiring    | `nix/pre-commit.nix` plus `scripts/ci/test.sh`                                                         | `scripts/validate/<name>.sh` command paths                                                                | one wired script path  |
+| hook inventory      | hook attributes in `nix/pre-commit.nix` and the Linting standard's inventory table                     | four-space Nix attributes and first backticked cells                                                      | one pre-commit hook id |
+| validator `.ts`     | non-test `scripts/validate/*.ts` and what runs (`scripts/gen/check.ts`, the `.sh` gates, `nix/`, knip) | `scripts/validate/unreached-validators.ts`: a path or import names the file, comments do not              | one `.ts` file         |
+
+A `.ts` gate that nothing reaches fails, except the few in `LEFT_OUT` of `unreached-validators.ts` with a reason; a line there for a file that is gone or reached fails too.
 
 Tracked and untracked non-ignored validator scripts are included, so a new gate is visible before its
 first commit. A zero-sized extraction is a broken probe and exits `2`; it is never reported as an empty

@@ -352,7 +352,7 @@ describe('reports as state files', () => {
 describe('warden.yaml through the kernel config write port', () => {
   const door = (applied: unknown[], result: unknown) => {
     return Object.assign(wardenConfig({ caps: { jevUsdPerDay: 5 } }), {
-      write: async (_def: unknown, _name: unknown, edit: unknown) => {
+      writeAsOwner: async (_def: unknown, _name: unknown, edit: unknown) => {
         applied.push(edit);
         return result as ConfigWriteOutcome;
       },
@@ -372,7 +372,7 @@ describe('warden.yaml through the kernel config write port', () => {
     should(read.caps).be.an.Object();
   });
 
-  it('should write the whole settings, the file section it changes merged with the patch, and say what was held', async () => {
+  it('should send only the sub-keys the patch names, the section merged into the file’s own, and say what was held', async () => {
     // Arrange: the save carries the settings as they will be (the ones in effect plus the owner's patch), as the sweep hands it
     const applied: unknown[] = [];
     const store = new ConfigWardenConfigStore(
@@ -384,10 +384,10 @@ describe('warden.yaml through the kernel config write port', () => {
     // Act
     const held = await store.write(next, patch);
 
-    // Assert: the section keeps what the file said and gains the patch; a key neither states stays out of the file
-    const written = (applied[0] as { patch: Record<string, unknown> }).patch;
-    should(written.caps).eql({ jevUsdPerDay: 5, investigationUsdPerDay: 3 });
-    should(written.enabled).be.undefined();
+    // Assert: only the named sub-key is sent, the section merged into the file's own (`within`); nothing else is named
+    const sent = applied[0] as { patch: Record<string, unknown>; within?: readonly string[] };
+    should(sent.patch).eql({ caps: { investigationUsdPerDay: 3 } });
+    should(sent.within).eql(['caps']);
     should(held).eql(['a bigger cap waits for you']);
   });
 

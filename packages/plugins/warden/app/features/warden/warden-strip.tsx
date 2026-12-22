@@ -24,6 +24,8 @@ import {
   wardenExhaustionLabel,
   wardenNeedsLabel,
   wardenNeedsYouCount,
+  wardenOpenNoticesLine,
+  wardenWaitingNotices,
   wardenSelfWatchLine,
   wardenTriageLabel,
 } from './warden-status-model.ts';
@@ -48,8 +50,13 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
 
   const digest = wardenFlagDigest(status.flags);
   const reporting = status.lastSweepAt !== undefined;
-  const needs = wardenNeedsYouCount(status);
-  const healthy = reporting && needs === 0;
+  const openNotice = wardenOpenNoticesLine(status);
+  // A machine notice that wants the owner (free the disk) is a need too, so the strip never says "nobody needs you" beside one.
+  const needs = wardenNeedsYouCount(status) + wardenWaitingNotices(status).length;
+  // The owner's view always carries the list (a ferret's, which has `wardenRunning`, never does): none means it was NOT read,
+  // and an unread list is never an all-clear.
+  const unread = status.wardenRunning === undefined && status.notices === undefined;
+  const healthy = reporting && needs === 0 && !unread;
   const exhaustion = wardenExhaustionLabel(status.failover);
   const accounts = status.failover?.accounts ?? [];
   const selfWatch = wardenSelfWatchLine(status);
@@ -72,7 +79,7 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
       </span>
       <Dot />
       <span className={cn(healthy ? 'text-ok' : 'font-medium text-warn')}>
-        {wardenNeedsLabel(status, needs, reporting)}
+        {unread ? 'couldn’t read notices' : wardenNeedsLabel(status, needs, reporting)}
       </span>
       {!digest.clean && (
         <>
@@ -109,6 +116,15 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
         </>
       )}
       {exhaustion !== undefined && <span className="font-medium text-warn">{exhaustion}</span>}
+      {openNotice !== undefined && (
+        <span
+          role="status"
+          data-testid="warden-open-notice"
+          className="min-w-0 max-w-full basis-full break-words font-medium text-warn"
+        >
+          {openNotice}
+        </span>
+      )}
       {selfWatch !== undefined && (
         <span
           role="status"

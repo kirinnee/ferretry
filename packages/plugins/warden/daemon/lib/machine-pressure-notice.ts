@@ -99,6 +99,7 @@ function wordsOf(now: Reading): MachineRaise {
     why: `${did}${shed}. Ferrets that are already running are left alone.`,
     howToResolve: `${remedies.join(' ')} This notice closes by itself when the pressure ends.`,
     notice: true,
+    needsOwner: true,
   };
 }
 

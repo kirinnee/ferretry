@@ -66,6 +66,7 @@ export async function runAddedCommand(
     await client.call('POST /v1/plugins/added/:id/command', {
       params: { id: entry.owner },
       body: { name: entry.line, args: invocation.args, options: invocation.options },
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
     }),
   );
   world.io.out(answer.out);
