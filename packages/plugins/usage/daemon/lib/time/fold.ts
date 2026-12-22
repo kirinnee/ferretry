@@ -384,6 +384,8 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
       if (row !== undefined) {
         row.to = Math.max(row.to, at);
         if (call.starts !== true) {
+          // A failed exit is this row's, marked before the row can be closed (a closed row is a copy).
+          if (event.exitFailed === true) failRow(row);
           if (live.includes(polled)) {
             // still running: it goes on
           } else if (live.length > 0) {
@@ -398,7 +400,6 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
             if (event.ended.failed) failRow(row);
             endHandle(fold, row, polled, at);
           }
-          if (event.exitFailed === true) failRow(row);
         } else if (live.includes(polled)) {
           // The row goes on; what else is running is the poll's own new run. A failed exit is then the new run's: a choice, since
           // a result with one exit code cannot say which command it was.
