@@ -7,7 +7,7 @@ import { ProjectSettings } from '../../../app/features/project-setup/settings-sc
 import { ProjectSettingsPage } from '../../../app/views/project-settings-page.tsx';
 import { useProjectsSlice } from '../../../app/hooks/use-projects.ts';
 import { projectsStoreFor } from '../../../app/views/context.ts';
-import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, emit, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
 
 const FILE = 'GET /v1/config/file';
 const PUT = 'PUT /v1/config/file';
@@ -951,19 +951,21 @@ describe('ProjectSettings: the home profile', () => {
      */
     const holdingAlways = () => {
       const puts: string[] = [];
+      // What is IN FORCE: what the last applied write said (a held Always never gets here).
+      let inForce: 'ask' | 'never' = 'ask';
       const made = daemon({
-        [CONSENT]: () => ({ setting: 'ask', repos: [] }),
+        [CONSENT]: () => ({ setting: inForce, repos: [] }),
         [PUT]: (call: Call) => {
           const { path, text } = call.body as { path: string; text: string };
           puts.push(text);
           made.state.text = text;
           made.state.exists = true;
-          return text.includes('always')
-            ? { path, etag: 'e2', outcome: 'pending' }
-            : { path, etag: 'e3', outcome: 'applied' };
+          if (text.includes('always')) return { path, etag: 'e2', outcome: 'pending' };
+          inForce = text.includes('never') ? 'never' : 'ask';
+          return { path, etag: 'e3', outcome: 'applied' };
         },
       });
-      return { ...made, puts };
+      return { ...made, puts, setInForce: (setting: 'ask' | 'never') => (inForce = setting) };
     };
     const radio = (c: HTMLElement, index: number) =>
       c.querySelectorAll<HTMLInputElement>('[data-merging] input[type="radio"]')[index] ?? null;
@@ -982,7 +984,9 @@ describe('ProjectSettings: the home profile', () => {
         const c = mounted.container;
         await heldAlways(c);
         expect(puts).toHaveLength(1);
-        await press(must(radio(c, INDEX[choice]), `the ${choice} choice`));
+        // Ask is what is in force, so its radio is already on: "Keep" is how it is chosen, and saved, to take the waiting Always out.
+        if (choice === 'ask') await press(must(c.querySelector('[data-merging-keep]'), 'the Keep button'));
+        else await press(must(radio(c, INDEX[choice]), `the ${choice} choice`));
         // Still chosen after the screen has settled: the file's value must not take the click back.
         await interact(async () => {});
         expect(radio(c, INDEX[choice])?.checked).toBe(true);
@@ -998,7 +1002,7 @@ describe('ProjectSettings: the home profile', () => {
       });
     }
 
-    it('Always chosen again after another choice is chosen with one click, and Save stays off while that very Always waits', async () => {
+    it('Always chosen again while it waits: the radio follows the click, the waiting word stays beside, and Save is on (it holds the same Always again)', async () => {
       const { client, puts } = holdingAlways();
       const mounted = await mount(screen(client));
       const c = mounted.container;
@@ -1008,7 +1012,10 @@ describe('ProjectSettings: the home profile', () => {
       await press(must(radio(c, INDEX.always), 'the always choice'));
       await interact(async () => {});
       expect(radio(c, INDEX.always)?.checked).toBe(true);
-      expect(byLabel(c, 'Save merging').disabled).toBe(true);
+      expect(c.querySelector('[data-merging-waiting="always"]')?.textContent).toBe(
+        'Waiting for you: Ferrets may merge',
+      );
+      expect(byLabel(c, 'Save merging').disabled).toBe(false);
       expect(puts).toHaveLength(1);
       await mounted.unmount();
     });
@@ -1031,6 +1038,151 @@ describe('ProjectSettings: the home profile', () => {
         'the folded line',
         interact,
       );
+      await mounted.unmount();
+    });
+  });
+
+  describe('Merging: what is in force is read by the screen itself, and read again when it may have moved', () => {
+    const CONSENT = 'GET /v1/git-accounts/merge-consent/:project';
+    const ALWAYS_FILE = 'consent:\n  merge: always\n';
+    const radio = (c: HTMLElement, index: number) =>
+      c.querySelectorAll<HTMLInputElement>('[data-merging] input[type="radio"]')[index] ?? null;
+    const summary = (c: HTMLElement) => c.querySelector('[data-settings-summary="merging"]')?.textContent;
+    /** A promise a test settles by hand: the way to hold an answer back (a slow relay) and let it through. */
+    const gate = () => {
+      let open!: () => void;
+      const opened = new Promise<void>(resolve => (open = resolve));
+      return { opened, open };
+    };
+    const frame = { plugin: 'projects', path: `projects/${PROJECT.id}.yaml`, state: 'valid', etag: 'e9' };
+
+    it('a folded line (a phone) says "Who may merge" until the consent has been read, and never the waiting Always the file holds', async () => {
+      phone();
+      const hold = gate();
+      const { client, state } = daemon({
+        [CONSENT]: async () => {
+          await hold.opened;
+          return { setting: 'never', repos: [] };
+        },
+      });
+      state.text = ALWAYS_FILE;
+      state.exists = true;
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => summary(c) !== undefined, 'the folded line', interact);
+      await interact(async () => {});
+      expect(summary(c)).toBe('Who may merge');
+      hold.open();
+      await settleUntil(() => summary(c) === 'Never', 'what is in force', interact);
+      await mounted.unmount();
+    });
+
+    it('a consent that cannot be read leaves the folded line saying "Who may merge", never the file’s Always', async () => {
+      phone();
+      const { client, state } = daemon({ [CONSENT]: refusal(503, 'Git accounts is off') });
+      state.text = ALWAYS_FILE;
+      state.exists = true;
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => summary(c) !== undefined, 'the folded line', interact);
+      await interact(async () => {});
+      await interact(async () => {});
+      expect(summary(c)).toBe('Who may merge');
+      await mounted.unmount();
+    });
+
+    it('a page opened while Always waits starts on what is in force and says what waits, beside the choices', async () => {
+      const { client, state } = daemon({ [CONSENT]: () => ({ setting: 'ask', repos: [] }) });
+      state.text = ALWAYS_FILE;
+      state.exists = true;
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(
+        () => c.querySelector('[data-merging-waiting]')?.textContent === 'Waiting for you: Ferrets may merge',
+        'the waiting words',
+        interact,
+      );
+      expect(radio(c, 0)?.checked).toBe(true);
+      expect(radio(c, 1)?.checked).toBe(false);
+      await mounted.unmount();
+    });
+
+    it('a click made while the file read after a save is still out is never set back by that read', async () => {
+      const hold = gate();
+      let reads = 0;
+      let saved = false;
+      const { client, state } = daemon({
+        [CONSENT]: () => ({ setting: 'ask', repos: [] }),
+        [FILE]: async (call: Call) => {
+          const path = call.query?.path ?? '';
+          if (!path.startsWith('projects/')) return { path, exists: false, text: '', etag: 'absent' };
+          reads += 1;
+          // Reads before the save answer at once; the one after it is held back.
+          if (saved) await hold.opened;
+          return { path, exists: state.exists, text: state.text, etag: 'e1' };
+        },
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          state.text = text;
+          state.exists = true;
+          saved = true;
+          return { path, etag: 'e2', outcome: 'pending' };
+        },
+      });
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => radio(c, 2) !== null && reads >= 1, 'the choices', interact);
+      await press(must(radio(c, 1), 'the always choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-save-held="merging"]') !== null, 'the held words', interact);
+      await press(must(radio(c, 2), 'the never choice'));
+      expect(radio(c, 2)?.checked).toBe(true);
+      hold.open();
+      await interact(async () => {});
+      await interact(async () => {});
+      expect(radio(c, 2)?.checked).toBe(true);
+      expect(radio(c, 1)?.checked).toBe(false);
+      expect(byLabel(c, 'Save merging').disabled).toBe(false);
+      await mounted.unmount();
+    });
+
+    it('after a save, what is in force is read again (one more read of the consent)', async () => {
+      const { client, calls } = (() => {
+        let inForce: 'ask' | 'never' = 'ask';
+        const made = daemon({
+          [CONSENT]: () => ({ setting: inForce, repos: [] }),
+          [PUT]: (call: Call) => {
+            inForce = 'never';
+            made.state.text = (call.body as { text: string }).text;
+            made.state.exists = true;
+            return { path: (call.body as { path: string }).path, etag: 'e2', outcome: 'applied' };
+          },
+        });
+        return { client: made.client, calls: made.calls };
+      })();
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => radio(c, 2) !== null, 'the choices', interact);
+      const before = sent(calls, CONSENT).length;
+      await press(must(radio(c, 2), 'the never choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-saved="merging"]') !== null, 'the tick', interact);
+      await settleUntil(() => sent(calls, CONSENT).length > before, 'the consent read again', interact);
+      await mounted.unmount();
+    });
+
+    it('a confirm made elsewhere (the file moved: a kernel.config-changed frame) is read again: the waiting words go and Always is in force', async () => {
+      let inForce: 'ask' | 'always' = 'ask';
+      const { client, state } = daemon({ [CONSENT]: () => ({ setting: inForce, repos: [] }) });
+      state.text = ALWAYS_FILE;
+      state.exists = true;
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => c.querySelector('[data-merging-waiting]') !== null, 'the waiting words', interact);
+      inForce = 'always';
+      await interact(async () => emit(client, frame));
+      await settleUntil(() => c.querySelector('[data-merging-waiting]') === null, 'the waiting words gone', interact);
+      expect(radio(c, 1)?.checked).toBe(true);
       await mounted.unmount();
     });
   });

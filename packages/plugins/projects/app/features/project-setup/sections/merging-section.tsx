@@ -5,56 +5,36 @@
  * Controlled (`value` / `onChange`); the screen saves it. The consent line is read from the daemon and says "could not
  * read" in words when Git accounts is off or GitHub is out of reach: unknown is never shown as "ferrets may not merge".
  */
-import { RadioChoices } from '@ferretry/app/ui';
+import { Button, RadioChoices } from '@ferretry/app/ui';
 import { TriangleAlert } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { waitingChoiceWords } from '@ferretry/kernel/contract';
 import type { MergeConsentSetting } from '../../../../contract/index.ts';
-import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
-import { readMergeConsent } from '../../../lib/merge-consent-api.ts';
-import { consentWords, MERGE_CHOICES, type MergeConsentAnswer } from '../merging-model.ts';
+import type { MergeConsentReading } from '../use-merge-consent.ts';
+import { consentWords, MERGE_CHOICES } from '../merging-model.ts';
 
 export interface MergingSectionProps {
-  readonly client: ProjectsClient;
-  readonly projectId: string;
   readonly value: MergeConsentSetting;
   readonly onChange: (value: MergeConsentSetting) => void;
-  /** Called with what the daemon says is in effect each time it is read, so the screen can name it where it folds. */
-  readonly onRead?: (setting: MergeConsentSetting) => void;
-  /** Changes when a save lands, so the line under the choices is read again. */
-  readonly savedTick: number;
+  /** What is in force, read by the SCREEN (one read for the folded line, the radios and this section). */
+  readonly reading: MergeConsentReading;
+  /** The choice the file holds that is NOT in force (it waits for the owner), stood beside the radios; null when nothing waits. */
+  readonly waiting: MergeConsentSetting | null;
+  /** "Keep" the choice in force: the radio already shows it, so clicking it changes nothing; this is the way to drop the waiting one. */
+  readonly onKeep: () => void;
+  /** The choice in force (named in the Keep button); undefined when it could not be read. */
+  readonly inForce: MergeConsentSetting | undefined;
   readonly disabled?: boolean;
 }
 
-type Reading =
-  | { readonly phase: 'reading' }
-  | { readonly phase: 'failed'; readonly message: string }
-  | { readonly phase: 'ready'; readonly answer: MergeConsentAnswer };
-
 export function MergingSection({
-  client,
-  projectId,
   value,
   onChange,
-  onRead,
-  savedTick,
+  reading,
+  waiting,
+  onKeep,
+  inForce,
   disabled = false,
 }: MergingSectionProps) {
-  const [reading, setReading] = useState<Reading>({ phase: 'reading' });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `savedTick` is read nowhere inside, on purpose: a save asks for another read.
-  useEffect(() => {
-    let stale = false;
-    readMergeConsent(client, projectId).then(
-      answer => {
-        if (stale) return;
-        setReading({ phase: 'ready', answer });
-        onRead?.(answer.setting);
-      },
-      (cause: unknown) => !stale && setReading({ phase: 'failed', message: reasonOf(cause) }),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [client, projectId, savedTick]);
   return (
     <div className="grid min-w-0 gap-sm" data-merging="">
       <RadioChoices
@@ -65,6 +45,18 @@ export function MergingSection({
         onChoose={choice => (disabled ? undefined : onChange(choice))}
         options={MERGE_CHOICES.map(choice => ({ id: choice.value, title: choice.label, detail: choice.detail }))}
       />
+      {waiting === null ? null : (
+        <div className="flex min-w-0 flex-wrap items-center gap-sm">
+          <p className="m-0 text-meta text-warn" role="status" data-merging-waiting={waiting}>
+            {waitingChoiceWords(MERGE_CHOICES.find(choice => choice.value === waiting)?.label ?? waiting)}
+          </p>
+          {inForce === undefined ? null : (
+            <Button variant="ghost" size="sm" disabled={disabled} onClick={onKeep} data-merging-keep={inForce}>
+              {`Keep ${MERGE_CHOICES.find(choice => choice.value === inForce)?.label ?? inForce}`}
+            </Button>
+          )}
+        </div>
+      )}
       <div className="grid gap-xs" data-merging-now="">
         <p className="m-0 text-meta font-semibold uppercase tracking-wide text-muted">In force now</p>
         {reading.phase === 'reading' ? (

@@ -18,6 +18,7 @@ import {
   type ProjectReposAnswer,
   PROJECTS_CONNECT_ACCOUNT_HOOK,
   type RemoveProjectRequest,
+  projectSettingsPath,
 } from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -37,6 +38,8 @@ import { HomeProfileSection } from './sections/home-profile-section.tsx';
 import { homeProfileSummary, profileProblem } from './home-profile-model.ts';
 import { MergingSection } from './sections/merging-section.tsx';
 import { heldWords, mergeSummary } from './merging-model.ts';
+import { useMergeConsent } from './use-merge-consent.ts';
+import { useConfigFileChanges } from '../../lib/use-config-file-changes.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
 import { ArchiveSection } from '../archive/archive-section.tsx';
@@ -78,10 +81,15 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   // Bumped when copied settings were applied: the domain panels read their files again without being remounted.
   const [appliedCopies, setAppliedCopies] = useState(0);
   const reloadSaved = saved.reload;
+  // What is in FORCE for merging, read by this screen (not by the section, which is not mounted while it is folded).
+  const consent = useMergeConsent(client, project.id);
+  const reloadConsent = consent.reload;
   const onCopiedApplied = useCallback(() => {
     reloadSaved();
+    // Copied settings applied here may have changed the consent too: what is in force is read again.
+    reloadConsent();
     setAppliedCopies(known => known + 1);
-  }, [reloadSaved]);
+  }, [reloadSaved, reloadConsent]);
   const toggle = (id: string) => () => setOpenId(known => (known === id ? null : id));
   const loopsOffered = usePluginOffered(daemon, DOMAIN_FILES.loops.plugin);
   const toolsOffered = usePluginOffered(daemon, DOMAIN_FILES.tools.plugin);
@@ -176,28 +184,46 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     });
   };
 
-  // MERGING (owner, Q4). The choice is the screen's own; `always` is held for the owner's confirm, and the screen says so.
+  // MERGING (owner, Q4). The radios start from what is IN FORCE (the daemon's answer, read by this screen), never from the file: a
+  // choice that waits for the owner's confirm is in the file and not in force, and stands BESIDE the radios as "Waiting for you".
+  // `choice` is only what the person clicked since: null follows what is in force, a click is never set back by a read.
   const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
-  const [merge, setMerge] = useState<MergeConsentSetting>('ask');
-  // The choice the daemon holds for the owner's confirm after this screen's save, until another save replaces it.
-  const [mergeWaiting, setMergeWaiting] = useState<MergeConsentSetting | null>(null);
-  // What the daemon says is IN EFFECT (the line under the choices reads it): the folded line must not name the waiting choice.
-  const [mergeInEffect, setMergeInEffect] = useState<MergeConsentSetting | undefined>(undefined);
-  const [mergeTick, setMergeTick] = useState(0);
-  const mergeSave = useSave();
-  // The file's own value is the starting point once it has been read, and again when the FILE's value changes. A click never
-  // sets the choice back: this runs on the file alone, so a held save does not make the next click lose to the file.
+  const inForce = consent.reading.phase === 'ready' ? consent.reading.answer.setting : undefined;
+  const waitingMerge = fileMerge !== undefined && inForce !== undefined && fileMerge !== inForce ? fileMerge : null;
+  const [choice, setChoice] = useState<MergeConsentSetting | null>(null);
+  // Where the radios start: what is in force; when it cannot be read (Git accounts off, GitHub out of reach) the file's choice, with the
+  // folded line and "In force now" saying nothing about it.
+  const baseline = inForce ?? fileMerge;
+  const merge: MergeConsentSetting = choice ?? baseline ?? 'ask';
+  // A choice equal to where the radios start is not a click any more (a save landed, or it was clicked back): it follows again.
+  // While a choice WAITS, a click on the one in force is still a click: saving it takes the waiting one out of the file.
   useEffect(() => {
-    if (fileMerge !== undefined) setMerge(fileMerge);
-  }, [fileMerge]);
+    if (choice !== null && choice === baseline && waitingMerge === null) setChoice(null);
+  }, [choice, baseline, waitingMerge]);
+  // The choice a held save was made with, for the words under the bar.
+  const [heldChoice, setHeldChoice] = useState<MergeConsentSetting | null>(null);
+  const mergeSave = useSave();
+  const resetMergeSave = mergeSave.reset;
+  const mergeSaveState = mergeSave.state;
   const saveMerge = (): void =>
     mergeSave.run(async () => {
-      const written = await saveMergeSetting(client, project.id, merge);
-      setMergeWaiting(written === 'held' ? merge : null);
-      setMergeTick(known => known + 1);
+      const mine = merge;
+      const written = await saveMergeSetting(client, project.id, mine);
+      setHeldChoice(written === 'held' ? mine : null);
+      // A held choice is not in force: the radios go back to what is, and the waiting one stands beside them. An applied one stays
+      // as the click until the read says it is in force.
+      if (written === 'held') setChoice(null);
+      consent.reload();
       saved.reload();
       return written;
     });
+  // The file moved (a confirm made elsewhere, `fy`, a ferret, another device): what is in force and what waits are read again, and
+  // the words of an old save go. A failed save keeps its sentence until the next save or a click.
+  useConfigFileChanges(client, projectSettingsPath(project.id), () => {
+    consent.reload();
+    saved.reload();
+    if (mergeSaveState.phase === 'held' || mergeSaveState.phase === 'saved') resetMergeSave();
+  });
 
   // ARCHIVE. Cleaning merged worktrees first is Tidy's act on the rows it listed; a failed cleanup stops before anything is archived.
   const archiving = useSave();
@@ -359,22 +385,28 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           {panel(
             'merging',
             SECTION_TITLES.merging,
-            mergeSummary(mergeInEffect ?? fileMerge),
+            mergeSummary(inForce),
             <>
               <MergingSection
-                client={client}
-                projectId={project.id}
                 value={merge}
-                onChange={setMerge}
-                onRead={setMergeInEffect}
-                savedTick={mergeTick}
-                disabled={mergeSave.state.phase === 'saving'}
+                onChange={pick => {
+                  setChoice(pick);
+                  if (mergeSaveState.phase !== 'saving') resetMergeSave();
+                }}
+                reading={consent.reading}
+                waiting={waitingMerge}
+                inForce={inForce}
+                onKeep={() => {
+                  if (inForce !== undefined) setChoice(inForce);
+                  if (mergeSaveState.phase !== 'saving') resetMergeSave();
+                }}
+                disabled={mergeSaveState.phase === 'saving'}
               />
               <SaveBar
                 section="merging"
-                state={mergeSave.state}
-                heldNote={heldWords(mergeWaiting ?? merge)}
-                changed={fileMerge !== undefined && merge !== (mergeWaiting ?? fileMerge)}
+                state={mergeSaveState}
+                heldNote={heldWords(heldChoice ?? merge)}
+                changed={choice !== null && baseline !== undefined && (merge !== baseline || waitingMerge !== null)}
                 onSave={saveMerge}
               />
             </>,

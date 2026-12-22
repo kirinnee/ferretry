@@ -66,3 +66,6 @@ export const waitingInTerminal = (input: {
   `config/${input.file} holds a change that is not in effect yet${
     input.sentences === undefined || input.sentences.length === 0 ? '' : `: ${plainList(input.sentences)}`
   }.\n  See what waits: ${input.binary} config confirm`;
+
+/** The line beside a choice (one of several, named in words) whose waiting value differs from the one in effect: what it would turn into once confirmed. */
+export const waitingChoiceWords = (label: string): string => `Waiting for you: ${terminalLine(label)}`;
