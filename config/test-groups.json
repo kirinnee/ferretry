@@ -134,9 +134,7 @@
       "prefixes": [
         "packages/core/mailbox/",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-b.test.ts",
-        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-d.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-g.test.ts",
-        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-k.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts",
