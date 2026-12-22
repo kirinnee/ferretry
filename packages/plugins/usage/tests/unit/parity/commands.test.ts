@@ -1,5 +1,6 @@
 /** Parity rows V-0056, V-0211, V-0235 (docs/design/rebuild-parity.md, usage). */
 import { describe, expect, test } from 'bun:test';
+import { fileProblemInTerminal, replacedWaitingWords, savedBesideWaitingInTerminal } from '@ferretry/kernel/contract';
 import type { CliHalf, PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import cli, { UNSUPPORTED_OUT, UNSUPPORTED_TRACE } from '../../../cli/index.ts';
 import manifest from '../../../manifest.ts';
@@ -201,9 +202,18 @@ describe('fy login budget (was fy credential budget)', () => {
     const t = run({ ...LOGINS, ...STANDING('work', { hard: 60 }), 'PATCH /v1/usage/budget': answer });
     expect(await t.verb('login budget', ['work'], { 'daily-hard': '40' })).toBe(1);
     expect(t.out[0]).toContain("work's budget is now daily: hard $40.00.");
-    expect(t.out[0]).toContain('also holds a change that is not in effect yet: login "other"’s daily hard limit');
-    expect(t.out[0]).toContain('Your change replaced a waiting one: login "work"’s daily hard limit');
-    expect(t.out[0]).toContain('has a problem, so nothing newer than its last good version is in effect');
+    // The shared words come from the kernel's functions, never copied here: a sentence there may change.
+    expect(t.out[0]).toContain(
+      savedBesideWaitingInTerminal({
+        file: 'usage.yaml',
+        binary: 'fy',
+        sentences: ['login "other"’s daily hard limit in dollars goes up from 6 to 60'],
+      }),
+    );
+    expect(t.out[0]).toContain(
+      replacedWaitingWords(['login "work"’s daily hard limit in dollars goes up from 60 to 600']),
+    );
+    expect(t.out[0]).toContain(fileProblemInTerminal({ file: 'usage.yaml', binary: 'fy' }));
 
     const json = run({ ...LOGINS, ...STANDING('work', { hard: 60 }), 'PATCH /v1/usage/budget': answer });
     await json.verb('login budget', ['work'], { 'daily-hard': '40', json: true });

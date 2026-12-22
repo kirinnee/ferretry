@@ -4,6 +4,7 @@ import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { BudgetStanding } from '../../../../../contract/index.ts';
 import { BudgetsSettings } from '../../../../../app/features/settings/budgets-settings.tsx';
 import { interact, mount, must } from '@ferretry/app/testing';
+import { FILE_PROBLEM_WORDS, replacedWaitingWords, savedBesideWaitingWords } from '@ferretry/kernel/contract';
 import { fakeClient, type RecordedCall } from '../../support/client.ts';
 import { DaemonCallError, daemonConnection } from '../../support/shell.ts';
 
@@ -349,8 +350,10 @@ describe('BudgetEditor · saving', () => {
     await press(c, 'Save budget');
     expect(editorOf(c).querySelector('[data-budget-save="applied"]')?.textContent).toBe('In effect');
     const beside = editorOf(c).querySelector('[data-budget-beside]')?.textContent ?? '';
-    expect(beside).toContain('Saved, and in effect. A change is still waiting:');
-    expect(beside).toContain('claude-work');
+    // The words come from the kernel's one function, never copied here: its sentence may change.
+    expect(beside).toBe(
+      savedBesideWaitingWords(['login "claude-work"’s daily hard limit in dollars goes up from 60 to 600']),
+    );
     await view.unmount();
   });
 
@@ -364,10 +367,10 @@ describe('BudgetEditor · saving', () => {
     const c = view.container;
     await type(input(c, 'dailyTrigger'), '30');
     await press(c, 'Save budget');
-    expect(editorOf(c).querySelector('[data-budget-replaced]')?.textContent).toContain(
-      'Your change replaced a waiting one',
+    expect(editorOf(c).querySelector('[data-budget-replaced]')?.textContent).toBe(
+      replacedWaitingWords(['login "claude-personal"’s weekly hard limit in dollars goes up from 300 to 500']),
     );
-    expect(editorOf(c).querySelector('[data-budget-file-problem]')?.textContent).toContain('This file has a problem');
+    expect(editorOf(c).querySelector('[data-budget-file-problem]')?.textContent).toBe(FILE_PROBLEM_WORDS);
     await view.unmount();
   });
 

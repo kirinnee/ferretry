@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BudgetEditError, editedBudget, withLoginBudget } from '../../../cli/lib/budget.ts';
+import { budgetOfStanding, editedBudget } from '../../../cli/lib/budget.ts';
 
 describe('editedBudget', () => {
   test('--clear removes the budget', () => {
@@ -21,23 +21,17 @@ describe('editedBudget', () => {
   });
 });
 
-describe('withLoginBudget', () => {
-  test('refuses a file that does not parse, saying to fix it first', () => {
-    expect(() => withLoginBudget('a: [unclosed\n', 'claude-a', { daily: { hard: 5 } })).toThrow(BudgetEditError);
-    expect(() => withLoginBudget('a: [unclosed\n', 'claude-a', { daily: { hard: 5 } })).toThrow(
-      'usage.yaml does not parse; fix it first.',
-    );
+describe('budgetOfStanding', () => {
+  test('is the budget IN EFFECT, read from the standing the daemon meters by', () => {
+    expect(budgetOfStanding({ daily: { trigger: 4, hard: 6 }, weekly: { hard: 9 } })).toEqual({
+      daily: { trigger: 4, hard: 6 },
+      weekly: { hard: 9 },
+    });
   });
 
-  test('writes one login’s entry and keeps the others, and removes the key when none is left', () => {
-    const written = withLoginBudget('budgets:\n  other:\n    daily:\n      hard: 3\n', 'claude-a', {
-      daily: { hard: 5 },
-    });
-    expect(written).toContain('other:');
-    expect(written).toContain('claude-a:');
-    expect(withLoginBudget(written, 'claude-a', undefined)).toContain('other:');
-    expect(withLoginBudget('budgets:\n  claude-a:\n    daily:\n      hard: 5\n', 'claude-a', undefined)).not.toContain(
-      'budgets',
-    );
+  test('is nothing when the login has no budget, or no level is set', () => {
+    expect(budgetOfStanding(undefined)).toBeUndefined();
+    expect(budgetOfStanding({})).toBeUndefined();
+    expect(budgetOfStanding({ daily: {}, weekly: {} })).toBeUndefined();
   });
 });
