@@ -415,7 +415,13 @@ describe('the closing summary of steps the setup never asks (asked: false)', () 
 
   test('an asked:false step is in the summary with its flag, and never in the pages the run walks', () => {
     expect(keys(pagesOf(flow))).toEqual(['onboarding.agents']);
-    const summary = summaryOf(flow, { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none });
+    const summary = summaryOf(flow, {
+      hidden: none,
+      outcomes: {},
+      answered: none,
+      unaskedAnswered: none,
+      applied: none,
+    });
     expect(summary.filter(step => step.asked === false).map(step => `${step.plugin}.${step.id}`)).toEqual([
       'onboarding.permissions',
       'layouts.layout',
@@ -430,6 +436,7 @@ describe('the closing summary of steps the setup never asks (asked: false)', () 
       outcomes: { 'onboarding.permissions': 'done' },
       answered: none,
       unaskedAnswered: new Set(['layouts.layout']),
+      applied: none,
     });
     const state = (id: string) => summary.find(step => step.id === id)?.state;
     expect(state('permissions')).toBe('done');
@@ -453,7 +460,7 @@ describe('the closing summary on a device that never walked a set-up machine', (
             ],
           }),
         ]),
-        { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none },
+        { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none, applied: none },
       ),
     );
 

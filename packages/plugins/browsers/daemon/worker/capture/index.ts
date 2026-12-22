@@ -38,6 +38,11 @@ const STAMP_LEAD_MS = 34;
 /** The furthest ahead of the clock a frame's stamp is waited for: a few display intervals, on a slow machine. */
 const STAMP_AHEAD_MAX_MS = 100;
 
+/** How many pages of a context are scanned for sensitive fields at the same time. */
+export const PAGES_SCANNED_AT_ONCE = 4;
+/** How long one page's scan may take, inside the inspection's own 2 s: a page that hangs costs its lane this much and no other page its scan. */
+export const PAGE_SCAN_MS = 1500;
+
 /** One capture boundary for the worker's tools, live stream and recording stream. */
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
@@ -103,7 +108,7 @@ export class BrowserCapture {
   constructor(
     private readonly session: (page: Page) => Promise<CDPSession>,
     makeCompositor: () => Promise<Page>,
-    private readonly deadline: <T>(work: Promise<T>) => Promise<T>,
+    private readonly deadline: <T>(work: Promise<T>, milliseconds?: number) => Promise<T>,
     private readonly now: () => number,
     private readonly wait: (milliseconds: number) => Promise<void>,
     /** The scale a page is drawn at (1 unless a screen watches it sharply): an agent's clipped screenshot is asked for at CSS size regardless. */
@@ -173,15 +178,28 @@ export class BrowserCapture {
     );
   }
 
+  /**
+   * Every page of the context, {@link PAGES_SCANNED_AT_ONCE} side by side. A page that could not be scanned refuses the whole inspection, as
+   * a value only it holds may be echoed by any other tab; the others are still scanned first, so what they hold is known. A page that closed,
+   * crashed or navigated meanwhile refuses it too: a scan begun before that says nothing about the document that is there now.
+   */
   private async inspectContext(context: BrowserContext): Promise<Map<Page, CaptureScan>> {
     this.watchContext(context);
     const epoch = this.contextEpochs.get(context);
     const scans = new Map<Page, CaptureScan>();
-    for (const page of context.pages()) {
-      const scan = await this.of(page).scan();
-      scans.set(page, scan);
-      if (this.of(page).hasKnownNodes()) this.sensitiveContexts.add(context);
-    }
+    const failures: unknown[] = [];
+    const waiting = [...context.pages()];
+    const lane = async (): Promise<void> => {
+      for (let page = waiting.shift(); page !== undefined; page = waiting.shift())
+        try {
+          scans.set(page, await this.deadline(this.of(page).scan(), PAGE_SCAN_MS));
+          if (this.of(page).hasKnownNodes()) this.sensitiveContexts.add(context);
+        } catch (error) {
+          failures.push(error);
+        }
+    };
+    await Promise.all(Array.from({ length: PAGES_SCANNED_AT_ONCE }, lane));
+    if (failures.length > 0) throw failures[0];
     if (epoch !== this.contextEpochs.get(context))
       throw new Error('related pages changed during sensitive field inspection');
     return scans;

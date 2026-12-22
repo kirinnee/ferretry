@@ -71,21 +71,22 @@ export async function readCapped(
   return { bytes: bytes.subarray(0, cap), truncated: true };
 }
 
-/** Runs one read within its deadline (60 s unless named); a read still going at it is refused `timed_out` and finishes on its own. */
+/**
+ * Runs one read within its deadline (60 s unless named); a read still going at it is refused `timed_out` and finishes on its own.
+ * A deadline of 0 is already past, so it is refused BEFORE the read starts: the answer never depends on a race between a
+ * zero-length timer and a fast read.
+ */
 export async function withinDeadline<T>(limits: RootReadLimits | undefined, run: () => Promise<T>): Promise<T> {
+  const ms = limits?.timeout ?? DEFAULT_READ_DEADLINE_MS;
+  const refusal = (): RootError =>
+    new RootError(
+      'timed_out',
+      `the read did not finish within ${String(ms)} ms. Raise it with { timeout } in the read's limits.`,
+    );
+  if (ms <= 0) throw refusal();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    const ms = limits?.timeout ?? DEFAULT_READ_DEADLINE_MS;
-    timer = setTimeout(
-      () =>
-        reject(
-          new RootError(
-            'timed_out',
-            `the read did not finish within ${String(ms)} ms. Raise it with { timeout } in the read's limits.`,
-          ),
-        ),
-      ms,
-    );
+    timer = setTimeout(() => reject(refusal()), ms);
   });
   try {
     return await Promise.race([run(), late]);

@@ -1,0 +1,34 @@
+/**
+ * THE REFERENCE PROOF HOOKS CONVERSATION OFFERS (§5.2; docs/reference-standard.md §6): how a reader learns that a token such
+ * as `+ferretry` names something real, from the plugin that owns the thing.
+ *
+ * The SHAPE (`ReferenceProof`: scope, subscribe, watch, prove, href, open) and the reader that uses it live in `@ferretry/app`
+ * (`references/reference-proof.ts`), where the chat, the agenda and the board all reach without depending on one another. A
+ * contract may not import the app, so this file only DECLARES the names and narrows a provided value; a unit test pins that
+ * this narrowing and the app's `isReferenceProof` agree.
+ *
+ * ONE NAME PER KIND, because a hook name has exactly one provider. A kind is declared here when its owner provides it (the
+ * app-hooks check refuses an offered name nobody gives, so a kind is added to this record AND gets its provider in one commit): `project` now; `task` (Board), `attention` (Agenda), `skill` (Skills),
+ * `terminal` (Terminals) and `browser` (Browsers) are one line each beside their provider.
+ */
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** Whether a provided value has the shape of a reference proof (see `@ferretry/app`'s `ReferenceProof`). */
+export const isConversationReferenceProof = (value: unknown): boolean =>
+  isRecord(value) &&
+  (value.scope === 'machine' || value.scope === 'ferret') &&
+  typeof value.subscribe === 'function' &&
+  typeof value.watch === 'function' &&
+  typeof value.prove === 'function' &&
+  (value.href === undefined || typeof value.href === 'function') &&
+  (value.open === undefined || typeof value.open === 'function') &&
+  (typeof value.href === 'function' || typeof value.open === 'function');
+
+/** `conversation.reference-proof.project`: `+handle`, provided by Projects. */
+export const CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK = 'conversation.reference-proof.project' as const;
+
+/** The reference-proof hooks offered, each with the narrowing of its value. */
+export const CONVERSATION_REFERENCE_PROOF_HOOKS = {
+  [CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK]: isConversationReferenceProof,
+} as const;

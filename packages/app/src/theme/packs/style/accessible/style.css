@@ -17,6 +17,16 @@
    ============================================================================ */
 :root[data-style='accessible'],
 [data-swatch][data-style='accessible'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 6px;
+  --room-control-right: 6px;
+  --room-control-bottom: 6px;
+  --room-control-left: 6px;
+  --room-panel-top: 6px;
+  --room-panel-right: 6px;
+  --room-panel-bottom: 6px;
+  --room-panel-left: 6px;
   --font-display: 'Public Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-body: 'Public Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;

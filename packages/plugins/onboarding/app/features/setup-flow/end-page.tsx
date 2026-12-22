@@ -12,7 +12,7 @@ import { Button } from '@ferretry/app/ui';
 import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 import './end-page.css';
-import type { Unsaved } from './use-setup-flow.ts';
+import type { Unsaved } from './use-answers.ts';
 import { type ReactNode, useMemo } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import type { RuntimesRead } from './runtimes-made.ts';
@@ -50,6 +50,7 @@ export function EndPage({
   permissionsStanding,
   optionalTools,
   lateInstalls,
+  onTakeOver,
 }: {
   readonly daemon: string;
   /** Where project setup left the person (the project it registered): the way on is then "Open <project>", not a second project button. */
@@ -69,6 +70,8 @@ export function EndPage({
   readonly optionalTools?: string | undefined;
   /** What to do for a tool that was still installing when the person went on (see `late-install.ts`). */
   readonly lateInstalls?: string | undefined;
+  /** A Change link of a default's row was followed. */
+  readonly onTakeOver?: (key: string) => void;
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();
@@ -120,7 +123,7 @@ export function EndPage({
         <p className="fy-end__note" data-flow-end-conversations="">
           {PAST_CONVERSATIONS_LINE}
         </p>
-        <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} />
+        <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} onTakeOver={onTakeOver} />
         {lateInstalls === undefined ? null : (
           <p className="fy-end__note" role="status" data-flow-end-late-installs="">
             {lateInstalls}

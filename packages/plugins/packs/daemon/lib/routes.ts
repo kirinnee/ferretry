@@ -6,6 +6,7 @@ import {
   PacksEndpoints,
   type FerretPackPatchResult,
   type PackEvents,
+  type PackMessages,
   type PackTable,
   type PackCleanUpJobResult,
   type PackCleanUpRequest,
@@ -19,6 +20,7 @@ import {
   type PackCleanUpStatus,
 } from '../../contract/index.ts';
 import { eventLimit } from './pack-events.ts';
+import { messagesLimit } from './pack-messages.ts';
 
 /**
  * PACK MODE'S ROUTES (docs/pack-mode.md): the settings page's view, a recommendation, a
@@ -51,6 +53,12 @@ export interface PackSubsystem {
   table(ferret: string, caller?: string): Promise<PackTable | undefined>;
   /** The pack's state-changes log, newest first, cut to `limit`; `undefined` when there is no such ferret. */
   events(ferret: string, caller: string | undefined, limit: number): Promise<PackEvents | undefined>;
+  /** Who wrote to whom in the pack, newest first, cut to `limit`; `undefined` when there is no such ferret. */
+  messages(
+    ferret: string,
+    caller: string | undefined,
+    options: { readonly limit: number; readonly includeFerretry: boolean },
+  ): Promise<PackMessages | undefined>;
   /** `undefined` when there is no such ferret. */
   setSwitch(ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined>;
 }
@@ -119,6 +127,14 @@ export function packRoutes(subsystem: PackSubsystem, redaction: Redaction, log: 
           ferretOf(call),
           eventLimit(call.request.query.get('limit')?.[0]),
         );
+        if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
+        return found;
+      },
+      messages: async ({ call, params: { ferretId } }) => {
+        const found = await subsystem.messages(ferretId, ferretOf(call), {
+          limit: messagesLimit(call.request.query.get('limit')?.[0]),
+          includeFerretry: call.request.query.get('ferretry')?.[0] === '1',
+        });
         if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
         return found;
       },

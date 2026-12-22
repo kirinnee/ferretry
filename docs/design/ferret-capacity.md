@@ -1,10 +1,44 @@
 # Ferret capacity: starting a ferret waits for room instead of failing
 
-Status: **plan, not built; decided D1 (a), D2 (b), D3 (c, dynamic) on 2026-11-06 (!A426); the build waits
+Status: **v1 BUILT 2026-12-22 (owner point 18, the "start line"; what it is and what it left out is the next section), the rest is plan, not built; decided D1 (a), D2 (b), D3 (c, dynamic) on 2026-11-06 (!A426); the build waits
 for C50 (plugin split) and C52 (compat removal).** Nothing in this document is implemented by the change
 that adds it. It plans card
 **&F1302 Ferret Capacity Requests**. The "Decisions" section records the three choices only the owner
 makes; everything else here is a proposal a slice may correct when it measures something.
+
+## What v1 built (2026-12-22)
+
+The owner asked (point 18, 2026-12-22): _"is there a work queue (when people wanna request auto ferrets, we need to be
+under certain load, and have a hook to let them know there's enough load to start? is it some queue?)"_ The smallest
+useful answer is built; it is described for a user in [../ferret-limits.md](../ferret-limits.md) (the start line).
+
+Built (D1 (a) only, plus one signal of D3 that the owner re-opened on 2026-12-22: the machine's whole pressure):
+
+- a start an **agent** asked for (`by` ferret or pack) that today's load hold would refuse is a **queued ferret**: real id,
+  callsign, `fy new` answers at once (exit 0) with its place and what it waits for, `fy stop` cancels it;
+- the line is **first come, first served**; the ferret is recorded `starting` with no pane, its request is
+  `start-queue.json` beside its record (`packages/core/ferrets/contract/state/start-queue.state.ts`), and its words
+  (`waiting for memory: 2 ahead of you`) are shown through the summary's `waiting` (never a declared wait, so the wait
+  monitor and the Warden's stall rules never read it as a park);
+- the machine's own hold (`machineHold`) now also stands on **pressure stalls** (`/proc/pressure/{cpu,memory,io}`, cached,
+  read off the main thread every 5 s; a missing file is that signal off), with §3.1's two lines each (CPU 50 / 25 %, memory
+  10 / 2 %, IO `full` 25 / 10 %, all read over `avg10`; the design reads CPU over a minute, v1 reads what the machine does now);
+  a stall hold reads as the hold reason `load`. Without it the line counted only the load average, which was 184 on
+  2026-12-22 mostly from another project's builds;
+- **one kernel job every 5 s** (`ferrets.start-queue`): the first look rebuilds the line from the files and releases
+  nothing; later looks stop a waiting ferret whose lead is gone, and, only when the machine's own hold (`machineHold`, the
+  reading `machine-start-hold.ts` already uses) is not holding starts, start the oldest, one per look;
+- the asker gets one `ferrets.wake` message when it starts; a start `start.decide` already allowed is not asked again at
+  release (so the lead's limit, which counts a `starting` helper, never counts it twice); a replay of the same request id
+  finds the queued ferret and never launches it past the line;
+- the code: `daemon/lib/ferrets/start-line.ts` (order, words), `start-queue-tick.ts` (the look),
+  `daemon/features/start-queue.feature.ts` (the wiring), `FerretsService.holdInLine / releaseQueued`.
+
+**Not in v1** (still the plan below): priorities and fair turns between leads, ageing (D2: v1 is strict FIFO; the owner's
+own starts never wait, so that part of D2 holds); the capacity gate as its own object, the 30-second clean time before a signal reopens, the ferret-slot
+ceiling and `capacity.yaml` (D3: v1 reuses the load guard's hold, with the PSI signals added to it); the per-lead limit as a queue threshold; timeouts,
+`queue_full` and per-lead queue bounds (v1 has one fixed bound of 200 on the machine); voice's reservation; the agenda notice
+when the machine is too small; the Warden's, the board's and loops' starts waiting (they keep their own retries).
 
 The owner's words (card &F1302), verbatim:
 

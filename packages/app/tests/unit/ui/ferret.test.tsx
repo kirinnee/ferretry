@@ -12,12 +12,16 @@ const svgOf = (view: Mounted, index = 0): SVGSVGElement => {
 
 describe('Ferret', () => {
   let view: Mounted | undefined;
+  // The test that stands in its own `matchMedia` gives back the one it found: deleting it left the window with none, and a later file
+  // that reads `window.matchMedia` (the Files tab's pointer test) failed with "not a function" depending on which file ran before it.
+  const media = Object.getOwnPropertyDescriptor(window, 'matchMedia');
   afterEach(async () => {
     await view?.unmount();
     view = undefined;
     delete document.documentElement.dataset.motion;
     Reflect.deleteProperty(document, 'visibilityState');
-    Reflect.deleteProperty(window, 'matchMedia');
+    if (media === undefined) Reflect.deleteProperty(window, 'matchMedia');
+    else Object.defineProperty(window, 'matchMedia', media);
   });
 
   it('draws every pose, decorative, with no script, style or foreign markup in it', async () => {

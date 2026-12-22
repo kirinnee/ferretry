@@ -214,6 +214,19 @@ describe('PullPageView', () => {
     await mounted.unmount();
   });
 
+  it('draws a panel loader, not the thin line, while the first read is out, and it ends with the failure', async () => {
+    const never = { call: (() => new Promise(() => undefined)) as PullsClient['call'] };
+    const waiting = await mount(view(never));
+    const loader = must(waiting.container.querySelector('[data-loading="panel"]'), 'the panel loader');
+    expect(loader.textContent).toContain('Loading this pull request');
+    expect(waiting.container.querySelector('[data-loading="background"]')).toBeNull();
+    await waiting.unmount();
+    const failed = await mount(view(clientOf(new Error('The read failed.'))));
+    await shown(failed, '[data-pull-failed]');
+    expect(failed.container.querySelector('[data-loading="panel"]')).toBeNull();
+    await failed.unmount();
+  });
+
   it('names why a read failed, in the daemon’s own words', async () => {
     const mounted = await mount(view(clientOf(new Error('This project is not linked to a GitHub account.'))));
     await shown(mounted, '[data-pull-failed]');

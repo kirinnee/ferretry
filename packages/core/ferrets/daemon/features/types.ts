@@ -28,6 +28,7 @@ import type { LaunchStepRegistrar } from '../lib/ferrets/launch-steps.ts';
 import type { FerretsService } from '../lib/ferrets/service.ts';
 import type { ReservationStore } from '../lib/ferrets/reservations.ts';
 import type { StartGate } from '../lib/ferrets/start-gate.ts';
+import type { StartLine } from '../lib/ferrets/start-line.ts';
 import type { OutdatedReason } from '../../contract/index.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { StateHomeLaunchReach } from '../lib/route-security/state-home.ts';
@@ -83,6 +84,8 @@ export interface LateBindings {
   worktrees?: BuiltWorktrees;
   /** The moves and forks (the moves feature). */
   moves?: BuiltMoves;
+  /** The ferrets whose start is waiting for the machine (the start-queue feature): a boot pass and a replayed start leave them alone. */
+  startLine?: StartLine;
   /** The runtime control of a running ferret (the runtime-control feature): the settings feature changes a ferret through it. */
   runtimeControl?: FerretRuntimeControl;
   /** A ferret's state changed or it stopped (the ferret-settings feature: a turn that ended applies what was queued for it). */
