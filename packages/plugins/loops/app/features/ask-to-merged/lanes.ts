@@ -39,12 +39,13 @@ const at = (event: TaskEvent): number => Date.parse(event.at);
 /** Oldest first, by the sequence number (the order the board wrote them in), never by the clock. */
 const inOrder = (events: readonly TaskEvent[]): readonly TaskEvent[] => [...events].sort((a, b) => a.seq - b.seq);
 
+/** The events that RECORD a lane: after the last one, a move the events do not name can have happened. */
+const LANE_EVENTS: ReadonlySet<string> = new Set(['created', 'triaged', 'superseded', 'staged', 'dropped']);
+
 /**
  * The lane stretches of a task between `start` and `end`. `current` is the lane the Board stores for the task now: when the
  * events end in another one, the last stretch is not known.
  */
-const LANE_EVENTS: ReadonlySet<string> = new Set(['created', 'triaged', 'superseded', 'staged', 'dropped']);
-
 export function replayLanes(
   events: readonly TaskEvent[],
   range: { readonly start: number; readonly end: number; readonly current?: WorkLaneId },

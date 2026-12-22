@@ -58,7 +58,8 @@ describe('the replay against what the Board stores', () => {
               checks: 'passing',
               checksSha: 'a'.repeat(40),
               createdAt: new Date(run.now()).toISOString(),
-              mergedAt: state === 'merged' ? new Date(run.now()).toISOString() : null,
+              // GitHub merged it a minute before the watcher saw it, as it does: the watcher's own move comes AFTER the merge.
+              mergedAt: state === 'merged' ? new Date(Math.max(T0, run.now() - 60_000)).toISOString() : null,
               mergeSha: state === 'merged' ? 'c'.repeat(40) : null,
             },
           ],
@@ -112,7 +113,7 @@ describe('the replay against what the Board stores', () => {
         after.push({ at: run.now(), lane, noted });
         const replay = replayLanes(events, { start: T0, end, current: lane });
         const last = replay.at(-1)?.lane;
-        expect(last === lane || last === null || noted, here).toBe(true);
+        expect(last === lane || last === null, here).toBe(true);
         expect(replay.reduce((sum, part) => sum + (part.to - part.from), 0)).toBe(end - T0);
         // Every earlier stretch still says what the Board stored then, or that it is not known.
         for (const [index, mark] of after.entries()) {

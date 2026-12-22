@@ -138,6 +138,7 @@ what nobody recorded says "not known" or "none recorded". The lane of a moment i
 
 - **Gap: token cost.** The section shows no cost. The only spend read is Usage's, and Loops reading Usage would close a circle
   (usage → conversation → claude-code → warden → board → loops). It waits until that is cut, after 5.0.
+- **Gap: a note-only move.** A task the scheduler parked, stalled or lifted with only a note can show its earlier stage; the Board does not record those as moves yet. The same for a task ended by its deadline.
 - **Gap: CI** is the last version of the newest pull request only; earlier runs are not kept.
 - **Gap: proving** is not recorded, so the lane is left out. A ferret that held the task is drawn only for the time it held it; the
   task's owner is drawn only if it was assigned; helpers are in each ferret's Pack.
