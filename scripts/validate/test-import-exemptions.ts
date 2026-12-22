@@ -53,6 +53,17 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
     toPkg.name === '@ferretry/plugin-claude-code' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // Warden proof limits-10: one scenario file composes MCP's real launch parts and its real sign-in request reconciler, because a
+  // contract fake cannot prove that a missing token never blocks a start and raises exactly one request. Two exact files, no glob.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    toPkg.name === '@ferretry/plugin-mcp' &&
+    to === 'daemon' &&
+    inside(edge) === 'tests/unit/proof/scenarios/limits-10.test.ts' &&
+    ['daemon/lib/launch-parts.ts', 'daemon/features/sign-in-asks/index.ts'].some(
+      target => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target),
+    ),
   // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
   // Only this named integration test may reach these five tail composition entry points.
   ({ edge, from, toPkg }) =>

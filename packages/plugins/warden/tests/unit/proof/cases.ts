@@ -222,8 +222,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'MCP token breaks starts',
     test: 'an MCP server with no token. The ferret starts; one request.',
-    status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    status: 'scenario',
   },
   {
     id: 'limits-11',
