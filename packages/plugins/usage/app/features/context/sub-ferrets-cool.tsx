@@ -32,7 +32,7 @@ const MEASURES: readonly {
 ];
 
 /** The first three by cost, dearest first; an unpriced one comes after every priced one. */
-const costliest = (rows: readonly ContextSubFerret[]): readonly string[] =>
+const costliest = (rows: readonly ContextSubFerret[]): readonly FerretId[] =>
   [...rows]
     .sort((a, b) => (b.costUsdMicros ?? -1) - (a.costUsdMicros ?? -1))
     .slice(0, MAX_PICKED)
@@ -41,11 +41,11 @@ const costliest = (rows: readonly ContextSubFerret[]): readonly string[] =>
 /** Who started whom (area = cost), and up to three picked sub-ferrets side by side. */
 export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysis }) {
   const { subFerrets, members } = analysis;
-  const [picked, setPicked] = useState<readonly string[] | null>(null);
+  const [picked, setPicked] = useState<readonly FerretId[] | null>(null);
   const [refused, setRefused] = useState(false);
-  const [hover, setHover] = useState<string | null>(null);
+  const [hover, setHover] = useState<FerretId | null>(null);
   const member = new Map(members.map(other => [other.id, other]));
-  const listed = new Set<string>(subFerrets.map(row => row.ferret));
+  const listed = new Set<FerretId>(subFerrets.map(row => row.ferret));
   // Every listed sub-ferret with its whole line of ancestors: `members` names them all, even those the list left out.
   const lineage = new Map<FerretId, FerretId | undefined>(subFerrets.map(row => [row.ferret, row.parent]));
   for (const parent of [...lineage.values()]) {
@@ -104,7 +104,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
   });
   // One drawn shape is the largest on every axis whatever it is, which says nothing: it needs a second to be set against.
   const enough = items.filter(item => item.values.filter(value => value !== null).length >= MIN_KNOWN).length >= 2;
-  const toggle = (id: string): void => {
+  const toggle = (id: FerretId): void => {
     const next = chosen.includes(id) ? chosen.filter(other => other !== id) : [...chosen, id];
     setRefused(next.length > MAX_PICKED);
     if (next.length <= MAX_PICKED) setPicked(next);
