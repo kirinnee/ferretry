@@ -340,6 +340,14 @@ export function progressOf(
 
 /** The default with real authority (autonomous permissions) settles first, and is the closing summary's first row. */
 const AUTHORITY_FIRST = 'onboarding.permissions';
+
+/**
+ * Pages a person must answer: the frame draws no "Skip for now" on them (Back stays). The question decides how much a ferret may do
+ * alone, so "later" would be a silent answer; the page itself makes sure nobody is stuck (it turns Next on when no file can be read
+ * or written, and after a save held for the owner). Onboarding's own flow decides this, so no contract changes.
+ */
+const NO_SKIP: ReadonlySet<string> = new Set([AUTHORITY_FIRST]);
+export const canSkip = (key: string): boolean => !NO_SKIP.has(key);
 export const byAuthority = (a: FlowStep, b: FlowStep): number =>
   Number(b.key === AUTHORITY_FIRST) - Number(a.key === AUTHORITY_FIRST);
 

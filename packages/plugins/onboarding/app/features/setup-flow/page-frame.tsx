@@ -26,7 +26,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
 import type { FlowStep } from '../../lib/index.ts';
-import type { ProgressRead } from './flow-model.ts';
+import { canSkip, type ProgressRead } from './flow-model.ts';
 import './flow.css';
 
 export interface FlowPageProps {
@@ -307,7 +307,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
               </p>
             ),
           })}
-      {...(!covered
+      {...(!covered && canSkip(step.key)
         ? {
             later: {
               ...(props.laterLabel === undefined ? {} : { label: props.laterLabel }),
