@@ -426,6 +426,56 @@ describe('Next installs what was ticked, and only that', () => {
     expect(rowText('codex')).toContain('Installed 1.0.0');
   });
 
+  it('a failed install offers "Go on without Codex" while another ticked tool is here: it unticks the failed tool and holds nothing to install', async () => {
+    const sentence = 'Codex could not be installed: needs admin.';
+    await mountPage({
+      list: async () => INSTALLED,
+      install: async () => {
+        throw new Error(sentence);
+      },
+      readProgress: async () => ({
+        running: false,
+        items: [{ harness: 'codex', how: 'Download Codex.', stage: 'failed', sentence }],
+      }),
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await expect(held.save?.()).rejects.toThrow('could not be installed');
+    });
+    await settle(60);
+    const goOn = view?.container.querySelector<HTMLElement>('[data-install-go-on="codex"]');
+    expect(goOn?.textContent).toBe('Go on without Codex');
+    await interact(() => must(goOn, 'Go on').click());
+    await settle(30);
+    expect(view?.container.querySelector('[data-install-item="codex"]')).toBeNull();
+    expect(box('codex').checked).toBe(false);
+    expect(held.save).toBeNull();
+  });
+
+  it('a failed install offers no "Go on without" when no other ticked tool is on the machine', async () => {
+    const sentence = 'Codex could not be installed: needs admin.';
+    await mountPage({
+      list: async () => [
+        { ...CLAUDE, install: { found: false as const, reason: 'Claude Code is not on this computer' } },
+        CODEX_MISSING,
+      ],
+      install: async () => {
+        throw new Error(sentence);
+      },
+      readProgress: async () => ({
+        running: false,
+        items: [{ harness: 'codex', how: 'Download Codex.', stage: 'failed', sentence }],
+      }),
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await expect(held.save?.()).rejects.toThrow('could not be installed');
+    });
+    await settle(60);
+    expect(view?.container.querySelector('[data-install-failed]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-install-go-on]')).toBeNull();
+  });
+
   it('installs nothing when only installed tools are ticked (no commit is held at all)', async () => {
     const { calls } = await mountPage({ install: async () => undefined });
     expect(calls).toEqual(['ready']);

@@ -41,12 +41,15 @@ export function InstallProgressList({
   labelOf,
   busy,
   onRetry,
+  onGoOn,
 }: {
   readonly items: readonly Item[];
   readonly labelOf: (key: string) => string;
   /** An install is running: Retry waits for it. */
   readonly busy: boolean;
   readonly onRetry: (key: string) => void;
+  /** Another ticked tool is here, so a failed one can be left out: the page unticks it and goes on with the rest. */
+  readonly onGoOn?: (key: string) => void;
 }): ReactNode {
   if (items.length === 0) return null;
   return (
@@ -80,6 +83,16 @@ export function InstallProgressList({
                 >
                   Retry
                 </Button>
+                {onGoOn === undefined ? null : (
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => onGoOn(item.harness)}
+                    data-install-go-on={item.harness}
+                  >
+                    {`Go on without ${labelOf(item.harness)}`}
+                  </Button>
+                )}
               </div>
             </>
           ) : (

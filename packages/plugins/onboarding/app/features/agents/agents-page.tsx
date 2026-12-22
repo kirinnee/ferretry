@@ -30,6 +30,7 @@ import {
   memoryOfPick,
   pickFromMemory,
   resolvedPick,
+  withTicked,
   rowFacts,
   statusLine,
   tickedRows,
@@ -393,6 +394,8 @@ export function AgentsPage({
     };
     doInstall.current([target]).then(finish, finish);
   };
+  // A failed tool can be left out only while another ticked tool is already on this machine (then there is something to go on with).
+  const anotherIsHere = installed.some(tool => pick.ticked.includes(tool.key) && isInstalled(tool));
   if (harnessRead.kind !== 'ready')
     return harnessRead.kind === 'reading' ? (
       <WaitLine mark="data-agent-harnesses-reading">Looking at what is installed on this machine…</WaitLine>
@@ -409,11 +412,14 @@ export function AgentsPage({
       {/* Above the list, so a phone sees what is happening without scrolling to it. */}
       <InstallProgressList
         items={shownItems(progress, working).filter(
-          item => !installed.some(tool => tool.key === item.harness && isInstalled(tool)),
+          item =>
+            pick.ticked.includes(item.harness) &&
+            !installed.some(tool => tool.key === item.harness && isInstalled(tool)),
         )}
         labelOf={key => harnessLabel(installed, key)}
         busy={working}
         onRetry={retry}
+        {...(anotherIsHere ? { onGoOn: (key: string) => setChosen(withTicked(pick, key, false)) } : {})}
       />
       <AgentsChoices
         installed={installed}
