@@ -17,11 +17,15 @@ import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
-import { McpPort } from '@ferretry/plugin-mcp/contract';
+import { McpFerretsBehind, McpPort } from '@ferretry/plugin-mcp/contract';
+import { BudgetReached } from '@ferretry/plugin-usage/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AccountsPort, LoginsPort, UsagePort } from '../contract/others.ts';
+
+/** What the Warden hears: MCP's ferrets that miss a server, and Usage's hard spend cap (it tells the stopped ferrets' leads). */
+export const subscribes = [McpFerretsBehind, BudgetReached];
 
 export const needs = { ferrets: FerretsPort, conversation: ConversationPort, asks: AsksPortV2 };
 

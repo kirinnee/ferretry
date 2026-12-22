@@ -10,6 +10,7 @@ import { testDaemon } from '../../../../../kernel/testing/test-daemon.ts';
 import { FAKE_REPLY, startFakeProvider, type FakeProvider } from './fake-provider.ts';
 import { writeStubBinaries } from './stub-binaries.ts';
 import { allowedCallHeaders } from '@ferretry/kernel/manifest';
+import { settled } from '@ferretry/kernel/testing';
 import type { FerretsClient } from '../../../../app/lib/client.ts';
 import {
   emptyNewFerretDraft,
@@ -842,7 +843,7 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     };
     const attempt = startAttemptFor(draft);
 
-    await expect(startFerret(flaky, draft, attempt)).rejects.toThrow('fetch failed');
+    await expect((await settled(startFerret(flaky, draft, attempt))).promise).rejects.toThrow('fetch failed');
     // The page keeps the attempt; the person presses Create again with the draft unchanged.
     const { id } = await startFerret(flaky, draft, startAttemptFor(draft, attempt));
 
