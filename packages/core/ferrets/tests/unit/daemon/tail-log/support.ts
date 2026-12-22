@@ -40,6 +40,8 @@ export interface Double extends Pick<WorkerDb, 'page' | 'read' | 'mutate'> {
   killAfter: number | undefined;
   /** Pages asked, with their SQL. */
   readonly asked: string[];
+  /** The same reads and pages, each with its parameters. */
+  readonly askedWith: { readonly sql: string; readonly params: readonly unknown[] }[];
 }
 
 /** The worker-db surface the Tail log uses, over a real sqlite built from the real schema (a thread-free double). Driven by the kernel's own `mutate` (worker-db/ops.ts). */
@@ -49,18 +51,22 @@ export function sqliteDouble(): Double {
   const posted: Mutation[] = [];
   const fail: DbFailure[] = [];
   const asked: string[] = [];
+  const askedWith: { readonly sql: string; readonly params: readonly unknown[] }[] = [];
   const double: Double = {
     raw,
     posted,
     fail,
     asked,
+    askedWith,
     killAfter: undefined,
     read: async <Row>(sql: string, params: readonly unknown[] = []) => {
       asked.push(sql);
+      askedWith.push({ sql, params });
       return { ok: true, value: raw.query(sql).all(...(params as never[])) as Row[] } as DbResult<readonly Row[]>;
     },
     page: async <Row>(sql: string, params: readonly unknown[] = []) => {
       asked.push(sql);
+      askedWith.push({ sql, params });
       return { ok: true, value: raw.query(sql).all(...(params as never[])) as Row[] } as DbResult<readonly Row[]>;
     },
     mutate: async (mutation): Promise<DbResult<MutationAnswer>> => {
