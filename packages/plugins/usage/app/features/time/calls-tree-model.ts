@@ -72,6 +72,7 @@ const joinNames = (names: readonly string[]): string =>
 const sum = (values: readonly number[]): number => values.reduce((total, value) => total + value, 0);
 const larger = (a: number | null, b: number | null): number | null =>
   a === null ? b : b === null ? a : Math.max(a, b);
+const lastOf = (words: readonly string[]): string => words.at(-1) ?? '';
 const lastWord = (node: TreeNode): string => lastOf(node.words);
 const stackId = (node: TreeNode): string => node.words.join('>');
 
