@@ -1418,7 +1418,6 @@ describe('the secret routes: copying accounts (W4-4b)', () => {
   // per machine, claimed BEFORE the import is spent.
   describe('the target files accounts only with its own passkey', () => {
     const IMPORT_SUBJECT = /^imp_[0-9a-f]{24}$/u;
-    type Claim = (act?: unknown, bound?: unknown) => boolean;
 
     async function sealedFor(ask: { ids: string[]; seeds: boolean }) {
       const { source, target, offer } = await machines();
