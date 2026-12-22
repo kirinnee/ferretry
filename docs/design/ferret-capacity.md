@@ -12,7 +12,7 @@ The owner asked (point 18, 2026-12-22): _"is there a work queue (when people wan
 under certain load, and have a hook to let them know there's enough load to start? is it some queue?)"_ The smallest
 useful answer is built; it is described for a user in [../ferret-limits.md](../ferret-limits.md) (the start line).
 
-Built (D1 (a) only):
+Built (D1 (a) only, plus one signal of D3 that the owner re-opened on 2026-12-22: the machine's whole pressure):
 
 - a start an **agent** asked for (`by` ferret or pack) that today's load hold would refuse is a **queued ferret**: real id,
   callsign, `fy new` answers at once (exit 0) with its place and what it waits for, `fy stop` cancels it;
@@ -20,6 +20,11 @@ Built (D1 (a) only):
   `start-queue.json` beside its record (`packages/core/ferrets/contract/state/start-queue.state.ts`), and its words
   (`waiting for memory: 2 ahead of you`) are shown through the summary's `waiting` (never a declared wait, so the wait
   monitor and the Warden's stall rules never read it as a park);
+- the machine's own hold (`machineHold`) now also stands on **pressure stalls** (`/proc/pressure/{cpu,memory,io}`, cached,
+  read off the main thread every 5 s; a missing file is that signal off), with §3.1's two lines each (CPU 50 / 25 %, memory
+  10 / 2 %, IO `full` 25 / 10 %, all read over `avg10`; the design reads CPU over a minute, v1 reads what the machine does now);
+  a stall hold reads as the hold reason `load`. Without it the line counted only the load average, which was 184 on
+  2026-12-22 mostly from another project's builds;
 - **one kernel job every 5 s** (`ferrets.start-queue`): the first look rebuilds the line from the files and releases
   nothing; later looks stop a waiting ferret whose lead is gone, and, only when the machine's own hold (`machineHold`, the
   reading `machine-start-hold.ts` already uses) is not holding starts, start the oldest, one per look;
@@ -30,8 +35,8 @@ Built (D1 (a) only):
   `daemon/features/start-queue.feature.ts` (the wiring), `FerretsService.holdInLine / releaseQueued`.
 
 **Not in v1** (still the plan below): priorities and fair turns between leads, ageing (D2: v1 is strict FIFO; the owner's
-own starts never wait, so that part of D2 holds); the capacity gate with close/reopen lines, PSI readers, the ferret-slot
-ceiling and `capacity.yaml` (D3: v1 reuses the load guard's hold); the per-lead limit as a queue threshold; timeouts,
+own starts never wait, so that part of D2 holds); the capacity gate as its own object, the 30-second clean time before a signal reopens, the ferret-slot
+ceiling and `capacity.yaml` (D3: v1 reuses the load guard's hold, with the PSI signals added to it); the per-lead limit as a queue threshold; timeouts,
 `queue_full` and per-lead queue bounds (v1 has one fixed bound of 200 on the machine); voice's reservation; the agenda notice
 when the machine is too small; the Warden's, the board's and loops' starts waiting (they keep their own retries).
 

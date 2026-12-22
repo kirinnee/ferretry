@@ -310,9 +310,23 @@ owner; without it the ferrets simply get the budget minus 4 GiB. On a box with n
 
 ## When the machine is full: the start line
 
-A ferret that **another ferret** asks for (`fy new`, a pack) while the machine is holding starts (its memory, disk,
-load or Ferretry's own memory is too high: the load guard's own opinion, nothing new is measured) is not refused any
-more. It is **put in line**:
+A ferret that **another ferret** asks for (`fy new`, a pack) while the machine is holding starts is not refused any
+more. It is **put in line**. There is **one line for the whole computer**; the daemon decides when from what it measures
+(nobody passes an amount of load), and the lead only waits, cancels, or hears when it starts. The machine holds starts
+when its memory, disk or Ferretry's own memory is too high, the load average is high, **or the whole machine is stalled**
+(Linux pressure-stall files, so another project's builds that no lead here can see count too):
+
+| Stall (last 10 s, share of time some task waited) | Holds at | Opens again at or below |
+| ------------------------------------------------- | -------- | ----------------------- |
+| CPU (`/proc/pressure/cpu`, `some`)                | 50 %     | 25 %                    |
+| Memory (`/proc/pressure/memory`, `some`)          | 10 %     | 2 %                     |
+| IO (`/proc/pressure/io`, `full`)                  | 25 %     | 10 %                    |
+
+Two lines each, so a reading that hovers does not flap (the numbers are the design's, §3.1). Where a file is missing
+(macOS, a kernel without PSI, a container that hides it) that signal is **off**, never read as zero. A stall hold reads
+as "waiting for the machine to be less busy". The file is read off the main thread every 5 seconds, never in the start.
+
+A ferret in line:
 
 - it gets its real id and callsign at once, and `fy new` answers at once with
   `queued nova (<id>): waiting for memory: 2 ahead of you`;
@@ -326,8 +340,8 @@ more. It is **put in line**:
   from those files and a restart releases nothing by itself);
 - the Warden does not treat it as a stalled start, and it counts as a helper of its lead against the lead's limit.
 
-A person's own start, a recovery and the Warden's, the board's and loops' starts are **never** put in line: they keep
-today's behaviour. At most 200 starts wait; the 201st is refused as before. The per-lead limit (`limit_reached`) and
+**Owner first:** a person's own start never waits (it was never held), so it always goes ahead of the line. A recovery
+and the Warden's, the board's and loops' starts are **never** put in line either: they keep today's behaviour. At most 200 starts wait; the 201st is refused as before. The per-lead limit (`limit_reached`) and
 `depth_exceeded` are still refusals. The plan this was cut from, and what v1 left out, is
 [design/ferret-capacity.md](design/ferret-capacity.md).
 

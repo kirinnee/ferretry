@@ -168,3 +168,53 @@ describe('machine strain (what the hold stands on, and how full)', () => {
     expect(guard.strain()).toEqual({ disk: 0.01 });
   });
 });
+
+describe("machine pressure: the whole machine's stalls hold starts, with two lines each so it does not flap", () => {
+  const at = (n: number) => n * 1_000;
+  const stalled = (stalls: { cpu?: number; memory?: number; io?: number }) => ({ ...healthy, stalls });
+
+  test.each([
+    ['cpu', 50, 25],
+    ['memory', 10, 2],
+    ['io', 25, 10],
+  ] as const)('%s stall: closes at %i %%, stays closed above %i %%, reopens at or below it', (key, close, reopen) => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(at(1), 0, stalled({ [key]: close - 0.1 })).holdStarts).toBe(false);
+    expect(guard.sample(at(2), 0, stalled({ [key]: close }))).toMatchObject({ holdStarts: true, reason: 'load' });
+    // between the two lines it stays closed (no flapping on a reading that hovers)
+    expect(guard.sample(at(3), 0, stalled({ [key]: reopen + 0.1 })).holdStarts).toBe(true);
+    expect(guard.sample(at(4), 0, stalled({ [key]: close - 1 })).holdStarts).toBe(true);
+    // at or below the reopen line it opens again, and only a new close line shuts it
+    expect(guard.sample(at(5), 0, stalled({ [key]: reopen })).holdStarts).toBe(false);
+    expect(guard.sample(at(6), 0, stalled({ [key]: close - 0.1 })).holdStarts).toBe(false);
+  });
+
+  test("a high CPU stall holds starts even when the load average and memory look fine (another project's builds)", () => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(at(1), 0, stalled({ cpu: 80 }))).toMatchObject({ holdStarts: true, reason: 'load' });
+    expect(guard.sample(at(2), 0, stalled({ cpu: 5 })).holdStarts).toBe(false);
+  });
+
+  test('a signal with no reading, or an unusable one, has no opinion; the others still decide', () => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(at(1), 0, healthy).holdStarts).toBe(false);
+    expect(guard.sample(at(2), 0, stalled({})).holdStarts).toBe(false);
+    expect(guard.sample(at(3), 0, stalled({ cpu: Number.NaN, memory: -1, io: 101 })).holdStarts).toBe(false);
+    expect(guard.sample(at(4), 0, stalled({ cpu: Number.NaN, memory: 40 })).holdStarts).toBe(true);
+    // the reading disappearing (the file went away) opens that signal; it is never kept closed by a stale number
+    expect(guard.sample(at(5), 0, healthy).holdStarts).toBe(false);
+  });
+
+  test('an unreadable whole sample resets the stall lines too', () => {
+    const guard = new MachineLoadGuard();
+    guard.sample(at(1), 0, stalled({ cpu: 90 }));
+    guard.sample(at(2), 0, undefined);
+    expect(guard.sample(at(3), 0, stalled({ cpu: 30 })).holdStarts).toBe(false);
+  });
+
+  test('the sample the guard last stood on carries the stalls, for a reader of the pressure', () => {
+    const guard = new MachineLoadGuard();
+    guard.sample(at(1), 0, stalled({ cpu: 12 }));
+    expect(guard.pressure()?.stalls).toEqual({ cpu: 12 });
+  });
+});
