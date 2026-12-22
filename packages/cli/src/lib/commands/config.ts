@@ -111,6 +111,13 @@ function renderPending(pending: Waiting, bin: string, withEtag = false): string 
   ].join('\n');
 }
 
+/**
+ * Whether a waiting change is a REMOVAL, from its etag: today every held removal has the one word `absent` (so the etag proves
+ * nothing there); the daemon is to give it `absent:<digest>`, a real etag. The ONE place that knows both spellings.
+ */
+const isRemoval = (etag: string): boolean => etag === BARE_REMOVAL_ETAG || etag.startsWith(`${BARE_REMOVAL_ETAG}:`);
+const BARE_REMOVAL_ETAG = 'absent';
+
 /** More than this many sentences: the count is said before the list and again in the question, so nothing scrolls away unseen. */
 const MANY = 5;
 
@@ -367,13 +374,14 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     ctx.world.io.err(`${terminalLine(file)} has no change waiting for your confirmation\n`);
     return EXIT.failure;
   }
-  // A held removal: the file is not there (the daemon's own answer, not a magic etag).
-  const removed = !(await readFile(ctx, held.path)).exists;
+  const removed = isRemoval(held.etag);
+  // A bare "absent" is no etag at all: only the sentences, read again, vouch for it. "absent:<digest>" is a real etag.
+  const bareRemoval = held.etag === BARE_REMOVAL_ETAG;
   const again = `run ${bin} config confirm ${terminalLine(held.path)} and read it again`;
   ctx.world.io.out(`${renderToConfirm(held, removed, bin)}\n`);
   const given = text(ctx, 'etag');
   if (given !== undefined) {
-    if (removed) {
+    if (bareRemoval) {
       ctx.world.io.err(
         'A removal has no etag of its own: confirm it at a terminal or in Settings › Files; nothing was confirmed\n',
       );
@@ -386,7 +394,7 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     }
   } else if (ctx.world.io.ask === undefined) {
     ctx.world.io.err(
-      removed
+      bareRemoval
         ? `Nothing was confirmed: there is no terminal to ask on, and a removal has no etag of its own. Confirm it at a terminal or in Settings › Files\n`
         : `Nothing was confirmed: there is no terminal to ask on. After reading the above, confirm exactly this with \`${bin} config confirm ${terminalLine(held.path)} --etag ${terminalLine(held.etag)}\`\n`,
     );

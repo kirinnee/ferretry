@@ -337,6 +337,35 @@ describe('a held REMOVAL: every removal has the etag "absent", so the sentences 
   });
 });
 
+describe('a removal whose etag is "absent:<digest>" (a real etag) keeps its words and takes --etag like any other', () => {
+  const DIGESTED = `absent:${'c'.repeat(40)}`;
+  const REMOVED = (): Record<string, Waiting> => ({
+    'usage.yaml': { removal: true, etag: DIGESTED, changes: ['one'] },
+  });
+
+  it('is said as a removal, and the question is "Go back to the defaults?"', async () => {
+    const t = rig(REMOVED(), { answers: ['n'] });
+    await runFy(['config', 'confirm', 'usage.yaml'], t.world);
+    should(t.io.stdout()).containEql('usage.yaml was REMOVED.');
+    should(t.asked).eql(['Go back to the defaults? [y/N]']);
+  });
+
+  it('--etag with the full "absent:<digest>" confirms it with no terminal; a wrong one is refused', async () => {
+    const t = rig(REMOVED(), { answers: 'none' });
+    should(await runFy(['config', 'confirm', 'usage.yaml', '--etag', DIGESTED], t.world)).equal(0);
+    should(t.daemon.posts()).eql([{ path: 'usage.yaml', etag: DIGESTED }]);
+    const wrong = rig(REMOVED(), { answers: 'none' });
+    should(await runFy(['config', 'confirm', 'usage.yaml', '--etag', 'absent'], wrong.world)).not.equal(0);
+    should(wrong.daemon.posts()).eql([]);
+  });
+
+  it('with no terminal and no --etag it names the --etag to give, as for any file', async () => {
+    const t = rig(REMOVED(), { answers: 'none' });
+    should(await runFy(['config', 'confirm', 'usage.yaml'], t.world)).not.equal(0);
+    should(t.io.stderr()).containEql(`--etag ${DIGESTED}`);
+  });
+});
+
 describe('the same sentences, a changed list after the yes: an ordinary file is also compared again', () => {
   it('one more sentence arrives under the SAME etag: nothing is confirmed', async () => {
     const t = rig(HELD(), { answers: ['y'] });
