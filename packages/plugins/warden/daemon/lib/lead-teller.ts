@@ -18,6 +18,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { OfflineRefusedError } from './offline-guard.ts';
 import { isTerminalStatus } from './types.ts';
 import {
   type LeadCause,
@@ -227,7 +228,11 @@ export async function sendToLead(
   const { sessionId, lead, anomalyKind } = told;
   const typed = await ports.nudge(lead, told.message, told.sendId).then(
     () => true,
-    () => false,
+    (error: unknown) => {
+      // Refused at the call because the internet went: nothing was sent and nothing was tried, so it is no failure to journal or fall back on.
+      if (error instanceof OfflineRefusedError) throw error;
+      return false;
+    },
   );
   ports.journal.record(typed ? 'fleet.warden_lead_told' : 'fleet.warden_lead_unreached', {
     sessionId,
@@ -557,15 +562,26 @@ export class WardenLeadTeller {
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
-      if (
-        await sendToLead(this.ports, {
+      let sent: boolean;
+      try {
+        sent = await sendToLead(this.ports, {
           sessionId: payload.sessionId,
           lead,
           message,
           anomalyKind: payload.anomalyKind,
           sendId,
-        })
-      ) {
+        });
+      } catch (error) {
+        if (!(error instanceof OfflineRefusedError)) throw error;
+        // Nothing was sent: this attempt is not counted, and the owner's list never stands in for the lead. The next online sweep tells it.
+        await remember(
+          previous === undefined
+            ? { at, to: 'unsent', pending: true, payload }
+            : { ...previous, pending: true, payload },
+        );
+        return 'unsent';
+      }
+      if (sent) {
         await remember({ at, to: 'lead', lead, payload });
         return 'lead';
       }

@@ -12,9 +12,12 @@ function port(options: { owned: boolean; state?: ProcessState }) {
   const asked: string[] = [];
   let notify: (state: ProcessState) => void = () => undefined;
   const calls: Array<{ method: string; body: unknown }> = [];
+  /** The one-time reset of what an earlier daemon left in the host, kept apart from the start's own calls. */
+  const resets: unknown[] = [];
   const peer = {
     call: async (_id: string, method: string, body: unknown) => {
-      calls.push({ method, body });
+      if (method === 'mcp.wrapper.reset') resets.push(body);
+      else calls.push({ method, body });
       return { ok: true, value: null };
     },
     cancel: () => undefined,
@@ -32,7 +35,7 @@ function port(options: { owned: boolean; state?: ProcessState }) {
       return () => undefined;
     },
   };
-  return { hosted, asked, calls, state: (state: ProcessState) => notify(state) };
+  return { hosted, asked, calls, resets, state: (state: ProcessState) => notify(state) };
 }
 
 /** The daemon's own spawn launcher, as a double that records each start. */
@@ -77,12 +80,14 @@ describe('the launcher that runs wrappers in this machine’s Tail host, or the 
   });
 
   test('a host that is up runs the wrapper, and a token goes to the host of this machine', async () => {
-    const { hosted, calls } = port({ owned: true });
+    const { hosted, calls, resets } = port({ owned: true });
     const { fallback, started } = spawnDouble();
     const chosen = chosenWrapperLauncher({ hosted, clock: new FakeClock(), say: () => undefined, fallback });
     const process = chosen.launcher.start(() => undefined);
     process.send({ type: 'token', token: TOKEN });
     await settle();
+    // What a daemon that went before left in the host is ended first, once.
+    expect(resets).toEqual([{}]);
     expect(methods(calls)).toEqual(['mcp.wrapper.start', 'mcp.wrapper.send']);
     expect(JSON.stringify(calls[0]?.body)).toMatch(/^\{"wrapper":"w[0-9a-z]+-\d+"\}$/u);
     expect(started).toEqual([]);
@@ -125,7 +130,7 @@ describe('the launcher that runs wrappers in this machine’s Tail host, or the 
     expect(started).toHaveLength(1);
     host.state('up');
     const again = chosen.launcher.start(() => undefined);
-    again.send({ type: 'grant', credential: 'x'.repeat(43) });
+    again.send({ type: 'grant', digest: 'c'.repeat(64) });
     await settle();
     expect(started).toHaveLength(1);
     expect(methods(host.calls)).toEqual(['mcp.wrapper.start', 'mcp.wrapper.start', 'mcp.wrapper.send']);

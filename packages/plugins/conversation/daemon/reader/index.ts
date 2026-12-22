@@ -41,7 +41,7 @@ export interface ReaderNeeds {
 }
 
 /**
- * The transcript reader: logs, log pages, log search, addressable messages and transcript images, with the routes that
+ * The transcript reader: logs, log pages, addressable messages and transcript images, with the routes that
  * serve them. Part a's `daemon/index.ts` calls this once and registers `routes` under their manifest keys.
  */
 export function registerReader(needs: ReaderNeeds) {
@@ -57,7 +57,7 @@ export function registerReader(needs: ReaderNeeds) {
     entries,
     needs.parsers,
   );
-  const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor, files);
+  const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor);
   const correlationKey = randomBytes(32);
   const correlate = (value: string): string =>
     BigInt(`0x${createHmac('sha256', correlationKey).update(value).digest('hex')}`).toString();
@@ -86,7 +86,6 @@ export function registerReader(needs: ReaderNeeds) {
     close: async () => await files.close(),
     routes: {
       'GET /v1/ferrets/:ferretId/logs': handlers.logs,
-      'GET /v1/ferrets/:ferretId/log-search': handlers.logSearch,
       'GET /v1/ferrets/:ferretId/messages': handlers.messages,
       'GET /v1/ferrets/:ferretId/transcript-images/:handle': handlers.transcriptImage,
     },

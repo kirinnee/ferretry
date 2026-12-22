@@ -6,7 +6,6 @@ import {
   MAX_REGISTERED,
   type TranscriptBytesHandle,
 } from '../../../daemon/reader/adapters/harness-bytes-runtime.ts';
-import { BytesRecordScanner } from '../../../daemon/reader/adapters/record-scan.ts';
 
 /** An in-memory harness handle: a file that can be replaced (its reads then reject, as a harness's do). */
 class FakeHandle implements TranscriptBytesHandle {
@@ -235,77 +234,6 @@ describe('HarnessBytesRuntime', () => {
     // Assert
     should(handles.every(handle => handle.closed)).be.true();
     should(runtime.handle('a')).be.undefined();
-  });
-});
-
-describe('BytesRecordScanner', () => {
-  const scan = async (
-    body: string,
-    needle: string | undefined,
-    chunk?: number,
-    maxRecord?: number,
-  ): Promise<string[]> => {
-    const runtime = new HarnessBytesRuntime();
-    const token = await runtime.adopt(new FakeHandle('t', text(body)));
-    const out: string[] = [];
-    for await (const range of new BytesRecordScanner(runtime, chunk, maxRecord).records(token, needle)) {
-      out.push(body.slice(range.start, range.end));
-    }
-    return out;
-  };
-
-  it('should yield every record newest first when given no needle', async () => {
-    // Arrange / Act
-    const actual = await scan('one\ntwo\nthree\n', undefined);
-
-    // Assert
-    should(actual).deepEqual(['three\n', 'two\n', 'one\n']);
-  });
-
-  it('should yield only the records whose raw bytes hold the needle, case folded', async () => {
-    // Arrange / Act
-    const actual = await scan('alpha\nBeta NEEDLE\ngamma\nneedle again\ndelta\n', 'needle');
-
-    // Assert
-    should(actual).deepEqual(['needle again\n', 'Beta NEEDLE\n']);
-  });
-
-  it('should find records across chunk boundaries and a record longer than a chunk', async () => {
-    // Arrange
-    const long = `${'y'.repeat(50)}\n`;
-    const body = `first\n${long}last\n`;
-
-    // Act
-    const actual = await scan(body, undefined, 8);
-
-    // Assert
-    should(actual).deepEqual(['last\n', long, 'first\n']);
-  });
-
-  it('should step over a record longer than its bound (v4: a fragment may surface) and go on to the older ones', async () => {
-    // Arrange
-    const huge = `${'z'.repeat(64)}\n`;
-    const body = `old\n${huge}new\n`;
-
-    // Act
-    const actual = await scan(body, undefined, 8, 32);
-
-    // Assert
-    should(actual[0]).equal('new\n');
-    should(actual.at(-1)).equal('old\n');
-    should(actual).not.containEql(huge);
-  });
-
-  it('should yield nothing for a file that is not there', async () => {
-    // Arrange
-    const runtime = new HarnessBytesRuntime();
-    const out: unknown[] = [];
-
-    // Act
-    for await (const range of new BytesRecordScanner(runtime).records('absent', undefined)) out.push(range);
-
-    // Assert
-    should(out).have.length(0);
   });
 });
 
