@@ -35,6 +35,12 @@ export const SEND_NOTE = (name: string): string => `Use your passkey. The copy i
 export const SENT_NOTE = (name: string): string => `Sent and locked. Nothing is saved on ${name} yet.`;
 export const SAVE_NOTE = (accounts: number, name: string): string =>
   accounts > 0 ? `Use your passkey again to save it on ${name}.` : `Saves it on ${name}.`;
+/** Said beside each press of a copy with accounts, and only there: what that press's passkey prompt shows (docs/secrets.md). */
+export const PROMPT_SHOWS_OTHER = (name: string): string => `The passkey prompt shows this fingerprint for ${name}:`;
+export const PROMPT_SHOWS_THIS = (name: string): string =>
+  `The passkey prompt on ${name} shows this fingerprint for this machine:`;
+export const SHOW_ALL = 'Show all';
+export const SAVED_AS = (handles: string): string => `Saved there as ${handles}.`;
 export const NO_MACHINE_TITLE = 'No other machine paired';
 export const RAN_OUT = (at: string): string => `It ran out at ${at}. Nothing was copied. Start again.`;
 

@@ -410,3 +410,24 @@ describe('a copy that stops part-way carries its facts beside the sentence', () 
     holdsNoPathOrValue(JSON.stringify((error as SecretCloneError).facts));
   });
 });
+
+describe('the facts are never cut: a copy at its largest names every secret', () => {
+  it('carries every name of the largest copy this machine takes (255: it already holds one of 256), unshortened', async () => {
+    const w = await world();
+    const every = Array.from({ length: 254 }, (_, index) => `BULK_SECRET_${String(index).padStart(3, '0')}`);
+    for (const name of every) await w.source.directory.put(name as never, VALUE);
+    const all = ['API_KEY', ...every];
+    const offer = await w.target.imports.open({
+      sourceDaemonId: sourceIdentity.daemonId as DaemonId,
+      names: named(...all),
+    });
+    const { bundle } = await w.source.exports.seal(offer.importId, { offer, names: named(...all), accounts: ASK });
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    const facts = factsOf(error);
+    should(facts.secrets.notHeld).have.length(255);
+    should(new Set(facts.secrets.notHeld).size).equal(255);
+    // The sentence names the same 255: neither is shortened.
+    should(error.message).containEql(`Secrets not held: ${all.join(', ')}.`);
+  });
+});

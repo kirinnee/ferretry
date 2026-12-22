@@ -99,9 +99,11 @@ export const tickSecret = (ticks: Ticks, name: string, on: boolean): Ticks => ({
   ...ticks,
   secrets: toggled(ticks.secrets, name, on),
 });
+/** A change of the ticked accounts turns "Copy 2FA codes too" off: that choice was made for the accounts it was made on. */
 export const tickAccount = (ticks: Ticks, id: string, on: boolean): Ticks => ({
   ...ticks,
   accounts: toggled(ticks.accounts, id, on),
+  seeds: ticks.accounts.has(id) === on ? ticks.seeds : false,
 });
 
 /** "Select all" over what the search shows: every tickable row of the section, or, when all are ticked, none of them. */
@@ -123,7 +125,8 @@ export function selectAllAccounts(ticks: Ticks, shown: readonly AccountChoice[])
     if (all) next.delete(id);
     else next.add(id);
   }
-  return { ...ticks, accounts: next };
+  const changed = next.size !== ticks.accounts.size || [...next].some(id => !ticks.accounts.has(id));
+  return { ...ticks, accounts: next, seeds: changed ? false : ticks.seeds };
 }
 
 /** Whether every tickable row the search shows is ticked: what the "Select all" box reads. */

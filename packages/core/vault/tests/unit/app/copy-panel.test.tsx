@@ -262,9 +262,9 @@ describe('(c) send and save', () => {
     await toSend();
     expect(q('[data-copy-sentence]')?.textContent).toBe('Copy 1 secret to Home Desk.');
     expect(q('[data-copy-sentence]')?.textContent).not.toMatch(/fingerprint/iu);
-    const details = q('[data-copy-details]');
-    expect(details?.textContent).toContain('fingerprint');
-    expect(details?.textContent).toContain(DESK);
+    // A copy of secrets alone asks for the passkeys the routes ask today, and neither prompt shows an id: nothing is said of one.
+    expect(q('[data-copy-fingerprint]')).toBeNull();
+    expect(text()).not.toMatch(/fingerprint/iu);
     expect(q('[data-copy-steps]')?.textContent).toBe('Confirm here, then save on Home Desk.');
     expect(q('[data-copy-press="1"]')?.textContent).toContain('1. Send from this machine');
     expect(q('[data-copy-press="2"]')?.textContent).toContain('2. Save on Home Desk');
@@ -406,13 +406,28 @@ describe('the ends', () => {
       ...RESULT,
       accounts: { imported: ['GITHUB'], skipped: [{ id: 'GOOGLE', as: 'GOOGLE_2', why: 'already-here' }] },
     };
-    await sendAndSave({ target: { [FILE]: result } });
+    await open({
+      hooks: withAccounts(),
+      here: {
+        [SEAL]: {
+          bundle: bundleOf({ accounts: { ids: ['GITHUB', 'GOOGLE'], seeds: false, nonce: 'n', ciphertext: 'c' } }),
+          names: ['API_KEY'],
+          accounts: ['GITHUB', 'GOOGLE'],
+        },
+      },
+      target: { [OPEN]: offerOf(), [FILE]: result },
+    });
+    await click(q('[data-copy-machine] button'));
+    for (const attr of ['API_KEY', 'GITHUB', 'GOOGLE']) await tick(attr);
+    await click(buttonByText('Next'));
+    await click(q('[data-copy-press="1"] button'));
+    await click(q('[data-copy-press="2"] button'));
     expect(q('[data-copy-accounts]')?.textContent).toContain(
-      'Accounts copied: GITHUB. 2FA codes stayed behind. New accounts on Home Desk ask you before a ferret uses them.',
+      'Accounts copied: GitHub · kirin. 2FA codes stayed behind. New accounts on Home Desk ask you before a ferret uses them.',
     );
     // The title as picked; the other handle only in the details.
-    expect(q('[data-copy-skipped]')?.textContent).toContain('Already there, not copied: GOOGLE');
-    expect(q('[data-copy-skipped] details')?.textContent).toContain('GOOGLE is already there as GOOGLE_2.');
+    expect(q('[data-copy-skipped]')?.textContent).toContain('Already there, not copied: Google · kirin');
+    expect(q('[data-copy-skipped] details')?.textContent).toContain('Google · kirin is already there as GOOGLE_2.');
   });
 
   const PART_WAY = 'This copy stopped part-way: the secret store could not be written. Do not copy the accounts again.';

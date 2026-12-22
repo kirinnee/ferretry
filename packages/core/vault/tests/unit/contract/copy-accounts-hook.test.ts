@@ -5,8 +5,10 @@
 import { describe, expect, it } from 'bun:test';
 import {
   COPY_ACCOUNT_BLOCKS,
+  COPY_ACCOUNT_TITLE_MAX,
   CopyAccountRowsSchema,
   isVaultCopyAccounts,
+  parseCopyAccountRows,
   VAULT_APP_HOOKS,
   VAULT_COPY_ACCOUNTS_HOOK,
 } from '../../../contract/index.ts';
@@ -57,5 +59,28 @@ describe('the rows', () => {
     expect(CopyAccountRowsSchema.safeParse([{ ...base, blocked: 'other' }]).success).toBe(false);
     expect(CopyAccountRowsSchema.safeParse([base, base]).success).toBe(false);
     expect(CopyAccountRowsSchema.safeParse('rows').success).toBe(false);
+  });
+});
+
+describe('a title that is too long is shortened, never the reason the whole list is refused', () => {
+  const ok = { id: 'GITHUB', title: 'GitHub', seed: false };
+
+  it('cuts a 339-character title to 200 with an ellipsis and keeps every row', () => {
+    const parsed = parseCopyAccountRows([ok, { id: 'LONG', title: 'x'.repeat(339), seed: true }]);
+    expect(parsed.success).toBe(true);
+    const rows = parsed.success ? parsed.data : [];
+    expect(rows.map(row => row.id)).toEqual(['GITHUB', 'LONG']);
+    expect(rows[1]?.title).toHaveLength(COPY_ACCOUNT_TITLE_MAX);
+    expect(rows[1]?.title.endsWith('…')).toBe(true);
+    expect(rows[1]?.seed).toBe(true);
+  });
+
+  it('leaves a title at the limit alone, and still refuses anything else wrong', () => {
+    const exact = 'y'.repeat(COPY_ACCOUNT_TITLE_MAX);
+    const parsed = parseCopyAccountRows([{ ...ok, title: exact }]);
+    expect(parsed.success && parsed.data[0]?.title).toBe(exact);
+    expect(parseCopyAccountRows([{ id: 'X', title: 1, seed: false }]).success).toBe(false);
+    expect(parseCopyAccountRows([null]).success).toBe(false);
+    expect(parseCopyAccountRows('rows').success).toBe(false);
   });
 });

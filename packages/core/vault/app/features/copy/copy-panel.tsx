@@ -14,10 +14,10 @@ import {
   usePairedDaemons,
 } from '@ferretry/app';
 import { Button, Dialog, isStepUpRefusal } from '@ferretry/app/ui';
-import { type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  CopyAccountRowsSchema,
   isVaultCopyAccounts,
+  parseCopyAccountRows,
   type SecretList,
   VAULT_COPY_ACCOUNTS_HOOK,
 } from '../../../contract/index.ts';
@@ -67,11 +67,12 @@ function useAccountRows(daemon: string | undefined, enabled: boolean) {
     }
     let current = true;
     setLoad({ kind: 'loading' });
-    provider
-      .list(reads > 0 ? { pressed: true } : undefined)
+    // A provider that throws at once (not as a rejection) hides only this part, never the panel.
+    Promise.resolve()
+      .then(() => provider.list(reads > 0 ? { pressed: true } : undefined))
       .then(rows => {
         if (!current) return;
-        const parsed = CopyAccountRowsSchema.safeParse(rows);
+        const parsed = parseCopyAccountRows(rows);
         setLoad(parsed.success ? { kind: 'ready', rows: accountChoices(parsed.data) } : { kind: 'failed' });
       })
       .catch(cause => {
@@ -107,14 +108,28 @@ function useHeld(target: DaemonReach | undefined) {
   return held;
 }
 
+/**
+ * A copy whose save was on its way when the panel was closed. Closing must not lose its result, and opening the panel again must
+ * not offer the same accounts as if nothing had happened: the section keeps the run in memory and the next opening shows it.
+ * (It holds names and phases only; the sealed copy is already on its way and the run forgets it at the end.)
+ */
+export interface KeptRun {
+  readonly run: CopyRun;
+  readonly picked: string | undefined;
+}
+
 export function CopyPanel({
   client,
   list,
   onClose,
+  resume,
+  onKeep,
 }: {
   readonly client: VaultClient;
   readonly list: SecretList;
   readonly onClose: () => void;
+  readonly resume?: KeptRun | undefined;
+  readonly onKeep?: ((kept: KeptRun) => void) | undefined;
 }) {
   const here = daemonOfClient(client) ?? '';
   const rows = useEveryDaemon();
@@ -123,10 +138,14 @@ export function CopyPanel({
   const none = useNoReaches(ids);
   const machines = useMemo(() => copyMachines({ paired, here, rows, none }), [paired, here, rows, none]);
 
-  const [stage, setStage] = useState<Stage>('machine');
-  const [picked, setPicked] = useState<string | undefined>();
+  const [stage, setStage] = useState<Stage>(resume === undefined ? 'machine' : 'send');
+  const [picked, setPicked] = useState<string | undefined>(resume?.picked);
   const [ticks, setTicks] = useState<Ticks>(NO_TICKS);
-  const [run, setRun] = useState<CopyRun | undefined>();
+  const [run, setRun] = useState<CopyRun | undefined>(resume?.run);
+  const pickedNow = useRef(picked);
+  pickedNow.current = picked;
+  const keep = useRef(onKeep);
+  keep.current = onKeep;
 
   const machine = machines.find(one => one.daemon === picked);
   const target = rows.find(row => row.daemon === picked);
@@ -148,8 +167,16 @@ export function CopyPanel({
     () => IDLE,
   );
 
-  // Leaving the panel (or starting another run) drops the offer and the sealed copy.
-  useEffect(() => () => run?.drop(), [run]);
+  // Leaving the panel (or starting another run) drops the offer and the sealed copy: nothing more is sent after it. The one
+  // exception is a save already on its way: it is kept, so its answer is not lost (see KeptRun).
+  useEffect(
+    () => () => {
+      if (run === undefined) return;
+      if (run.state.phase === 'saving' && keep.current !== undefined) keep.current({ run, picked: pickedNow.current });
+      else run.drop();
+    },
+    [run],
+  );
 
   // An offer that ran out is said so when it does, not only on the next press.
   const openUntil = state.phase === 'ready' || state.phase === 'sealed' ? state.openUntil : undefined;
@@ -185,8 +212,9 @@ export function CopyPanel({
             ? {}
             : {
                 targetAccounts: async () => {
-                  const parsed = CopyAccountRowsSchema.parse(await targetProvider.list());
-                  return parsed.map(row => row.title);
+                  const parsed = parseCopyAccountRows(await targetProvider.list());
+                  if (!parsed.success) throw new Error('unreadable rows');
+                  return parsed.data.map(row => row.title);
                 },
               }),
         },
@@ -198,12 +226,14 @@ export function CopyPanel({
 
   const again = (): void => {
     setRun(undefined);
+    setTicks(current => ({ ...current, seeds: false }));
     setStage(picked === undefined ? 'machine' : 'choose');
   };
 
   const askedAccounts = run?.ask.accounts?.ids ?? [];
   const asked = run?.ask.names ?? [];
   const titleOf = (id: string): string => accountRows.find(row => row.id === id)?.title ?? id;
+  const hasSeed = (id: string): boolean => accountRows.some(row => row.id === id && row.seed);
 
   const ended =
     run !== undefined &&
@@ -228,7 +258,13 @@ export function CopyPanel({
     </>
   ) : stage === 'send' && run !== undefined ? (
     <>
-      <Button className="min-h-[44px]" onClick={again} type="button" variant="quiet">
+      <Button
+        className="min-h-[44px]"
+        disabled={state.phase === 'saving'}
+        onClick={again}
+        type="button"
+        variant="quiet"
+      >
         Start again
       </Button>
       <Button className="min-h-[44px]" onClick={onClose} type="button" variant="quiet">
@@ -246,7 +282,8 @@ export function CopyPanel({
   if (run !== undefined && state.phase === 'done')
     body = (
       <DoneStep
-        accountsAsked={run.ask.accounts !== undefined}
+        accountsAsked={askedAccounts}
+        hasSeed={hasSeed}
         machineName={name}
         onClose={onClose}
         result={state.result}
@@ -262,6 +299,7 @@ export function CopyPanel({
           (state.facts === undefined ||
             state.facts.secrets.notHeld.length + state.facts.secrets.notConfirmed.length > 0)
         }
+        accountsAsked={askedAccounts}
         facts={state.facts}
         machineName={name}
         onClose={onClose}
@@ -301,6 +339,7 @@ export function CopyPanel({
     body = (
       <SendStep
         accounts={askedAccounts.length}
+        hereId={here}
         machineId={target?.daemon ?? ''}
         machineName={name}
         onSave={() => void run.save()}
@@ -331,6 +370,7 @@ export function CopyPanel({
       <MachineStep
         machines={machines}
         onPick={daemon => {
+          setTicks(current => ({ ...current, seeds: false }));
           setPicked(daemon);
           setStage('choose');
         }}
@@ -348,6 +388,8 @@ export function CopyPanel({
 /** The one button on the Secrets page. The panel mounts only while open, so each opening starts clean. */
 export function CopyToAnotherMachine({ client, list }: { readonly client: VaultClient; readonly list: SecretList }) {
   const [open, setOpen] = useState(false);
+  const [resume, setResume] = useState<KeptRun | undefined>();
+  const kept = useRef<KeptRun | undefined>(undefined);
   return (
     <section
       aria-label="Copy to another machine"
@@ -355,10 +397,29 @@ export function CopyToAnotherMachine({ client, list }: { readonly client: VaultC
       data-copy-section-card=""
     >
       <p className="m-0 text-cell leading-base text-muted">{COPY_INTRO}</p>
-      <Button className="min-h-[44px] self-start" data-copy-open="" onClick={() => setOpen(true)} type="button">
+      <Button
+        className="min-h-[44px] self-start"
+        data-copy-open=""
+        onClick={() => {
+          setResume(kept.current);
+          kept.current = undefined;
+          setOpen(true);
+        }}
+        type="button"
+      >
         {COPY_BUTTON}
       </Button>
-      {open ? <CopyPanel client={client} list={list} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <CopyPanel
+          client={client}
+          list={list}
+          onClose={() => setOpen(false)}
+          onKeep={next => {
+            kept.current = next;
+          }}
+          resume={resume}
+        />
+      ) : null}
     </section>
   );
 }

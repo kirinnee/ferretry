@@ -20,7 +20,9 @@ export const VAULT_COPY_ACCOUNTS_HOOK = 'vault.copy-accounts' as const;
 export const COPY_ACCOUNT_BLOCKS = ['ssh-key', 'git-account'] as const;
 export type CopyAccountBlock = (typeof COPY_ACCOUNT_BLOCKS)[number];
 
-const TitleSchema = z.string().min(1).max(200);
+/** The longest title a row may carry. */
+export const COPY_ACCOUNT_TITLE_MAX = 200;
+const TitleSchema = z.string().min(1).max(COPY_ACCOUNT_TITLE_MAX);
 
 /**
  * One account row. A row a copy may carry is named by its HANDLE (the wire's own `CloneAccountIdSchema`); a blocked row
@@ -46,6 +48,23 @@ export const CopyAccountRowsSchema = z
   .max(MAX_CLONE_ACCOUNTS * 2)
   .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, 'each account is listed once')
   .readonly();
+
+/**
+ * READS WHAT A PROVIDER GAVE, SHORTENING A TITLE THAT IS TOO LONG instead of refusing the whole list: one account whose label and
+ * username together run past the limit must not hide every other account. A title is cut to the limit with an ellipsis; the row
+ * stays. Everything else still has to have the shape.
+ */
+export function parseCopyAccountRows(rows: unknown): ReturnType<typeof CopyAccountRowsSchema.safeParse> {
+  const shortened = Array.isArray(rows)
+    ? rows.map((row: unknown) => {
+        const title = (row as { title?: unknown } | null)?.title;
+        return typeof title === 'string' && title.length > COPY_ACCOUNT_TITLE_MAX
+          ? { ...(row as object), title: `${title.slice(0, COPY_ACCOUNT_TITLE_MAX - 1)}…` }
+          : row;
+      })
+    : rows;
+  return CopyAccountRowsSchema.safeParse(shortened);
+}
 
 /**
  * What the provider gives: a read of this machine's accounts, answered fresh on every call. `pressed`: the person pressed for

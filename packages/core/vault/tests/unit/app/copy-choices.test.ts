@@ -124,3 +124,40 @@ describe('the request', () => {
     expect(askOf(choices, [], ticks)).toEqual({ ask: { names: ['A_KEY', 'C_KEY'] } });
   });
 });
+
+describe('what cannot be asked in one copy', () => {
+  const many = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+
+  it('says so when too many secrets are ticked', () => {
+    const secrets = secretChoices(list(...many(300, 'S_')), []);
+    const ticks = { ...NO_TICKS, secrets: new Set(secrets.map(row => row.name)) };
+    expect(askOf(secrets, [], ticks)).toEqual({ problem: 'That is too many secrets for one copy.' });
+  });
+
+  it('says so when too many accounts are ticked, or one cannot be named', () => {
+    const lots = accountChoices(many(300, 'ACC_').map(id => ({ id, title: id, seed: false })));
+    expect(askOf([], lots, { ...NO_TICKS, accounts: new Set(lots.map(row => row.id)) })).toEqual({
+      problem: 'That is too many accounts for one copy.',
+    });
+    const odd = accountChoices([{ id: 'github-octo', title: 'octo', seed: false }]);
+    expect(askOf([], odd, { ...NO_TICKS, accounts: new Set(['github-octo']) })).toEqual({
+      problem: 'One of the ticked accounts cannot be named in a copy.',
+    });
+  });
+});
+
+describe('the 2FA tick belongs to the accounts it was made for', () => {
+  const on = { ...NO_TICKS, accounts: new Set(['GITHUB']), seeds: true };
+
+  it('turns off when an account is ticked or unticked, and stays when the tick changes nothing', () => {
+    expect(tickAccount(on, 'GOOGLE', true).seeds).toBe(false);
+    expect(tickAccount(on, 'GITHUB', false).seeds).toBe(false);
+    expect(tickAccount(on, 'GITHUB', true).seeds).toBe(true);
+  });
+
+  it('turns off when "select all" changes the ticked accounts, and stays when it changes none', () => {
+    expect(selectAllAccounts(on, rows).seeds).toBe(false);
+    const all = selectAllAccounts(NO_TICKS, rows);
+    expect(selectAllAccounts({ ...all, seeds: true }, []).seeds).toBe(true);
+  });
+});

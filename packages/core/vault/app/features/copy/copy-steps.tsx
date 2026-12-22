@@ -4,7 +4,7 @@
  * the theme's tokens and `@ferretry/app/ui` parts.
  */
 import { Button, ConfirmToSee } from '@ferretry/app/ui';
-import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { CopyIncompleteFacts, SecretImportResult } from '../../../contract/index.ts';
 import {
   type AccountChoice,
@@ -28,6 +28,10 @@ import {
   NO_OTHER_MACHINE,
   NOT_KNOWN_THERE,
   PAIR_A_MACHINE,
+  PROMPT_SHOWS_OTHER,
+  PROMPT_SHOWS_THIS,
+  SAVED_AS,
+  SHOW_ALL,
   SEEDS_TICK,
   SAVE_NOTE,
   SEEDS_WHY,
@@ -374,9 +378,22 @@ export function ChooseStep({
 
 // ─── (c) send and save ──────────────────────────────────────────────────────────────────────────────────
 
+/** What a passkey prompt shows, kept in the details so the person can compare it. Only a copy with accounts has one to show. */
+function Fingerprint({ id, line }: { readonly id: string; readonly line: string }) {
+  return (
+    <details className="text-cell text-muted" data-copy-fingerprint="">
+      <summary className="min-h-[44px] cursor-pointer py-2.5">Details</summary>
+      <p className="m-0 break-all">
+        {line} <span className="mono">{id}</span>
+      </p>
+    </details>
+  );
+}
+
 export function SendStep({
   machineName,
   machineId,
+  hereId,
   secrets,
   accounts,
   seeds,
@@ -385,8 +402,10 @@ export function SendStep({
   onSave,
 }: {
   readonly machineName: string;
-  /** The machine's id, which the passkey prompt shows: kept in the details, never in the sentence. */
+  /** The picked machine's id: the first prompt of a copy with accounts shows it. Kept in the details, never in the sentence. */
   readonly machineId: string;
+  /** THIS machine's id: the second prompt of a copy with accounts shows it. */
+  readonly hereId: string;
   readonly secrets: number;
   readonly accounts: number;
   readonly seeds: boolean;
@@ -410,12 +429,6 @@ export function SendStep({
           Ready until {new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
         </p>
       )}
-      <details className="text-cell text-muted" data-copy-details="">
-        <summary className="min-h-[44px] cursor-pointer py-2.5">Details</summary>
-        <p className="m-0 break-all">
-          The passkey prompt shows this fingerprint for {machineName}: <span className="mono">{machineId}</span>
-        </p>
-      </details>
       <p className="m-0 text-ui leading-base text-fg" data-copy-steps="">
         {stepsLine(accounts, machineName)}
       </p>
@@ -445,6 +458,7 @@ export function SendStep({
           <span className="text-cell leading-base text-muted">
             {sealed ? SENT_NOTE(machineName) : SEND_NOTE(machineName)}
           </span>
+          {accounts > 0 && !sealed ? <Fingerprint id={machineId} line={PROMPT_SHOWS_OTHER(machineName)} /> : null}
         </li>
         <li className="flex flex-col gap-1" data-copy-press="2">
           <Button
@@ -459,6 +473,7 @@ export function SendStep({
             2. Save on {machineName}
           </Button>
           <span className="text-cell leading-base text-muted">{SAVE_NOTE(accounts, machineName)}</span>
+          {accounts > 0 ? <Fingerprint id={hereId} line={PROMPT_SHOWS_THIS(machineName)} /> : null}
         </li>
       </ol>
       {notice === undefined ? null : <Announce>{notice}</Announce>}
@@ -468,54 +483,126 @@ export function SendStep({
 
 // ─── the ends ───────────────────────────────────────────────────────────────────────────────────────────
 
-const names = (list: readonly string[]): string => list.join(', ');
+/** Every list of names on the done and part-way steps shows this many, then how many more, and a button for the rest. */
+export const NAMES_SHOWN = 10;
+
+/**
+ * A list of names, at most {@link NAMES_SHOWN} of them and then "and N more" with a "Show all" button: a short list must never
+ * look like a complete one. Names only: a title, a handle or a secret's name; never a value.
+ */
+export function NameList({ items }: { readonly items: readonly { readonly text: string; readonly mono?: boolean }[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, NAMES_SHOWN);
+  const more = items.length - shown.length;
+  // Two entries can read the same (two accounts with one title): the key counts each repeat instead of using the position.
+  const seen = new Map<string, number>();
+  const keyed = shown.map(one => {
+    const count = (seen.get(one.text) ?? 0) + 1;
+    seen.set(one.text, count);
+    return { ...one, key: `${one.text}#${count}` };
+  });
+  return (
+    <>
+      {keyed.map((one, position) => (
+        <span key={one.key}>
+          {position > 0 ? ', ' : ''}
+          <span className={one.mono === true ? 'mono' : undefined}>{one.text}</span>
+        </span>
+      ))}
+      {more > 0 ? (
+        <>
+          <span data-copy-more="">{` and ${more} more`}</span>{' '}
+          <button className="kt-btn min-h-[44px]" onClick={() => setAll(true)} type="button">
+            {SHOW_ALL}
+          </button>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+const asPlain = (list: readonly string[]) => list.map(text => ({ text }));
+const asMono = (list: readonly string[]) => list.map(text => ({ text, mono: true }));
+
+/** The handles a result says it saved that are not the handles that were asked for: the other machine named them, so they are said only as "saved as". */
+const savedAs = (saved: readonly string[], asked: readonly string[]): readonly string[] =>
+  saved.filter(handle => !asked.includes(handle));
 
 function ResultLines({
   result,
   accountsAsked,
   machineName,
   titleOf,
+  hasSeed,
   seeds,
 }: {
   readonly result: SecretImportResult;
-  readonly accountsAsked: boolean;
+  /** The handles of the accounts that were ticked, on THIS machine. */
+  readonly accountsAsked: readonly string[];
   readonly machineName: string;
   readonly titleOf: (id: string) => string;
+  readonly hasSeed: (id: string) => boolean;
   readonly seeds: boolean;
 }) {
   const filed = result.accounts;
+  // The accounts that were copied are the ones asked for minus the ones the other machine already held. The handles in
+  // `imported` are THAT machine's: they are never looked up in this machine's list.
+  const skippedIds = new Set((filed?.skipped ?? []).map(one => one.id));
+  const copied = accountsAsked.filter(id => !skippedIds.has(id));
+  const renamed = savedAs(filed?.imported ?? [], accountsAsked);
+  // 2FA codes are mentioned only when an account that was copied makes them here.
+  const codes = copied.some(hasSeed) ? (seeds ? '2FA codes went too.' : '2FA codes stayed behind.') : '';
   return (
     <ul className="m-0 flex list-none flex-col gap-2 p-0 text-cell leading-base text-fg" data-copy-result="">
       {result.imported.length > 0 ? (
         <li data-copy-copied="">
-          Copied: <span className="mono">{names(result.imported)}</span>
+          Copied: <NameList items={asMono(result.imported)} />
         </li>
       ) : null}
       {result.kept.length > 0 ? (
         <li data-copy-kept="">
-          Kept, already there: <span className="mono">{names(result.kept)}</span>
+          Kept, already there: <NameList items={asMono(result.kept)} />
         </li>
       ) : null}
       {filed !== undefined && filed.imported.length > 0 ? (
         <li data-copy-accounts="">
-          Accounts copied: {names(filed.imported.map(titleOf))}.{' '}
-          {seeds ? '2FA codes went too.' : '2FA codes stayed behind.'} {arriveAskFirst(machineName)}
+          {copied.length === 0 ? (
+            'Accounts were saved there.'
+          ) : (
+            <>
+              Accounts copied: <NameList items={asPlain(copied.map(titleOf))} />.
+            </>
+          )}{' '}
+          {codes} {arriveAskFirst(machineName)}
+          {renamed.length === 0 ? null : (
+            <details className="text-meta text-muted">
+              <summary className="min-h-[44px] cursor-pointer py-2.5">Details</summary>
+              <p className="m-0">
+                <span className="mono">{SAVED_AS(renamed.join(', '))}</span>
+              </p>
+            </details>
+          )}
         </li>
       ) : null}
       {filed !== undefined && filed.skipped.length > 0 ? (
         <li data-copy-skipped="">
-          Already there, not copied: {names(filed.skipped.map(one => titleOf(one.id)))}
+          Already there, not copied: <NameList items={asPlain(filed.skipped.map(one => titleOf(one.id)))} />
           <details className="text-meta text-muted">
             <summary className="min-h-[44px] cursor-pointer py-2.5">Details</summary>
-            {filed.skipped.map(one => (
+            {filed.skipped.slice(0, NAMES_SHOWN).map(one => (
               <p className="m-0" key={one.id}>
                 {titleOf(one.id)} is already there as <span className="mono">{one.as}</span>.
               </p>
             ))}
+            {filed.skipped.length > NAMES_SHOWN ? (
+              <p className="m-0">{`and ${filed.skipped.length - NAMES_SHOWN} more`}</p>
+            ) : null}
           </details>
         </li>
       ) : null}
-      {result.imported.length === 0 && result.kept.length === 0 && !accountsAsked ? <li>Nothing was copied.</li> : null}
+      {result.imported.length === 0 && result.kept.length === 0 && accountsAsked.length === 0 ? (
+        <li>Nothing was copied.</li>
+      ) : null}
     </ul>
   );
 }
@@ -525,13 +612,15 @@ export function DoneStep({
   result,
   accountsAsked,
   titleOf,
+  hasSeed,
   seeds,
   onClose,
 }: {
   readonly machineName: string;
   readonly result: SecretImportResult;
-  readonly accountsAsked: boolean;
+  readonly accountsAsked: readonly string[];
   readonly titleOf: (id: string) => string;
+  readonly hasSeed: (id: string) => boolean;
   readonly seeds: boolean;
   readonly onClose: () => void;
 }) {
@@ -542,6 +631,7 @@ export function DoneStep({
       <div aria-live="polite" role="status">
         <ResultLines
           accountsAsked={accountsAsked}
+          hasSeed={hasSeed}
           machineName={machineName}
           result={result}
           seeds={seeds}
@@ -570,9 +660,7 @@ function FactLine({
   if (accounts.length === 0 && secrets.length === 0) return null;
   return (
     <li data-copy-fact={attr}>
-      <span className="font-medium">{label}:</span> {accounts.length === 0 ? null : <span>{names(accounts)}</span>}
-      {accounts.length > 0 && secrets.length > 0 ? ', ' : null}
-      {secrets.length === 0 ? null : <span className="mono">{names(secrets)}</span>}
+      <span className="font-medium">{label}:</span> <NameList items={[...asPlain(accounts), ...asMono(secrets)]} />
     </li>
   );
 }
@@ -582,6 +670,7 @@ export function PartwayStep({
   machineName,
   says,
   facts,
+  accountsAsked,
   titleOf,
   canAgain,
   onSecretsAgain,
@@ -590,12 +679,22 @@ export function PartwayStep({
   readonly machineName: string;
   readonly says: string;
   readonly facts: CopyIncompleteFacts | undefined;
+  /** The handles of the accounts that were ticked, on THIS machine. */
+  readonly accountsAsked: readonly string[];
   readonly titleOf: (id: string) => string;
   readonly canAgain: boolean;
   readonly onSecretsAgain: () => void;
   readonly onClose: () => void;
 }) {
   const accountsUnsure = facts !== undefined && facts.accounts.notConfirmed.length > 0;
+  // `filed` holds the other machine's handles, so it is never looked up here. The accounts it filed are the ones asked for minus
+  // the ones it already held and minus the ones it could not confirm; it filed them only when it says it filed any.
+  const copied =
+    facts === undefined || facts.accounts.filed.length === 0
+      ? []
+      : accountsAsked.filter(
+          id => !facts.accounts.skipped.some(one => one.id === id) && !facts.accounts.notConfirmed.includes(id),
+        );
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="partway">
       <StepHeading>Only partly copied</StepHeading>
@@ -605,12 +704,7 @@ export function PartwayStep({
         <div aria-live="polite" className="flex flex-col gap-2" role="status">
           <p className="m-0 text-cell leading-base text-muted">On {machineName}:</p>
           <ul className="m-0 flex list-none flex-col gap-2 p-0 text-cell leading-base text-fg" data-copy-facts="">
-            <FactLine
-              accounts={facts.accounts.filed.map(titleOf)}
-              attr="copied"
-              label="Copied"
-              secrets={facts.secrets.held}
-            />
+            <FactLine accounts={copied.map(titleOf)} attr="copied" label="Copied" secrets={facts.secrets.held} />
             <FactLine
               accounts={facts.accounts.skipped.map(one => titleOf(one.id))}
               attr="there"
@@ -675,22 +769,31 @@ export function UnknownStep({
           <p className="m-0 font-medium">On {machineName} now:</p>
           {asked.length > 0 ? (
             <p className="m-0" data-copy-readback-secrets="">
-              {readBack.secrets === undefined
-                ? 'Its secrets could not be read.'
-                : readBack.secrets.length === 0
-                  ? 'None of the ticked secrets are there.'
-                  : `Secrets there: ${names(readBack.secrets)}.`}
+              {readBack.secrets === undefined ? (
+                'Its secrets could not be read.'
+              ) : readBack.secrets.length === 0 ? (
+                'None of the ticked secrets are there.'
+              ) : (
+                <>
+                  Secrets there: <NameList items={asMono(readBack.secrets)} />.
+                </>
+              )}
             </p>
           ) : null}
           {accountsAsked.length > 0 ? (
             <p className="m-0" data-copy-readback-accounts="">
               {readBack.accounts === undefined
                 ? 'Its accounts could not be read.'
-                : `Accounts there now: ${
-                    accountsAsked.filter(title => readBack.accounts?.includes(title)).length === 0
-                      ? 'none of the ticked ones'
-                      : names(accountsAsked.filter(title => readBack.accounts?.includes(title)))
-                  }.`}
+                : (() => {
+                    const there = accountsAsked.filter(title => readBack.accounts?.includes(title));
+                    return there.length === 0 ? (
+                      'Accounts there now: none of the ticked ones.'
+                    ) : (
+                      <>
+                        Accounts there now: <NameList items={asPlain(there)} />.
+                      </>
+                    );
+                  })()}
             </p>
           ) : null}
         </div>

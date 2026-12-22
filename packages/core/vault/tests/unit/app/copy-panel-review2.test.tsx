@@ -403,3 +403,109 @@ describe('every list of names shows 10, then “and N more” and a “Show all�
     expect(q('[data-copy-fact="not-copied"]')?.textContent).toContain('BULK_24');
   });
 });
+
+describe('the ends, in names', () => {
+  const gone = () => Object.assign(new Error('gone'), { carrier: true });
+  const both = (there: unknown) => ({
+    [HERE]: { 'vault.copy-accounts': { list: async () => ROWS } },
+    [DESK]: { 'vault.copy-accounts': { list: async () => there } },
+  });
+  const lost = async (there: unknown) => {
+    await open({
+      hooks: both(there),
+      here: { [SEAL]: accountsSealed(['GITHUB', 'GOOGLE']) },
+      target: { [OPEN]: offerOf({ names: [] }), [FILE]: gone() },
+    });
+    await pick();
+    await tick('GITHUB');
+    await tick('GOOGLE');
+    await click(buttonByText('Next'));
+    await press(1);
+    await press(2);
+  };
+
+  it('a result that says accounts were saved when none were asked for says so without a name', async () => {
+    await open({
+      secrets: ['API_KEY'],
+      here: { [SEAL]: { bundle: bundleOf(), names: ['API_KEY'] } },
+      target: {
+        [OPEN]: offerOf(),
+        [FILE]: { ...FILED, imported: ['API_KEY'], accounts: { imported: ['BANK'], skipped: [] } },
+      },
+    });
+    await pick();
+    await tick('API_KEY');
+    await click(buttonByText('Next'));
+    await press(1);
+    await press(2);
+    expect(q('[data-copy-accounts]')?.textContent).toContain('Accounts were saved there.');
+  });
+
+  it('a copy that carried nothing says nothing was copied', async () => {
+    await open({
+      secrets: ['API_KEY'],
+      here: { [SEAL]: { bundle: bundleOf(), names: ['API_KEY'] } },
+      target: { [OPEN]: offerOf(), [FILE]: FILED },
+    });
+    await pick();
+    await tick('API_KEY');
+    await click(buttonByText('Next'));
+    await press(1);
+    await press(2);
+    expect(q('[data-copy-result]')?.textContent).toBe('Nothing was copied.');
+  });
+
+  it('more than 10 accounts that were already there: 10 are named, the rest are counted, details say the same', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `ACC_${String(index).padStart(2, '0')}`);
+    const skipped = ids.map(id => ({ id, as: `${id}_2`, why: 'already-here' }));
+    await open({
+      hooks: hook(ids.map(id => ({ id, title: `Account ${id}`, seed: false }))),
+      here: { [SEAL]: accountsSealed(ids) },
+      target: { [OPEN]: offerOf({ names: [] }), [FILE]: { ...FILED, accounts: { imported: [], skipped } } },
+    });
+    await pick();
+    await click(q('[data-copy-section="accounts"] input[type="checkbox"]'));
+    await click(buttonByText('Next'));
+    await press(1);
+    await press(2);
+    const line = q('[data-copy-skipped]');
+    expect(line?.textContent).toContain('and 2 more');
+    expect(line?.textContent).toContain('Show all');
+    expect(line?.querySelector('details')?.textContent).toContain('and 2 more');
+    expect(line?.querySelector('details')?.textContent).not.toContain('ACC_10');
+  });
+
+  it('a lost answer: the ticked accounts the other machine holds now', async () => {
+    await lost([{ id: 'GITHUB', title: 'GitHub · kirin', seed: false }]);
+    expect(q('[data-copy-readback-accounts]')?.textContent).toBe('Accounts there now: GitHub · kirin.');
+  });
+
+  it('a lost answer: none of the ticked accounts are there yet', async () => {
+    await lost([]);
+    expect(q('[data-copy-readback-accounts]')?.textContent).toBe('Accounts there now: none of the ticked ones.');
+  });
+
+  it('a lost answer whose accounts cannot be read says so', async () => {
+    await lost('not rows');
+    expect(q('[data-copy-readback-accounts]')?.textContent).toBe('Its accounts could not be read.');
+  });
+});
+
+describe('an empty list says why', () => {
+  it('no secrets here, and a search that matches nothing', async () => {
+    await open({ secrets: [], hooks: hook([]) });
+    await pick();
+    expect(q('[data-copy-section="secrets"]')?.textContent).toContain('No secrets on this machine.');
+    expect(q('[data-copy-section="accounts"]')?.textContent).toContain('No accounts on this machine.');
+  });
+
+  it('a search that matches nothing says so in each part', async () => {
+    await open({ hooks: hook() });
+    await pick();
+    const search = q('input[type="search"]') as HTMLInputElement;
+    const { typeInto } = await import('../../support/app/dom-form.ts');
+    await typeInto(search, 'zzzz');
+    expect(q('[data-copy-section="secrets"]')?.textContent).toContain('Nothing matches.');
+    expect(q('[data-copy-section="accounts"]')?.textContent).toContain('Nothing matches.');
+  });
+});
