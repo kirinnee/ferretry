@@ -10,6 +10,7 @@
  * read makes the whole answer `undefined`: unknowable is refused by the caller. Every read stops after 1 MiB.
  */
 import { open, stat } from 'node:fs/promises';
+import { readGrown } from '../lib/bounded-read.ts';
 import type { FactDepth, ProcessFacts } from '../lib/helper-attest.ts';
 
 export interface ProcessFactsOptions {
@@ -28,19 +29,16 @@ export interface ProcessFactsReader {
 
 const MAX_BYTES = 1_048_576;
 
-/** A `/proc` file read in chunks (its reported size is 0), refused past 1 MiB. */
+/** A `/proc` file (its reported size is 0) read into a buffer that starts small and grows, refused past 1 MiB. */
 async function readProc(path: string): Promise<string | undefined> {
   const handle = await open(path, 'r').catch(() => undefined);
   if (handle === undefined) return undefined;
   try {
-    const buffer = Buffer.alloc(MAX_BYTES + 1);
-    let length = 0;
-    for (;;) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null);
-      if (bytesRead === 0) return buffer.toString('utf8', 0, length);
-      length += bytesRead;
-      if (length > MAX_BYTES) return undefined;
-    }
+    const bytes = await readGrown(
+      async target => (await handle.read(target, 0, target.length, null)).bytesRead,
+      MAX_BYTES,
+    );
+    return bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8');
   } catch {
     return undefined;
   } finally {
