@@ -48,10 +48,17 @@ import {
   text,
 } from '../app/features/fleet/components/view-support.tsx';
 
-// The Export & copy tab is a lazy chunk: draw waits a fixed number of turns for it, and a first load on a busy machine (or in
-// a process no other file warmed it in) can take longer than that. The chunk is loaded here, once, so no test waits on it.
+// The views are lazy chunks: draw waits a fixed number of turns for them, and a first load on a busy machine (or in a process
+// no other file warmed them in) can take longer than that. They are loaded here, once, so no test waits on them.
 ensureDom();
-await import('../../../app/views/setup-transfer.tsx');
+await Promise.all([
+  import('../../../app/views/agents-settings.tsx'),
+  import('../../../app/views/model-sets-settings.tsx'),
+  import('../../../app/views/profiles-settings.tsx'),
+  import('../../../app/views/runtime-picker.tsx'),
+  import('../../../app/views/runtimes-settings.tsx'),
+  import('../../../app/views/setup-transfer.tsx'),
+]);
 
 /** Four runtimes, on a machine whose default is `claude-default`. */
 const LISTED: readonly RuntimeView[] = [

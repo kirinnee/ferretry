@@ -53,7 +53,9 @@ const shown = (client: PluginClient) =>
       createElement(
         panelOver(client) as unknown as FunctionComponent<PanelProps>,
         {
-          subject: 'session-a',
+          // Its own ferret: the panel remembers the last engine per ferret for the whole process, and `session-a` is one that
+          // other files leave on the real browser, where this button is not drawn.
+          subject: 'login-panel-session',
         } as PanelProps,
       ),
     ),
