@@ -36,7 +36,7 @@ import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files
 import { FileDraftOffer } from './file-draft-notice.tsx';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
-import { FOLLOW_AGAIN_MS, type FollowTimers, followPause, useFollowing, useOnScreen } from './use-follow.ts';
+import { FOLLOW_RUNNING_MS, type FollowTimers, followPause, useFollowing, useOnScreen } from './use-follow.ts';
 import { langFromPath } from './seams.tsx';
 import { scopeKey } from './scope.ts';
 import type { FsFile } from './wire.ts';
@@ -194,7 +194,7 @@ export const useFileInstanceSurface = ({
         // words, and the old text goes with it). Anything else is a failure, and the asking backs off.
         if (failure?.status === 404 && failure.code !== 'unknown_route' && !signal.aborted) {
           if (attempt === 0) {
-            await followPause(FOLLOW_AGAIN_MS, signal, follow?.timers);
+            await followPause(FOLLOW_RUNNING_MS, signal, follow?.timers);
             // What the person did while it waited (a Reload, another file, an Edit that began): the asking is for text no longer on screen.
             const shown = reading.current;
             if (signal.aborted || shown.refreshing || shown.data?.path !== filePath || shown.data.version !== known)

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  FOLLOW_AGAIN_MS,
   FOLLOW_BACKOFF_MAX_MS,
   FOLLOW_QUIET_MS,
   FOLLOW_RUNNING_MS,
@@ -209,10 +208,10 @@ describe('how often an open file is asked about', () => {
     const clock = manualTimers();
     const control = new AbortController();
     let done = false;
-    const paused = followPause(FOLLOW_AGAIN_MS, control.signal, clock.timers).then(() => {
+    const paused = followPause(FOLLOW_RUNNING_MS, control.signal, clock.timers).then(() => {
       done = true;
     });
-    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_AGAIN_MS]);
+    expect(clock.waiting.map(entry => entry.ms)).toEqual([FOLLOW_RUNNING_MS]);
     expect(done).toBe(false);
     control.abort();
     await paused;

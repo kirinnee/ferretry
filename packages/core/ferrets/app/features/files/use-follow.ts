@@ -18,8 +18,6 @@ export const FOLLOW_RUNNING_MS = 2000;
 export const FOLLOW_QUIET_MS = 10_000;
 /** The longest the wait grows to after failures. */
 export const FOLLOW_BACKOFF_MAX_MS = 60_000;
-/** The one more question after a "not found": a ferret's rewrite can be seen as a missing file for an instant, so it is asked again at the next working turn. */
-export const FOLLOW_AGAIN_MS = FOLLOW_RUNNING_MS;
 
 /** The clock seam: a test hands its own, so nothing here waits for real time. */
 export interface FollowTimers {
