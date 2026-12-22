@@ -25,6 +25,7 @@ import { useMemo, useRef, useState } from 'react';
 import { cn } from '../../../ui.ts';
 import { Badge, Button } from '../../../ui.ts';
 
+import { runtimeUnavailableReason } from '../../../lib/account-picker-catalog.ts';
 import { credentialEmail } from '../../../lib/logins-view.ts';
 import { conversationsHref } from '../../../lib/conversations-link.ts';
 import { type MoveFerret, moveFerretWith } from '../../../lib/move-ferret.ts';
@@ -88,6 +89,22 @@ function MissingHarness({ runtime, install }: { readonly runtime: RuntimeView; r
         <InstallHarness {...install} harness={runtime.harness} label={harnessName(runtime.harness)} />
       </p>
     </div>
+  );
+}
+
+/**
+ * The mark on a list row for a runtime that cannot start and is not simply waiting for a sign-in: a warning triangle
+ * and the words "Can’t start", never the Ready dot. The reason itself is the line under the name.
+ */
+function CannotStartMark() {
+  return (
+    <span
+      data-status-shape="cannot-start"
+      className="inline-flex min-h-[calc(var(--control-h)-0.5rem)] w-4 shrink-0 items-start justify-center py-1 text-warn"
+    >
+      <TriangleAlert size={14} aria-hidden="true" />
+      <span className="sr-only">Can’t start</span>
+    </span>
   );
 }
 
@@ -444,6 +461,9 @@ function RuntimeRow({
   const showMakeDefault =
     onMakeDefault !== undefined && runtime.disabled === undefined && !isDefaultRuntime(machine, runtime);
   const rowWords = terminalSignInWords(runtime.credential.store, runtimeWord(runtime));
+  // Why it cannot start: the one rule the pickers use. A switched-off runtime's own note already says why it is off.
+  const cannotStart = runtimeUnavailableReason(runtime);
+  const reason = runtime.disabled === undefined ? cannotStart : null;
   const detailsLine = `${loginLine(runtime, data)} · ${profileDisplayName(runtime.profile)} profile · ${runtimeDefaultModel(runtime)}`;
   return (
     <div className="flex flex-col gap-1">
@@ -469,12 +489,16 @@ function RuntimeRow({
                   data-runtime-row={runtime.name}
                 >
                   {/* A hollow ring alone says nothing: a runtime that needs sign-in says so in words, on the row. */}
-                  <AccountStatus
-                    word={runtimeWord(runtime)}
-                    {...(rowWords === undefined ? {} : { label: rowWords })}
-                    {...(runtimeWord(runtime) === 'needs_sign_in' ? { showLabel: true } : {})}
-                    className={`min-h-[calc(var(--control-h)-0.5rem)] shrink-0 ${runtimeWord(runtime) === 'needs_sign_in' ? 'items-start py-1 text-meta text-err' : 'w-4 justify-center'}`}
-                  />
+                  {cannotStart !== null && runtimeWord(runtime) !== 'needs_sign_in' ? (
+                    <CannotStartMark />
+                  ) : (
+                    <AccountStatus
+                      word={runtimeWord(runtime)}
+                      {...(rowWords === undefined ? {} : { label: rowWords })}
+                      {...(runtimeWord(runtime) === 'needs_sign_in' ? { showLabel: true } : {})}
+                      className={`min-h-[calc(var(--control-h)-0.5rem)] shrink-0 ${runtimeWord(runtime) === 'needs_sign_in' ? 'items-start py-1 text-meta text-err' : 'w-4 justify-center'}`}
+                    />
+                  )}
                   <span
                     className="flex min-h-[calc(var(--control-h)-0.5rem)] min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1"
                     data-runtime-name-row=""
@@ -504,6 +528,14 @@ function RuntimeRow({
                   />
                 </span>
               </div>
+              {reason === null ? null : (
+                <span
+                  className={`${ROW_INDENT} text-cell font-semibold text-warn [overflow-wrap:anywhere]`}
+                  data-runtime-reason=""
+                >
+                  {reason}
+                </span>
+              )}
               <span
                 className={`${ROW_INDENT} text-cell text-muted [overflow-wrap:anywhere]`}
                 title={detailsLine}
