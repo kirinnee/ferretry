@@ -287,28 +287,58 @@ describe('the conversation report command', () => {
     }
   });
 
+  /**
+   * A producer that writes the whole megabyte into a real pipe the hook reads, as Claude does, and says how IT ended: a hook
+   * that went away unread would leave it a broken pipe (status 141). `bash` only for `PIPESTATUS`; the hook is `sh`.
+   */
+  async function megabyte(bin: string, env: Record<string, string>): Promise<string> {
+    const script = [
+      "{ printf '%s' \"$HEAD\"; head -c 1048576 /dev/zero | tr '\\0' x; printf '%s' '\"}'; } | /bin/sh -c \"$HOOK\"",
+      'printf \'%s %s\' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}"',
+    ].join('\n');
+    const child = Bun.spawn(['bash', '-c', script], {
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        HEAD: payload('').slice(0, -2),
+        HOOK: claudeConversationCommand(),
+        ...env,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return await new Response(child.stdout).text();
+  }
+
   it('gives Claude no broken pipe for a prompt of a megabyte: the rest of the stream is read after the report', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'fyhook-'));
     try {
       const { bin, kept } = await standInCurl(dir);
-      // A producer that writes the whole megabyte into a real pipe the hook reads, as Claude does, and says how IT ended: a hook
-      // that went away unread would leave it a broken pipe (status 141). `bash` only for `PIPESTATUS`; the hook is `sh`.
-      const script = [
-        "{ printf '%s' \"$HEAD\"; head -c 1048576 /dev/zero | tr '\\0' x; printf '%s' '\"}'; } | /bin/sh -c \"$HOOK\"",
-        'printf \'%s %s\' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}"',
-      ].join('\n');
-      const child = Bun.spawn(['bash', '-c', script], {
-        env: {
-          PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
-          FY_HOME: dir,
-          FY_SESSION_TOKEN: TOKEN,
-          HEAD: payload('').slice(0, -2),
-          HOOK: claudeConversationCommand(),
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      should(await new Response(child.stdout).text()).equal('0 0');
+      should(await megabyte(bin, { FY_HOME: dir, FY_SESSION_TOKEN: TOKEN })).equal('0 0');
+      should(await sentBodies(kept, 1)).eql([SEEN]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads the rest of the stream in a background copy, in a pane with no credential, and without waiting for curl', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fyhook-'));
+    try {
+      const { bin, kept } = await standInCurl(dir);
+      // A background job (`/fork`): it says nothing and still reads its stream to the end.
+      should(
+        await megabyte(bin, { FY_HOME: dir, FY_SESSION_TOKEN: TOKEN, CLAUDE_JOB_DIR: '/home/x/.claude/jobs/abc' }),
+      ).equal('0 0');
+      // A pane with no credential, and one with no home: nothing to send, the stream is still read.
+      should(await megabyte(bin, { FY_HOME: dir })).equal('0 0');
+      should(await megabyte(bin, { FY_SESSION_TOKEN: TOKEN })).equal('0 0');
+      // A curl that never ends must not hold the stream: the megabyte is still read (the stand-in sleeps for the whole test).
+      const slow = join(dir, 'slow');
+      await mkdir(slow, { recursive: true });
+      await writeFile(join(slow, 'curl'), '#!/bin/sh\ncat >/dev/null\nsleep 30\n');
+      await chmod(join(slow, 'curl'), 0o755);
+      should(await megabyte(slow, { FY_HOME: dir, FY_SESSION_TOKEN: TOKEN })).equal('0 0');
+      // Nothing was sent by the ones above; the control reports.
+      should(await megabyte(bin, { FY_HOME: dir, FY_SESSION_TOKEN: TOKEN })).equal('0 0');
       should(await sentBodies(kept, 1)).eql([SEEN]);
     } finally {
       await rm(dir, { recursive: true, force: true });

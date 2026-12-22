@@ -52,7 +52,7 @@ export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 
       // is full and still holds none is a record too long to read, which waiting does not change.
       return judged.proved
         ? { proved: true, cleared: judged.cleared, size: stat.size }
-        : refused(judged.why, records.length === 0 && stat.size <= length);
+        : refused(judged.why, judged.pending === true || (records.length === 0 && stat.size <= length));
     } catch {
       return refused('the conversation file could not be read');
     }

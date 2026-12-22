@@ -464,6 +464,85 @@ describe('a switch that was left half-done is finished by the ferret’s next re
   });
 });
 
+describe('a daemon that restarted before the leases were confirmed', () => {
+  test('record and home say the new conversation, the lease move had failed: one report of it puts the lease on the pane and frees the old one', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.moveFails = true;
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+    expect(w.holder(OLD)?.session).toBe(w.id);
+    expect(w.holder(NEW)?.pid).not.toBe(1001);
+    // The daemon died and came back: nothing is remembered. The record and the home are right, so nothing else says a lease is left.
+    w.control.moveFails = false;
+    const restarted = w.make();
+
+    expect(await restarted.follow(w.id, NEW)).toBe('same');
+
+    expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(OLD)).toBeUndefined();
+    // Confirmed now: the next reports leave the leases alone.
+    const moves = w.control.moves;
+    await restarted.follow(w.id, NEW);
+    expect(w.control.moves).toBe(moves);
+  });
+
+  test('a launch that is not the one confirmed is confirmed again: a Restart on the same pane id does not inherit it', async () => {
+    const w = world();
+    const running = await w.runningOn();
+    await w.follower.follow(w.id, OLD);
+    const moves = w.control.moves;
+    await w.follower.follow(w.id, OLD);
+    expect(w.control.moves).toBe(moves);
+    w.registry.put({ ...(w.registry.get(w.id) as FerretRecord), launchCount: (running.launchCount ?? 0) + 1 });
+
+    await w.follower.follow(w.id, OLD);
+
+    expect(w.control.moves).toBe(moves + 1);
+  });
+});
+
+describe('two reports and a launch that changes meanwhile', () => {
+  test('two different ids judged at once: only the first that is written wins, the second finds the record moved', async () => {
+    const w = world();
+    await w.runningOn();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const real = w.harness.followedConversation;
+    // Both proofs are read before either is written.
+    w.harness.followedConversation = async input => {
+      await gate;
+      return await (real as NonNullable<typeof real>)(input);
+    };
+    const first = w.follower.follow(w.id, NEW);
+    const second = w.follower.follow(w.id, THIRD);
+    release?.();
+
+    expect(new Set([await first, await second])).toEqual(new Set(['followed', 'superseded']));
+    expect(w.homes).toHaveLength(1);
+    expect([NEW, THIRD]).toContain(w.recorded() as string);
+    expect(w.only('session.conversation_followed')).toHaveLength(1);
+    // The record's own check would refuse the loser anyway; what only the follower's check stops is the loser's LEASE, which
+    // would be claimed first and left held on a conversation the ferret does not write.
+    expect([NEW, THIRD].filter(conversation => w.holder(conversation) !== undefined)).toEqual([w.recorded() as string]);
+  });
+
+  test('a ferret that stops or is relaunched while the file is awaited is not followed after the wait', async () => {
+    const w = world([MISSING, YES]);
+    await w.runningOn();
+    w.whenSleeping(async () => {
+      w.registry.put({ ...(w.registry.get(w.id) as FerretRecord), launchCount: 7 });
+    });
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('not-followed');
+
+    expect(w.recorded()).toBe(OLD);
+    expect(w.homes).toEqual([]);
+    expect(w.asked).toHaveLength(1);
+  });
+});
+
 describe('freeing the conversations a ferret no longer writes', () => {
   test('frees every lease of that session but the one it keeps, never another session’s', async () => {
     const w = world();

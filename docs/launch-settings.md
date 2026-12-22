@@ -134,7 +134,7 @@ in the same project folder, every record in the front of it names that id, and i
 that id as `sessionId`, lists the conversation Ferrets holds, and every entry from the held conversation's first place to the
 end has a `via` in {`clear`, `branch`, `fork`, `compact`}. A `background` step, an unknown `via` or an odd shape is "no". A file with
 no `derived-from` line at all (an older Claude) is proved only by the old mark: every carried record says
-`forkedFrom: {sessionId: <held id>}`. Time proves nothing: a file that merely began after the launch is not this ferret's.
+`forkedFrom: {sessionId: <held id>}`. Time proves nothing: a file that merely began after the launch is not this ferret's. A file whose complete records say nothing yet about where it came from (no lineage line and no mark) is still being started: the proof answers "not there yet", so the ten-second retry looks again and nothing is journalled early.
 Only the front of the file is read (4 MiB), and any doubt, error or odd shape is "no". The proof also says whether a `clear`
 stands between the two conversations and how long the file was when proved.
 Then, under the ferret's own queue and only while it runs on the pane and launch that reported, no other ferret's record may
@@ -144,7 +144,7 @@ name that conversation and its lease must be free or the ferret's own. Ferrets c
 twice), then the home, journals once, moves the new lease to the pane's pid and frees the ferret's other leases, so a Restart, a
 resume and a revive use the new id. **A switch that was left half-done is finished by the ferret's next report**: a report of the
 id the record already holds writes the home if it is still the old one, journals, and does the lease work (an unknown pane pid or
-a failed lease move keeps the old lease and is tried again; once done it is not repeated). A report that comes in while the same
+a failed lease move keeps the old lease and is tried again; once confirmed for that ferret, pane, launch and conversation it is not repeated, and a daemon that restarted has no such memory, so it runs the lease step once at the first report of the ferret: a renewal of the pane's own lease and a free of the others, safe to repeat). A report that comes in while the same
 id is being retried is not lost: it is looked at once more when the first ends. The journal says `session.conversation_followed`
 (`from`, `to`; no `from` when a restarted daemon finished it) or, once per id, `session.conversation_not_followed` (`to`, `why`).
 **A background copy says nothing:** Claude's `/fork` runs outside the pane WITH the ferret's hooks and credential, and sets
@@ -153,7 +153,7 @@ is set, so a background copy's turn is never taken for the ferret's.
 **Declared gaps:** `/resume` onto an OLDER conversation inside Claude is not followed, because nothing proves that
 conversation was this ferret's; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
 its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
-the "done" memory is gone, and the next report re-checks the home once.
+the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 
 ### Where a plugin's instruction words come from
 
@@ -442,7 +442,7 @@ Each runs ONE command that posts `{"kind": …}` to `POST /v1/ferrets/hook-event
 command line. The `curl` runs in the background with a 1 s connect and 2 s total limit and every stream closed, and the
 command **exits 0 on every path** (no credential, no home, no `curl`, a daemon that is down, restarting or silent), so a
 daemon that is away never blocks or slows the harness; a report that does not arrive costs the Warden one minute (its
-timer) and nothing else. The state reports never read the hook's standard input, so a notification's message (which can quote a command) is not forwarded. The `conversation-seen` report reads ONE bounded piece of it (4 KB, in the background job, never waiting for the stream to end), takes the first real `"session_id":"…"` key (every `sed` runs with `LC_ALL=C`, so a character cut at the 4 KB edge cannot hide it; after the report the job drains the rest of the stream, so a prompt of a megabyte never breaks Claude's pipe), accepts only letters, digits and dashes and sends `{"kind":"conversation-seen","conversation":<id>}`: never the prompt, the transcript path or any other field. It is not a `ferret.signal` (the Warden would take it for a turn) and counts in a rate window of its own (60 per minute), so it never pushes a `turn-done` out of the 30.
+timer) and nothing else. The state reports never read the hook's standard input, so a notification's message (which can quote a command) is not forwarded. The `conversation-seen` report reads ONE bounded piece of it (4 KB, in the background job, never waiting for the stream to end), takes the first real `"session_id":"…"` key (every `sed` runs with `LC_ALL=C`, so a character cut at the 4 KB edge cannot hide it; the job drains the rest of the stream on every path, a background `/fork` and a pane with no credential included, and never waits for `curl`, so a prompt of a megabyte never breaks Claude's pipe), accepts only letters, digits and dashes and sends `{"kind":"conversation-seen","conversation":<id>}`: never the prompt, the transcript path or any other field. It is not a `ferret.signal` (the Warden would take it for a turn) and counts in a rate window of its own (60 per minute), so it never pushes a `turn-done` out of the 30.
 
 The daemon (Ferrets, `daemon/features/hook-signal.feature.ts`) decides WHICH ferret from the caller's own credential,
 never from the body (a strict body that names a ferret, or carries anything but `kind`, is `400`), WHEN from its own clock,

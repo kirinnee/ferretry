@@ -313,6 +313,18 @@ describe('Claude switches conversation inside a running ferret', () => {
     expect(await proof(harness, NEW_ID)).toMatchObject(refused);
   });
 
+  test('a file with complete records but no lineage and no mark yet is still being started: looked at again, not refused for good', async () => {
+    const harness = await resumedFerret();
+    // Claude writes the records first and the lineage line after: for a moment there is nothing that says where it came from.
+    await writeConversation(NEW_ID, [owner(A, NEW_ID), { ...turn(1, 'user'), sessionId: NEW_ID }]);
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false, missing: true });
+    await writeConversation(NEW_ID, copied());
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: true });
+    // A mark that names a THIRD conversation is an answer, not a wait.
+    await writeConversation(NEW_ID, markedCopy(NEW_ID, THIRD));
+    expect(await proof(harness, NEW_ID)).toEqual({ proved: false, why: expect.any(String) });
+  });
+
   test('an older Claude: a copy that names a THIRD conversation, an odd mark and a line that is not JSON are refused', async () => {
     const harness = await resumedFerret();
     await writeConversation(NEW_ID, markedCopy(NEW_ID, THIRD));

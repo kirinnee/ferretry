@@ -108,8 +108,11 @@ async function boot() {
     }
   };
   /** The kinds of the events in a ferret's own journal, in order. */
-  const journal = async (ferret: FerretId): Promise<string[]> =>
-    (await host.request('GET', `/v1/ferrets/${ferret}/events`)).json<{ type: string }[]>().map(event => event.type);
+  const events = async (ferret: FerretId) =>
+    (await host.request('GET', `/v1/ferrets/${ferret}/events`)).json<
+      { type: string; data?: Record<string, unknown> }[]
+    >();
+  const journal = async (ferret: FerretId): Promise<string[]> => (await events(ferret)).map(event => event.type);
   const lease = (conversation: string): { holder: { pid: number; session: string } } | undefined => {
     // The test host keeps the files in memory (a lease is written as bytes); only the lock's folder is a real one.
     const bytes = host.state('ferrets').rawBytes(ConversationLeaseFiles, `claude/${conversation}.lease`);
@@ -117,7 +120,7 @@ async function boot() {
       ? undefined
       : (JSON.parse(new TextDecoder().decode(bytes)) as { holder: { pid: number; session: string } });
   };
-  return { host, harness, runner, asked, homes, start, conversationOf, report, until, lease, journal };
+  return { host, harness, runner, asked, homes, start, conversationOf, report, until, lease, journal, events };
 }
 
 describe('a hook report of another conversation, over the daemon as wired', () => {
@@ -153,6 +156,11 @@ describe('a hook report of another conversation, over the daemon as wired', () =
     await w.until(async () => (await w.journal(mine)).some(type => type.startsWith('session.conversation_')));
 
     expect(await w.journal(mine)).toContain('session.conversation_not_followed');
+    // The other ferret still runs and holds a lease too: only the REGISTRY's answer is this sentence, so a lease refusal (which
+    // says something else) cannot make this test pass without the record check.
+    expect((await w.events(mine)).find(event => event.type === 'session.conversation_not_followed')?.data?.why).toBe(
+      'that conversation is another ferret’s',
+    );
     expect(await w.conversationOf(mine)).toBe(OLD);
     expect(w.homes).toEqual([]);
     expect(w.lease(NEW)?.holder.session).toBe(other);

@@ -68,7 +68,7 @@ export type FollowOutcome = 'followed' | 'same' | 'not-followed' | 'not-running'
 
 const LIVE: ReadonlySet<FerretState> = new Set<FerretState>(['starting', 'working', 'idle']);
 
-/** What is left of a switch whose record has been written (memory only: a daemon that restarts finds it again from the home). */
+/** What is left of the JOURNAL of a switch whose record has been written (memory only). */
 interface Unfinished {
   readonly from: string | undefined;
   readonly to: string;
@@ -81,6 +81,15 @@ export class FollowedConversations {
   /** Reports of an id that came in while the same id was being judged: looked at once more when that ends. */
   readonly #again = new Set<string>();
   readonly #unfinished = new Map<FerretId, Unfinished>();
+  /**
+   * For which ferret, pane, launch and conversation the LEASES were last confirmed (memory only). Nothing else in the record or
+   * the home says the leases are right, so a daemon that restarts has no entry and runs the lease step once at the first report
+   * (it is safe to repeat: a renewal of the lease the pane already holds, and a free of what the ferret no longer writes).
+   */
+  readonly #confirmed = new Map<
+    FerretId,
+    { readonly handle: string | undefined; readonly launch: number; readonly conversation: string }
+  >();
 
   constructor(private readonly deps: FollowedConversationDeps) {}
 
@@ -222,7 +231,8 @@ export class FollowedConversations {
   /**
    * What is left once the record names the conversation: the harness's home, the journal line (once) and the leases. The home
    * is written every time (it answers whether it changed anything: a home that was still the old one means a switch was left
-   * half-done, even one by a daemon that has since restarted); the rest only while something is left. A step that cannot be done
+   * half-done, even one by a daemon that has since restarted); the leases are done once per ferret, pane, launch and
+   * conversation (a daemon with no memory of having confirmed them does them at its first report). A step that cannot be done
    * is only tried again at the next report.
    */
   async #finish(ferret: FerretId, record: FerretRecord, harness: Pick<Harness, 'followConversation'>): Promise<void> {
@@ -245,8 +255,7 @@ export class FollowedConversations {
       left = { from: undefined, to, journalled: false };
       this.#unfinished.set(ferret, left);
     }
-    if (left === undefined) return;
-    if (!left.journalled) {
+    if (left !== undefined && !left.journalled) {
       left.journalled = true;
       await this.deps
         .history(ferret, 'session.conversation_followed', {
@@ -255,7 +264,17 @@ export class FollowedConversations {
         })
         .catch(() => undefined);
     }
-    if (await this.#leasesMoved(ferret, record, to)) this.#unfinished.delete(ferret);
+    const confirmed = this.#confirmed.get(ferret);
+    if (
+      confirmed?.conversation === to &&
+      confirmed.handle === record.handle &&
+      confirmed.launch === (record.launchCount ?? 0)
+    )
+      return;
+    if (await this.#leasesMoved(ferret, record, to)) {
+      this.#unfinished.delete(ferret);
+      this.#confirmed.set(ferret, { handle: record.handle, launch: record.launchCount ?? 0, conversation: to });
+    }
   }
 
   /**

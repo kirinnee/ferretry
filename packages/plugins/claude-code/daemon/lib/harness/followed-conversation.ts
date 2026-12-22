@@ -26,7 +26,12 @@ export type FollowJudgement =
       /** A `/clear` stands between the held conversation and the new one: what was said before it is not in the new file. */
       readonly cleared: boolean;
     }
-  | { readonly proved: false; readonly why: string };
+  | {
+      readonly proved: false;
+      readonly why: string;
+      /** Nothing in the window says where the file came from YET: Claude may not have written its lineage line, so look again. */
+      readonly pending?: true;
+    };
 
 const no = (why: string): FollowJudgement => ({ proved: false, why });
 
@@ -102,13 +107,18 @@ export function judgeFollowed(input: {
   const derived = records.find(record => record.type === 'derived-from');
   if (derived !== undefined) return judgeLineage(derived, reported, bound);
   let namesBound = false;
+  let marked = false;
   for (const record of records) {
     const from = forkedFromOf(record);
     if (from === undefined) return no('a record of the file carries a mark that cannot be read');
+    if (from !== null) marked = true;
     if (from === bound) namesBound = true;
     else if (from !== null) return no('the file was carried from a conversation that is not this ferret’s');
   }
-  return namesBound
-    ? { proved: true, cleared: false }
-    : no('the file does not say it came from this ferret’s conversation');
+  if (namesBound) return { proved: true, cleared: false };
+  // Complete records and no lineage line and no mark at all: the file is still being started (the lineage line may come after
+  // the first records), or an older Claude's /clear, which never says. The retry looks again; ten seconds later it is "no".
+  return marked
+    ? no('the file does not say it came from this ferret’s conversation')
+    : { proved: false, why: 'the file does not say where it came from yet', pending: true };
 }

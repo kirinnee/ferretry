@@ -92,25 +92,26 @@ const STDIN_WINDOW_BYTES = 4096;
  * Only letters, digits and dashes are accepted; anything else sends nothing.
  *
  * The hook never waits on its stdin: the read is ONE `dd` read of at most that window, made by a background job on a copy of
- * the descriptor taken first (a background job would otherwise get `/dev/null`); the command itself exits 0 at once. After the
- * report the job DRAINS the rest of the stream, so a prompt of a megabyte never meets a closed pipe (Claude's write of it would
- * break); a stream that is never closed leaves only that one idle job. `LC_ALL=C` on every `sed`: a character cut at the window's
+ * the descriptor taken first (a background job would otherwise get `/dev/null`); the command itself exits 0 at once. The job
+ * DRAINS the rest of the stream on EVERY path (a report, no report, a background job with `CLAUDE_JOB_DIR`, no credential) and
+ * without waiting for `curl`, which is a job of its own, so a prompt of a megabyte never meets a closed pipe (Claude's write of
+ * it would break); a stream that is never closed leaves only that one idle job. `LC_ALL=C` on every `sed`: a character cut at the window's
  * end is no valid text in a UTF-8 locale, and a `sed` that rejects the line finds no id.
  */
 export const claudeConversationCommand = (): string =>
   [
     'exec >/dev/null 2>&1',
-    NOT_A_BACKGROUND_JOB,
-    'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
-    '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || exit 0',
     // A closed or terminal stdin has nothing to read; a failed copy of it inside `exec` would end the shell, so it is tried in a subshell first.
     '( : <&0 ) && [ ! -t 0 ] || exit 0',
     'exec 3<&0',
     '{',
+    '  token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
+    // A background job (`/fork`) and a pane with nothing to report with send nothing, but still read their stream to the end below.
+    '  if [ -z "${CLAUDE_JOB_DIR:-}" ] && [ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1; then',
     // The first key goes to a line of its own (a backslash and a real newline: `sed` has no portable `\n` in a replacement).
-    `  id=$(dd bs=${STDIN_WINDOW_BYTES} count=1 | LC_ALL=C sed 's/"session_id":"/\\\n&/' | LC_ALL=C sed -n '/^"session_id":"/{s/^"session_id":"\\([A-Za-z0-9-]*\\)".*$/\\1/p;q;}')`,
-    '  if [ -n "$id" ]; then',
-    `    printf '${CONVERSATION_CONFIG}\\n' "$home" "$token" "$id" | curl -K -`,
+    `    id=$(dd bs=${STDIN_WINDOW_BYTES} count=1 | LC_ALL=C sed 's/"session_id":"/\\\n&/' | LC_ALL=C sed -n '/^"session_id":"/{s/^"session_id":"\\([A-Za-z0-9-]*\\)".*$/\\1/p;q;}')`,
+    // The report is its own background job: the drain below never waits for `curl`.
+    `    [ -z "$id" ] || { printf '${CONVERSATION_CONFIG}\\n' "$home" "$token" "$id" | curl -K - ; } &`,
     '  fi',
     '  cat >/dev/null',
     '} <&3 3<&- &',
