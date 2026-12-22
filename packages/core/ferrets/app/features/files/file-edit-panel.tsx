@@ -20,7 +20,16 @@ import {
 import { Button } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import type { DraftRegistry } from './file-drafts.ts';
-import { canSave, type EditState, hasUnsaved, phaseWords, separatorOf, unsavedQuestion } from './file-edit-model.ts';
+import {
+  canSave,
+  type EditState,
+  followedWords,
+  hasUnsaved,
+  OVERLAP_WORDS,
+  phaseWords,
+  separatorOf,
+  unsavedQuestion,
+} from './file-edit-model.ts';
 import { UnkeptNote } from './file-draft-notice.tsx';
 import { Loading, Note } from './files-views.tsx';
 
@@ -60,12 +69,27 @@ const toSeparator = (value: string, separator: string | undefined): string =>
 /** The editor's fallback: a plain text box on the same draft (no highlighting, no search), so nothing typed depends on a chunk. */
 export const PlainEditor = ({ registry, path }: { readonly registry: DraftRegistry; readonly path: string }) => {
   const separator = separatorOf(registry.get(path)?.base ?? '');
+  const box = useRef<HTMLTextAreaElement>(null);
+  // A change from disk replaces what the box holds (it has no cursor or history worth keeping, and the registry already has the text).
+  useEffect(
+    () =>
+      registry.attachEditor(path, {
+        busy: () => false,
+        apply: ({ text, mine }) => {
+          if (box.current === null || toSeparator(box.current.value, separator) !== mine) return false;
+          box.current.value = text.replaceAll('\r\n', '\n');
+          return true;
+        },
+      }),
+    [registry, path, separator],
+  );
   return (
     <>
       <Note tone="warn" role="status">
         The full editor could not be loaded, so this is a plain text box. Your text is kept and Save works as usual.
       </Note>
       <textarea
+        ref={box}
         className="kt-fs-plain"
         aria-label={`Editing ${path}`}
         defaultValue={registry.get(path)?.text ?? ''}
@@ -277,6 +301,45 @@ export const EditActions = ({ registry, path, state, discardAsk }: EditActionsPr
   );
 };
 
+/**
+ * What a change from disk did to this draft, said above the editor and OUTSIDE its scroller (a person typing far down the file must
+ * still see it): one line that it was merged in (or the text updated), or that it sits on the same lines, with the choice.
+ */
+export const FollowNotes = ({
+  registry,
+  path,
+  state,
+}: {
+  readonly registry: DraftRegistry;
+  readonly path: string;
+  readonly state: EditState;
+}) => {
+  // One notice at a time: after a merge, a clash says only that nothing was merged (the earlier line would contradict it).
+  const words = state.incoming === undefined ? followedWords(state) : null;
+  return (
+    <>
+      {state.incoming !== undefined && (
+        <Note tone="warn" role="status">
+          <span data-follow-overlap="">{OVERLAP_WORDS}</span>
+          <button
+            type="button"
+            className="kt-btn kt-btn--sm"
+            data-follow-choose=""
+            onClick={() => registry.seeOverlap(path)}
+          >
+            Choose which to keep
+          </button>
+        </Note>
+      )}
+      {words !== null && (
+        <Note role="status">
+          <span data-follow-followed={state.followed?.kind}>{words}</span>
+        </Note>
+      )}
+    </>
+  );
+};
+
 /** What the editing area draws: the text, the conflict, or the deleted-file notice with the text still editable. */
 export const EditBody = ({
   registry,
@@ -333,10 +396,11 @@ export const EditBody = ({
             <FileEditor
               path={path}
               // Read when the editor mounts, from the registry (the snapshot can be a keystroke behind).
-              initial={registry.get(path)?.text ?? state.text}
+              initial={() => registry.get(path)?.text ?? state.text}
               onChange={text => registry.type(path, text)}
               onSave={() => void registry.save(path)}
               autoFocus={autoFocus}
+              bind={bridge => registry.attachEditor(path, bridge)}
             />
           </div>
         </Suspense>

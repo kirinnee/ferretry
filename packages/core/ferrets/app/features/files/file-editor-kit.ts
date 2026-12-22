@@ -16,6 +16,7 @@ import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/sea
 import { type Extension, EditorState } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { followMarks } from './file-follow-editor.ts';
 
 /** Syntax colours: one role to one `--syn-*` token, the same roles the reading view's highlighter draws. */
 const palette = HighlightStyle.define([
@@ -103,6 +104,7 @@ export const editorKit = ({ onChange, onSave, label, readOnly = false, joinWith 
   highlightSelectionMatches(),
   syntaxHighlighting(palette),
   frame,
+  followMarks,
   EditorState.tabSize.of(2),
   EditorState.readOnly.of(readOnly),
   EditorView.editable.of(!readOnly),
