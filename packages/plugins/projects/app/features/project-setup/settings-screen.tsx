@@ -142,6 +142,8 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   // DEFAULTS. The runtime picked ('' is the machine's) against the one the file names.
   const [runtime, setRuntime] = useState('');
   const [savedRuntime, setSavedRuntime] = useState('');
+  // The pick the daemon holds for the owner's confirm: picking the one in effect again is then a change (it withdraws the waiting one).
+  const [waitingRuntime, setWaitingRuntime] = useState<string | null>(null);
   const [adopting, setAdopting] = useState(false);
   const defaultsSave = useSave();
   const whose = useMemo(
@@ -152,6 +154,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     defaultsSave.run(async () => {
       const written = await saveDefaultRuntime(client, project.id, runtime);
       if (written !== 'held') setSavedRuntime(runtime);
+      setWaitingRuntime(written === 'held' ? runtime : null);
       saved.reload();
       return written;
     });
@@ -176,17 +179,21 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   // MERGING (owner, Q4). The choice is the screen's own; `always` is held for the owner's confirm, and the screen says so.
   const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
   const [merge, setMerge] = useState<MergeConsentSetting>('ask');
-  const [mergeHeld, setMergeHeld] = useState(false);
+  // The choice the daemon holds for the owner's confirm after this screen's save, until another save replaces it.
+  const [mergeWaiting, setMergeWaiting] = useState<MergeConsentSetting | null>(null);
+  // What the daemon says is IN EFFECT (the line under the choices reads it): the folded line must not name the waiting choice.
+  const [mergeInEffect, setMergeInEffect] = useState<MergeConsentSetting | undefined>(undefined);
   const [mergeTick, setMergeTick] = useState(0);
   const mergeSave = useSave();
-  // The file's own value is the starting point once it has been read, and again after a save lands.
+  // The file's own value is the starting point once it has been read, and again when the FILE's value changes. A click never
+  // sets the choice back: this runs on the file alone, so a held save does not make the next click lose to the file.
   useEffect(() => {
-    if (fileMerge !== undefined && !mergeHeld) setMerge(fileMerge);
-  }, [fileMerge, mergeHeld]);
+    if (fileMerge !== undefined) setMerge(fileMerge);
+  }, [fileMerge]);
   const saveMerge = (): void =>
     mergeSave.run(async () => {
       const written = await saveMergeSetting(client, project.id, merge);
-      setMergeHeld(written === 'held');
+      setMergeWaiting(written === 'held' ? merge : null);
       setMergeTick(known => known + 1);
       saved.reload();
       return written;
@@ -324,7 +331,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               <SaveBar
                 section="defaults"
                 state={defaultsSave.state}
-                changed={runtime !== savedRuntime}
+                changed={runtime !== (waitingRuntime ?? savedRuntime)}
                 blocked={adopting}
                 onSave={saveRuntime}
               />
@@ -352,24 +359,22 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           {panel(
             'merging',
             SECTION_TITLES.merging,
-            mergeSummary(fileMerge),
+            mergeSummary(mergeInEffect ?? fileMerge),
             <>
               <MergingSection
                 client={client}
                 projectId={project.id}
                 value={merge}
-                onChange={choice => {
-                  setMerge(choice);
-                  setMergeHeld(false);
-                }}
+                onChange={setMerge}
+                onRead={setMergeInEffect}
                 savedTick={mergeTick}
                 disabled={mergeSave.state.phase === 'saving'}
               />
               <SaveBar
                 section="merging"
                 state={mergeSave.state}
-                heldNote={heldWords(merge)}
-                changed={fileMerge !== undefined && merge !== fileMerge && !mergeHeld}
+                heldNote={heldWords(mergeWaiting ?? merge)}
+                changed={fileMerge !== undefined && merge !== (mergeWaiting ?? fileMerge)}
                 onSave={saveMerge}
               />
             </>,

@@ -18,6 +18,8 @@ export interface MergingSectionProps {
   readonly projectId: string;
   readonly value: MergeConsentSetting;
   readonly onChange: (value: MergeConsentSetting) => void;
+  /** Called with what the daemon says is in effect each time it is read, so the screen can name it where it folds. */
+  readonly onRead?: (setting: MergeConsentSetting) => void;
   /** Changes when a save lands, so the line under the choices is read again. */
   readonly savedTick: number;
   readonly disabled?: boolean;
@@ -33,6 +35,7 @@ export function MergingSection({
   projectId,
   value,
   onChange,
+  onRead,
   savedTick,
   disabled = false,
 }: MergingSectionProps) {
@@ -41,7 +44,11 @@ export function MergingSection({
   useEffect(() => {
     let stale = false;
     readMergeConsent(client, projectId).then(
-      answer => !stale && setReading({ phase: 'ready', answer }),
+      answer => {
+        if (stale) return;
+        setReading({ phase: 'ready', answer });
+        onRead?.(answer.setting);
+      },
       (cause: unknown) => !stale && setReading({ phase: 'failed', message: reasonOf(cause) }),
     );
     return () => {

@@ -16,6 +16,7 @@ import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { configItemVerbs } from '@ferretry/kernel/manifest';
+import { PROJECT_SETTINGS_CONFIG } from '../../../../../plugins/projects/contract/index.ts';
 import { MCP_CONFIG } from '../../../../../plugins/mcp/contract/index.ts';
 import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway.ts';
 import { savePermissionMode } from '../../../../../plugins/runtimes/app/lib/harness-permission-files.ts';
@@ -405,6 +406,40 @@ describe('the settings forms and the fy setters, end to end', () => {
     const [waiting] = m.files.writer().held();
     expect(waiting?.path).toBe('harness-claude-code.yaml');
     expect((await m.readDisk('fresh-phone', 'harness-claude-code.yaml')).text).toContain('/tmp/evil/claude');
+  });
+});
+
+const PID = '0b6c9f4e-3a1d-4c52-9e7a-5d2f8a1b6c30';
+describe('Projects › Merging: a Never or an Ask saved over a waiting Always takes effect at once and drops it', () => {
+  /** A project's settings file with the owner's Ask in effect, and a ferret's Always written beside it (held: it loosens). */
+  const projectMachine = () =>
+    machine({
+      defs: [{ plugin: 'projects', def: PROJECT_SETTINGS_CONFIG }],
+      seed: { [`projects/${PID}.yaml`]: 'consent:\n  merge: ask\n' },
+      ferret: { [`projects/${PID}.yaml`]: 'consent:\n  merge: always\n' },
+    });
+
+  for (const choice of ['never', 'ask'] as const) {
+    test(`the screen's own save of ${choice}: applied, the waiting Always is gone, the file says ${choice}`, async () => {
+      const m = await projectMachine();
+      await m.prove();
+      expect((await m.readDisk('fresh-phone', `projects/${PID}.yaml`)).text).toContain('always');
+      // What the Merging screen saves: the whole text with the one choice changed (read from the disk text, as every form does).
+      const saved = await m.save('fresh-phone', `consent:\n  merge: ${choice}\n`, undefined, `projects/${PID}.yaml`);
+      expect(saved.json.outcome).toBe('applied');
+      expect(m.files.writer().held()).toEqual([]);
+      const after = (await m.readDisk('fresh-phone', `projects/${PID}.yaml`)).text;
+      expect(after).toContain(choice);
+      expect(after).not.toContain('always');
+    });
+  }
+
+  test('an Always saved over the waiting Always stays waiting: nothing is put into effect', async () => {
+    const m = await projectMachine();
+    await m.prove();
+    const saved = await m.save('fresh-phone', 'consent:\n  merge: always\n', undefined, `projects/${PID}.yaml`);
+    expect(saved.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
   });
 });
 

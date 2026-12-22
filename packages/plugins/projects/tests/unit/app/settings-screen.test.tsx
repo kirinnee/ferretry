@@ -940,6 +940,161 @@ describe('ProjectSettings: the home profile', () => {
     await mounted.unmount();
   });
 
+  describe('Merging: one click is one choice, also right after a save the daemon held', () => {
+    const CONSENT = 'GET /v1/git-accounts/merge-consent/:project';
+    /**
+     * A daemon that HOLDS `always` (a loosening) and applies anything else; every write it was sent is kept. As the real one
+     * does, a held edit is what the FILE then holds (the text a read returns), while what is in effect stays `ask`.
+     */
+    const holdingAlways = () => {
+      const puts: string[] = [];
+      const made = daemon({
+        [CONSENT]: () => ({ setting: 'ask', repos: [] }),
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          puts.push(text);
+          made.state.text = text;
+          made.state.exists = true;
+          return text.includes('always')
+            ? { path, etag: 'e2', outcome: 'pending' }
+            : { path, etag: 'e3', outcome: 'applied' };
+        },
+      });
+      return { ...made, puts };
+    };
+    const radio = (c: HTMLElement, index: number) =>
+      c.querySelectorAll<HTMLInputElement>('[data-merging] input[type="radio"]')[index] ?? null;
+    const INDEX = { ask: 0, always: 1, never: 2 } as const;
+    const heldAlways = async (c: HTMLElement) => {
+      await settleUntil(() => radio(c, 2) !== null, 'the choices', interact);
+      await press(must(radio(c, INDEX.always), 'the always choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-save-held="merging"]') !== null, 'the held words', interact);
+    };
+
+    for (const choice of ['never', 'ask'] as const) {
+      it(`after a held Always, ONE click on ${choice} chooses it, turns Save on, and Save sends exactly one write with ${choice}`, async () => {
+        const { client, puts } = holdingAlways();
+        const mounted = await mount(screen(client));
+        const c = mounted.container;
+        await heldAlways(c);
+        expect(puts).toHaveLength(1);
+        await press(must(radio(c, INDEX[choice]), `the ${choice} choice`));
+        // Still chosen after the screen has settled: the file's value must not take the click back.
+        await interact(async () => {});
+        expect(radio(c, INDEX[choice])?.checked).toBe(true);
+        expect(radio(c, INDEX.always)?.checked).toBe(false);
+        expect(byLabel(c, 'Save merging').disabled).toBe(false);
+        await press(byLabel(c, 'Save merging'));
+        await settleUntil(() => puts.length === 2, 'the second write', interact);
+        expect(puts[1]).toContain(choice);
+        expect(puts[1]).not.toContain('always');
+        await settleUntil(() => c.querySelector('[data-saved="merging"]') !== null, 'the tick', interact);
+        expect(puts).toHaveLength(2);
+        await mounted.unmount();
+      });
+    }
+
+    it('Always chosen again after another choice is chosen with one click, and Save stays off while that very Always waits', async () => {
+      const { client, puts } = holdingAlways();
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await heldAlways(c);
+      await press(must(radio(c, INDEX.never), 'the never choice'));
+      expect(radio(c, INDEX.never)?.checked).toBe(true);
+      await press(must(radio(c, INDEX.always), 'the always choice'));
+      await interact(async () => {});
+      expect(radio(c, INDEX.always)?.checked).toBe(true);
+      expect(byLabel(c, 'Save merging').disabled).toBe(true);
+      expect(puts).toHaveLength(1);
+      await mounted.unmount();
+    });
+
+    it('the folded line (a phone) says what is IN EFFECT (read from the daemon), not the choice that waits', async () => {
+      phone();
+      const { client } = holdingAlways();
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(
+        () => c.querySelector('[data-settings-toggle="merging"]') !== null,
+        'the folded section',
+        interact,
+      );
+      await press(must(c.querySelector('[data-settings-toggle="merging"]'), 'the Merging toggle'));
+      await heldAlways(c);
+      await press(must(c.querySelector('[data-settings-toggle="merging"]'), 'the Merging toggle'));
+      await settleUntil(
+        () => c.querySelector('[data-settings-summary="merging"]')?.textContent === 'Ask me',
+        'the folded line',
+        interact,
+      );
+      await mounted.unmount();
+    });
+  });
+
+  describe('the same one-click rule for the browser profile and the default runtime, right after a held save', () => {
+    const option = (text: string) =>
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').includes(text)),
+        `the ${text} row`,
+      );
+    /** A daemon that holds every write (as the file then holds it) and keeps what it was sent. */
+    const holdingAll = () => {
+      const puts: string[] = [];
+      const made = daemon({
+        [IDENTITIES]: profiles,
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          puts.push(text);
+          made.state.text = text;
+          made.state.exists = true;
+          return { path, etag: 'e2', outcome: 'pending' };
+        },
+      });
+      return { ...made, puts };
+    };
+
+    it('browser profile: after a held save, ONE pick of another profile is chosen, Save is on, and it sends one write', async () => {
+      const { client, puts } = holdingAll();
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the picker', interact);
+      await press(must(c.querySelector('[data-home-profile] button'), 'the dropdown'));
+      await press(option('work'));
+      await press(byLabel(c, 'Save browser'));
+      await settleUntil(() => c.querySelector('[data-save-held="browser"]') !== null, 'the held words', interact);
+      await press(must(c.querySelector('[data-home-profile] button'), 'the dropdown'));
+      await press(option('agent'));
+      await interact(async () => {});
+      expect(must(c.querySelector('[data-home-profile] button'), 'the dropdown').textContent).toContain('agent');
+      expect(byLabel(c, 'Save browser').disabled).toBe(false);
+      await press(byLabel(c, 'Save browser'));
+      await settleUntil(() => puts.length === 2, 'the second write', interact);
+      await mounted.unmount();
+    });
+
+    it('default runtime: after a held save, ONE pick of another runtime is chosen, Save is on, and it sends one write', async () => {
+      const { client, puts } = holdingAll();
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the picker', interact);
+      await press(must(c.querySelector('[data-defaults-runtime] button'), 'the dropdown'));
+      await press(option('codex'));
+      await press(byLabel(c, 'Save defaults'));
+      await settleUntil(() => c.querySelector('[data-save-held="defaults"]') !== null, 'the held words', interact);
+      await press(must(c.querySelector('[data-defaults-runtime] button'), 'the dropdown'));
+      await press(option('Machine default'));
+      await interact(async () => {});
+      expect(must(c.querySelector('[data-defaults-runtime] button'), 'the dropdown').textContent).toContain(
+        'Machine default',
+      );
+      expect(byLabel(c, 'Save defaults').disabled).toBe(false);
+      await press(byLabel(c, 'Save defaults'));
+      await settleUntil(() => puts.length === 2, 'the second write', interact);
+      await mounted.unmount();
+    });
+  });
+
   it('on a phone the folded line says the profile', async () => {
     phone();
     const { client, state } = daemon({ [IDENTITIES]: profiles });
