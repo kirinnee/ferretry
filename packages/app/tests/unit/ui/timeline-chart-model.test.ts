@@ -100,6 +100,17 @@ describe('timeline chart maths', () => {
     expect(barText({ ...wide, failed: true }, 14)).toBe('✕');
   });
 
+  it('a whole-name bar says its name whole or leaves it out, and the Time page bars are cut as before', () => {
+    const cost = { label: 'milo and helpers $17.56', short: 'milo', whole: true };
+    expect([barText(cost, 300), barText(cost, 80), barText(cost, 38), barText(cost, 20)]).toEqual([
+      'milo and helpers $17.56',
+      'milo',
+      '',
+      '',
+    ]);
+    expect(barText({ label: 'milo and helpers $17.56', short: 'milo' }, 50)).toBe('milo');
+  });
+
   it('drops the axis labels that would touch, by their measured widths, keeping the first and the last', () => {
     const box = (left: number, width: number) => ({ left, right: left + width });
     expect(droppedTicks([box(0, 60), box(100, 60), box(200, 60), box(300, 70)], 10)).toEqual([]);

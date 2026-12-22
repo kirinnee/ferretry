@@ -27,6 +27,8 @@ interface Member {
   size?: number;
   /** Bytes its file has grown by since it was first read. */
   grown?: number;
+  /** Reading it fails (a file that cannot be read). */
+  broken?: boolean;
   /** Its transcript, when it is not the short default. */
   script?: ContextEvent[];
 }
@@ -49,6 +51,7 @@ function rig(members: Member[], now = T0 + 10_000_000) {
   const listed = members.map(member => summaryOf(member));
   const read = async (ferret: string, options: { from?: number; validateOnly?: boolean } = {}) => {
     const member = members.find(each => each.id === ferret) as Member;
+    if (member.broken === true) throw new Error('unreadable transcript');
     const events: ContextEvent[] =
       member.script ??
       new Scenario()
@@ -269,6 +272,40 @@ describe('the pack timeline', () => {
     expect(answer.cut).toContain('time');
     expect(stats.calls.has('a')).toBe(false);
     expect(answer.note).toContain('Read so far: 0 of 3');
+  });
+
+  test('a ferret whose file cannot be read is an unreadable lane, and the others are still read', async () => {
+    const { pack } = rig([
+      lead,
+      { id: 'a', parent: 'lead', born: 60, broken: true },
+      { id: 'b', parent: 'lead', born: 70 },
+    ]);
+    const answer = await pack.analyze('lead' as FerretId, all);
+    expect(answer.lanes.map(lane => [lane.ferret, lane.status, lane.spans.length > 0])).toEqual([
+      ['lead', 'read', true],
+      ['a', 'unreadable', false],
+      ['b', 'read', true],
+    ] as never);
+    expect(answer.lanes[1]?.usdMicros).toBeNull();
+  });
+
+  test('the finished lanes kept are bounded: past 400 the oldest are read again and the newest are not', async () => {
+    // 11 leads of 40 ferrets each: 440 lanes, more than the memory keeps.
+    const members: Member[] = [];
+    for (let l = 0; l < 11; l += 1) {
+      members.push({ id: `l${String(l)}`, born: l * 10, length: 500 });
+      for (let h = 1; h < 40; h += 1)
+        members.push({ id: `l${String(l)}h${String(h)}`, parent: `l${String(l)}`, born: l * 10 + h, length: 50 });
+    }
+    const { pack, stats } = rig(members);
+    for (let l = 0; l < 11; l += 1) await pack.analyze(`l${String(l)}` as FerretId, all);
+    const before = [stats.calls.get('l0'), stats.calls.get('l10')];
+    await pack.analyze('l0' as FerretId, all);
+    await pack.analyze('l10' as FerretId, all);
+    expect([(stats.calls.get('l0') as number) > (before[0] as number), stats.calls.get('l10')]).toEqual([
+      true,
+      before[1],
+    ]);
   });
 
   test('a cost nobody can price is unknown, never 0, and a lane with a cost nobody asked about says why', async () => {

@@ -72,10 +72,6 @@ export class LaneCache {
     if (entry !== undefined) this.#bytes -= entry.bytes;
     this.#entries.delete(ferret);
   }
-
-  get size(): number {
-    return this.#entries.size;
-  }
 }
 
 export interface TimePackDeps {

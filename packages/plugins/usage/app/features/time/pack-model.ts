@@ -143,6 +143,7 @@ export function durationLanes(
   return pack.lanes.map(lane => ({
     key: lane.ferret,
     label: laneName(lane),
+    title: notRead(lane) ? `${lane.name} (not read)` : lane.name,
     indent: lane.depth,
     onOpen: () => open(lane.ferret, lane.name),
     bars: lane.spans.map((span, at): TimelineBar => {
@@ -186,6 +187,7 @@ export function costLanes(pack: TimePack): { readonly lanes: readonly TimelineLa
         to: from + cost.withHelpers,
         label: `${lane.name}${children.has(lane.ferret) ? ' and helpers' : ''} ${usdText(cost.withHelpers)}`,
         short: lane.name,
+        whole: true,
         tone: DEPTH_TONE[Math.min(lane.depth, DEPTH_TONE.length - 1)] as string,
         readout: `${lane.name} · ${cost.atLeast ? 'at least ' : ''}${usdText(cost.withHelpers)} with its helpers\n${own} · ${String(Math.max(1, Math.round((cost.withHelpers / length) * 100)))}% of the pack`,
         group: lane.ferret,

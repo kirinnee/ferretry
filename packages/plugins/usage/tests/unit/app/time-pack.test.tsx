@@ -6,6 +6,7 @@ import {
   costLanes,
   countWord,
   durationHeadline,
+  durationLanes,
   handoffDiagram,
   middleCut,
   nameList,
@@ -28,6 +29,13 @@ describe('usage#0 Time: the pack', () => {
     const unread = { ...pack.lanes[5], status: 'unread', from: null, to: null, spans: [], totals: [] } as never;
     const partial = durationHeadline(timePack({ cut: ['time', 'cost'], lanes: [...pack.lanes.slice(0, 5), unread] }));
     expect(partial.say).toBe('Read so far: 5 of 6 ferrets.');
+    // the name on a lane that was not read is cut to fit one line; its hover and screen reader text are the whole name
+    const cut = durationLanes(
+      timePack({ lanes: [{ ...unread, name: 'helper-12', depth: 1 }] as never }),
+      String,
+      () => undefined,
+    )[0];
+    expect([cut?.title, cut?.label.includes('helper-12')]).toEqual(['helper-12 (not read)', false]);
     expect(partial.sub.replaceAll('\u00a0', ' ')).toContain('Three waited at least 2 h 10 min for other ferrets.');
     // none waited: a true sentence about the ferrets shown, and what the lead did
     const calm = durationHeadline(

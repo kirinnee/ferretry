@@ -48,7 +48,6 @@ import { useMotionAllowed } from './use-motion-allowed.ts';
 
 export type { OverviewBar, TimelineBar, TimelineLane, TimelineWindow } from './timeline-chart-model.ts';
 export { clampWindow, isWhole, windowOnBar } from './timeline-chart-model.ts';
-export { useElementWidth } from './timeline-chart-width.ts';
 
 export interface TimelineChartProps {
   /** What the chart is, for a screen reader ("Timeline of what the ferret was doing"). */

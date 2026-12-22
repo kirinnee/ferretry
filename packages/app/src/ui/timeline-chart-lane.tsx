@@ -138,12 +138,12 @@ function LaneView(props: TimelineLaneViewProps) {
       <b
         className="fy-tl-lane-name"
         style={lane.indent === undefined ? undefined : { ['--indent' as string]: lane.indent }}
-        title={lane.label}
+        title={lane.title ?? lane.label}
       >
         {lane.onOpen === undefined ? (
           <LaneName lane={lane} />
         ) : (
-          <button className="fy-tl-name-open" onClick={lane.onOpen} type="button">
+          <button aria-label={lane.title} className="fy-tl-name-open" onClick={lane.onOpen} type="button">
             <LaneName lane={lane} />
           </button>
         )}
