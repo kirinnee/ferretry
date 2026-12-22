@@ -125,10 +125,8 @@ export const autoMoveSummary = (config: WardenConfig): string => {
     errors.movesPerHour === undefined
       ? `at most ${moving.maxMovesPerHour === 1 ? 'once' : `${moving.maxMovesPerHour} times`} an hour`
       : '(fix) times an hour';
-  const wait = errors.moveWaitMinutes === undefined ? `${moving.waitMinutes} min` : '(fix)';
-  const jobs = moving.forceStopBackground
-    ? 'The Warden stops its own background jobs first if it must.'
-    : `Its background jobs are never stopped by the Warden: it asks the ferret and waits ${wait}, then tells you.`;
+  // The forced stop is not built (a declared GAP): both settings read the same, so the summary never promises it.
+  const jobs = 'Its background jobs are not stopped by the Warden yet: it names them and waits until they have ended.';
   return ` When ${when}, a ferret is moved to ${where} — same chat, same task — ${often}. ${jobs}`;
 };
 
@@ -146,7 +144,9 @@ const sentenceList = (items: readonly string[]): string =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
 /** What an investigation's verdict may do alone. Closing a leftover is a rule, never a verdict. */
-const ACT_ALONE_WORDS: Readonly<Record<Exclude<keyof WardenMayActAlone, 'closeLeftovers' | 'kill'>, string>> = {
+const ACT_ALONE_WORDS: Readonly<
+  Record<Exclude<keyof WardenMayActAlone, 'closeLeftovers' | 'cleanUpWorktrees' | 'kill'>, string>
+> = {
   nudge: 'nudge',
   resume: 'resume or revive',
   restart: 'restart a dead or frozen process',

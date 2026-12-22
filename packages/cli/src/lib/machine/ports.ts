@@ -42,13 +42,22 @@ export interface IMachineGateway {
   /**
    * Sets one "What agents may control" switch where it lives, `agentControl` in `limits.yaml` (Ferrets' file: Runtimes
    * holds no copy, so a `machine.settings` change would be refused). `held`: saved, but a widening waits for the owner.
+   * `broken`: the file already says it, but does not check, so what it says is not in effect. Nothing was written.
    */
-  setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
+  setAgentControl(field: keyof AgentControl, on: boolean): Promise<MachineFileEdit>;
+  /**
+   * What waits in a file, from `GET /v1/config/status`: the sentences (`changes`: WHAT would loosen). `undefined` when
+   * nothing waits or the daemon could not be asked.
+   */
+  waiting(path: string): Promise<WaitingChange | undefined>;
   /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
   agendaMode(): Promise<boolean | null>;
   /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
-  setAgendaMode(on: boolean): Promise<'applied' | 'held'>;
+  setAgendaMode(on: boolean): Promise<MachineFileEdit>;
 }
+
+/** What an edit of one owner's file came to; only `applied` is in effect. */
+export type MachineFileEdit = 'applied' | 'held' | 'broken';
 
 /** The slice of the terminal these verbs print through. */
 interface IMachineOutput {
@@ -89,6 +98,11 @@ export interface MachineWriteOptions {
 }
 
 /** A refusal these verbs report in plain words, with a non-zero exit. */
+/** What waits in one file: what would loosen. */
+export interface WaitingChange {
+  readonly changes: readonly string[];
+}
+
 export class MachineCommandError extends Error {
   override readonly name = 'MachineCommandError';
 }

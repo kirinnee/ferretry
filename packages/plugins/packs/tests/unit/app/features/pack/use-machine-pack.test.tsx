@@ -152,7 +152,8 @@ describe('useMachinePack', () => {
     const result = await run(pack => pack.saveConfig({ decision: 'jev' }));
     expect(result).toEqual({
       kind: 'pending',
-      message: 'Saved, but not in effect until you confirm it: Jev now decides.',
+      message:
+        'A change is waiting: Jev now decides. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
     });
   });
 

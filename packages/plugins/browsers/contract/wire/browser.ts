@@ -197,7 +197,8 @@ export const BrowserPageSummarySchema = z.object({
   challenge: BrowserChallengeSchema.optional(),
   /**
    * The page's own tab icon as a `data:` URL the worker read from the page and checked byte by byte: PNG, ICO, JPEG or WebP,
-   * at most 8 KiB, at most 256 px a side, never SVG. The pattern is the second lock: the viewer draws it in an `<img>`.
+   * at most 8 KiB, at most 256 px a side. It is never an SVG: a page's SVG icon reaches here only as a 32 px PNG the worker drew
+   * from it. The pattern is the second lock: the viewer draws it in an `<img>`.
    * Shown to a person only: it is removed from everything a ferret reads, and a sealed value's cover is applied to what a ferret
    * is shown (its page is reduced to its origin and a withheld title), so a covered page's icon never reaches a ferret either.
    * A person's own view of a covered page is whole, exactly as the secure-copy design leaves every owner view. An icon the
@@ -487,9 +488,18 @@ export const BrowserViewerIdSchema = z
   .max(BROWSER_MAX_VIEWER_ID_LENGTH)
   .regex(/^[A-Za-z0-9_-]+$/u);
 
-/** The one text frame the daemon sends down a display stream: who this stream is, for the calls that name its screen. */
+/** One of the two text frames the daemon sends down a display stream: who this stream is, for the calls that name its screen. */
 export const BrowserStreamHelloSchema = z.object({ viewer: BrowserViewerIdSchema }).strict();
 export type BrowserStreamHello = z.infer<typeof BrowserStreamHelloSchema>;
+
+/**
+ * The other text frame: this page's live picture stopped and is not asked for again by itself. The last picture is old from here on, until
+ * the next one arrives (that is the only thing that ends it) — a resize of the page asks for it again. The page and the fact, nothing else.
+ */
+export const BrowserStreamPictureStoppedSchema = z
+  .object({ pictureStopped: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH) })
+  .strict();
+export type BrowserStreamPictureStopped = z.infer<typeof BrowserStreamPictureStoppedSchema>;
 
 const BrowserResultPageSchema = BrowserPageSnapshotSchema.safeExtend({
   actedPageId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH).optional(),

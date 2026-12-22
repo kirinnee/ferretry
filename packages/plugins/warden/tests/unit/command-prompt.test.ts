@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'bun:test';
 import type { GuardedKey } from '../../daemon/lib/guarded-key.ts';
@@ -27,6 +28,7 @@ import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 import { state } from '@ferretry/kernel/host';
 import { episodeFingerprint } from '../../daemon/adapters/index.ts';
 import manifest from '../../manifest.ts';
+import { CommandOverrules, type CommandRefusals } from '../../daemon/lib/command-overrules.ts';
 
 /**
  * Warden answers a Claude shell prompt: Yes on a safe command, Esc and one hint on the rest. Every case runs over a FAKE
@@ -2195,4 +2197,209 @@ describe('the prompt adapter reads one launch on both sides of transcript proven
       if (outcome === 'same') should(read?.launch).equal('launch-1');
       else should(read).equal(undefined);
     });
+});
+
+for (const network of NETWORKS)
+  it('offline command prompt: ' + network, async () => {
+    const h = stand({}, { offlineNow: offlineGate(network) });
+    await h.prompts.handle([watched()]);
+    should(h.pressed).eql(network === 'refused' ? [] : ['Enter']);
+    if (network === 'refused') {
+      should(h.memory()).eql({});
+      should(h.writes()).equal(0);
+      should(h.acts).eql([]);
+    }
+  });
+
+it('offline in the conditional key spends no command attempt or owner allowance', async () => {
+  let down = false;
+  let spent = 0;
+  const h = stand(
+    {
+      launch: 'L1',
+      beforeKey: () => {
+        down = true;
+      },
+    },
+    {
+      offlineNow: async () => down,
+      offlineKnown: () => down,
+      overrule: {
+        generation: () => 0,
+        matching: async () => 'once',
+        take: async () => {
+          spent++;
+          return true;
+        },
+        remember: async () => undefined,
+        pressed: async () => undefined,
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql([]);
+  should(h.memory()).eql({});
+  should(spent).equal(0);
+  should(h.acts).eql([]);
+});
+
+it('keeps an online key attempt when the network fails before its result is recorded', async () => {
+  let down = false;
+  const h = stand(
+    { stuck: true },
+    {
+      offlineNow: async () => down,
+      sleep: async () => {
+        down = true;
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql(['Enter']);
+  should(h.memory().s1?.[2]).equal('1');
+  down = false;
+  await h.prompts.handle([watched()]);
+  should(h.memory().s1?.[2]).equal('2');
+});
+
+it('keeps the first command key attempt when an outage holds the next prompt', async () => {
+  let down = false;
+  const h = stand(
+    { stuck: true },
+    {
+      offlineNow: async () => down,
+      sleep: async () => {
+        down = true;
+      },
+    },
+  );
+  await h.prompts.handle([watched(), { ...watched(), sessionId: 'later' }]);
+  should(h.pressed).eql(['Enter']);
+  should(h.memory().s1?.[2]).equal('1');
+  should(h.memory().later).be.undefined();
+});
+
+it('r1-2 preserves the owner grant when the durable take discovers an outage', async () => {
+  let down = false;
+  let grant = true;
+  const h = stand(
+    { launch: 'L1' },
+    {
+      offlineNow: async () => down,
+      offlineKnown: () => down,
+      overrule: {
+        generation: () => 0,
+        matching: async () => (grant ? 'once' : undefined),
+        take: async () => {
+          grant = false;
+          down = true;
+          return true;
+        },
+        restore: async () => {
+          grant = true;
+        },
+        remember: async () => undefined,
+        pressed: async () => undefined,
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql([]);
+  should(grant).equal(true);
+  should(h.memory()).eql({});
+});
+it('r1-2 checks connectivity after the final local-rule hold read', async () => {
+  let down = false;
+  let inKey = false;
+  const h = stand(
+    {
+      launch: 'L1',
+      beforeKey: () => {
+        inKey = true;
+      },
+    },
+    {
+      offlineNow: async () => down,
+      offlineKnown: () => down,
+      screenState: async () => {
+        if (inKey) down = true;
+        return 'idle';
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql([]);
+});
+it('r1-3 never waits for provider probes inside command key confirmation', async () => {
+  let inKey = false;
+  let probes = 0;
+  const h = stand(
+    {
+      launch: 'L1',
+      beforeKey: () => {
+        inKey = true;
+      },
+    },
+    {
+      offlineNow: async () => {
+        if (inKey) probes++;
+        return false;
+      },
+      sleep: async () => {
+        inKey = false;
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(probes).equal(0);
+  should(h.pressed).eql(['Enter']);
+});
+
+it('an unspent owner grant is released on the next match after one failed outage rollback write', async () => {
+  let offline = false;
+  let failedRollback = false;
+  let rows: CommandRefusals = {};
+  const grants = new CommandOverrules({
+    store: {
+      read: async () => rows,
+      write: async next => {
+        if (next.once?.state === 'allowed' && offline && !failedRollback) {
+          failedRollback = true;
+          throw Error('temporary state write failure');
+        }
+        rows = next;
+        if (next.once?.state === 'used') offline = true;
+      },
+    },
+    nowMs: () => 1000,
+    monotonicMs: () => 1,
+    id: () => 'once',
+    launch: async () => 'L1',
+    digest: async command => command,
+    mask: async command => command,
+    tell: async () => true,
+  });
+  const command = 'git push origin';
+  await grants.remember('s1', 'L1', command, false, grants.generation('s1'));
+  await grants.allow('once');
+  const h = stand(
+    { launch: 'L1', command },
+    {
+      offlineNow: async () => offline,
+      offlineKnown: () => offline,
+      key: async (_id, _key, _screen, only) => (await only!.confirm().catch(() => false)) === true,
+      overrule: {
+        generation: id => grants.generation(id),
+        matching: async (id, read) => await grants.matching(id, read.launch!, read.command!),
+        take: async (id, ferret, read) => await grants.take(id, ferret, read.launch!, read.command!),
+        restore: async id => await grants.restore(id),
+        pressed: async id => await grants.pressed(id),
+        remember: async () => undefined,
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(failedRollback).equal(true);
+  offline = false;
+  should(await grants.matching('s1', 'L1', command)).equal('once');
 });

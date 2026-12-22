@@ -47,6 +47,27 @@ async function pageFacts(
 }
 
 describe('the worker side of the page input seam', () => {
+  test('carries the approved account through the worker wire and checks it in the write', async () => {
+    for (const matches of [[0], []]) {
+      const w = loginWorld();
+      const facts = { ...(await pageFacts(w.serve, w.pageId, ['pw'])), sessionAccount: 'octo' };
+      const session = w.world.session('page-target');
+      const send = session.send.bind(session);
+      let checks = 0;
+      session.send = async (method, params = {}) => {
+        if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('session-bound')) {
+          checks += 1;
+          return { result: { value: matches.length === 1 ? 'acted' : 'refused' } };
+        }
+        return await send(method, params);
+      };
+      const port = workerInputFields((method, params) => w.serve(method, { ...params }));
+      expect(await port.inputType(w.pageId, facts, [{ field: 'pw', text: 'fixture-password' }], true)).toBe(
+        matches.length === 1 ? 'typed' : 'target_changed',
+      );
+      expect(checks).toBe(matches.length === 1 ? 2 : 1);
+    }
+  });
   test('it knows which methods are the seam’s, and refuses any other', async () => {
     const { serve, pageId } = loginWorld();
     expect(isInputMethod('inputType')).toBe(true);

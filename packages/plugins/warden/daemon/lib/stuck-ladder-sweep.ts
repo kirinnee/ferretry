@@ -8,6 +8,7 @@
  */
 
 import { parseStoredWardenConfig } from './config.ts';
+import { OfflineRefusedError } from './offline-guard.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
 import { type InterruptWatch, isLadderEvent, type LadderEvent, type ReflexEvent } from './liveness-monitor.ts';
 import type { WardenAction } from './protocol.ts';
@@ -94,6 +95,8 @@ export async function runReflex(
       });
       ports.journal.record('fleet.warden_reflex_nudged', { sessionId: event.sessionId, quietMinutes: quiet });
     } catch (error) {
+      // The link went between the check and the nudge: nothing was typed and nothing is recorded; the next online sweep nudges.
+      if (error instanceof OfflineRefusedError) continue;
       state = record(state, {
         ...base,
         outcome: 'failed',

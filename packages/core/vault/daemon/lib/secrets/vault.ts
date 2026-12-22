@@ -284,6 +284,19 @@ export class SecretDirectory {
   }
 
   /**
+   * Whether these names would all fit: refuses (`full`, or the store's own failure) exactly as {@link putMissing} would, and
+   * writes nothing. A copy that carries accounts asks it BEFORE filing them, so a refusal here leaves the machine untouched.
+   */
+  async roomFor(names: readonly SecretName[]): Promise<void> {
+    await this.inTurn(async () => {
+      const document = await this.document();
+      const missing = new Set(names.filter(name => document.entries[name] === undefined));
+      if (Object.keys(document.entries).length + missing.size > MAX_SECRETS_PER_DAEMON)
+        throw new SecretStoreError('full', `this daemon already holds ${MAX_SECRETS_PER_DAEMON} secrets`);
+    });
+  }
+
+  /**
    * Claims one source offer durably BEFORE sealing its bundle. The ledger is a separate authenticated seal, never
    * a secret entry. It shares the directory's write turn so a concurrent secret change cannot erase a claim, and
    * concurrent exports cannot both win. Only expired records are pruned; a full live ledger refuses new claims.

@@ -20,6 +20,7 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
+  requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { InboxRow } from './inbox-row.tsx';
@@ -129,7 +130,13 @@ export function InboxPlace({
           </button>
         ))}
       </fieldset>
-      <PlaceStatus empty={EMPTY[filter]} list={showing.list} none={rows.length === 0} />
+      <PlaceStatus
+        empty={EMPTY[filter]}
+        list={showing.list}
+        none={rows.length === 0}
+        // An open Request waits on the owner in its own place, so there is nothing to cheer (or to call done) beside it.
+        pose={requestsOf(open.list.rows).length > 0 ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
+      />
       <ul className="fy-asks__rows">
         {rows.map(row => (
           <InboxRow

@@ -258,6 +258,17 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* "No project has a board yet.": the thinking ferret above its line, both centred. */
+.fy-board__empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-board__empty-state .fy-board__empty {
+  justify-content: center;
+  text-align: center;
+}
 .fy-board__notice {
   justify-content: space-between;
   padding: var(--gap-xs) var(--gap-sm);

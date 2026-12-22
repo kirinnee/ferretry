@@ -129,6 +129,13 @@ export const ALREADY_HELD_ISSUE = (path: string): ConfigWriteIssue => ({
   fix: 'confirm or discard the held edit first, then make the change again',
 });
 
+/** Why a set that loosens over a file that does not check is refused: the loosening may be the broken text's own. */
+export const BROKEN_UNDER_SET_ISSUE = (path: string): ConfigWriteIssue => ({
+  path,
+  message: `${path} has a problem on disk, and this change would put more into effect than the version in effect allows`,
+  fix: 'fix the file first, then make the change again',
+});
+
 /**
  * Why a write over a file that is not UTF-8 is refused: it reads (invalid bytes as U+FFFD), but saving would put U+FFFD
  * where those bytes were, changing bytes the writer did not edit. The same refusal reason as an unreadable file.

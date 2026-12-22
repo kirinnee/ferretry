@@ -2,8 +2,8 @@
  * A tunnel switch that waits for the owner is a pending approval, not a failure: the Connection screen's offer says so
  * in plain words and names exactly how to approve it, then checks again when asked.
  */
-import { expect, test } from 'bun:test';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { afterEach, expect, test } from 'bun:test';
+import { installManualClock, interact, type ManualClock, type Mounted, mount, must } from '@ferretry/app/testing';
 import { createElement } from 'react';
 import {
   CarrierPreferenceSelector,
@@ -19,6 +19,12 @@ import {
   TUNNEL_OFF_SENTENCE,
   type TunnelStatusView,
 } from '../../../contract/index.ts';
+
+let clock: ManualClock | null = null;
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
 
 const OFF: TunnelStatusView = {
   enabled: false,
@@ -92,9 +98,14 @@ test('checking before the owner approved says it is still waiting; checking afte
   await mounted.unmount();
 });
 
-const wait = (ms: number): Promise<void> => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+const wait = (ms: number): Promise<void> =>
+  interact(async () => {
+    clock?.advance(ms);
+    for (let turn = 0; turn < 5; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+  });
 
 test('"Turn on" spins while the machine works, a second press sends once, and a failure stops the spinner and says why (B5-24)', async () => {
+  clock = installManualClock();
   let calls = 0;
   let fail: (reason: Error) => void = () => undefined;
   const mounted = await mount(
@@ -127,6 +138,7 @@ test('"Turn on" spins while the machine works, a second press sends once, and a 
 });
 
 test('"Check again" shows it is checking, and is free again when the check ends (B5-24)', async () => {
+  clock = installManualClock();
   let release: (state: TunnelSwitchState) => void = () => undefined;
   const mounted = await mount(
     card({

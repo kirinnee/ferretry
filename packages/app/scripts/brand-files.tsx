@@ -38,6 +38,17 @@ const WASH = INK.chest;
 
 export const headMarkSvg = (size: MarkSize): string => svg(`0 0 ${size} ${size}`, <HeadMark size={size} />);
 
+/**
+ * The 32 px head as a module, for the pages the daemon and `fy` write themselves: they load nothing, so the drawing is in the page.
+ * The small drawing on purpose: `fy pair --open`'s whole page has a 4,096 character bound (`PAIRING_REDIRECT_PAGE_MAX_CHARS`).
+ */
+export const ferretMarkModule = (): string =>
+  [
+    '/** The ferret mark, decorative. Written by `scripts/local/gen-brand.ts`: do not edit. Its place sizes it. */',
+    'export const FERRET_MARK_SVG: string =',
+    `  '${headMarkSvg(32).replace('<svg ', '<svg aria-hidden="true" ')}';`,
+  ].join('\n');
+
 /** The one-colour mark. It paints with `currentColor`, so a viewer that has no text colour shows it black. */
 export const monoMarkSvg = (): string => svg('0 0 64 64', <MonoMark />);
 
@@ -128,9 +139,10 @@ export const wordmarkSvg = (mode: 'light' | 'dark'): string => {
   );
 };
 
-/** Every svg file the repo commits, by path from the repo root. The test and the generator both walk this list. */
+/** Every svg file the repo commits (and the one module that holds the mark as text), by path from the repo root. The test and the generator both walk this list. */
 export const SVG_FILES: Readonly<Record<string, () => string>> = {
   'packages/app/public/icons/favicon.svg': faviconSvg,
+  'packages/std/src/ferret-mark.ts': ferretMarkModule,
   'docs/brand/mark-64.svg': () => headMarkSvg(64),
   'docs/brand/mark-32.svg': () => headMarkSvg(32),
   'docs/brand/mark-16.svg': () => headMarkSvg(16),

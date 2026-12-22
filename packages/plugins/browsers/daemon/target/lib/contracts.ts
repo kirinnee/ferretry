@@ -1,4 +1,5 @@
-import type { PageFacts } from '@ferretry/core-vault/contract';
+import { PageFactsSchema } from '@ferretry/core-vault/contract';
+import { z } from 'zod';
 import type { CaptchaAnswer, CaptchaWidget } from '../../challenges/solver-page.ts';
 import type { ElementTarget } from './element.ts';
 import type { NavigationEvidence } from './navigation-evidence.ts';
@@ -37,8 +38,11 @@ export interface BrowserInputFieldPointer {
   readonly target: ElementTarget;
 }
 
-/** A page's facts, exactly the Vault contract's `page` facts (`input.targets:page`). */
-export type BrowserInputFacts = PageFacts;
+/** The Vault's page facts, with a machine password change's approved session identity carried into its worker write. */
+export const BrowserInputFactsSchema = PageFactsSchema.extend({
+  sessionAccount: z.string().min(1).max(512).optional(),
+});
+export type BrowserInputFacts = z.infer<typeof BrowserInputFactsSchema>;
 
 /**
  * What a look found. `missing` names a field whose element is not on the page (a stale ref, a selector that

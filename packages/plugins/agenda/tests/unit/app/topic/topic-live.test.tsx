@@ -4,8 +4,8 @@
  * only the newest fifty), and the Log belongs to its topic. The daemon is scripted (`support/app/topic-world.ts`).
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, installManualClock, interact, type ManualClock, type Mounted, mount } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { useState } from 'react';
 import { BoardChanged } from '@ferretry/plugin-board/contract';
@@ -26,14 +26,20 @@ import {
 ensureDom();
 
 let mounted: Mounted | null = null;
+// The ranking waits a debounce after the last board event: the page's timers are a clock the test moves, so no real wait is spent.
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  clock.restore();
 });
 
 const NOW = Date.parse('2026-12-18T12:00:00.000Z');
 const LATER = '2026-12-18T11:00:00.000Z';
-const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const pause = (ms: number): void => clock.advance(ms);
 
 const draw = async (world: ReturnType<typeof topicWorld>, props: Partial<Parameters<typeof TopicPage>[0]> = {}) => {
   mounted = await mountShell(

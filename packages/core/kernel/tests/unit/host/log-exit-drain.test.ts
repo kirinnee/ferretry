@@ -1,61 +1,57 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { drainOnExit, fileLogWriter } from '../../../host/log-writer.ts';
 
-const MODULE = join(import.meta.dir, '../../../host/log-writer.ts');
-
-/** Runs `body` in a real child process that has a file log writer and the exit drain, and returns what the file holds. */
-async function runChild(body: string): Promise<{ readonly file: string; readonly code: number | null }> {
+/**
+ * What the exit drain does when its process emits `exit`, on a process that is only an emitter. Which ways a real process
+ * ends (an uncaught throw, an unhandled rejection, `process.exit`, an `exitCode` set) reach that event is
+ * `tests/integration/host/log-exit-drain.test.ts`.
+ */
+async function withLog<T>(body: (path: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-exit-drain-'));
   try {
-    const script = join(dir, 'child.ts');
-    const logPath = join(dir, 'fyd.log');
-    await writeFile(
-      script,
-      `import { fileLogWriter, drainOnExit } from ${JSON.stringify(MODULE)};
-const writer = fileLogWriter(${JSON.stringify(logPath)});
-drainOnExit(writer, ${JSON.stringify(logPath)});
-writer.append('buffered line\\n');
-${body}
-`,
-    );
-    const child = Bun.spawn([process.execPath, script], { stdout: 'ignore', stderr: 'ignore' });
-    const code = await child.exited;
-    const file = await readFile(logPath, 'utf8').catch(() => '');
-    return { file, code };
+    return await body(join(dir, 'fyd.log'));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-test('an uncaught exception leaves the buffered line in the file', async () => {
-  const { file, code } = await runChild(`throw new Error('boom');`);
-  expect(code).not.toBe(0);
-  expect(file).toBe('buffered line\n');
+/** The one listener the drain asks of its process, on an emitter. */
+const emitter = (): EventEmitter & Pick<NodeJS.Process, 'on'> =>
+  new EventEmitter() as EventEmitter & Pick<NodeJS.Process, 'on'>;
+
+const read = async (path: string): Promise<string> => await readFile(path, 'utf8').catch(() => '');
+
+test('the exit event leaves the buffered line in the file', async () => {
+  await withLog(async path => {
+    const proc = emitter();
+    const writer = fileLogWriter(path);
+    drainOnExit(writer, path, proc);
+    writer.append('buffered line\n');
+    proc.emit('exit', 1);
+    expect(await read(path)).toBe('buffered line\n');
+  });
 });
 
-test('an unhandled rejection leaves the buffered line in the file', async () => {
-  const { file, code } = await runChild(
-    `void Promise.reject(new Error('boom')); await new Promise(r => setTimeout(r, 1000));`,
-  );
-  expect(code).not.toBe(0);
-  expect(file).toBe('buffered line\n');
+test('a clean flush before the exit writes the line once, not twice', async () => {
+  await withLog(async path => {
+    const proc = emitter();
+    const writer = fileLogWriter(path);
+    drainOnExit(writer, path, proc);
+    writer.append('buffered line\n');
+    await writer.flush();
+    proc.emit('exit', 0);
+    expect(await read(path)).toBe('buffered line\n');
+  });
 });
 
-test('process.exit(1) leaves the buffered line in the file', async () => {
-  const { file, code } = await runChild(`process.exit(1);`);
-  expect(code).toBe(1);
-  expect(file).toBe('buffered line\n');
-});
-
-test('a refused boot (exitCode 78, loop ends by itself) leaves the buffered line in the file', async () => {
-  const { file, code } = await runChild(`process.exitCode = 78;`);
-  expect(code).toBe(78);
-  expect(file).toBe('buffered line\n');
-});
-
-test('a clean flush before exit(0) writes the line once, not twice', async () => {
-  const { file } = await runChild(`await writer.flush(); process.exit(0);`);
-  expect(file).toBe('buffered line\n');
+test('a log that cannot be written at exit is dropped without throwing', async () => {
+  const proc = emitter();
+  const writer = fileLogWriter('/nonexistent-dir/fyd.log');
+  drainOnExit(writer, '/nonexistent-dir/fyd.log', proc);
+  writer.append('buffered line\n');
+  expect(() => proc.emit('exit', 1)).not.toThrow();
 });

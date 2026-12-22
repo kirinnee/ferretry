@@ -10,6 +10,7 @@ import { realAdapters, stateOpener } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission, request, silentLog } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const parents: string[] = [];
 const hosts: RunningHost[] = [];
@@ -58,6 +59,7 @@ async function boot(setup: ReturnType<typeof rig>, implementations: HostOptions[
   const home = `${parent}/home`;
   const adapters: HostOptions['adapters'] = {
     ...realAdapters(home, () => {}, { binary: 'fy' }),
+    workers: noWorkers,
     clock: setup.clock,
     monoMs: () => setup.clock.nowMs(),
     homeLock: async () => ({ release: async () => {} }),
@@ -141,6 +143,7 @@ async function bootBare(setup: ReturnType<typeof rig>, loopHealth: HostOptions['
     implementations: [admission],
     adapters: {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
+      workers: noWorkers,
       clock: setup.clock,
       monoMs: () => setup.clock.nowMs(),
       homeLock: async () => ({ release: async () => {} }),
@@ -212,6 +215,7 @@ test('J-0039 a plugin with no permission reads kernel.loop.blockedMs(): the mete
     implementations: [admission, reader],
     adapters: {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
+      workers: noWorkers,
       clock: bare.clock,
       homeLock: async () => ({ release: async () => {} }),
       state: stateOpener(home, createMemoryHostFs(), bare.clock, silentLog),

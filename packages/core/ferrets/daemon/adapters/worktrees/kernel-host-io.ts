@@ -135,7 +135,7 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
       const identity = await root.fileIdentity(fenced);
       return identity === undefined ? undefined : `${identity.device}:${identity.inode}`;
     },
-    quarantineRename: async (target, quarantine, expected, beforeRename, requireExclusive) => {
+    quarantineRename: async (target, quarantine, expected, beforeRename, requireExclusive, permit) => {
       const { root, fenced } = route(target);
       const to = root.resolve(quarantine);
       if (!to.ok) throw new Error('quarantine is outside the managed root');
@@ -146,12 +146,19 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
         { device: device!, inode: inode! },
         beforeRename,
         requireExclusive,
+        permit,
       );
     },
-    removeTree: async (target, expected, beforeDelete) => {
+    removeTree: async (target, expected, beforeDelete, resumed, permit, afterDelete) => {
       const { root, fenced } = route(target);
       const [device, inode] = expected.split(':').map(BigInt);
-      const result = await root.remove(fenced, { expectedIdentity: { device: device!, inode: inode! }, beforeDelete });
+      const result = await root.remove(fenced, {
+        expectedIdentity: { device: device!, inode: inode! },
+        beforeDelete,
+        ...(resumed === true ? { resumed } : {}),
+        ...(permit === undefined ? {} : { permit }),
+        ...(afterDelete === undefined ? {} : { afterDelete }),
+      });
       if (result === undefined) throw new Error('identity-bound removal did not report its outcome');
       return result;
     },

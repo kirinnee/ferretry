@@ -1,10 +1,11 @@
 import type { DaemonIdentity } from '@ferretry/std/sealing';
 import type { Instant } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
-import { kernelWorkingTree } from '../../daemon/lib/git-bundle.ts';
+import { kernelWorkingTree, type WorkingTree } from '../../daemon/lib/git-bundle.ts';
 import { type MovedLedger, Relocation } from '../../daemon/lib/relocation.ts';
 import { type FakeFerrets, fakeFerrets, fakeSource, type FakeSourceOptions } from './fake-ferrets.ts';
 import { bundleSigner, crypto, newIdentity, openOffer, type TestOffer } from './identity.ts';
+import { makeMemoryRepository, memoryGitOn, memoryWorkingTree } from './memory-git.ts';
 import { makeRepository, realKernel, type Fixture } from './real-git.ts';
 
 const NOW_MS = Date.parse('2026-11-27T12:00:00.000Z');
@@ -41,9 +42,13 @@ export async function world(
     readonly runtime?: string;
     readonly redaction?: Redaction;
     readonly recordFails?: boolean;
+    /** Wraps the working tree, so a test can change it under the move. */
+    readonly wrapTree?: (real: WorkingTree) => WorkingTree;
   } = {},
 ): Promise<World> {
-  const fixture = makeRepository();
+  // A file that called `runOnMemoryGit()` runs on the in-memory repository: no git process (the real one is in tests/integration).
+  const memory = memoryGitOn();
+  const fixture = memory ? makeMemoryRepository() : makeRepository();
   const source = fakeSource(options);
   const ferrets = fakeFerrets({
     runtime: options.runtime,
@@ -75,7 +80,7 @@ export async function world(
       movedLedger.set(ferret, entry);
     },
   };
-  const kernel = realKernel();
+  const kernel = memory ? undefined : realKernel();
   const self: World = {
     ferrets,
     source,
@@ -102,7 +107,10 @@ export async function world(
       },
       crypto: options.crypto ?? crypto,
       ferrets: ferrets.port,
-      treeOf: folder => kernelWorkingTree(kernel, folder),
+      treeOf: folder => {
+        const real = kernel === undefined ? memoryWorkingTree(folder) : kernelWorkingTree(kernel, folder);
+        return options.wrapTree === undefined ? real : options.wrapTree(real);
+      },
       daemonId: sourceIdentity.daemonId,
       clock: {
         now: () => new Date(self.now).toISOString() as Instant,

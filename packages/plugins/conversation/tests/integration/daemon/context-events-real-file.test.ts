@@ -69,7 +69,7 @@ type Mode =
   | 'broken-read'
   | 'short-read';
 
-async function world(mode: Mode = 'real', spendFromOffset?: number) {
+async function world(mode: Mode = 'real', spendFromOffset?: number, format?: 'codex') {
   const folder = await mkdtemp('context-events-real-');
   folders.push(folder);
   const path = join(folder, 'session.jsonl');
@@ -86,7 +86,8 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
     if (!state.present) return undefined;
     const handle = handleOf(path);
     if (handle === undefined) return undefined;
-    const trusted = spendFromOffset === undefined ? handle : { ...handle, spendFromOffset };
+    const named = format === undefined ? handle : { ...handle, format };
+    const trusted = spendFromOffset === undefined ? named : { ...named, spendFromOffset };
     if (mode === 'real') return trusted;
     // One held descriptor for the whole run: a fresh object per call reads as a replaced handle and triggers a retry.
     if (mode === 'finish-record-after-parse' && state.held !== undefined) return state.held;
@@ -191,6 +192,16 @@ const refusal = async (promise: Promise<unknown>) =>
   );
 
 describe('the context events of a real transcript file', () => {
+  test('a Codex transcript is read with the Codex parser, so its events are Codex’s own', async () => {
+    const subject = await world('real', undefined, 'codex');
+    await subject.put(
+      await Bun.file(new URL('../../fixtures/transcript/codex-rollouts/codex-0.156.1.jsonl', import.meta.url)).text(),
+    );
+    const page = await subject.contextEvents.page('lead');
+    expect(page.events.length).toBeGreaterThan(0);
+    expect(page.events.some(event => event.kind === 'turn')).toBe(true);
+  });
+
   for (const mode of ['append-during-prefix', 'append-after-parse'] as const) {
     test(`${mode}: a live append preserves the parsed revision and resumes without repeating events`, async () => {
       // Arrange / Act: the real descriptor grows between the reader's revision checks.

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { type HookAttachment, HookBus, type HookRequest } from '../../../src/hooks/bus.ts';
 import {
   MAX_PROCESSORS,
@@ -10,6 +10,25 @@ import {
 } from '../../../src/hooks/post-process.ts';
 import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
 import { entry, HASH_A, withClient } from '../loading/support.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
+
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Moves the page clock until `work` settles: a silent plugin's limit runs out with no real wait. */
+const running = async <T>(work: Promise<T>): Promise<T> => {
+  let done = false;
+  void work.finally(() => {
+    done = true;
+  });
+  while (!done) {
+    clock.advance(10);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  return work;
+};
 
 const plugin = (id: string, hooks: object | undefined, over: Partial<LoadedPlugin> = {}): LoadedPlugin => ({
   entry: entry(id, withClient(id, HASH_A)),
@@ -78,11 +97,11 @@ test('each processor is given the plain text of what the one before made, and th
 
 test('a processor that does not answer is skipped; with none answering the original stands', async () => {
   const silent = bus(() => undefined);
-  expect(await postProcess(silent.b, 'd', [one, two], 'raw', Date.now, 20)).toBeUndefined();
+  expect(await running(postProcess(silent.b, 'd', [one, two], 'raw', Date.now, 20))).toBeUndefined();
   const second = bus((request, hub) => {
     if (request.hook === 'post-process' && request.decl === 'y') hub.answer(request.id, [{ kind: 'text', text: 'ok' }]);
   });
-  expect(await postProcess(second.b, 'd', [one, two], 'raw')).toEqual([{ kind: 'text', text: 'ok' }]);
+  expect(await running(postProcess(second.b, 'd', [one, two], 'raw'))).toEqual([{ kind: 'text', text: 'ok' }]);
 });
 
 test('the whole batch shares one budget, and empty or very long text is never sent', async () => {
@@ -92,7 +111,7 @@ test('the whole batch shares one budget, and empty or very long text is never se
     clock += 100;
     return clock;
   };
-  expect(await postProcess(silent.b, 'd', [one, two], 'raw', now, 150)).toBeUndefined();
+  expect(await running(postProcess(silent.b, 'd', [one, two], 'raw', now, 150))).toBeUndefined();
   expect(silent.asked.length).toBeLessThanOrEqual(1);
   expect(await postProcess(silent.b, 'd', [one], '')).toBeUndefined();
   expect(await postProcess(silent.b, 'd', [one], 'x'.repeat(MAX_TEXT_FOR_PLUGIN + 1))).toBeUndefined();
@@ -112,5 +131,5 @@ test('it says which plugins made the result, each once, and a plugin that said n
   });
   expect(await postProcessBy(same.b, 'd', [one, two], 'raw')).toBeUndefined();
   const silent = bus(() => undefined);
-  expect(await postProcessBy(silent.b, 'd', [one, two], 'raw', Date.now, 20)).toBeUndefined();
+  expect(await running(postProcessBy(silent.b, 'd', [one, two], 'raw', Date.now, 20))).toBeUndefined();
 });

@@ -1,3 +1,4 @@
+import { NETWORKS, providerNetwork } from '../support/offline.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -20,6 +21,7 @@ const said = (text: string) => ({ kind: 'message' as const, role: 'assistant' as
 
 function world(
   options: {
+    readonly network?: (typeof NETWORKS)[number];
     readonly mode?: 'auto' | 'interactive';
     readonly parent?: string;
     readonly text?: string;
@@ -36,6 +38,7 @@ function world(
     config: wardenConfig({ enabled: true, ...(options.mayNudge === false ? { mayActAlone: { nudge: false } } : {}) }),
     start: '2026-12-19T18:00:00.000Z',
   });
+  if (options.network !== undefined) Object.assign(fake.kernel, { fetch: providerNetwork(options.network) });
   const ferrets = new FakeFerrets();
   const conversation = fakeConversation();
   const ended = '2026-12-19T17:00:00.000Z' as never;
@@ -193,3 +196,14 @@ describe('request coaching, through the real Warden', () => {
       w.stop();
     });
 });
+
+for (const network of NETWORKS)
+  it('offline coach through late.outage: ' + network, async () => {
+    const w = world({ network });
+    try {
+      await w.look(3);
+      should((await w.told()).length).equal(network === 'refused' ? 0 : 1);
+    } finally {
+      w.stop();
+    }
+  });

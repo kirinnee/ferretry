@@ -15,6 +15,7 @@ import type { ReactElement } from 'react';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import { FerretRowMenuProvider } from '../../../../app/features/list/row-actions-host.tsx';
 import { LONG_PRESS_MS } from '../../../../app/features/list/row-context-gesture.ts';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must, pressKey } from '../support/dom.ts';
 import { type ListDaemon, listDaemon, summary as ferretSummary } from './support.ts';
 
@@ -44,8 +45,12 @@ const FERRETS = [
 ];
 
 let mounted: Mounted | undefined;
+// A timer the page owns (the long press) runs on a clock the test moves, never on a real wait.
+let clock: ManualClock | undefined;
 beforeEach(() => localStorage.clear());
 afterEach(async () => {
+  clock?.restore();
+  clock = undefined;
   await mounted?.unmount();
   mounted = undefined;
   window.history.pushState(null, '', '/');
@@ -81,7 +86,6 @@ const fire = (target: EventTarget, type: string, fields: Record<string, unknown>
   target.dispatchEvent(event);
   return event;
 };
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 /** Closes whatever is open: Escape is the one key every presentation takes. */
 const dismiss = async (): Promise<void> => {
   await interact(() => pressKey(document, 'Escape'));
@@ -169,9 +173,10 @@ describe('the ferret list row menu', () => {
 
   it('S-0074 a held finger shows the hold on the row, then opens the sheet where it is', async () => {
     await draw(listDaemon(FERRETS));
+    clock = installManualClock();
     await interact(() => fire(row('lead'), 'pointerdown', { pointerType: 'touch', clientX: 20, clientY: 30 }));
     expect(row('lead').hasAttribute('data-sbar-pressing')).toBe(true);
-    await interact(() => sleep(LONG_PRESS_MS + 60));
+    await interact(() => clock?.advance(LONG_PRESS_MS + 60));
     expect(row('lead').hasAttribute('data-sbar-pressing')).toBe(false);
     const open = must(menu(), 'the sheet');
     expect(open.className).toContain('fy-actions-menu--sheet');

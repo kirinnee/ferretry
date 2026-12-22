@@ -700,7 +700,7 @@ test('S6 nothing the page stored is trusted: a missing, garbled, oversized or ol
     `${document({ hiddenKinds: ['failed'] })}${' '.repeat(70_000)}`,
   ];
   for (const filter of garbage) {
-    const machine = await startWorker({ ...ABC, filter });
+    const machine = await startWorker({ ...ABC, filter, recordTimers: true });
     await machine.dispatch('push', show({ body: 'Shown words' }));
     expect(machine.shown.map(line => line.options.body)).toEqual(['Shown words']);
   }

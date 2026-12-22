@@ -71,6 +71,8 @@ export const WardenMayActAloneSchema = z.strictObject({
   failover: z.boolean(),
   stop: z.boolean(),
   closeLeftovers: z.boolean(),
+  /** The hourly cleanup of ended, merged worktrees (seven-day trash, then purge). A rule, never a verdict; off by default. */
+  cleanUpWorktrees: z.boolean(),
   /** The stuck ladder's last step (S3): stop a ferret that answered neither a nudge nor an interrupt. A rule, never a verdict. */
   kill: z.boolean(),
 });
@@ -224,6 +226,7 @@ export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
     failover: true,
     stop: false,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
   jevActs: DEFAULT_WARDEN_JEV_ACTS,
@@ -626,11 +629,24 @@ export const WardenLadderStepSchema = z.strictObject({
 });
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 
+/** The states of Warden watching its own sweep: `quiet` is a running sweep with no progress, `overloaded` is a daemon that is late, not Warden. */
+export const WARDEN_SELF_WATCH_STATES = ['ok', 'quiet', 'silent', 'failing', 'overloaded'] as const;
+export const WardenSelfWatchStateSchema = z.enum(WARDEN_SELF_WATCH_STATES);
+/** Whether Warden's own sweep is healthy, in one plain sentence (no pane text, path or secret). Absent from an older daemon. */
+export const WardenSelfWatchSchema = z.strictObject({
+  state: WardenSelfWatchStateSchema,
+  since: InstantSchema.optional(),
+  sentence: z.string().min(1).optional(),
+});
+export type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
+
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
   /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
   mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
+  /** Recorded outage history, never a probe triggered by reading status. Absent means unknown. */
+  network: z.strictObject({ offline: z.boolean(), since: InstantSchema.optional() }).optional(),
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
   flags: z.array(WardenFlagSchema),
@@ -652,6 +668,8 @@ export const WardenStatusViewSchema = z.looseObject({
   /** The live ladder step of each ferret that is on one. Absent from an older daemon: no step is shown, never a guess. */
   ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
+  /** Whether Warden's own sweep is running as it should. Absent from an older daemon: nothing is said, as before. */
+  selfWatch: WardenSelfWatchSchema.optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */
 export const WardenRunRequestSchema = z.strictObject({ spawn: z.boolean().default(false) });

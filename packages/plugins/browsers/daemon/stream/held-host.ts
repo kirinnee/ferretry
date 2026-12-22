@@ -48,7 +48,7 @@ export function heldViewerHost(
 ): BrowserViewerHost {
   const { caller, mayType, delivery } = viewer;
   return {
-    attachViewer: async (sessionId, onFrame, onTerminal) => {
+    attachViewer: async (sessionId, onFrame, onTerminal, onPictureStopped) => {
       /** Ends the stream with the guard's sentence, once. */
       let ended = false;
       const end = (reason: string): void => {
@@ -87,6 +87,10 @@ export function heldViewerHost(
           },
           onTerminal,
           caller,
+          // The page id and the fact, no pixels: nothing a hold or a seal protects.
+          pageId => {
+            if (!ended) onPictureStopped?.(pageId);
+          },
         );
       } catch (error) {
         unwatch?.();

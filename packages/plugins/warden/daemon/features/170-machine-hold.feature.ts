@@ -1,10 +1,54 @@
+import { milliseconds } from '@ferretry/std';
+import { StateListedNotices } from '../adapters/index.ts';
+import { MachinePressureNotice } from '../lib/machine-pressure-notice.ts';
 import type { WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
-function register({ kernel, machineReadingNotice }: Pick<WardenContext, 'kernel' | 'machineReadingNotice'>) {
+/** How often the pressure is looked at: often enough that a spike is told from pressure that lasts, cheap because it reads the guard's cached sample. */
+const WARDEN_PRESSURE_TICK_SECONDS = 30;
+
+function register({
+  kernel,
+  machineReadingNotice,
+  machineNotices,
+  currentConfig,
+  nowMs,
+}: Pick<WardenContext, 'kernel' | 'machineReadingNotice' | 'machineNotices' | 'currentConfig' | 'nowMs'>) {
   const syncMachineReading = () => machineReadingNotice.sync(kernel.loop?.machineHold?.()).catch(() => undefined);
 
-  return { bindings: { syncMachineReading } };
+  // Disk or memory pressure that LASTS: one quiet owner item per episode (`machine-pressure-notice.ts`).
+  let stopped = false;
+  const pressureNotice = new MachinePressureNotice({
+    notices: machineNotices,
+    index: new StateListedNotices(kernel.state),
+    armed: async () => !stopped && (await currentConfig()).enabled,
+    nowMs,
+  });
+
+  return {
+    bindings: { syncMachineReading },
+    lifecycleOrder: 4,
+    arm: (isStopped: () => boolean) => {
+      let looking = false;
+      const look = async (): Promise<void> => {
+        if (looking || isStopped()) return;
+        looking = true;
+        try {
+          await pressureNotice.sync(kernel.loop?.machineHold?.(), kernel.loop?.machineStrain?.());
+        } catch (error) {
+          kernel.log.warn('warden: the machine pressure notice could not be updated', { error: String(error) });
+        } finally {
+          looking = false;
+        }
+      };
+      return {
+        stopTick: kernel.clock.every(milliseconds(WARDEN_PRESSURE_TICK_SECONDS * 1000), () => void look()),
+        stop: () => {
+          stopped = true;
+        },
+      };
+    },
+  };
 }
 
 export default {
