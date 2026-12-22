@@ -88,21 +88,22 @@ const cfgPath = `${anchored}/docker-config/config.json`;
 const plainRead = sh('cat "$0"', [cfgPath]);
 say('b5-plain-reader-through-same-route', plainRead.status === 0 && plainRead.stdout === config, show(plainRead));
 
-const haveDocker = sh('command -v docker').status === 0;
+const docker = process.env.DOCKER ?? '';
+const haveDocker = docker !== '';
 if (!haveDocker) {
   say('b6-docker-reads-config', 'skip', 'no docker on this server; b5 is the plain reader');
   say('b7-docker-starts-helper', 'skip', 'no docker on this server');
 } else {
-  console.log('INFO docker version:', show(sh('docker --version')));
-  const ctx = sh('docker --config "$0" context show', [`${anchored}/docker-config`], {});
+  console.log('INFO docker version:', show(sh('"$0" --version', [docker])));
+  const ctx = sh('"$1" --config "$0" context show', [`${anchored}/docker-config`, docker], {});
   console.log('INFO b6 docker context show:', show(ctx));
   say('b6-docker-reads-config', `${ctx.stdout}${ctx.stderr}`.includes('spikectx'), show(ctx));
   console.log('INFO run folder names after docker:', JSON.stringify(readdirSync(`${run}/docker-config`)), JSON.stringify(readdirSync(run)));
-  const pull = sh('docker --config "$0" pull localhost:5999/spike:1', [`${anchored}/docker-config`], {
-    env: { PATH: `${anchored}/bin:/usr/bin:/bin`, DOCKER_HOST: process.env.DOCKER_HOST ?? '' },
+  const pull = sh('"$1" --config "$0" pull localhost:5999/spike:1', [`${anchored}/docker-config`, docker], {
+    env: { PATH: `${anchored}/bin:/usr/bin:/bin`, DOCKER_HOST: 'unix:///nonexistent/docker.sock' },
   });
   console.log('INFO b7 docker pull:', show(pull));
   const text = `${pull.stdout}${pull.stderr}`;
-  say('b7-docker-starts-helper', /credential|helper|docker-credential-fy|fy/i.test(text) && !/executable file not found/i.test(text), show(pull));
+  say('b7-docker-starts-helper', /unknown verb|error getting credentials/i.test(text) && !/executable file not found/i.test(text), show(pull));
 }
 console.log('SUMMARY\n' + results.join('\n'));
