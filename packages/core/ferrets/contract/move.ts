@@ -27,9 +27,10 @@ const ApiErrorResponseSchema = z.looseObject({
  *     `409 conversation_unresumable` and changes nothing — it never quietly starts a new conversation.
  *   * `fresh` — the person chose to start a new conversation: the target's own transcript is captured
  *     as a start would, and the old conversation stays on disk untouched.
- *   * `previous` — the repair for a session a Restart already moved onto a new conversation: rebind to
- *     the newest OTHER transcript in the same harness home that mentions this session's directory, and
- *     resume that one. Refused like `resume` when there is none.
+ *   * `previous` — go back to the conversation an earlier Restart left behind. NOT BUILT: a Restart and a move both refuse it
+ *     (`unavailable`) before anything is written or killed, and the app does not offer it. Login homes share one folder of
+ *     conversations, so it may only be built on proof that a conversation was THIS session's (what its own launches
+ *     recorded), never on a transcript that mentions the session's directory.
  *   * `convert` — move onto an account of the OTHER harness (Claude ↔ Codex): the conversation is
  *     rewritten in the target's own format under a fresh id the target owns, the target CLI is shown to
  *     accept it before anything is switched, and the session is rebound to it. The original transcript
@@ -234,8 +235,8 @@ export type ContextDowngradeRefusedBody = z.infer<typeof ContextDowngradeRefused
 
 /**
  * The `409 conversation_unresumable` body: the session's conversation could not be carried into the
- * relaunch, so nothing was restarted. `error` says why in plain words; the only ways past are a
- * request with `conversation: 'fresh'`, which the person must choose, or `'previous'`.
+ * relaunch, so nothing was restarted. `error` says why in plain words; the only way past is a
+ * request with `conversation: 'fresh'`, which the person must choose.
  */
 export const ConversationUnresumableBodySchema = ApiErrorResponseSchema.extend({
   code: z.literal('conversation_unresumable'),

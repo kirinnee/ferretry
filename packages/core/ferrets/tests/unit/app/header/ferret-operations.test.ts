@@ -5,7 +5,6 @@ import {
   RestartDowngradeRefused,
   RestartRefused,
   RestartUnresumable,
-  restartOnEarlierConversation,
   restartRefusedSentence,
   restartWithResume,
   resumeFerret,
@@ -301,17 +300,5 @@ describe('restartWithResume — a refusal because the conversation cannot be res
     expect((calls[1]?.headers as { 'x-fy-request-id': string } | undefined)?.['x-fy-request-id']).toStartWith(
       'req-20-anyway-',
     );
-  });
-
-  it('goes back to the earlier conversation by asking for it explicitly', async () => {
-    const { calls, client } = sequence('ok');
-    const result = await restartOnEarlierConversation(client, ferret, 'req-21');
-    expect(String(result.id)).toBe('done');
-    expect(calls[0]?.body).toEqual({
-      agent: 'nero',
-      allowContextDowngrade: false,
-      forceInflight: false,
-      conversation: 'previous',
-    });
   });
 });
