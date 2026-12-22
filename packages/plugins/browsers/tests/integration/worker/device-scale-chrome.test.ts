@@ -31,6 +31,19 @@ const THROTTLE = Math.max(1, Number(process.env.DSC_CPU_THROTTLE ?? 1) || 1);
 const WAIT_MS = 10_000;
 /** A late picture, unmasked by mistake, would come with the confirmation a second after the last one: frames are judged until past it. */
 const AFTER_TYPING_MS = 1_500;
+/** Judges every frame sent until `AFTER_TYPING_MS` from now, those already here during the wait. */
+async function judgeThrough(
+  frames: readonly BrowserScreencastFrame[],
+  judge: (frame: BrowserScreencastFrame) => Promise<void>,
+): Promise<void> {
+  const over = Bun.sleep(AFTER_TYPING_MS).then(() => 'over' as const);
+  let judged = 0;
+  for (let ended = false; ; ) {
+    for (; judged < frames.length; judged += 1) await judge(frames[judged] as BrowserScreencastFrame);
+    if (ended) return;
+    ended = (await Promise.race([over, Bun.sleep(50)])) === 'over';
+  }
+}
 /** Quiet for this long means the chain is over: it is longer than the one-second confirmation of a sharp picture. */
 const QUIET_MS = 1_300;
 const PHONE = { width: 390, height: 700 } as const;
@@ -194,14 +207,16 @@ describe('a screen that watches the page sharply', () => {
         ),
     });
     const args = ['--no-sandbox', '--no-proxy-server', '--disable-background-networking'];
-    context = await chromium.launchPersistentContext(join(root, 'profile'), {
-      executablePath,
-      headless: true,
-      viewport: null,
-      args: [...args, '--remote-debugging-port=0', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
-    });
+    [context, decodingBrowser] = await Promise.all([
+      chromium.launchPersistentContext(join(root, 'profile'), {
+        executablePath,
+        headless: true,
+        viewport: null,
+        args: [...args, '--remote-debugging-port=0', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+      }),
+      chromium.launch({ executablePath, headless: true, args }),
+    ]);
     const cdp = Number((await Bun.file(join(root, 'profile', 'DevToolsActivePort')).text()).split('\n')[0]);
-    decodingBrowser = await chromium.launch({ executablePath, headless: true, args });
     decoder = await decodingBrowser.newPage();
     wire = await cdpTap(cdp);
     client = await BrowserWorkerClient.connect({
@@ -389,7 +404,7 @@ describe('a screen that watches the page sharply', () => {
     });
   }, 60_000);
 
-  it('streams a moving page at 1x while it moves, answers an agent meanwhile, and ends on its last picture, sharp, once it stops', async () => {
+  it('streams a moving page at 1x and ends on its last picture, sharp, once it stops; then A -> B -> A -> B ends on B, and nothing follows', async () => {
     await watched('/moving', { ...PHONE, scale: 2 }, async seen => {
       await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture of a still page', 0);
       const from = seen.arrivals.length;
@@ -412,25 +427,22 @@ describe('a screen that watches the page sharply', () => {
       );
       await ends(seen, 'a sharp picture of the last change', sharp(boxAt(left)));
       expect(seen.arrivals.slice(stoppedFrom).filter(each => each.scale === 2).length).toBeLessThanOrEqual(3);
-    });
-  }, 60_000);
 
-  it('tells a real change from the redraw of its own screenshot: A -> B -> A -> B ends on B, sharp, and nothing follows', async () => {
-    await watched('/moving', { ...PHONE, scale: 2 }, async seen => {
-      // The box starts at 20: that is A
-      await seen.base.next(each => scaleOf(each) === 2, 'sharp A', 0);
-      await Bun.sleep(1_200);
+      // A real change is told from the redraw of the worker's own screenshot. The page is quiet and its sharp picture was confirmed: that is
+      // A. B and C stand clear of it, wherever the box stopped.
+      const a = left;
+      const [b, c] = a < 170 ? [a + 140, a + 70] : [a - 140, a - 70];
       let mark = seen.base.mark();
-      await place(220);
+      await place(b);
       await seen.base.next(each => scaleOf(each) === 1, 'real B before returning to A', mark);
       await Bun.sleep(60);
-      await place(20);
+      await place(a);
       // The viewer must be ON A before the later B: a machine too slow to draw A in between would have nothing new to show.
-      await ends(seen, 'A again, sharp', sharp(boxAt(20, 220)));
+      await ends(seen, 'A again, sharp', sharp(boxAt(a, b)));
       mark = seen.base.mark();
-      await place(220);
+      await place(b);
       await seen.base.next(each => scaleOf(each) === 1, 'the 1x frame of the later real B', mark);
-      await ends(seen, 'the later real B, sharp (it must not be taken for an echo)', sharp(boxAt(220, 20)));
+      await ends(seen, 'the later real B, sharp (it must not be taken for an echo)', sharp(boxAt(b, a)));
 
       // And a change DURING a real screenshot: it shows C, and the page is back at A before its reply arrives.
       const nextShot = wire.state.shots + 1;
@@ -438,10 +450,10 @@ describe('a screen that watches the page sharply', () => {
       wire.state.onShot = async (stage, index) => {
         if (index !== nextShot) return;
         during += 1;
-        await place(stage === 'before' ? 120 : 20);
+        await place(stage === 'before' ? c : a);
       };
-      await place(20);
-      await ends(seen, 'A, sharp, after a screenshot that showed C', sharp(boxAt(20, 120, 220)), 100);
+      await place(a);
+      await ends(seen, 'A, sharp, after a screenshot that showed C', sharp(boxAt(a, c, b)), 100);
       expect(during).toBe(2);
     });
   }, 60_000);
@@ -493,7 +505,6 @@ describe('a screen that watches the page sharply', () => {
   }, 60_000);
 
   it('a filled password field is painted over in EVERY sent frame while it is typed in, at every scale, with truthful decoded sizes through rapid resizes', async () => {
-    let frames: readonly BrowserScreencastFrame[] = [];
     await watched('/secret', PHONE, async seen => {
       await raw.locator('#secret').focus();
       // This used to race a pre-resize guarded shot against the new scale label.
@@ -507,23 +518,21 @@ describe('a screen that watches the page sharply', () => {
         await client.resize(pageId, { ...PHONE, scale });
         await seen.base.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`, mark);
       }
-      await Bun.sleep(AFTER_TYPING_MS);
-      frames = seen.base.all();
-    });
-    expect(new Set(frames.map(scaleOf))).toEqual(new Set([1, 2, 3]));
-    for (const frame of frames) {
-      const scale = scaleOf(frame);
-      const picture = await inspect(frame.dataBase64, 'image/jpeg', {
-        x: 150 * scale,
-        from: 50 * scale,
-        to: 70 * scale,
+      await judgeThrough(seen.base.all(), async frame => {
+        const scale = scaleOf(frame);
+        const picture = await inspect(frame.dataBase64, 'image/jpeg', {
+          x: 150 * scale,
+          from: 50 * scale,
+          to: 70 * scale,
+        });
+        expect([picture.width, picture.height]).toEqual([PHONE.width * scale, PHONE.height * scale]);
+        // The dots a password shows could never fill a column: a black box over the field does. Beside the field nothing is painted.
+        expect(picture.ink / (20 * scale)).toBeGreaterThan(0.9);
+        const beside = { x: 350 * scale, from: 50 * scale, to: 70 * scale };
+        expect((await inspect(frame.dataBase64, 'image/jpeg', beside)).ink / (20 * scale)).toBeLessThan(0.1);
       });
-      expect([picture.width, picture.height]).toEqual([PHONE.width * scale, PHONE.height * scale]);
-      // The dots a password shows could never fill a column: a black box over the field does. Beside the field nothing is painted.
-      expect(picture.ink / (20 * scale)).toBeGreaterThan(0.9);
-      const beside = { x: 350 * scale, from: 50 * scale, to: 70 * scale };
-      expect((await inspect(frame.dataBase64, 'image/jpeg', beside)).ink / (20 * scale)).toBeLessThan(0.1);
-    }
+      expect(new Set(seen.base.all().map(scaleOf))).toEqual(new Set([1, 2, 3]));
+    });
   }, 60_000);
 
   it('typing that moves or reveals a password field advances and masks EVERY frame, at 2x and at 1x', async () => {
@@ -543,10 +552,7 @@ describe('a screen that watches the page sharply', () => {
       }
       // Must advance DURING typing, not only when the final input releases the pipeline.
       expect(frames.length - before).toBeGreaterThan(2);
-      await Bun.sleep(AFTER_TYPING_MS);
-      // One picture came with the resize: a second one at 1x is of the typing
-      expect(frames.filter(each => scaleOf(each) === 1).length).toBeGreaterThan(1);
-      for (const frame of frames) {
+      await judgeThrough(frames, async frame => {
         const density = scaleOf(frame);
         const positions = await decoder.evaluate(
           async ({ data, density }) => {
@@ -576,7 +582,9 @@ describe('a screen that watches the page sharply', () => {
           expect([picture.width, picture.height]).toEqual([PHONE.width * density, PHONE.height * density]);
           expect(picture.ink / (20 * density)).toBeGreaterThan(0.9);
         }
-      }
+      });
+      // One picture came with the resize: a second one at 1x is of the typing
+      expect(frames.filter(each => scaleOf(each) === 1).length).toBeGreaterThan(1);
     });
   }, 60_000);
 });
