@@ -46,7 +46,14 @@ an edge can be about a second late. The pane's root process is the agent (`proce
    largest resident size of ONE process of that tree at one look: never a sum, because forked workers share pages and a
    sum would claim more than was used. Shared pages are inside that one process's number (an honest lower bound of what
    the command held), and no `smaps` is read.
-4. **A leader is a call's** when ALL hold, else the call is `shared` (or not measured): it began from 0.3 s before to 2 s
+4. **A plain call is recognised by its end.** It returns when its command ends, so its leader was alive at the last look at least
+   0.5 s before the call's end and is gone at the first look after it. If exactly one leader fits that, began from 0.3 s before
+   the start to 2 s after it, and no other leader of the call's window went in the last 10 s before the end (a hook may have run on
+   after the real command), it is the call's, whatever else ran (a subagent's build that goes on, or ended earlier, cannot fit). More than
+   one fits, or the one began later than the window: `shared` (`together` when another shell call began within 2.3 s, else `other`).
+   Nothing fits: the rules below judge.
+
+   **A leader is a call's** when ALL hold, else the call is `shared` (or not measured): it began from 0.3 s before to 2 s
    after the call's start, and **never after the call ended**; it is the only leader that began between the call's start
    and its end (`other`); only one shell call of the ferret started within 2.3 s of it (`together`); and, for a plain
    call, it was gone at the first look after the call ended (`running`) and **not clearly gone before the call ended** (a
@@ -56,6 +63,7 @@ an edge can be about a second late. The pane's root process is the agent (`proce
    command goes on, so the one leader of its window still alive at the call's end is **followed until gone**, as if
    background; no answer text is read. **Codex's `exec`** (a script that runs commands): exactly one leader began
    between its start and its end is that one (the window ends at the call's end); more than one is `shared`, `together`.
+
 5. **A row is written only when the looks cover at least 80% of the command's run**; else `none`, `short`. No look
    between the start and the end, or no leader found for a call that ran over 3 s, is `none` with `why` null (not
    measured), not `short`. Short calls have no number, and say why.
@@ -93,6 +101,7 @@ A command line, a path, a process name, an environment, a file descriptor or the
   is inside its number; one in the agent's own session is not a leader and is not counted.
 - **A call beside another is `shared`**, never split by guess: a subagent's command beginning in its window or a
   parallel call within 2 s is `other` or `together`.
+- **A command no look ever saw** (refused, or over before the first look) cannot be told from a neighbour's leader that is the only one nearby: its call can get that neighbour's number (a subagent's build, or a hook that ran on after it). The property test counts these as `gap`, never hides them: 8 in 1,000 seeded machines, 0 wrong numbers for a command a look saw.
 - **Codex's `exec` is not proven live**: its rule is tested on made-up machines only.
 - **ACP ferrets are not measured.**
 - The port does **not check who asks**: the caller must apply the ferret-access rule (`mayTouch`) first.

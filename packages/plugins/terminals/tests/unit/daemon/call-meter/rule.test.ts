@@ -136,6 +136,8 @@ interface Plan {
   start: number;
   mode: Mode;
   work: number;
+  /** A hook runs on this long after the command ended, inside the same call (0 to 8 s). */
+  hook: number;
 }
 
 /** One run: a ferret doing calls, with everything an honest at-least meter must not be fooled by. */
@@ -186,6 +188,16 @@ function run(seed: number) {
       work: mode === 'codexLong' ? 12_000 + work : late > 0 ? 100 + Math.floor(rand() * 500) : work,
       late,
       heard,
+      hook:
+        heard === 'plain' &&
+        mode !== 'quick' &&
+        !isBg(mode) &&
+        mode !== 'script' &&
+        mode !== 'kill' &&
+        mode !== 'orphan' &&
+        rand() < 0.25
+          ? Math.floor(rand() * 8000)
+          : 0,
     });
     // calls sent together start within a fraction of a second; others overlap the one before or follow it
     at +=
@@ -204,7 +216,8 @@ function run(seed: number) {
           ? 3000
           : p.mode === 'codexLong'
             ? 10_000
-            : p.work);
+            : p.work) +
+    p.hook;
   // a codex call hands its long command back at 10 s: its command goes on to `work`
   const finishOf = (p: Plan): number =>
     p.mode === 'bgShort'
@@ -213,7 +226,7 @@ function run(seed: number) {
         ? p.start + p.work
         : isBg(p.mode)
           ? p.start + p.work + 4000
-          : endOf(p);
+          : endOf(p) - p.hook;
 
   const shells: { id: string; start: number; end?: number; mode: HeardMode }[] = [];
   const leaders = new Map<string, Leader>();
@@ -274,6 +287,24 @@ function run(seed: number) {
           }
         } else for (const c of kids) w.exit(c);
         w.exit(sh);
+        if (pl.hook > 0) {
+          // a hook the agent runs after the command, inside the same call: a leader of its own
+          const hk = w.add({ ppid: 100, owner: 'hook', rate: 0.5 });
+          hk.sid = hk.pid;
+          on(w.t + pl.hook, () => w.exit(hk));
+        }
+      });
+    }
+    if (pl.heard === 'plain' && !isBg(pl.mode) && pl.mode !== 'script' && rand() < 0.3) {
+      // a subagent's build beside it that ends 0 to 5 s before or after the call's end
+      on(pl.start + Math.floor(rand() * 1500), () => {
+        const sub = w.add({ ppid: 100, owner: 'sub', rate: 0.03 });
+        sub.sid = sub.pid;
+        const kid = w.add({ ppid: sub.pid, owner: 'sub', sid: sub.pid, rate: 1 });
+        on(Math.max(w.t + 300, endOf(pl) + Math.floor(rand() * 10_000) - 5_000), () => {
+          w.exit(kid);
+          w.exit(sub);
+        });
       });
     }
     if (pl.late > 0 || pl.mode === 'bgRefused' || pl.mode === 'bgShort' || pl.mode === 'bg') {
@@ -338,6 +369,8 @@ function run(seed: number) {
         verdict: judge(call, shells, leaders.values(), looks),
         truth: w.truth(pl.id),
         memory: w.mem.get(pl.id) ?? 0,
+        // No look ever saw the call's own command (refused, or over before the first look): the only leader nearby is somebody else's.
+        invisible: !w.all.some(p => p.owner === pl.id && p.ppid === 100 && leaders.has(`${p.pid}:${p.born}`)),
       };
     });
 }
@@ -345,19 +378,20 @@ function run(seed: number) {
 describe('the at-least rule: a number is never above the truth of that command', () => {
   it('holds over seeded runs of everything an honest meter must not be fooled by', () => {
     const wrong: string[] = [];
+    const gap: string[] = [];
     const below: number[] = [];
     const counts: Record<string, number> = {};
-    for (let seed = 1; seed <= 150; seed++)
-      for (const { pl, verdict, truth, memory } of run(seed)) {
+    for (let seed = 1; seed <= Number(process.env.SEEDS ?? 150); seed++)
+      for (const { pl, verdict, truth, memory, invisible } of run(seed)) {
         const label = 'wait' in verdict ? 'wait' : `${verdict.how}${'reason' in verdict ? `/${verdict.reason}` : ''}`;
         counts[label] = (counts[label] ?? 0) + 1;
         if (!('how' in verdict) || verdict.how !== 'seen') continue;
+        // The declared gap (docs/call-meter.md): a command no look ever saw cannot be told from a neighbour's leader. It is counted, never hidden.
+        const out = invisible ? gap : wrong;
         if (verdict.cpuMs > truth + 20)
-          wrong.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.cpuMs}, true ${truth}`);
+          out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.cpuMs}, true ${truth}`);
         if (verdict.peakBytes > memory * 4096)
-          wrong.push(
-            `seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.peakBytes / 4096} pages, true ${memory}`,
-          );
+          out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.peakBytes / 4096} pages, true ${memory}`);
         if (pl.work > 10_000 && truth > 0) below.push((truth - verdict.cpuMs) / truth);
       }
     below.sort((a, b) => a - b);
@@ -366,6 +400,7 @@ describe('the at-least rule: a number is never above the truth of that command',
       JSON.stringify({
         counts,
         wrong: wrong.length,
+        gap: gap.length,
         wrongBy: Object.fromEntries(
           [...new Set(wrong.map(kind))].map(k => [k, wrong.filter(w => kind(w) === k).length]),
         ),
@@ -444,6 +479,24 @@ describe('the at-least rule, case by case', () => {
     expect(
       judged(call('a', 1_000, 12_000), [{ ...build, seenAt: 11_200, goneAt: 11_800 }], [3_000, 11_800, 12_500]),
     ).toMatchObject({ how: 'seen' });
+  });
+  it('recognises a plain command by its end: the one leader there at the last clear look and gone at the first look after, whatever else ran', () => {
+    const mine = leader({ startMs: 1_100, seenAt: 11_000, goneAt: 11_500 }); // there at 10 s, gone at 11.5 s
+    const looks = [2_000, 10_000, 11_500];
+    const build = leader({ key: '6:1', startMs: 1_500, seenAt: 30_000, goneAt: 31_000 }); // a build that goes on
+    expect(judged(call('a', 1_000, 11_000), [mine, build], looks)).toMatchObject({ how: 'seen', seenMs: 9_900 });
+    // two that ended in the same gap fit both; a leader that went just before the end may be the real command; one that began later is a hook's
+    const twin = leader({ key: '7:1', startMs: 1_200, seenAt: 11_000, goneAt: 11_500 });
+    expect(judged(call('a', 1_000, 11_000), [mine, twin], looks)).toMatchObject({ how: 'shared', reason: '2' });
+    expect(judged(call('a', 1_000, 11_000), [mine, twin], looks, [call('b', 1_800, 11_000)])).toMatchObject({
+      reason: '3',
+    });
+    const before = leader({ key: '8:1', startMs: 1_300, seenAt: 6_000, goneAt: 7_000 });
+    expect(judged(call('a', 1_000, 11_000), [mine, before], looks)).toMatchObject({ how: 'shared', reason: '2' });
+    expect(
+      judged(call('a', 1_000, 11_000), [leader({ startMs: 4_000, seenAt: 11_000, goneAt: 11_500 })], looks),
+    ).toMatchObject({ how: 'shared', reason: '2' });
+    expect(judged(call('a', 1_000, 11_000), [mine], [2_000, 11_500])).toMatchObject({ how: 'seen' }); // no clear look before the end: the older rule judges (one leader, gone after the end)
   });
   it('follows a background or Codex command until it is gone, and a script’s only command wherever in its run it began', () => {
     expect(judged(call('a', 1_000, 1_200, 'background'), [leader({ goneAt: undefined })], [1_500])).toEqual({

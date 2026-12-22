@@ -53,6 +53,8 @@ const BEFORE_MS = 300;
 const AFTER_MS = 2_000;
 /** A foreground command must still have been there at a look this far before its call's end. */
 const CLEAR_MS = 500;
+/** A hook that ran on after a command ended: another leader gone this near before the call's end may be the call's real command. */
+const GUARD_MS = 10_000;
 /** A command that ran longer than this and was not seen is not measured (never "too short"). */
 const SHORT_MS = 3_000;
 const COVER = 0.8;
@@ -93,6 +95,56 @@ export function track(leaders: Map<string, Leader>, look: Look, root: number): v
   for (const rec of leaders.values()) if (!seen.has(rec.key) && rec.goneAt === undefined) rec.goneAt = look.at;
 }
 
+/**
+ * A plain call returns when its command ends: its leader was there at the last clear look before the end and is gone at the first
+ * look after it. So a leader that began in the window, fits that, and is the only one that does is the call's, whatever else ran.
+ * Undefined: nothing fits (the old rule judges, and says why there is no number).
+ */
+function judgeByEnd(
+  call: Heard,
+  shells: readonly Heard[],
+  all: readonly Leader[],
+  looks: readonly number[],
+): Verdict | undefined {
+  const end = call.end as number;
+  const after = looks.find(at => at >= end);
+  const clear = looks.filter(at => at <= end - CLEAR_MS).at(-1);
+  if (after === undefined || clear === undefined) return undefined;
+  const fits = all.filter(
+    l =>
+      l.startMs >= call.start - BEFORE_MS &&
+      l.startMs <= end &&
+      l.startMs <= clear &&
+      (l.goneAt === undefined || l.goneAt > clear) &&
+      l.goneAt !== undefined &&
+      l.goneAt <= after,
+  );
+  const [one] = fits;
+  if (one === undefined) return undefined;
+  // Two calls that ended in the same look gap fit both leaders: neither number is told apart.
+  if (fits.length > 1)
+    return shared(
+      shells.some(o => o.id !== call.id && Math.abs(o.start - call.start) <= AFTER_MS + BEFORE_MS) ? '3' : '2',
+    );
+  if (one.startMs > call.start + AFTER_MS) return shared('2'); // began later than the window
+  // Another leader of the call's window that went just before the end: ours may have ended, then a hook ran on.
+  if (
+    all.some(
+      l =>
+        l !== one &&
+        l.startMs >= call.start - BEFORE_MS &&
+        l.startMs <= end &&
+        l.goneAt !== undefined &&
+        l.goneAt >= end - GUARD_MS &&
+        l.goneAt <= end,
+    )
+  )
+    return shared('2');
+  const seenMs = one.seenAt - one.startMs;
+  if (seenMs < COVER * (end - one.startMs)) return unseen(end - one.startMs);
+  return { how: 'seen', cpuMs: one.ticks * TICK_MS, peakBytes: one.pages * PAGE_BYTES, seenMs };
+}
+
 /** The row of one shell call. `shells` are every shell call heard of this ferret; `looks` the times of its looks. */
 export function judge(
   call: Heard,
@@ -105,6 +157,8 @@ export function judge(
   // Never a leader that began after the call ended; a script's window is its whole run, any other call's is 2 s.
   const to = mode === 'script' ? end : Math.min(call.start + AFTER_MS, end);
   const all = [...leaders];
+  const byEnd = mode === 'plain' ? judgeByEnd(call, shells, all, looks) : undefined;
+  if (byEnd !== undefined) return byEnd;
   const mine = all.filter(l => l.startMs >= call.start - BEFORE_MS && l.startMs <= to);
   if (mine.length === 0) return unseen(end - call.start);
   // Another leader that began while the call ran is somebody else's work beside it.
