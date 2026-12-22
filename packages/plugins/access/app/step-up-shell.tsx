@@ -26,6 +26,7 @@ import {
 } from '@ferretry/app';
 import {
   CodePublicationPreviewIdSchema,
+  CopyAccountsSubjectSchema,
   ImportAccountsSubjectSchema,
   OwnerExportSubjectSchema,
   OwnerValueSubjectSchema,
@@ -81,6 +82,7 @@ const SUBJECTS_BY_ACT = new Map<StepUpAct, z.ZodType<string>>([
   [STEP_UP_ACTS.revealValue, OwnerValueSubjectSchema],
   [STEP_UP_ACTS.exportAccounts, OwnerExportSubjectSchema],
   [STEP_UP_ACTS.importAccounts, ImportAccountsSubjectSchema],
+  [STEP_UP_ACTS.copyAccounts, CopyAccountsSubjectSchema],
 ]);
 const subjectFor = (act: StepUpAct | undefined, subject: unknown) =>
   (act === undefined ? z.never() : (SUBJECTS_BY_ACT.get(act) ?? z.never())).safeParse(subject);
