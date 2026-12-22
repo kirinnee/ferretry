@@ -39,7 +39,7 @@ const ExportKeysSchema = z.strictObject({
 });
 export type ExportKeys = z.infer<typeof ExportKeysSchema>;
 
-export const EMPTY_EXPORT_KEYS: ExportKeys = { version: EXPORT_KEYS_VERSION, items: {} };
+const EMPTY_EXPORT_KEYS: ExportKeys = { version: EXPORT_KEYS_VERSION, items: {} };
 
 /** The stored keys, or none when the text is absent or cannot be read: then every key is minted again. */
 export function parseExportKeys(text: string | undefined): ExportKeys {
@@ -65,7 +65,7 @@ export function serializeExportKeys(keys: ExportKeys): string {
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
 
 /** Bytes as lower-case base32 without padding. 16 bytes are 26 characters. */
-export function base32(bytes: Uint8Array): string {
+function base32(bytes: Uint8Array): string {
   let bits = 0;
   let held = 0;
   let out = '';

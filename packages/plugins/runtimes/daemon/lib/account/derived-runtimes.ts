@@ -95,7 +95,7 @@ export const loginOfPinKey = (key: string): string | undefined => {
 };
 
 /** The sentence a pinned model that nothing offers any more is refused with. */
-export const pinGoneSentence = (model: string, login: string): string =>
+const pinGoneSentence = (model: string, login: string): string =>
   `${model} is no longer offered for ${login}; pick a model or use Update now`;
 
 /** The sentence every derived runtime is refused with while the pin state cannot be read. */
@@ -153,7 +153,7 @@ export function stableSuffix(text: string): string {
  * login is gone finds no runtime, rather than a different login's. `undefined` when the id is no valid runtime name, or when
  * the suffixed name is taken too (the login then has no derived runtime; the owner can make one under Advanced).
  */
-export function derivedRuntimeName(id: string, isTaken: (name: string) => boolean): string | undefined {
+function derivedRuntimeName(id: string, isTaken: (name: string) => boolean): string | undefined {
   if (!isRuntimeName(id)) return undefined;
   if (!isTaken(id)) return id;
   const suffixed = `${id.slice(0, MAX_NAME - 6)}-${stableSuffix(id)}`;

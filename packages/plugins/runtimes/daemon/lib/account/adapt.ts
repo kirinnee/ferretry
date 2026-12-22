@@ -346,7 +346,7 @@ const splitEnvironment = (env: Readonly<Record<string, string>>): KitServerEnvir
  * Servers as the plan would write them for `harness`, whether or not the profile in effect has them. It is how an upgrade
  * proves an old server of the machine's was Ferretry's: it is written exactly so, and nobody else wrote it that way.
  */
-export function renderMcpComponents(
+function renderMcpComponents(
   harness: HarnessKind,
   components: Readonly<Record<string, McpComponent>>,
   kit: RuntimesHarnessKit | undefined,
@@ -592,7 +592,7 @@ const gives = (kit: RuntimesHarnessKit, names: readonly (keyof RuntimesHarnessKi
  * runtime whose plugin is off is published unavailable with this refusal (`claude-code is not supported here`), whatever its
  * credential store. Only that runtime is affected: the rest of the plan is made as usual.
  */
-export const missingKitRefusal = (harness: string, kit: RuntimesHarnessKit | undefined): KitRefusal | undefined =>
+const missingKitRefusal = (harness: string, kit: RuntimesHarnessKit | undefined): KitRefusal | undefined =>
   kit === undefined || !gives(kit, neededKitMembers(kindOf(harness), 'planned')) ? refusalOf(harness) : undefined;
 
 /**

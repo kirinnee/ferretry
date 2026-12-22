@@ -68,10 +68,6 @@ const SIGN_IN_FILES: ReadonlySet<string> = new Set([CLAUDE_CREDENTIAL_FILE, CODE
 /** Whether `name` (any letter case) is the name of a harness's sign-in file. */
 export const isSignInName = (name: string): boolean => SIGN_IN_FILES.has(name.toLowerCase());
 
-/** The `config.toml` key, and its value, that keep every Codex runtime's credential in a file. */
-export const CODEX_CREDENTIAL_STORE_KEY = 'cli_auth_credentials_store';
-export const CODEX_CREDENTIAL_STORE_FILE = 'file';
-
 /** The facts a store resolution needs from the machine. All absolute paths. */
 export interface CredentialStorePaths {
   /** The person's REAL home: Claude's default store and Codex's default home are both under it. */
