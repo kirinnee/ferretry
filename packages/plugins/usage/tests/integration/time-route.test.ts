@@ -318,9 +318,7 @@ describe('GET /v1/ferrets/:ferretId/time over the real reader', () => {
     const h = await boot();
     const callsOf = async (id: string) => await h.request('GET', `/v1/ferrets/${id}/time/calls`);
     const claudeCalls = TimeCallsSchema.parse((await callsOf('lead')).json());
-    expect(claudeCalls.slowest.map(row => [row.tool, row.group, row.ms, row.waiting])).toEqual([
-      ['Bash', 'build', 88_000, false],
-    ]);
+    expect(claudeCalls.slowest.map(row => [row.tool, row.group, row.ms])).toEqual([['Bash', 'build', 88_000]]);
     const codexCalls = TimeCallsSchema.parse((await callsOf('helper')).json());
     expect(codexCalls.slowest.map(row => [row.group, row.ms])).toEqual([['build', 51_000]]);
     // this host runs no call meter: every reading is absent and it says so

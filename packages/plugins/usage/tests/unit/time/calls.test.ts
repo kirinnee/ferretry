@@ -135,7 +135,10 @@ describe('the Calls answer', () => {
       'a' as FerretId,
     );
     expect(broken.meter.state).toBe('off');
-    for (const answer of [none, broken])
+    // a meter that is down answers [] like one with nothing yet: the page says there are no readings, never a column of blanks
+    const silent = await rig(story(), () => ({ rows: async () => [] })).analyze('a' as FerretId);
+    expect(silent.meter).toMatchObject({ state: 'off', why: expect.stringContaining('No readings') });
+    for (const answer of [none, broken, silent])
       expect(answer.slowest.every(row => row.reading === null) && answer.tools.every(row => row.cpuMs === null)).toBe(
         true,
       );

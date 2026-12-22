@@ -682,6 +682,14 @@ describe('a Codex command left running goes beside, followed by all its handles'
       expect.objectContaining({ kind: 'build', from: T0 + 2_000, to: T0 + 12_000 }),
     );
     expect(state.closedBeside).toContainEqual(expect.objectContaining({ kind: 'command', from: T0 + 10_000 }));
+    // the same command coming back FAILED marks the row it went on in
+    const failed = new Scenario()
+      .person(0)
+      .call(2, 'c1', 'exec', { command: 'build' })
+      .result(3, 'c1', { running: 'session:1' })
+      .call(10, 'c2', 'exec', { command: 'git' })
+      .result(12, 'c2', { running: 'session:1', exitFailed: true });
+    expect(finish(fold(failed.events)).closedBeside.map(row => row.failed)).toEqual([true]);
     const ended = finish(fold(poll(base, 20, 'p1', 'session:1', { ended: { failed: false } }).events));
     expect(ended.closedBeside).toContainEqual(
       expect.objectContaining({ kind: 'build', endKnown: true, to: T0 + 21_000 }),
@@ -839,5 +847,28 @@ describe('handles that move, multiply and never end', () => {
       ]);
       expect(after.calls, where).toHaveLength(0);
     }
+  });
+});
+
+describe('names a transcript chose are names like any other', () => {
+  test('a tool called constructor and handles called __proto__ and toString fold, and nothing leaks onto Object.prototype', () => {
+    const base = new Scenario()
+      .person(0)
+      .call(1, 'c1', 'constructor', { command: 'test' })
+      .result(5, 'c1')
+      .call(6, 'c2', 'exec', { command: 'build' })
+      .result(7, 'c2', { running: '__proto__', alsoRunning: ['toString'] });
+    const ended = base
+      .call(20, 'p1', 'write_stdin', { polls: '__proto__' })
+      .result(30, 'p1', { ended: { failed: false } })
+      .call(31, 'p2', 'write_stdin', { polls: 'toString' })
+      .result(32, 'p2', { ended: { failed: false } });
+    const state = finish(fold(ended.events));
+    expect([...state.runs.tools.keys()].sort()).toEqual(['constructor', 'exec']);
+    expect(state.runs.tools.get('constructor')).toMatchObject({ calls: 1, sumMs: 4_000 });
+    expect(state.closedBeside.map(row => row.endKnown)).toEqual([true]);
+    expect(state.openBeside.size).toBe(0);
+    expect(Object.keys(Object.prototype)).toEqual([]);
+    expect(({} as Record<string, unknown>).toString).toBe(Object.prototype.toString);
   });
 });

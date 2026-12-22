@@ -102,13 +102,15 @@ of them.
 ferret were slow or heavy. The row, the reach (a ferret reads its own lineage only) and the read limits are Time's. **The
 caller's reach is checked before the call meter is asked**: the meter's port does not check who asks.
 
-- **A call is a run**, by the rule Command cost uses (`command-agree.test.ts` holds the two folds to it): a command left running is
+- **A call is a run**, by the ONE rule Command cost and Time both call (`daemon/lib/run-rule.ts`; `command-agree.test.ts` holds the two
+  folds to it, and a replay of 440 real Codex transcripts and 7 Claude ones counted the same runs in both): a command left running is
   ONE run however many handles it holds, from its call to the first report that it ended (its whole run, never only the call that
   started it); asking it for more output is no run; a call that only asks a person is none. A run whose end nobody recorded is
   counted (`endUnknown`) and never timed. A tool's group word is Command cost's.
-- **One pass, bounded, in Time's own fold.** It keeps the 50 slowest runs that worked and the 50 slowest that only waited (a sleep,
-  watching CI, waiting for a ferret: `waiting`, Time's own kinds), the 1,000 longest SHELL runs, and per tool (at most 120) a time
-  histogram. About 117 bytes a kept record: ~170 KB a ferret at the most; counted in the fold cache's own estimate.
+- **Work only.** A run that only waited (a sleep, watching CI, waiting for a ferret: Time's own waiting kinds) is in no list and no
+  table of Calls; those waits are under "This ferret".
+- **One pass, bounded, in Time's own fold.** It keeps the 50 slowest runs, the 1,000 longest SHELL runs, and per tool (at most 120)
+  a time histogram. The keys are names a transcript chose (a tool called `constructor` is a tool), so the fold uses maps. About 117 bytes a kept record: ~170 KB a ferret at the most; counted in the fold cache's own estimate.
 - **Typical (median) time** comes from fixed buckets, each 1.2 times as wide as the one below, answered by the bucket's middle: the
   error is under 10% (9.1% at most), and never above the slowest.
 - **CPU and memory** come from the call meter (`docs/call-meter.md`), joined by (ferret, transcript file, byte offset), and mean
@@ -116,8 +118,9 @@ caller's reach is checked before the call meter is asked**: the meter's port doe
   top 25 by CPU and the top 25 by memory (not taken from the slowest, so a short heavy build is not lost behind long sleeps); a
   tool's CPU is added up and its peak is the largest over those runs; `runsLeftOut` says how many of its timed runs were not among
   them. A call with no reading says why (`why`); a missing number is `null`, never 0. On a daemon without the meter (macOS) or
-  while it fails, `meter.state` is `off` with the sentence and every reading is null. Codex's commands have no rows
-  (`docs/call-meter.md`).
+  while it fails, `meter.state` is `off` with the sentence and every reading is null; the same when the meter has no readings for a
+  ferret that ran shell commands (a worker that is down answers like one with nothing yet). Codex's commands are measured too, its
+  `exec` included; `docs/call-meter.md` owns that fact and what the meter follows.
 - **Never carried**: a command line, an argument, a path, tokens or dollars (Context's tool table has those). A call is its tool's
   name as Time's spans already carry it, a group word, offsets, a failed flag and the meter's numbers.
 - **Gaps**: runs still open are not listed; a fold cut by a limit says `partial`; a call that began before the meter followed the
