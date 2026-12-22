@@ -384,6 +384,8 @@ describe('a scan that drops a repository’s own account', () => {
     world.host.emit(ProjectChanged, { id: P1 as never });
     const answer = await world.until(each => each.keys.length === 1);
     expect(answer.keys[0]?.accountId).toBe(A);
+    // The list drops the key before its sealed half is gone: wait for the whole retire, not for the list.
+    await world.host.settle();
     expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, A)]);
   });
 });
