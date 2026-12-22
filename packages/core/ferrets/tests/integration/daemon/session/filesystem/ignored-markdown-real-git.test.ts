@@ -22,7 +22,17 @@ const filesystem = new SessionFilesystem(pinner, new RunnerSessionGit(testGitRun
 const ASK = { ignoredMarkdown: true as const };
 const TEXT = '# Private notes\n\nnot for the repository\n';
 
-const RULES = ['*.local.md', '!KEEP.local.md', 'private/', 'build/', '/secret/*', 'plain-*.txt', '.env', ''].join('\n');
+const RULES = [
+  '*.local.md',
+  '*.local.mdx',
+  '!KEEP.local.md',
+  'private/',
+  'build/',
+  '/secret/*',
+  'plain-*.txt',
+  '.env',
+  '',
+].join('\n');
 
 /** A repository whose `.gitignore` is {@link RULES}, with one file of every kind a viewer can meet. */
 async function world() {

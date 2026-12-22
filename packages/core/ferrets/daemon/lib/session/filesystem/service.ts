@@ -936,11 +936,13 @@ export class SessionFilesystem {
       .find(segment => segment !== undefined);
     if (denied !== undefined) {
       return {
-        path: rel,
-        size: 0,
-        denied: true,
-        reason: 'denylist',
-        rule: `the protected-secrets list refuses the name "${denied}"`,
+        refusal: {
+          path: rel,
+          size: 0,
+          denied: true,
+          reason: 'denylist',
+          rule: `the protected-secrets list refuses the name "${denied}"`,
+        },
       };
     }
     const verdict = await this.ignoreVerdict(pinned, candidates);

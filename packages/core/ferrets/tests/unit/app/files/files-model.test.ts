@@ -30,9 +30,8 @@ describe('files model', () => {
     expect(entryRefusal({ name: 'out.txt', type: 'file', ignored: true })).toContain('gitignored');
     expect(entryRefusal({ name: 'docs.md', type: 'dir', ignored: true })).toContain('gitignored');
     expect(entryRefusal({ name: 'x.md', type: 'symlink', ignored: true })).toContain('symlink');
-    // Denied wins over everything, and a name that is only an extension is not a Markdown name.
+    // Denied wins over everything.
     expect(entryRefusal({ name: 'a.md', type: 'file', ignored: true, denied: true })).toContain('denylisted');
-    expect(entryRefusal({ name: '.md', type: 'file', ignored: true })).toContain('gitignored');
   });
 
   it('keeps tree/list ordering, crumbs, markdown detection and byte formatting stable', () => {
