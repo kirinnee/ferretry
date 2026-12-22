@@ -136,8 +136,8 @@ export async function asksHalf(
   let stopping = false;
   const nothing = {
     post: () => undefined,
-    onMessage: () => undefined,
-    onExit: () => undefined,
+    onMessage: () => () => undefined,
+    onExit: () => () => undefined,
     terminate: async () => undefined,
   };
   const workers = workersFor(
